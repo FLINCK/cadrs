@@ -773,6 +773,15 @@ pub struct BeforeParts {
 
 /// Starts a new applied feature in the active Part Studio (the toolbar's buttons).
 pub fn begin(world: &mut World, kind: AppliedKind) {
+    // A studio of instances alone has the instances' Mate connector tool
+    // (`crate::assembly::connector_tool`, which the button opens).
+    if kind == AppliedKind::MateConnector
+        && world
+            .get_resource::<ActiveDocument>()
+            .is_some_and(crate::assembly::instances_only)
+    {
+        return;
+    }
     if world.contains_resource::<AppliedSession>() {
         finish(world);
     }

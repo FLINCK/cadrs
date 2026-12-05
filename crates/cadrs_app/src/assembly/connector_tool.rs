@@ -838,8 +838,7 @@ fn on_button(
         commands.queue(|world: &mut World| {
             if world
                 .get_resource::<ActiveDocument>()
-                .and_then(super::active_assembly)
-                .is_some()
+                .is_some_and(super::instances_only)
             {
                 open_new(world);
             }

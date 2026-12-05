@@ -1174,6 +1174,13 @@ fn track_active_element(
         return;
     };
     let k = match el.kind {
+        // A studio of instances alone has an assembly's view; one that builds parts has a
+        // Part Studio's, its instances among them.
+        cadrs_core::ElementKind::PartStudio { .. }
+            if el.assembly_model().is_some() && !el.has_own_parts() =>
+        {
+            ActiveKind::Assembly
+        }
         cadrs_core::ElementKind::PartStudio { .. } => ActiveKind::PartStudio,
         cadrs_core::ElementKind::Assembly => ActiveKind::Assembly,
         cadrs_core::ElementKind::Drawing(_) => ActiveKind::Drawing,
@@ -3660,6 +3667,7 @@ fn flag_pending_work(
 ) {
     for (busy, what) in [
         (cache.rebuilding, "rebuild"),
+        (cache.instances_rebuilding, "instances' rebuild"),
         (view.animation.is_some(), "view animation"),
         (section.busy(), "section caps"),
     ] {

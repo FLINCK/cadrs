@@ -213,6 +213,8 @@ fn rebuild_part_list(
         .iter()
         // P3B.9: an assembly context's parts are not the studio's.
         .filter(|p| !cadrs_core::assembly::context::is_context(p.feature))
+        // (Nor are its instances', which have rows of their own.)
+        .filter(|p| !cache.is_instance_part(p.id))
         .map(|p| {
             (
                 p.id,

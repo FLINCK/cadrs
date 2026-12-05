@@ -95,6 +95,7 @@ mod spline;
 mod standard_content;
 mod step_export;
 mod studio;
+mod studio_bench;
 mod suppress_by_variable;
 mod surfacing;
 mod tab_folders;

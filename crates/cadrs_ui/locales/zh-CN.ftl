@@ -127,6 +127,7 @@ toolbar-tab-surface = 曲面
 toolbar-tab-insert = 插入
 toolbar-tab-sheet-metal = 钣金
 toolbar-tab-weldments = 焊件
+toolbar-tab-assembly = 装配
 toolbar-tab-sketch-draw = 绘制
 toolbar-tab-sketch-modify = 修改
 toolbar-tab-sketch-constrain = 约束
@@ -4809,3 +4810,14 @@ config-yes = 是
 config-no = 否
 node-view-configuration-open = 点击打开配置面板
 node-view-configuration-unchecked = 无 { $name }
+
+# A mate's node: its offset's fields.
+node-view-offset-x = X 偏移
+node-view-offset-y = Y 偏移
+node-view-offset-z = Z 偏移
+node-view-offset-angle = 角度
+# An instance's node: opens it to the nodes of the studio it comes from, or closes it.
+node-view-show-nodes = 显示其节点
+node-view-hide-nodes = 隐藏其节点
+common-yes = 是
+common-no = 否

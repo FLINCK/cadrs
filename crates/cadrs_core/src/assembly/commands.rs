@@ -739,6 +739,91 @@ impl Command for SetMatesSuppressed {
     }
 }
 
+/// Sets what an instance reads of its studio's variables (#490): its suppression variable, and
+/// inputs of the configuration of the studio it comes from given as expressions (`#size`: the
+/// studio's own input passed down). The instance follows them at once.
+#[derive(Debug, Clone)]
+pub struct SetInstanceExpressions {
+    pub element: ElementId,
+    pub instance: InstanceId,
+    pub suppress_by: Option<crate::variables::SuppressByVariable>,
+    pub configuration: Vec<(crate::ids::ConfigInputId, String)>,
+}
+
+impl Command for SetInstanceExpressions {
+    fn label(&self) -> String {
+        "Edit instance inputs".into()
+    }
+    fn scope(&self) -> Scope {
+        Scope::Element(self.element)
+    }
+    fn apply(&self, doc: &mut Document) -> Result<(), CommandError> {
+        let studio = doc
+            .element(self.element)
+            .and_then(|e| e.studio_assembly())
+            .and_then(|a| a.instance(self.instance))
+            .filter(|i| !i.own)
+            .map(crate::configuration::assembly_targets::studio_of)
+            .ok_or_else(|| CommandError::Invalid("instance not found".into()))?;
+        let inputs = doc
+            .elements
+            .iter()
+            .find(|e| e.id == studio)
+            .map(|e| &e.configuration);
+        for (k, (input, e)) in self.configuration.iter().enumerate() {
+            if e.trim().is_empty() {
+                return Err(CommandError::Invalid(
+                    "an input's expression is empty".into(),
+                ));
+            }
+            if inputs.is_none_or(|c| c.input(*input).is_none()) {
+                return Err(CommandError::Invalid(
+                    "the instance's studio has no such configuration input".into(),
+                ));
+            }
+            if self.configuration[..k].iter().any(|(i, _)| i == input) {
+                return Err(CommandError::Invalid("an input is given twice".into()));
+            }
+        }
+        let asm = assembly_mut(doc, self.element)?;
+        if let Some(i) = asm.instance_mut(self.instance) {
+            i.suppress_by = self.suppress_by.clone();
+            i.configuration_exprs = self.configuration.clone();
+        }
+        crate::configuration::refresh_assembly(doc, self.element, false);
+        Ok(())
+    }
+}
+
+/// Sets a mate's suppression variable (#490; `None`: none, the mate stays as it is).
+#[derive(Debug, Clone)]
+pub struct SetMateSuppressBy {
+    pub element: ElementId,
+    pub mate: MateId,
+    pub by: Option<crate::variables::SuppressByVariable>,
+}
+
+impl Command for SetMateSuppressBy {
+    fn label(&self) -> String {
+        "Suppress mate by variable".into()
+    }
+    fn scope(&self) -> Scope {
+        Scope::Element(self.element)
+    }
+    fn apply(&self, doc: &mut Document) -> Result<(), CommandError> {
+        let asm = assembly_mut(doc, self.element)?;
+        let f = asm
+            .mates
+            .iter_mut()
+            .find(|f| f.id == self.mate)
+            .filter(|f| !matches!(f.kind, MateKind::Variable(_)))
+            .ok_or_else(|| CommandError::Invalid("mate not found".into()))?;
+        f.suppress_by = self.by.clone();
+        crate::configuration::refresh_assembly(doc, self.element, false);
+        Ok(())
+    }
+}
+
 /// **Edit** a rigid Part Studio instance (A2.4): the parts it holds. Mates on a part taken out
 /// go. One undo step.
 #[derive(Debug, Clone)]

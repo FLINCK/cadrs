@@ -127,6 +127,7 @@ toolbar-tab-surface = Oppervlak
 toolbar-tab-insert = Voeg in
 toolbar-tab-sheet-metal = Plaatmetaal
 toolbar-tab-weldments = Sweiswerk
+toolbar-tab-assembly = Samestelling
 toolbar-tab-sketch-draw = Teken
 toolbar-tab-sketch-modify = Wysig
 toolbar-tab-sketch-constrain = Beperk
@@ -4809,3 +4810,14 @@ config-yes = Ja
 config-no = Nee
 node-view-configuration-open = Klik om die Konfigurasie-paneel oop te maak
 node-view-configuration-unchecked = Geen { $name }
+
+# A mate's node: its offset's fields.
+node-view-offset-x = X-afstand
+node-view-offset-y = Y-afstand
+node-view-offset-z = Z-afstand
+node-view-offset-angle = Hoek
+# An instance's node: opens it to the nodes of the studio it comes from, or closes it.
+node-view-show-nodes = Wys sy nodusse
+node-view-hide-nodes = Versteek sy nodusse
+common-yes = Ja
+common-no = Nee

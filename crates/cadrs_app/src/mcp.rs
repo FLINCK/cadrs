@@ -1576,7 +1576,29 @@ fn get_node_graph(world: &mut World, p: &tools::PartStudio) -> Result<Value, Str
         Some(c) if shown => (c.parts.clone(), c.uses.clone()),
         _ => Default::default(),
     };
-    let mut out = crate::node_view::node_graph_json(&el, &parts, &uses);
+    let own: Vec<cadrs_core::Part> = match world.get_resource::<crate::parts::PartCache>() {
+        Some(c) if el.has_own_parts() => parts
+            .iter()
+            .filter(|p| !c.is_instance_part(p.id))
+            .cloned()
+            .collect(),
+        _ => Vec::new(),
+    };
+    let d = doc(world)?;
+    let names = match world.get_resource::<crate::parts::PartCache>() {
+        Some(c) if shown => crate::assembly::instance_names(&d.doc, &el.assembly, c),
+        _ => el
+            .assembly
+            .placed()
+            .map(|i| {
+                (
+                    i.id,
+                    cadrs_core::configuration::assembly_targets::instance_name(&d.doc, i),
+                )
+            })
+            .collect(),
+    };
+    let mut out = crate::node_view::node_graph_json(&d.doc, &el, &own, &uses, &names);
     out["part_studio"] = json!(el.name);
     Ok(out)
 }

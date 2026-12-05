@@ -281,6 +281,8 @@ impl Element {
 
     /// The node view's layout, made empty if the Part Studio has none yet.
     pub fn node_layout_mut(&mut self) -> Option<&mut crate::configuration::NodeLayout> {
+        // (An Assembly of an earlier document has nodes too: its instances' and mates'.)
+        self.hold_features();
         match &mut self.kind {
             ElementKind::PartStudio { node_layout, .. } => {
                 Some(node_layout.get_or_insert_with(Box::default))

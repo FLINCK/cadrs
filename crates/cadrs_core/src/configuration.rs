@@ -1568,9 +1568,28 @@ pub fn after_command(doc: &mut Document) -> bool {
     }
     for id in &refresh {
         crate::commands::refresh_studio(doc, *id);
-        refresh_assembly(doc, *id, false);
     }
-    !refresh.is_empty()
+    // What the instances and mates read of the variables follows whatever changed them (a
+    // Variable feature, a Variable Studio, the configuration).
+    let reading: Vec<ElementId> = doc
+        .elements
+        .iter()
+        .filter(|e| {
+            e.is_studio()
+                && (refresh.contains(&e.id)
+                    || e.assembly
+                        .instances
+                        .iter()
+                        .any(|i| i.suppress_by.is_some() || !i.configuration_exprs.is_empty())
+                    || e.assembly.mates.iter().any(|m| m.suppress_by.is_some()))
+        })
+        .map(|e| e.id)
+        .collect();
+    let mut changed = !refresh.is_empty();
+    for id in reading {
+        changed |= refresh_assembly(doc, id, false);
+    }
+    changed
 }
 
 /// Whether the feature a Suppressed column configures was suppressed from the list (in the
@@ -1672,6 +1691,15 @@ pub struct NodeLayout {
     pub parts_node: Option<[f32; 2]>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub collapsed: BTreeSet<FeatureId>,
+    /// Each instance's node's position.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub instances: BTreeMap<InstanceId, [f32; 2]>,
+    /// Each mate's node's position.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub mates: BTreeMap<crate::assembly::mate::MateId, [f32; 2]>,
+    /// The instances whose nodes are open: the box of the nodes of the studio they come from.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub expanded: BTreeSet<InstanceId>,
 }
 
 impl NodeLayout {
@@ -1681,6 +1709,9 @@ impl NodeLayout {
             && self.inputs.is_empty()
             && self.parts_node.is_none()
             && self.collapsed.is_empty()
+            && self.instances.is_empty()
+            && self.mates.is_empty()
+            && self.expanded.is_empty()
     }
 }
 
@@ -3184,6 +3215,9 @@ pub struct MoveGraphNodes {
     /// Input nodes moved.
     pub inputs: Vec<(ConfigInputId, [f32; 2])>,
     pub parts_node: Option<[f32; 2]>,
+    /// Instances' and mates' nodes moved.
+    pub instances: Vec<(InstanceId, [f32; 2])>,
+    pub mates: Vec<(crate::assembly::mate::MateId, [f32; 2])>,
 }
 
 impl Command for MoveGraphNodes {
@@ -3206,6 +3240,12 @@ impl Command for MoveGraphNodes {
         }
         if let Some(p) = self.parts_node {
             layout.parts_node = Some(p);
+        }
+        for (i, p) in &self.instances {
+            layout.instances.insert(*i, *p);
+        }
+        for (m, p) in &self.mates {
+            layout.mates.insert(*m, *p);
         }
         Ok(())
     }
@@ -3233,6 +3273,8 @@ impl Command for ResetNodeLayout {
         layout.inputs_node = None;
         layout.inputs.clear();
         layout.parts_node = None;
+        layout.instances.clear();
+        layout.mates.clear();
         Ok(())
     }
 }
@@ -3265,6 +3307,40 @@ impl Command for SetNodeCollapsed {
             layout.collapsed.insert(self.feature);
         } else {
             layout.collapsed.remove(&self.feature);
+        }
+        Ok(())
+    }
+}
+
+/// Opens or closes an instance's node: open, it is the box of the nodes of the studio the
+/// instance comes from.
+#[derive(Debug, Clone)]
+pub struct SetStudioNodeExpanded {
+    pub element: ElementId,
+    pub instance: InstanceId,
+    pub expanded: bool,
+}
+
+impl Command for SetStudioNodeExpanded {
+    fn label(&self) -> String {
+        if self.expanded {
+            "Expand node".into()
+        } else {
+            "Collapse node".into()
+        }
+    }
+    fn scope(&self) -> Scope {
+        Scope::Element(self.element)
+    }
+    fn apply(&self, doc: &mut Document) -> Result<(), CommandError> {
+        let layout = doc
+            .element_mut(self.element)
+            .and_then(|e| e.node_layout_mut())
+            .ok_or(CommandError::ElementNotFound(self.element))?;
+        if self.expanded {
+            layout.expanded.insert(self.instance);
+        } else {
+            layout.expanded.remove(&self.instance);
         }
         Ok(())
     }

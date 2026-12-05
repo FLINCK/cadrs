@@ -368,6 +368,12 @@ fn scenario_document_new() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_studio_bench() {
+    run_scenario("studio_bench");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_tabs_create_assembly() {
     run_scenario("tabs_create_assembly");
 }

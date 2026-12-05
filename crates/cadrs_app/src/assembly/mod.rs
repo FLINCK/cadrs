@@ -1501,6 +1501,46 @@ pub fn instance_of(p: &Pick) -> Option<InstanceId> {
     p.part().map(InstanceId::of_part)
 }
 
+/// Whether the active tab is a studio of instances alone: an Assembly of earlier documents, or
+/// a studio that builds no parts of its own. Its view is the instances' ([`AssemblyParts`]).
+pub fn instances_only(doc: &ActiveDocument) -> bool {
+    doc.active_element()
+        .is_some_and(|e| e.assembly_model().is_some() && !e.has_own_parts())
+}
+
+/// Each placed instance's name as the list shows it ("Bolt <2>"); one that is not built
+/// (suppressed) takes its part's name from a built instance of the same part.
+pub fn instance_names(
+    doc: &cadrs_core::Document,
+    asm: &cadrs_core::assembly::Assembly,
+    cache: &crate::parts::PartCache,
+) -> HashMap<InstanceId, String> {
+    let built = |i: &cadrs_core::assembly::Instance| {
+        (!i.source.is_composite())
+            .then(|| cache.part_name(i.id.part_id()))
+            .flatten()
+    };
+    asm.placed()
+        .map(|i| {
+            let name = built(i).map(str::to_string).unwrap_or_else(|| {
+                let base = asm
+                    .placed()
+                    .filter(|s| s.source == i.source)
+                    .find_map(|s| {
+                        built(s)?
+                            .strip_suffix(&format!(" <{}>", s.index))
+                            .map(str::to_string)
+                    })
+                    .unwrap_or_else(|| {
+                        cadrs_core::assembly::source_part_name(doc, &i.source, None)
+                    });
+                i.name(&base)
+            });
+            (i.id, name)
+        })
+        .collect()
+}
+
 /// The active tab, if it is an assembly.
 pub fn active_assembly(doc: &ActiveDocument) -> Option<ElementId> {
     doc.active_element()

@@ -296,23 +296,18 @@ fn rows(
     // the rows near what it shows): the others' instances are only counted.
     built: &dyn Fn(usize) -> bool,
 ) -> Option<Vec<RowSpec>> {
-    let model = doc.active_element()?.assembly_model()?;
+    let model = doc.active_element()?.studio_assembly()?;
+    let names = super::instance_names(&doc.doc, model, cache);
     let name_of = |i: &cadrs_core::assembly::Instance| -> String {
         if i.source.is_composite() {
             let base = cadrs_core::assembly::source_part_name(&doc.doc, &i.source, None);
             return i.name(&base);
         }
-        cache
-            .part_name(i.id.part_id())
-            .map(str::to_string)
-            .or_else(|| {
-                // Suppressed, or not in the view yet (still rebuilding): the source's name as the
-                // document has it (waiting for the rebuild here froze the app; the rows are made
-                // again when the parts come).
-                Some(i.name(&cadrs_core::assembly::source_part_name(
-                    &doc.doc, &i.source, None,
-                )))
-            })
+        // (Suppressed, or not in the view yet: a built instance of its part's name, else the
+        // source's as the document has it; waiting for the rebuild here froze the app.)
+        names
+            .get(&i.id)
+            .cloned()
             .unwrap_or_else(|| tr_with("asm-missing-part", &[("index", &i.index.to_string())]))
     };
     let dof_of = |i: &cadrs_core::assembly::Instance| -> u32 {
@@ -402,7 +397,7 @@ fn rows(
         following: i.follow.filter(|_| !i.flexible).and_then(|f| {
             doc.doc
                 .element(i.source.element())?
-                .assembly_model()?
+                .studio_assembly()?
                 .named_position(f)
                 .map(|p| p.name.clone())
         }),
@@ -469,11 +464,11 @@ fn rows(
         let Some(child) = doc
             .doc
             .element(i.source.element())
-            .and_then(|e| e.assembly_model())
+            .and_then(|e| e.studio_assembly())
         else {
             return;
         };
-        for c in &child.instances {
+        for c in child.placed() {
             let name = if c.source.is_assembly() {
                 c.name(&cadrs_core::assembly::source_part_name(
                     &doc.doc, &c.source, None,
@@ -512,7 +507,7 @@ fn rows(
             ),
         });
     };
-    for inst in &model.instances {
+    for inst in model.placed() {
         let folder =
             cadrs_core::assembly::folders::folder_of(model, FolderList::Instances, item(inst.id))
                 .cloned();
@@ -640,7 +635,7 @@ fn rebuild_instance_rows(
     mut seen_doc: Local<u32>,
 ) {
     let Some(doc) = doc else { return };
-    let Some(model) = doc.active_element().and_then(|e| e.assembly_model()) else {
+    let Some(model) = doc.active_element().and_then(|e| e.studio_assembly()) else {
         return;
     };
     let doc_tick = doc.last_changed().get();
@@ -724,7 +719,7 @@ fn rebuild_instance_rows(
         };
         specs = again;
     }
-    let n = model.instances.len();
+    let n = model.placed().count();
     let count = tr_with("asm-instances-count", &[("count", &n.to_string())]);
     for mut t in &mut q_count {
         if t.0 != count {
@@ -1538,7 +1533,7 @@ fn sync_root_state(
     if !doc.is_changed() && last.is_some_and(|s| (s.0 || s.1) != q_state.is_empty()) {
         return;
     }
-    let Some(model) = doc.active_element().and_then(|e| e.assembly_model()) else {
+    let Some(model) = doc.active_element().and_then(|e| e.studio_assembly()) else {
         return;
     };
     let fixed = cadrs_core::assembly::structure::root_fixed(model);
@@ -1693,7 +1688,7 @@ pub fn reveal_instance(world: &mut World, id: InstanceId) {
     };
     let (folder, replicate) = {
         let doc = world.resource::<ActiveDocument>();
-        let Some(model) = doc.active_element().and_then(|e| e.assembly_model()) else {
+        let Some(model) = doc.active_element().and_then(|e| e.studio_assembly()) else {
             return;
         };
         let folder = cadrs_core::assembly::folders::folder_of(
