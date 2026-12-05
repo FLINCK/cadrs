@@ -3355,7 +3355,7 @@ fn concave_fillets_of_a_boss_and_a_drum_meet_in_a_mitre() {
             k.mass_properties(out).unwrap().volume - v0,
         )
     };
-    for r in [0.5, 1.0] {
+    for r in [0.5, 1.0, 2.0, 3.0, 3.5, 4.0] {
         let (_, drum) = fillet(&[drum_foot], r);
         let (added_tube, tube) = fillet(&[tube_foot], r);
         assert_eq!(added_tube, 1, "r {r}");
@@ -3366,5 +3366,36 @@ fn concave_fillets_of_a_boss_and_a_drum_meet_in_a_mitre() {
             (0.9 * (drum + tube)..drum + tube).contains(&gain),
             "r {r}: {gain} of {drum} + {tube}"
         );
+    }
+}
+
+/// The same tube's fillet alone runs off the plate's side wall (the plate is 1.9 mm wide beside
+/// the tube's end by the drum): its plate rail leaves across the plate's edge, and the plane of
+/// the wall cuts the strip lengthwise from there to the drum. The cut on the drum goes inside its
+/// face down to the wall's line, and the cut on the wall (the plane run up past the plate's
+/// edge) is a curve that turns back across the strip, not one the section's fractions run along.
+/// Radii past the 1.4 mm where the rail leaves the plate (up to 4: the cut at 5 meets the tube's
+/// wall first) gain about the 10.5 mm³ a mm² of the radius the smaller ones do, a little more as
+/// the pocket by the drum fills.
+#[test]
+fn a_fillet_that_runs_off_the_plate_s_side_is_cut_by_the_wall() {
+    for r in [2.0, 3.0, 4.0] {
+        let mut k = NativeKernel::new();
+        let (b, _, tube_foot) = boss_on_plate_by_a_drum(&mut k);
+        let v0 = k.mass_properties(b).unwrap().volume;
+        let faces = k.get(b).unwrap().faces.len();
+        let spec = FilletSpec {
+            propagate: false,
+            ..FilletSpec::radius(r)
+        };
+        let out = k
+            .fillet_with(b, &[tube_foot], &spec)
+            .unwrap_or_else(|e| panic!("r {r}: {e}"))
+            .bodies[0];
+        let result = k.get(out).unwrap();
+        assert!(result.check().is_empty(), "r {r}");
+        assert_eq!(result.faces.len(), faces + 1, "r {r}");
+        let gain = k.mass_properties(out).unwrap().volume - v0;
+        assert!((9.5 * r * r..13.0 * r * r).contains(&gain), "r {r}: {gain}");
     }
 }
