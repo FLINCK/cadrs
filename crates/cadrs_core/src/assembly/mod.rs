@@ -64,7 +64,7 @@ impl InstanceId {
 
     /// What a studio's own parts are derived from as mates' instances
     /// ([`structure::own_part_instance`]); never an instance itself.
-    pub const OWN: InstanceId = InstanceId(Uuid::from_u128(0x0419_6f77_6e70_6172_74));
+    pub const OWN: InstanceId = InstanceId(Uuid::from_u128(0x0004_196f_776e_7061_7274));
 
     pub fn new() -> Self {
         Self(Uuid::new_v4())

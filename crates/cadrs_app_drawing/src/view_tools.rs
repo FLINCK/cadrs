@@ -413,62 +413,51 @@ pub fn open_insert_view(world: &mut World) {
     let mut flats = Vec::new();
     let mut arrangements = Vec::new();
     for el in &doc.doc.elements {
-        match &el.kind {
-            ElementKind::PartStudio { .. } => {
-                let build = cadrs_core::rebuild::build(&el.part_features());
-                let props = el.part_props();
-                // P3I.7: every sheet metal part's flat pattern.
-                for p in cadrs_core::flat_drawing::flat_parts(&build.sheet_metal) {
-                    if let Some(part) = build.part(p) {
-                        flats.push((
-                            el.id,
-                            p,
-                            tr_with(
-                                "drawing-flat-pattern-of",
-                                &[("name", cadrs_core::parts::display_name(part, props))],
-                            ),
-                        ));
-                    }
+        if let ElementKind::PartStudio { .. } = &el.kind {
+            let build = cadrs_core::rebuild::build(&el.part_features());
+            let props = el.part_props();
+            // P3I.7: every sheet metal part's flat pattern.
+            for p in cadrs_core::flat_drawing::flat_parts(&build.sheet_metal) {
+                if let Some(part) = build.part(p) {
+                    flats.push((
+                        el.id,
+                        p,
+                        tr_with(
+                            "drawing-flat-pattern-of",
+                            &[("name", cadrs_core::parts::display_name(part, props))],
+                        ),
+                    ));
                 }
-                let parts = build
-                    .parts
-                    .iter()
-                    .filter(|p| p.kind == cadrs_core::PartKind::Solid)
-                    .map(|p| (p.id, cadrs_core::parts::display_name(p, props).to_string()))
-                    .collect();
-                studios.push(BrowserStudio {
-                    id: el.id,
-                    name: el.name.clone(),
-                    parts,
-                    configuration: el.configuration.clone(),
-                });
             }
-            _ => {}
+            let parts = build
+                .parts
+                .iter()
+                .filter(|p| p.kind == cadrs_core::PartKind::Solid)
+                .map(|p| (p.id, cadrs_core::parts::display_name(p, props).to_string()))
+                .collect();
+            studios.push(BrowserStudio {
+                id: el.id,
+                name: el.name.clone(),
+                parts,
+                configuration: el.configuration.clone(),
+            });
         }
-        match &el.kind {
-            // (A studio that places instances is drawn whole as an assembly too.)
-            ElementKind::PartStudio { .. } | ElementKind::Assembly => {
-                let Some(asm) = el.assembly_model() else {
-                    continue;
-                };
-                assemblies.push((el.id, el.name.clone()));
-                {
-                    let list: Vec<(Arrangement, String)> = asm
-                        .exploded_views
+        // (A studio that places instances is drawn whole as an assembly too.)
+        if let Some(asm) = el.assembly_model() {
+            assemblies.push((el.id, el.name.clone()));
+            let list: Vec<(Arrangement, String)> = asm
+                .exploded_views
+                .iter()
+                .map(|v| (Arrangement::Exploded(v.id.0), v.name.clone()))
+                .chain(
+                    asm.named_positions
                         .iter()
-                        .map(|v| (Arrangement::Exploded(v.id.0), v.name.clone()))
-                        .chain(
-                            asm.named_positions
-                                .iter()
-                                .map(|p| (Arrangement::Position(p.id.0), p.name.clone())),
-                        )
-                        .collect();
-                    if !list.is_empty() {
-                        arrangements.push((el.id, list));
-                    }
-                }
+                        .map(|p| (Arrangement::Position(p.id.0), p.name.clone())),
+                )
+                .collect();
+            if !list.is_empty() {
+                arrangements.push((el.id, list));
             }
-            _ => {}
         }
     }
     let document = doc.doc.name.clone();

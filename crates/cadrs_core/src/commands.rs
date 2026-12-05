@@ -1796,19 +1796,20 @@ mod tests {
         )
         .unwrap();
         assert_eq!(feature_names(&d, ps)[2], "Base");
-        // Sketches only live in Part Studios.
+        // An Assembly tab of an earlier document takes a sketch too: it is a studio.
         let asm = d.elements[1].id;
-        assert!(
-            h.execute(
-                &mut d,
-                &AddSketch {
-                    element: asm,
-                    feature: FeatureId::new(),
-                    plane: None
-                }
-            )
-            .is_err()
-        );
+        h.execute(
+            &mut d,
+            &AddSketch {
+                element: asm,
+                feature: FeatureId::new(),
+                plane: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(feature_names(&d, asm), ["Sketch 1"]);
+        h.undo(&mut d).unwrap();
+        assert!(matches!(d.elements[1].kind, ElementKind::Assembly));
         // Ids must be unique.
         assert!(
             h.execute(

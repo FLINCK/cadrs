@@ -719,7 +719,7 @@ pub fn occurrence_source(
     // A part of the studio's own that no mate holds yet: where its features build it.
     let part = occurrence_part(id);
     let el = doc.active_element()?;
-    (el.has_own_parts() && own_part_instance(part) == id).then(|| (Pose::IDENTITY, el.id, part))
+    (el.has_own_parts() && own_part_instance(part) == id).then_some((Pose::IDENTITY, el.id, part))
 }
 
 /// Makes the view's parts `own` (a studio's own, beside its instances') stand for the
@@ -758,7 +758,7 @@ pub fn ground_for(
         .filter(|p| model.instance(own_part_instance(*p)).is_none())
         .filter(|p| feature.instances().contains(&own_part_instance(*p)))
         .collect();
-    (!parts.is_empty()).then(|| cadrs_core::assembly::commands::GroundOwnParts {
+    (!parts.is_empty()).then_some(cadrs_core::assembly::commands::GroundOwnParts {
         element: el.id,
         parts,
     })
@@ -1566,7 +1566,7 @@ pub fn instances_only(doc: &ActiveDocument) -> bool {
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct AssemblyMode(pub bool);
 
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn sync_assembly_mode(
     doc: Option<Res<ActiveDocument>>,
     selection: Res<Selection>,

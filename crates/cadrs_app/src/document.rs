@@ -3250,6 +3250,7 @@ fn studio_panel(
 /// Shows the sections of a studio's panel that it has something for: its mates, its own
 /// parts, its instances. An Assembly of an earlier document, which builds no parts, has the
 /// instances' section from the start.
+#[allow(clippy::type_complexity)]
 fn sync_studio_sections(
     doc: Option<Res<ActiveDocument>>,
     ghosts: Res<crate::assembly::AssemblyParts>,
