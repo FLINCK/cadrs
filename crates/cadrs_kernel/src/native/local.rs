@@ -1354,35 +1354,6 @@ pub(crate) fn replace_surfaces_checked(
                 (off < slack).then_some((p, off))
             })
         };
-        // Where every face touches the others (a seam's end on the edge between a wall and its
-        // round): the faces move along their one normal, so the vertex is the old one carried
-        // onto a moved face, as far off the others as a fitted one is off its exact offset.
-        let on_touch = || {
-            let old = b.verts[v].p;
-            let normal = |f: usize| {
-                let s = &b.faces[f].surf;
-                let (pu, pv) = s.project(&old, None);
-                s.normal(pu, pv).try_normalize(tol::DEGENERATE)
-            };
-            let n0 = normal(*vf[v].first()?)?;
-            if vf[v].len() < 2
-                || !vf[v]
-                    .iter()
-                    .all(|&f| normal(f).is_some_and(|n| n.cross(&n0).norm() < tol::ANGULAR.sqrt()))
-            {
-                return None;
-            }
-            // (An exact surface's foot, where there is one.)
-            let f = vf[v]
-                .iter()
-                .copied()
-                .find(|&f| !matches!(surfs[f], Surface::Nurbs(_)))
-                .unwrap_or(vf[v][0]);
-            let (pu, pv) = surfs[f].project(&old, None);
-            let p = surfs[f].eval(pu, pv);
-            let off = fs.iter().map(|s| s.distance(&p)).fold(0.0, f64::max);
-            (off < 10.0 * tol::point()).then_some((p, off))
-        };
         let p = on_pole()
             .or_else(on_lines)
             .or(on_line)
@@ -1394,11 +1365,6 @@ pub(crate) fn replace_surfaces_checked(
                 // (As far off the fitted surface as the blend is off its rail: the vertex
                 // says so.)
                 let (p, off) = on_rail()?;
-                out.verts[v].tol = out.verts[v].tol.max(off * 1.01);
-                Some(p)
-            })
-            .or_else(|| {
-                let (p, off) = on_touch()?;
                 out.verts[v].tol = out.verts[v].tol.max(off * 1.01);
                 Some(p)
             })
