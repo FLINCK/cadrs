@@ -49,6 +49,9 @@ use cadrs_sketch::{
 
 use crate::geom::{V3, add, cross, dot, norm, scale, sub, unit, v2, v3};
 
+mod script;
+pub use script::SCRIPT_COMMANDS;
+
 /// Why a recipe wasn't built: an operation (or an option of one) not translated yet, or cadrs
 /// failed on the operation.
 pub enum Stop {
@@ -498,6 +501,22 @@ impl Recipe {
                     )
                 }
                 "point" => (SketchOp::AddPoint { pos: map(pt(e)?) }, false),
+                // A command script's spline, through points in the sketch.
+                "spline" => (
+                    SketchOp::AddSpline {
+                        points: e["points"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .map(|q| pt(q).map(map))
+                            .collect::<R<_>>()?,
+                        periodic: e["periodic"].as_bool().unwrap_or(false),
+                        start_tangent: None,
+                        end_tangent: None,
+                        construction,
+                    },
+                    false,
+                ),
                 other => return unsupported(format!("sketch entity `{other}`")),
             };
             let before = self.geometry(id);
