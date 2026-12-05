@@ -443,9 +443,16 @@ pub fn open_insert_view(world: &mut World) {
                     configuration: el.configuration.clone(),
                 });
             }
-            ElementKind::Assembly => {
+            _ => {}
+        }
+        match &el.kind {
+            // (A studio that places instances is drawn whole as an assembly too.)
+            ElementKind::PartStudio { .. } | ElementKind::Assembly => {
+                let Some(asm) = el.assembly_model() else {
+                    continue;
+                };
                 assemblies.push((el.id, el.name.clone()));
-                if let Some(asm) = el.assembly_model() {
+                {
                     let list: Vec<(Arrangement, String)> = asm
                         .exploded_views
                         .iter()

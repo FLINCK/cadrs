@@ -494,9 +494,9 @@ pub(crate) fn assembly(d: &ActiveDocument, name: Option<&str>) -> Result<Element
             .ok_or_else(|| format!("no tab named {n:?}"))?,
         None => d.active_element().ok_or("no tab is active")?,
     };
-    if !matches!(e.kind, ElementKind::Assembly) {
+    if !e.is_studio() {
         return Err(format!(
-            "{:?} is a {}, not an Assembly",
+            "{:?} is a {}, not a studio",
             e.name,
             kind_label(&e.kind)
         ));
@@ -508,7 +508,7 @@ pub(crate) fn assembly(d: &ActiveDocument, name: Option<&str>) -> Result<Element
 pub(crate) fn describe_assembly(d: &ActiveDocument, element: ElementId) -> Result<Value, String> {
     use cadrs_core::assembly::InstanceSource;
     let e = d.doc.element(element).ok_or("the Assembly is gone")?;
-    let asm = e.assembly_model().ok_or("not an Assembly")?;
+    let asm = e.studio_assembly().ok_or("not a studio")?;
     let tab = |id: ElementId| {
         d.doc
             .element(id)
@@ -516,8 +516,7 @@ pub(crate) fn describe_assembly(d: &ActiveDocument, element: ElementId) -> Resul
             .unwrap_or_default()
     };
     let instances: Vec<Value> = asm
-        .instances
-        .iter()
+        .placed()
         .map(|i| {
             // Only a part instance's name needs its Part Studio rebuilt (the part's name).
             let build = matches!(i.source, InstanceSource::Part { .. })
@@ -653,7 +652,10 @@ fn insert_instance(world: &mut World, p: &tools::InsertInstance) -> Result<Value
             .find(|e| e.name == p.part_studio)
             .ok_or_else(|| format!("no tab named {:?}", p.part_studio))?;
         match e.kind {
-            ElementKind::PartStudio { .. } => (e.id, false),
+            // A studio that places instances goes in whole, unless a part of it is named.
+            ElementKind::PartStudio { .. } => {
+                (e.id, e.assembly_model().is_some() && p.part.is_none())
+            }
             ElementKind::Assembly => (e.id, true),
             _ => {
                 return Err(format!(
@@ -837,7 +839,7 @@ fn inserted(world: &World, element: ElementId, n: usize, grid: bool) -> Result<V
         return describe_assembly(d, element);
     }
     let e = d.doc.element(element).ok_or("the assembly is gone")?;
-    let total = e.assembly_model().map_or(0, |a| a.instances.len());
+    let total = e.assembly_model().map_or(0, |a| a.placed().count());
     Ok(json!({ "assembly": e.name, "inserted": n, "instances": total }))
 }
 
@@ -1017,8 +1019,8 @@ fn add_mate(world: &mut World, p: &tools::AddMate) -> Result<Value, String> {
     let asm = d
         .doc
         .element(element)
-        .and_then(|e| e.assembly_model())
-        .ok_or("not an Assembly")?
+        .and_then(|e| e.studio_assembly())
+        .ok_or("not a studio")?
         .clone();
     let ty = mate_type(&p.mate_type)?;
     let occ = cadrs_core::assembly::structure::occurrences(&d.doc, &asm);
@@ -1171,8 +1173,8 @@ fn set_mate_values(world: &mut World, p: &tools::SetMateValues) -> Result<Value,
     let asm = d
         .doc
         .element(element)
-        .and_then(|e| e.assembly_model())
-        .ok_or("not an Assembly")?;
+        .and_then(|e| e.studio_assembly())
+        .ok_or("not a studio")?;
     let mut values = Vec::new();
     let mut clamped = Vec::new();
     for v in &p.values {
@@ -3616,8 +3618,12 @@ fn export_file(world: &mut World, p: &tools::ExportFile) -> Result<Value, String
     let d = doc(world)?;
     let e = d.active_element().ok_or("no tab is active")?;
     let (source, assembly) = match e.kind {
-        ElementKind::PartStudio { .. } => (ExportSource::Parts(Vec::new()), false),
-        ElementKind::Assembly => (ExportSource::Assembly(Vec::new()), true),
+        ElementKind::PartStudio { .. } if e.assembly_model().is_none() => {
+            (ExportSource::Parts(Vec::new()), false)
+        }
+        ElementKind::PartStudio { .. } | ElementKind::Assembly => {
+            (ExportSource::Assembly(Vec::new()), true)
+        }
         _ => return Err(format!("{:?} is not a Part Studio or an Assembly", e.name)),
     };
     let name = e.name.clone();

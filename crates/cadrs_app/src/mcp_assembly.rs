@@ -30,8 +30,8 @@ fn model<'a>(
     let asm = d
         .doc
         .element(element)
-        .and_then(|e| e.assembly_model())
-        .ok_or("not an Assembly")?;
+        .and_then(|e| e.studio_assembly())
+        .ok_or("not a studio")?;
     Ok((element, asm))
 }
 

@@ -245,3 +245,46 @@ fn the_node_view_keeps_where_instances_and_mates_are() {
     let l = back.element(b.bench).unwrap().node_layout().unwrap();
     assert_eq!(l.instances.get(&wh::BENCH_PLATE), Some(&[400.0, 20.0]));
 }
+
+/// The studio's own part is an item of its BOM and an occurrence of a drawing of it, with the
+/// plate it places (Light suppresses the spare).
+#[test]
+fn own_parts_count_in_the_bom_and_drawings() {
+    use cadrs_core::assembly::bom;
+    use cadrs_core::properties::PropertyOwner;
+    let b = Bench::new();
+    let build = |e: ElementId| {
+        let el = b.d.element(e)?;
+        Some(rebuild::build(&el.part_features()))
+    };
+    let bom = bom::compute(
+        &b.d,
+        b.bench,
+        &bom::BomOptions::default(),
+        &Default::default(),
+        build,
+    )
+    .unwrap();
+    let rows: Vec<_> = bom.rows.iter().filter(|r| !r.top_level).collect();
+    let base = PropertyOwner::Part {
+        element: b.bench,
+        part: wh::BENCH_PART,
+    };
+    assert_eq!(
+        rows.iter()
+            .filter(|r| r.key.owner == base)
+            .map(|r| r.quantity)
+            .sum::<u32>(),
+        1
+    );
+    assert_eq!(rows.iter().map(|r| r.quantity).sum::<u32>(), 2);
+
+    let state = cadrs_core::drawing_assembly::AssemblyState::of(&b.d, b.bench).unwrap();
+    assert_eq!(state.occurrences.len(), 2);
+    assert!(
+        state
+            .occurrences
+            .iter()
+            .any(|o| o.element == b.bench && o.part == wh::BENCH_PART)
+    );
+}

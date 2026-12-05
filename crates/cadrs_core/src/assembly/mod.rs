@@ -538,6 +538,26 @@ impl Assembly {
         self.instances.retain(|i| !i.own || used.contains(&i.id));
     }
 
+    /// The studio `element`'s instances with one for each part its features build (`parts`),
+    /// mated or not, first: what a parts list or a drawing of the whole studio counts.
+    pub fn with_own_parts(
+        &self,
+        element: ElementId,
+        parts: impl IntoIterator<Item = PartId>,
+    ) -> Assembly {
+        let mut all = self.clone();
+        all.instances = parts
+            .into_iter()
+            .map(|p| {
+                self.instance(structure::own_part_instance(p))
+                    .cloned()
+                    .unwrap_or_else(|| Instance::own_part(element, p))
+            })
+            .chain(self.placed().cloned())
+            .collect();
+        all
+    }
+
     /// The instances a person placed: without the studio's own parts kept as ground.
     pub fn placed(&self) -> impl Iterator<Item = &Instance> {
         self.instances.iter().filter(|i| !i.own)

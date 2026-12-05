@@ -89,7 +89,23 @@ pub struct Arranged {
 impl AssemblyState {
     /// The workspace state of assembly `element` of `doc`.
     pub fn of(doc: &Document, element: ElementId) -> Option<Self> {
-        let asm = doc.element(element)?.assembly_model()?;
+        let el = doc.element(element)?;
+        let asm = el.assembly_model()?;
+        // The parts the studio's own features build are drawn with its instances.
+        let whole;
+        let asm = if el.has_own_parts() {
+            let own = crate::rebuild::build(&el.part_features());
+            whole = asm.with_own_parts(
+                element,
+                own.parts
+                    .iter()
+                    .filter(|p| p.kind == crate::PartKind::Solid)
+                    .map(|p| p.id),
+            );
+            &whole
+        } else {
+            asm
+        };
         let mut out = AssemblyState::default();
         for o in crate::assembly::structure::occurrences(doc, asm) {
             if !out.studios.iter().any(|(e, _)| *e == o.element)
