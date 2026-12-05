@@ -155,6 +155,9 @@
         return;
       }
     }
+    // The app's first frames build its schedules and render pipelines, seconds with the page
+    // frozen: the loading screen stays until three of them have been drawn.
+    for (let frame = 0; frame < 3; frame++) await new Promise(requestAnimationFrame);
     status.classList.add("done");
     // Embedded in another page (the site's), the keys stay that page's until the app is clicked.
     if (window.top === window) document.getElementById("cadrs").focus();
