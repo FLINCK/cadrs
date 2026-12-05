@@ -3671,6 +3671,22 @@ fn mitre(
     v: usize,
     all: &[usize],
 ) -> Result<(Mitre, End, End)> {
+    // Along strip 1 towards the vertex and past it; where that fails and the rails cross past
+    // the vertex already, on strip 1 run on, the other way, on from the crossing.
+    mitre_marching(b, efs, a, bb, v, all, false)
+        .or_else(|e| mitre_marching(b, efs, a, bb, v, all, true).map_err(|_| e))
+}
+
+/// [`mitre`] marching along strip 1 towards the vertex (`outward` off) or away from it.
+fn mitre_marching(
+    b: &Body,
+    efs: &[EdgeFillet],
+    a: (usize, usize),
+    bb: (usize, usize),
+    v: usize,
+    all: &[usize],
+    outward: bool,
+) -> Result<(Mitre, End, End)> {
     let (s1, j1, s2, j2) = (&efs[a.0], a.1, &efs[bb.0], bb.1);
     let r = s1.r();
     let shared: Vec<usize> = s1
@@ -3808,7 +3824,20 @@ fn mitre(
     // March from the corner ball's section towards the vertex and past it, until the mitre
     // reaches a strip's other rail.
     let n = 32;
+    // The mitre goes on past the vertex the way strip 1 runs there. Where the rails cross past
+    // it already (on the strip run on), that is away from the crossing's way to the vertex, up
+    // to the third edge; marched back along the strip instead, the mitre follows the other
+    // strip's surface where the two stay nearly parallel (a boss hugging a drum for 15 mm), to
+    // a far end by another corner.
     let dt = (t1e - t1s) / (n / 2) as f64;
+    let dt = if outward {
+        if (t1s - t1e) * (t1e - b.edges[s1.e].t[1 - j1]) <= 0.0 {
+            return Err(unsupported("a mitre whose rails cross before the vertex"));
+        }
+        -dt
+    } else {
+        dt
+    };
     let mut cur = (t1s, ball1s);
     let mut st2 = (t2s, ball2s);
     let mut prev_u = 0.0;
@@ -4149,6 +4178,11 @@ fn mitre(
         |s: &EdgeFillet, j: usize, ko: usize, end_ball: &Ball, from: Mark| -> Result<MitreEnd> {
             let x = rail_exit(b, s, j, ko, end_ball, Which::Edge(e3))?
                 .ok_or_else(|| unsupported("a mitre whose strip doesn't reach the third edge"))?;
+            if x.into == OPEN {
+                return Err(unsupported(
+                    "a mitre whose strip leaves across an open edge",
+                ));
+            }
             let pts = march_on(b, s, &from, &Mark::rail(x.t, x.ball, ko), &b.faces[x.into])?;
             // Outside the face beyond (the strip running past the third edge's end there): not a
             // mitre (where that edge turns the other way, a mixed corner instead).
