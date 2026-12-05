@@ -380,6 +380,8 @@ impl History {
     /// every undo and redo step's copies, so that undoing one's own edit afterwards takes back
     /// only that: their features, tabs and changes stay.
     pub fn rebase(&mut self, change: &crate::collab::sync::Change) {
+        // (A peer's change is one too, for what is remembered by the revision.)
+        REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         for e in self.undo.iter_mut().chain(self.redo.iter_mut()) {
             e.before.rebase(change);
             e.after.rebase(change);

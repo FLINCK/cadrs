@@ -258,20 +258,24 @@ left its flat reading.
   mate references (#434). The assembly tools open on any studio, before it places anything.
 - ✔ A parent's instance of a studio takes every part the studio builds with what it places.
 - ✔ Earlier documents open unchanged (an Assembly tab stays one in the file until it takes a
-  feature). A document with the new content is written as version 6, which an earlier cadrs
-  refuses; one without it stays version 5 and opens everywhere.
+  feature or a node of it is moved in the node view). A document with the new content (a Part
+  Studio that places instances, or one placed whole) is written as version 6, which an earlier
+  cadrs refuses; one without it stays version 5 and opens everywhere.
+- ✔ While a feature is made (a sketch, any feature's dialog) in a studio that builds parts and
+  places instances, the pointer and the keys are the feature's: no instance is dragged or boxed.
 - ✔ Thumbnails, tab previews, exports, BOMs, drawings and MCP take a studio's own parts with its
   instances.
 - ☐ Features that cut or drill a placed instance (#376). Today a feature acts on the studio's own
   parts only. Design: a feature's scope names an instance, the cut is made in the instance's
   frame and kept as that instance's override of its source part. **L**
 - ☐ Sketch and construction planes (not only the three default ones) as mate references. **S**
-- ◐ A Studio node opened: today its box lists the source's nodes as rows. Still to do: lay them
-  out as nodes with their wires, and edit them in place (edits are made in the source studio's
+- ✔ A Studio node opened is the source studio's network, small: its inputs on the left, its
+  features, instances and mates along their wires, and its parts as the last node.
+- ☐ Editing an opened Studio node's nodes in place (edits are made in the source studio's
   tab). **M**
 - ☐ One list for parts and instances with folders across both (today the pane shows the parts,
   then the instances with their folders, menus and drag). **M**
-- ☐ The Insert dialog's configuration panel and the MCP insert for a whole studio (a wire in the
-  node view sets an instance's inputs today). **S**
+- ✔ The Insert dialog's configuration panel and the MCP's `insert_instance` give a studio
+  placed whole its configuration. (The ghost shows the active one until it is placed.)
 - ☐ New documents still offer "Create Assembly"; it makes a studio without features. Decide
   whether the menu keeps both names. **S**

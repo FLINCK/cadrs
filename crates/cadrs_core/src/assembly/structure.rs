@@ -160,22 +160,45 @@ struct OwnParts {
     ids: Vec<PartId>,
 }
 
-static OWN_PARTS: std::sync::Mutex<Option<std::collections::HashMap<ElementId, OwnParts>>> =
+static OWN_PARTS: std::sync::Mutex<Option<std::collections::HashMap<(ElementId, bool), OwnParts>>> =
     std::sync::Mutex::new(None);
 
-/// The solid parts the studio `el`'s features build. Remembered until the features change, so
-/// only the first walk after a change waits for the kernel (a drag walks every frame, once for
-/// each instance of the studio).
+/// The solid parts of the studio `el` as another tab places it: what
+/// [`crate::document::Element::assembly_features`] build (no suppressed feature's, whatever
+/// the rollback bar).
 pub fn own_part_ids(el: &crate::document::Element) -> Vec<PartId> {
+    own_parts_memo(el, false)
+}
+
+/// The solid parts the studio `el` shows in its own tab: what its features above the rollback
+/// bar build.
+pub fn own_part_ids_shown(el: &crate::document::Element) -> Vec<PartId> {
+    own_parts_memo(el, true)
+}
+
+/// Remembered until the features change, so only the first walk after a change waits for the
+/// kernel (a drag walks every frame, once for each instance of the studio).
+fn own_parts_memo(el: &crate::document::Element, shown: bool) -> Vec<PartId> {
+    let key = (el.id, shown);
     let seen = (
         el.features().as_ptr() as usize,
         el.features().len(),
         crate::command::revision_now(),
     );
-    let features = el.part_features();
     if let Ok(mut memo) = OWN_PARTS.lock()
-        && let Some(m) = memo.get_or_insert_with(Default::default).get_mut(&el.id)
-        && (m.seen == seen || m.features.as_slice() == &*features)
+        && let Some(m) = memo.get_or_insert_with(Default::default).get(&key)
+        && m.seen == seen
+    {
+        return m.ids.clone();
+    }
+    let features: Vec<crate::Feature> = if shown {
+        el.active_part_features()
+    } else {
+        el.assembly_features().into_owned()
+    };
+    if let Ok(mut memo) = OWN_PARTS.lock()
+        && let Some(m) = memo.get_or_insert_with(Default::default).get_mut(&key)
+        && m.features == features
     {
         m.seen = seen;
         return m.ids.clone();
@@ -189,10 +212,10 @@ pub fn own_part_ids(el: &crate::document::Element) -> Vec<PartId> {
         .collect();
     if let Ok(mut memo) = OWN_PARTS.lock() {
         memo.get_or_insert_with(Default::default).insert(
-            el.id,
+            key,
             OwnParts {
                 seen,
-                features: features.into_owned(),
+                features,
                 ids: ids.clone(),
             },
         );

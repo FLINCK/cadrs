@@ -146,7 +146,8 @@ configuration shown.
   node. Its sockets on the left are the configuration inputs of the studio it comes from; wire
   one to an input of this studio and the instance follows it. Its **Enabled** socket suppresses
   the instance when the wired value is off. **Show its nodes** opens the node into a box with
-  the source studio's own nodes inside, and **Hide its nodes** closes it again.
+  the source studio's own network inside (its inputs on the left, its features, instances and
+  mates along their wires, its parts last), and **Hide its nodes** closes it to one node again.
 - A mate is a node between the instances it holds, with sockets for its offsets and angle and an
   **Enabled** socket.
 - The **Parts** node lists what the studio ends with: the parts its features build, then its

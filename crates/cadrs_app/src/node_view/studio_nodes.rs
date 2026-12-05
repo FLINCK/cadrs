@@ -61,8 +61,8 @@ struct StudioKey {
     icon: &'static str,
     suppressed: bool,
     inputs: Vec<InputRow>,
-    /// Open: the nodes of the studio it comes from (icon and name), in order.
-    inner: Option<Vec<(&'static str, String)>>,
+    /// Open: the network of the studio it comes from.
+    inner: Option<studio_box::BoxGraph>,
     switches: bool,
     theme: u64,
 }
@@ -134,7 +134,7 @@ pub(super) fn mate_slots(f: &MateFeature) -> Vec<OffsetSlot> {
     }
 }
 
-fn mate_icon(f: &MateFeature) -> &'static str {
+pub(super) fn mate_icon(f: &MateFeature) -> &'static str {
     match &f.kind {
         MateKind::Mate(m) => crate::assembly::mates_list::type_icon(Some(m.mate_type)),
         MateKind::Group { .. } => "group",
@@ -156,49 +156,24 @@ fn input_type(kind: &InputKind) -> u32 {
 /// A node's height before it is laid out.
 pub(super) fn studio_height(doc: &cadrs_core::Document, el: &Element, i: &Instance) -> f32 {
     let inputs = targets::source_configuration(doc, i).map_or(0, |c| c.inputs.len());
-    let open = el.node_layout().is_some_and(|l| l.expanded.contains(&i.id));
-    let inner = if open {
-        24.0 * inner_rows(doc, i).len() as f32 + 20.0
-    } else {
-        0.0
-    };
+    let inner = opened(doc, el, i).map_or(0.0, |g| g.height());
     34.0 + 28.0 * (inputs + 2) as f32 + 16.0 + inner
+}
+
+/// The network an instance's node shows while it is open.
+fn opened(doc: &cadrs_core::Document, el: &Element, i: &Instance) -> Option<studio_box::BoxGraph> {
+    el.node_layout()
+        .is_some_and(|l| l.expanded.contains(&i.id))
+        .then(|| studio_box::BoxGraph::of(doc, i))
+}
+
+/// An instance's node's width: wider while it is open, to hold its network.
+fn studio_width(inner: Option<&studio_box::BoxGraph>) -> f32 {
+    inner.map_or(STUDIO_W, |g| g.width().max(STUDIO_W))
 }
 
 pub(super) fn mate_height(f: &MateFeature) -> f32 {
     34.0 + 28.0 * (f.instances().len().max(1) + mate_slots(f).len()) as f32 + 16.0
-}
-
-/// The nodes of the studio an instance comes from, in order: its inputs, its features, what it
-/// places and mates.
-fn inner_rows(doc: &cadrs_core::Document, i: &Instance) -> Vec<(&'static str, String)> {
-    let Some(src) = doc.element(i.source.element()) else {
-        return Vec::new();
-    };
-    let mut out: Vec<(&'static str, String)> = Vec::new();
-    for input in &src.configuration.inputs {
-        let icon = match input.kind {
-            InputKind::List { .. } => "list",
-            InputKind::Checkbox { .. } => "check",
-            InputKind::Value { .. } => "variables",
-        };
-        out.push((icon, input.name.clone()));
-    }
-    for f in src.features() {
-        out.push((crate::document::feature_icon(&f.kind), f.name.clone()));
-    }
-    for c in src.assembly.placed() {
-        let icon = if c.source.is_assembly() {
-            "assembly"
-        } else {
-            "part"
-        };
-        out.push((icon, targets::instance_name(doc, c)));
-    }
-    for m in src.assembly.mates.iter() {
-        out.push((mate_icon(m), m.name.clone()));
-    }
-    out
 }
 
 /// Whether a switch can be wired here: the configuration has a Checkbox or a Boolean column.
@@ -247,7 +222,6 @@ fn studio_key(
                 .collect()
         })
         .unwrap_or_default();
-    let open = el.node_layout().is_some_and(|l| l.expanded.contains(&i.id));
     StudioKey {
         index,
         title: name_in(names, doc, i),
@@ -262,7 +236,7 @@ fn studio_key(
         },
         suppressed: i.suppressed,
         inputs,
-        inner: open.then(|| inner_rows(doc, i)),
+        inner: opened(doc, el, i),
         switches: has_switches(el) || i.suppress_by.is_some(),
         theme,
     }
@@ -372,7 +346,7 @@ fn spawn_studio_node(world: &mut World, key: StudioKey, id: InstanceId, pos: Vec
     let body = key.clone();
     let card = FeatureDialog::new(format!("node-instance-{k}-card"))
         .static_copy()
-        .width(STUDIO_W)
+        .width(studio_width(key.inner.as_ref()))
         .icon(key.icon)
         .kind(key.source.clone())
         .title(key.title.clone())
@@ -389,43 +363,9 @@ fn spawn_studio_node(world: &mut World, key: StudioKey, id: InstanceId, pos: Vec
                     body.suppressed,
                 );
             }
-            // Open: the studio's own nodes, in a box.
+            // Open: the studio's own network, in a box.
             if let Some(inner) = &body.inner {
-                b.spawn((
-                    Name::new(format!("node-instance-{k}-box")),
-                    Node {
-                        flex_direction: FlexDirection::Column,
-                        margin: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
-                        padding: UiRect::all(Val::Px(4.0)),
-                        border: UiRect::all(Val::Px(1.0)),
-                        border_radius: BorderRadius::all(Val::Px(4.0)),
-                        ..default()
-                    },
-                    BorderColor::all(t.border),
-                ))
-                .with_children(|bx| {
-                    for (n, (icon, name)) in inner.iter().enumerate() {
-                        bx.spawn((
-                            Name::new(format!("node-instance-{k}-inner-{n}")),
-                            Node {
-                                height: Val::Px(24.0),
-                                align_items: AlignItems::Center,
-                                column_gap: Val::Px(6.0),
-                                flex_shrink: 0.0,
-                                ..default()
-                            },
-                        ))
-                        .with_children(|r| {
-                            r.spawn(cadrs_ui::icon::icon(*icon, 14.0, t.tool_foreground));
-                            r.spawn(t.text(
-                                name.clone(),
-                                t.font_sm,
-                                bevy::text::FontWeight::NORMAL,
-                                t.foreground,
-                            ));
-                        });
-                    }
-                });
+                inner.spawn(b, t, &format!("node-instance-{k}"));
             }
             b.spawn((Name::new(format!("node-instance-{k}-output")), row()))
                 .with_children(|r| {
@@ -526,7 +466,7 @@ fn spawn_studio_node(world: &mut World, key: StudioKey, id: InstanceId, pos: Vec
         }
     }
     if let Some(mut n) = world.get_mut::<Node>(root) {
-        n.width = Val::Px(STUDIO_W);
+        n.width = Val::Px(studio_width(key.inner.as_ref()));
     }
 }
 
@@ -659,17 +599,20 @@ pub(super) fn layout(
     let mut x = right + 90.0;
     let mut y = 0.0;
     let mut any = false;
+    let mut widest = STUDIO_W;
     for i in el.assembly.placed() {
         let p = saved
             .and_then(|l| l.instances.get(&i.id))
             .map_or(Vec2::new(x, y), |p| Vec2::from_array(*p));
         y += studio_height(doc, el, i) + 24.0;
-        edge = edge.max(p.x + STUDIO_W);
+        let w = studio_width(opened(doc, el, i).as_ref());
+        widest = widest.max(w);
+        edge = edge.max(p.x + w);
         instances.insert(i.id, p);
         any = true;
     }
     if any {
-        x += STUDIO_W + 90.0;
+        x += widest + 90.0;
     }
     y = 0.0;
     for f in el.assembly.mates.iter() {
@@ -997,8 +940,14 @@ pub(super) fn json(
             "position": saved.and_then(|l| l.instances.get(&i.id).copied()),
             "suppressed": key.suppressed,
             "expanded": key.inner.is_some(),
-            "nodes": key.inner.as_ref().map(|rows| {
-                rows.iter().map(|(_, n)| n.clone()).collect::<Vec<_>>()
+            "nodes": key.inner.as_ref().map(|g| {
+                g.nodes.iter().map(|n| n.name.clone()).collect::<Vec<_>>()
+            }),
+            "wires": key.inner.as_ref().map(|g| {
+                g.wires
+                    .iter()
+                    .map(|(a, b)| [g.nodes[*a].name.clone(), g.nodes[*b].name.clone()])
+                    .collect::<Vec<_>>()
             }),
             "inputs": key.inputs.iter().map(|r| serde_json::json!({
                 "field": r.name,

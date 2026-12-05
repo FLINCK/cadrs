@@ -1273,11 +1273,12 @@ struct InsertConfigCheck(ElementId, ConfigInputId);
 #[derive(Component, Debug, Clone, Copy)]
 struct InsertConfigMenu(ElementId, ConfigInputId);
 
-/// The configured Part Studio a source comes from (a tab of this document with a
-/// configuration; not a linked copy or a board).
+/// The configured studio a source comes from (a tab of this document with a configuration,
+/// placed as a part, rigid or whole; not a linked copy or a board).
 fn configured_studio(world: &World, source: &InstanceSource) -> Option<Element> {
     let element = match source {
         InstanceSource::Part { element, .. }
+        | InstanceSource::Assembly { element }
         | InstanceSource::Studio {
             element,
             board: None,

@@ -56,6 +56,7 @@ use crate::document::FeatureRow;
 use crate::parts::PartCache;
 use crate::viewport::{Pick, PickRow, Selection, ViewportArea};
 
+mod studio_box;
 mod studio_nodes;
 
 pub struct NodeViewPlugin;

@@ -196,6 +196,7 @@ fn group_dialog(t: &Theme, name: &str, items: Vec<String>) -> impl Bundle {
     let valid = items.len() >= 2;
     (
         GroupDialog,
+        super::AssemblyDialog,
         DespawnOnExit(AppState::Document),
         FeatureDialog::new("group-dialog")
             .title(name.to_string())

@@ -398,6 +398,18 @@ fn scenario_studio_sketch_keys() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_studio_sketch_drag() {
+    run_scenario("studio_sketch_drag");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_studio_insert_configured() {
+    run_scenario("studio_insert_configured");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_tabs_create_assembly() {
     run_scenario("tabs_create_assembly");
 }

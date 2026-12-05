@@ -294,6 +294,7 @@ impl Command for DeleteInstances {
         asm.prune_own();
         // #278: so do the machine's axes, actuators and mounts on them.
         super::machine::commands::prune(doc, self.element);
+        prune_node_layout(doc, self.element);
         Ok(())
     }
 }
@@ -391,6 +392,22 @@ impl Command for SetInstancesFixed {
     }
 }
 
+/// Drops the node view's places of instances and mates that are gone.
+fn prune_node_layout(doc: &mut Document, element: ElementId) {
+    let Some(el) = doc.element_mut(element) else {
+        return;
+    };
+    let asm = &el.assembly;
+    if let crate::document::ElementKind::PartStudio {
+        node_layout: Some(layout),
+        ..
+    } = &mut el.kind
+    {
+        layout.instances.retain(|i, _| asm.instance(*i).is_some());
+        layout.mates.retain(|m, _| asm.mate(*m).is_some());
+    }
+}
+
 /// Makes ground of the studio's own parts `f` names that aren't yet ([`Instance::own_part`]),
 /// whichever tool made the mate.
 fn ground_named(doc: &mut Document, element: ElementId, f: &MateFeature) {
@@ -405,7 +422,7 @@ fn ground_named(doc: &mut Document, element: ElementId, f: &MateFeature) {
     if missing.is_empty() {
         return;
     }
-    let own: Vec<crate::ids::PartId> = super::structure::own_part_ids(el)
+    let own: Vec<crate::ids::PartId> = super::structure::own_part_ids_shown(el)
         .into_iter()
         .filter(|p| missing.contains(&super::structure::own_part_instance(*p)))
         .collect();
@@ -713,6 +730,7 @@ impl Command for DeleteMateFeatures {
         super::folders::tidy(asm);
         // #278: the machine's axes and actuators on the deleted mates go with them.
         super::machine::commands::prune(doc, self.element);
+        prune_node_layout(doc, self.element);
         Ok(())
     }
 }

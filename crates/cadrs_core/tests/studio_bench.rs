@@ -427,6 +427,31 @@ fn a_parent_takes_the_benchs_own_part_with_its_plates() {
 
 /// A studio can't be placed inside itself, through another studio or through a configuration
 /// of itself.
+/// A parent's instance of the Bench has no part of a feature the Bench suppresses, and has it
+/// again when the feature is back.
+#[test]
+fn a_parent_has_no_part_of_a_suppressed_feature() {
+    let mut b = Bench::new();
+    let (top, _) = top_of(&mut b, None).unwrap();
+    let own = |b: &Bench| {
+        let asm = b.d.element(top).unwrap().assembly_model().unwrap();
+        structure::occurrences(&b.d, asm)
+            .iter()
+            .filter(|o| o.element == b.bench && o.part == wh::BENCH_PART)
+            .count()
+    };
+    assert_eq!(own(&b), 1);
+    for (suppressed, parts) in [(true, 0), (false, 1)] {
+        b.run(&cadrs_core::commands::SetSuppressed {
+            element: b.bench,
+            features: vec![wh::BENCH_BASE],
+            suppressed,
+            label: "Suppress".into(),
+        });
+        assert_eq!(own(&b), parts, "suppressed: {suppressed}");
+    }
+}
+
 #[test]
 fn a_studio_is_not_placed_inside_itself() {
     use cadrs_core::assembly::{InstanceSource, Pose, commands::InsertInstance};
@@ -626,6 +651,26 @@ fn only_a_document_with_studio_content_takes_the_new_version() {
         cadrs_core::Store::parse_document(&std::fs::read_to_string(path).unwrap()).unwrap();
     assert_eq!(written_version(&earlier.document), SCHEMA_VERSION);
     assert!(earlier.text().unwrap().contains("version: 5,"));
+
+    // An Assembly of an earlier document that places a Part Studio whole is studio content.
+    let mut placed = earlier.document.clone();
+    let asm = placed
+        .elements
+        .iter()
+        .position(|e| matches!(e.kind, cadrs_core::ElementKind::Assembly))
+        .unwrap();
+    let studio = placed
+        .elements
+        .iter()
+        .find(|e| matches!(e.kind, cadrs_core::ElementKind::PartStudio { .. }))
+        .unwrap()
+        .id;
+    placed.elements[asm].assembly.instances.push(Instance::new(
+        assembly::InstanceId::new(),
+        assembly::InstanceSource::Assembly { element: studio },
+        assembly::Pose::IDENTITY,
+    ));
+    assert_eq!(written_version(&placed), STUDIO_VERSION);
 
     let file = cadrs_core::store::DocumentFile {
         document: b.d.clone(),

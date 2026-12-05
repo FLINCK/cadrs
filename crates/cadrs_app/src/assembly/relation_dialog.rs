@@ -512,6 +512,7 @@ fn relation_dialog(
     let active = items.len() < t.mate_count();
     (
         RelationDialog,
+        super::AssemblyDialog,
         Layout(t, message.is_some()),
         DespawnOnExit(AppState::Document),
         FeatureDialog::new("relation-dialog")

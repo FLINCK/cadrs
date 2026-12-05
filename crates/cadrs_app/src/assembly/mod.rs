@@ -97,6 +97,7 @@ impl Plugin for AssemblyPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<AssemblyParts>()
             .init_resource::<AssemblyMode>()
+            .init_resource::<Modelling>()
             .add_systems(PreUpdate, sync_assembly_mode)
             .init_resource::<ViewportGrab>()
             .init_resource::<PendingSelection>()
@@ -1566,6 +1567,22 @@ pub fn instances_only(doc: &ActiveDocument) -> bool {
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct AssemblyMode(pub bool);
 
+/// Whether a feature is being made in the active studio (a sketch edited, a feature's dialog
+/// open): its instances are then neither dragged nor boxed.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Modelling(pub bool);
+
+/// Marks an assembly tool's dialog, which is not [`Modelling`].
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct AssemblyDialog;
+
+/// Whether the active studio's instances take the pointer: not while a feature is made in a
+/// studio that builds parts too.
+pub fn instances_take_pointer(doc: &ActiveDocument, modelling: Option<&Modelling>) -> bool {
+    active_assembly(doc).is_some()
+        && !(modelling.is_some_and(|m| m.0) && doc.mixed_studio().is_some())
+}
+
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn sync_assembly_mode(
     mut doc: Option<ResMut<ActiveDocument>>,
@@ -1583,12 +1600,11 @@ fn sync_assembly_mode(
         Option<Res<insert::InsertSession>>,
         Option<Res<animate::AnimateSession>>,
     ),
-    modelling: (
-        Option<Res<crate::sketch::SketchSession>>,
-        Option<Res<crate::extrude::ExtrudeSession>>,
-        Option<Res<crate::applied::AppliedSession>>,
+    (studio_mode, q_dialogs): (
+        Option<Res<State<crate::sketch::PartStudioMode>>>,
+        Query<(), (With<cadrs_ui::FeatureDialogState>, Without<AssemblyDialog>)>,
     ),
-    mut mode: ResMut<AssemblyMode>,
+    (mut mode, mut modelling_now): (ResMut<AssemblyMode>, ResMut<Modelling>),
 ) {
     let mixed = doc.as_deref().is_some_and(|d| d.mixed_studio().is_some());
     let tool = tools.0.is_some()
@@ -1600,7 +1616,9 @@ fn sync_assembly_mode(
         || tools.6.is_some()
         || !asm.preview.is_empty()
         || !asm.ghosts.is_empty();
-    let modelling = modelling.0.is_some() || modelling.1.is_some() || modelling.2.is_some();
+    let modelling = !q_dialogs.is_empty()
+        || studio_mode.is_some_and(|m| *m.get() == crate::sketch::PartStudioMode::Sketching);
+    modelling_now.set_if_neq(Modelling(modelling));
     let picked = mates.is_some_and(|m| m.0.is_some())
         || selection
             .0
@@ -1859,7 +1877,7 @@ fn assembly_keys(
     doc: Option<Res<ActiveDocument>>,
     highlight: Res<PlaneHighlight>,
     insert: Option<Res<insert::InsertSession>>,
-    mode: Res<AssemblyMode>,
+    mode: Option<Res<AssemblyMode>>,
     mut was_typing: Local<bool>,
     mut commands: Commands,
 ) {
@@ -1873,7 +1891,7 @@ fn assembly_keys(
     };
     // A studio with parts of its own has the modelling keys (a sketch's M is Trim) until it is
     // worked as an assembly.
-    if doc.mixed_studio().is_some() && !mode.0 {
+    if doc.mixed_studio().is_some() && !mode.is_some_and(|m| m.0) {
         keys_in.clear();
         return;
     }

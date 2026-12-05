@@ -6,7 +6,8 @@
 //    spare).
 // 02 The node view: the features' nodes, a Studio node per instance, the mate's node the
 //    plate and the base are wired into, and the Parts node listing the base and both plates.
-// 03 Part 1 <1>'s node opened: the box of the plate studio's own nodes.
+// 03 Part 1 <1>'s node opened: the box of the plate studio's own network (its Size input, its
+//    features along their wires, its Parts).
 // 04 Heavy shown: the spare is back and the fastened plate is Thick.
 // 05 The Variant's "Part_2_Suppressed" output dragged onto the mate's Enabled socket: the mate
 //    is enabled while the spare is suppressed (suppressed in Heavy, back in Light). Undo twice:
@@ -45,6 +46,9 @@ Scenario(
         Click(ui("node-instance-0-expand")),
         WaitFor("node-instance-0-box"),
         ExpectText("node-instance-0-box", "Extrude 2"),
+        ExpectText("node-instance-0-network", "Size"),
+        ExpectText("node-instance-0-network", "Parts"),
+        WaitFor("node-instance-0-wire-0-0"),
         Screenshot("03-studio-node-open"),
         Click(ui("node-config-Variant-show-2")),
         Wait(10),

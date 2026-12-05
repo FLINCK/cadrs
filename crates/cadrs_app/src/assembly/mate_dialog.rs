@@ -1486,6 +1486,7 @@ fn mate_dialog(theme: &Theme, s: &MateSession, lists: Lists, tx: Texts) -> impl 
     let can_animate = valid && !mate_type.dof().is_empty();
     (
         MateDialog,
+        super::AssemblyDialog,
         layout,
         DespawnOnExit(AppState::Document),
         FeatureDialog::new("mate-dialog")

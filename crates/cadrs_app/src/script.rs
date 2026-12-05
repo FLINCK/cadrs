@@ -443,6 +443,16 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
             .map(|m| m.placed().count() as f64)
             .ok_or_else(|| "no studio is shown".into());
     }
+    // Where the shown studio's first instance is along X, mm.
+    if what == "instance-x" {
+        return world
+            .get_resource::<ActiveDocument>()
+            .and_then(|d| d.active_element())
+            .and_then(|e| e.studio_assembly())
+            .and_then(|m| m.placed().next())
+            .map(|i| i.pose.apply([0.0; 3])[0])
+            .ok_or_else(|| "no instance is shown".into());
+    }
     // The node view's nodes and wires (`graph-nodes`, `graph-wires`), and the shown studio's
     // mates (`mates`, `mates-suppressed`) and suppressed instances (`instances-suppressed`).
     if what == "graph-nodes" {

@@ -356,13 +356,16 @@ fn instance_drag(
         Res<crate::section_view::SectionViews>,
     ),
     mut state: ResMut<InstanceDrag>,
+    modelling: Option<Res<super::Modelling>>,
     mut commands: Commands,
 ) {
     let Some(doc) = doc else {
         inputs.clear();
         return;
     };
-    let Some(element) = super::active_assembly(&doc) else {
+    let element = super::active_assembly(&doc)
+        .filter(|_| super::instances_take_pointer(&doc, modelling.as_deref()));
+    let Some(element) = element else {
         inputs.clear();
         // (Only written when set: not an assembly tab every frame.)
         if state.press.is_some() || state.active.is_some() {

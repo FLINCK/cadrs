@@ -47,6 +47,10 @@ then **Instances**, **Mate Features** and **Parts**.
   choose the configuration an instance shows (see [Node view](../concepts/window.md#node-view)).
 - A drawing, a bill of materials, an export and an instance of the studio elsewhere all take the
   parts it builds together with the instances it places.
+- **Insert** lists every other studio. One with a configuration shows its inputs in the dialog,
+  whether you place a part of it or all of it.
+- While you sketch or a feature's dialog is open, the pointer and the keys belong to the
+  feature: instances are not dragged or boxed until it is closed.
 
 A feature can't cut or drill a placed instance yet: features act on the parts the studio's own
 features build. To cut a part where it sits among others, use

@@ -371,6 +371,7 @@ fn sync_dialog(world: &mut World) {
     let chosen = s.with;
     let bundle = (
         ReplaceDialog,
+        super::AssemblyDialog,
         key,
         DespawnOnExit(AppState::Document),
         FeatureDialog::new("replace-dialog")

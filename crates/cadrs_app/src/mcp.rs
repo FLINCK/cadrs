@@ -667,18 +667,24 @@ fn insert_instance(world: &mut World, p: &tools::InsertInstance) -> Result<Value
         }
     };
     if is_assembly {
-        if p.part.is_some() || p.configuration.is_some() {
+        if p.part.is_some() {
             return Err(format!(
-                "{:?} is an Assembly: it is inserted whole, without a part or configuration",
+                "{:?} is an Assembly: it is inserted whole, without a part",
                 p.part_studio
             ));
         }
+        // A configured studio placed whole takes a configuration as a part of it does.
+        let configuration = match &p.configuration {
+            Some(map) => Some(crate::mcp_config::instance_configuration(world, tab, map)?),
+            None => None,
+        };
         let source = InstanceSource::Assembly { element: tab };
         let instances = places
             .iter()
             .map(|&pose| {
                 let mut i = Instance::new(InstanceId::new(), source, pose);
                 i.fixed = p.fixed;
+                i.configuration = configuration.clone();
                 i
             })
             .collect();

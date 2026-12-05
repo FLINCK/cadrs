@@ -62,7 +62,12 @@ pub fn written_version(doc: &Document) -> u32 {
             .instances
             .iter()
             .any(|i| i.own || i.suppress_by.is_some() || !i.configuration_exprs.is_empty())
-            || a.mates.iter().any(|m| m.suppress_by.is_some());
+            || a.mates.iter().any(|m| m.suppress_by.is_some())
+            // A Part Studio placed whole, as a subassembly.
+            || a.instances.iter().any(|i| {
+                matches!(i.source, crate::assembly::InstanceSource::Assembly { element }
+                    if doc.element(element).is_some_and(|c| matches!(c.kind, ElementKind::PartStudio { .. })))
+            });
         match e.kind {
             ElementKind::PartStudio { .. } => !a.is_empty(),
             ElementKind::Assembly => reads || !e.configuration.is_empty(),
