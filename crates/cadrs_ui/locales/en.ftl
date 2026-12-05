@@ -1286,6 +1286,8 @@ shell-tool-display-states-menu = Display states, Create Part Studio in context
 shell-doc-feature-errors = A feature has errors: click to select the first one
 # The top of a Part Studio's feature list: the planes and origin every Part Studio has.
 shell-doc-default-geometry = Default geometry
+# The block above the feature list that picks the configuration the Part Studio shows.
+shell-doc-configurations = Configurations
 # The point at the coordinate system's centre (0, 0, 0).
 shell-doc-origin = Origin
 # The origin's axes, picked as an axis (a revolve's, a circular pattern's), as a selection field shows them.
@@ -7950,6 +7952,9 @@ node-view-show-configuration = Show this configuration (double-click to rename)
 # An input node's button: a new output (a row, a value per configuration, wired out on the right).
 node-view-add-output = Output
 node-view-remove-output = Remove output
+# A Checkbox's own variable (its name, 1 when checked): removed, the Checkbox sets only its outputs.
+node-view-remove-variable = Remove this variable (expressions that read it keep its value)
+node-view-add-variable = Give the Checkbox its own variable again
 node-view-remove-input = Remove input
 node-view-kind-length = Length
 node-view-kind-angle = Angle

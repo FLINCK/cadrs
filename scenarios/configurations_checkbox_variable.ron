@@ -1,0 +1,37 @@
+// A Checkbox's own variable removed and given back in the Configuration panel
+// (`crate::config_table`), on the 60 × 40 plate with a Ø16 hole of `with-hole`.
+// 01 Add input ▸ Checkbox: "Checkbox" with its own row `#Checkbox` (0, 1) and a ×.
+// 02 The row's × removes the variable: the row goes, "+ #Checkbox" shows beside + Output.
+// 03 "+ #Checkbox" gives it back: the row is there again.
+// 04 Ctrl+Z: removed again.
+Scenario(
+    start: Some("document"),
+    steps: [
+        WaitFor("document-shell"),
+        Custom("with-hole"),
+        Wait(20),
+        Click(ui("panel-configuration")),
+        WaitFor("configuration-panel"),
+        Click(ui("configuration-add-input")),
+        WaitFor("configuration-add-input-menu"),
+        Click(ui("configuration-add-checkbox")),
+        Key("Enter"),
+        WaitFor("configuration-output-Checkbox-remove"),
+        Hover(ui_at("viewport-area", 0.502, 0.943)),
+        Wait(3),
+        Screenshot("01-checkbox-variable"),
+        Click(ui("configuration-output-Checkbox-remove")),
+        WaitFor("configuration-config-Checkbox-add-variable"),
+        ExpectText("configuration-config-Checkbox-add-variable", "#Checkbox"),
+        Hover(ui_at("viewport-area", 0.502, 0.943)),
+        Wait(3),
+        Screenshot("02-variable-removed"),
+        Click(ui("configuration-config-Checkbox-add-variable")),
+        WaitFor("configuration-output-Checkbox-remove"),
+        Hover(ui_at("viewport-area", 0.502, 0.943)),
+        Wait(3),
+        Screenshot("03-variable-back"),
+        Key("Ctrl+Z"),
+        WaitFor("configuration-config-Checkbox-add-variable"),
+    ],
+)

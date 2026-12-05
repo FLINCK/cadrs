@@ -2969,6 +2969,8 @@ fn feature_list(p: &mut ChildSpawnerCommands, t: &Theme, element: ElementId, hei
             });
             // P3.9: Show dependencies' legend (hidden until used).
             crate::feature_list::dependency_legend(pane, t);
+            // The configuration inputs, pinned above the list as Onshape's are.
+            crate::configuration_tree::section(pane);
             pane.spawn((
                 Name::new("feature-scroll-frame"),
                 Node {
