@@ -374,6 +374,18 @@ fn scenario_studio_bench() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_studio_bench_mate() {
+    run_scenario("studio_bench_mate");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_studio_plane_mate() {
+    run_scenario("studio_plane_mate");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_tabs_create_assembly() {
     run_scenario("tabs_create_assembly");
 }

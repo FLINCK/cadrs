@@ -1334,6 +1334,22 @@ fn spawn_replicate_row(
 #[derive(Resource, Debug, Default, Clone)]
 pub struct PanelWidths(pub std::collections::HashMap<&'static str, f32>);
 
+/// The kind of tab the list panel is as wide as: a studio that places instances is an
+/// assembly's, whichever of its toolbar's tabs shows.
+fn panel_kind(
+    kind: crate::viewport::ActiveKind,
+    doc: Option<&ActiveDocument>,
+) -> crate::viewport::ActiveKind {
+    let places = doc
+        .and_then(|d| d.active_element())
+        .is_some_and(|e| e.assembly_model().is_some());
+    if kind == crate::viewport::ActiveKind::PartStudio && places {
+        crate::viewport::ActiveKind::Assembly
+    } else {
+        kind
+    }
+}
+
 /// The kind of tab the list panel's width goes with.
 fn width_key(kind: crate::viewport::ActiveKind) -> &'static str {
     match kind {
@@ -1350,12 +1366,15 @@ pub fn on_panel_resized(
     ev: On<cadrs_ui::dock::DockPanelResized>,
     q: Query<&Name>,
     kind: Res<crate::viewport::ActiveKind>,
+    doc: Option<Res<ActiveDocument>>,
     mut widths: ResMut<PanelWidths>,
 ) {
     if q.get(ev.entity)
         .is_ok_and(|n| n.as_str() == "feature-panel")
     {
-        widths.0.insert(width_key(*kind), ev.width);
+        widths
+            .0
+            .insert(width_key(panel_kind(*kind, doc.as_deref())), ev.width);
     }
 }
 
@@ -1363,6 +1382,7 @@ pub fn on_panel_resized(
 /// ("Base Frame Bar <1>") fit beside their state icons (P3B.8 judge); a width dragged to wins.
 fn list_width(
     kind: Res<crate::viewport::ActiveKind>,
+    doc: Option<Res<ActiveDocument>>,
     widths: Res<PanelWidths>,
     areas: Res<crate::areas::Areas>,
     mut q: Query<(&Name, &mut cadrs_ui::dock::DockPanelState)>,
@@ -1372,11 +1392,12 @@ fn list_width(
     if q_grip.iter().any(|g| g.dragging()) {
         return;
     }
+    let kind = panel_kind(*kind, doc.as_deref());
     let want = widths
         .0
-        .get(width_key(*kind))
+        .get(width_key(kind))
         .copied()
-        .unwrap_or(match *kind {
+        .unwrap_or(match kind {
             crate::viewport::ActiveKind::Assembly => ASSEMBLY_LIST_W,
             // (An area's own kind of tab: the CAM Studio's panel, the Render Studio's.)
             k => areas

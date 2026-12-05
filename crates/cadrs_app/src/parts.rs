@@ -2281,6 +2281,15 @@ fn sync_instance_layer(
     if (layer.cache.generation, layer.cache.rebuilding) != before {
         asm.set_changed();
     }
+    // (Placing the instances wrote the table of what each part stands for anew.)
+    let layer_parts: HashSet<PartId> = layer.cache.parts.iter().map(|p| p.id).collect();
+    crate::assembly::register_own_parts(
+        cache
+            .parts
+            .iter()
+            .filter(|p| !layer_parts.contains(&p.id) && !cache.instance_parts.contains(&p.id))
+            .map(|p| p.id),
+    );
     if cache.instances_rebuilding != layer.cache.rebuilding {
         cache.instances_rebuilding = layer.cache.rebuilding;
     }

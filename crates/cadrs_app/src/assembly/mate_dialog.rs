@@ -658,24 +658,34 @@ pub fn accept(world: &mut World) {
     let Some(poses) = run_solve(world, s, false) else {
         return;
     };
-    let ok = if editing {
-        super::run(
-            world,
-            &SetMateFeature {
-                element,
-                feature,
-                poses,
-            },
-        )
+    // A part of the studio's own the mate is on becomes ground for it, in the same step.
+    let ground = world
+        .get_resource::<ActiveDocument>()
+        .and_then(|d| super::ground_for(d, &feature));
+    let label = feature.name.clone();
+    let mate: Box<dyn cadrs_core::Command> = if editing {
+        Box::new(SetMateFeature {
+            element,
+            feature,
+            poses,
+        })
     } else {
-        super::run(
+        Box::new(AddMateFeature {
+            element,
+            feature,
+            poses,
+        })
+    };
+    let ok = match ground {
+        Some(g) => super::run(
             world,
-            &AddMateFeature {
-                element,
-                feature,
-                poses,
+            &cadrs_core::command::Batch {
+                label,
+                scope: cadrs_core::Scope::Element(element),
+                commands: vec![Box::new(g), mate],
             },
-        )
+        ),
+        None => super::run(world, mate.as_ref()),
     };
     if ok {
         cancel(world);
@@ -1096,7 +1106,14 @@ fn mate_picks(
             .map(|(c, _)| c);
         let origin = (s.mate_type.uses_connectors() && p.0 == Some(crate::viewport::Pick::Origin))
             .then(MateConnector::origin);
-        let conn = match explicit.or(origin) {
+        // #434: a default plane, as a connector on the Origin whose Z is the plane's normal.
+        let plane = match p.0 {
+            Some(crate::viewport::Pick::Plane(k)) if s.mate_type.uses_connectors() => {
+                Some(super::connector_tool::plane_connector(k))
+            }
+            _ => None,
+        };
+        let conn = match explicit.or(origin).or(plane) {
             Some(c) => {
                 if s.mate_type != MateType::Width
                     && s.connectors

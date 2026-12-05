@@ -82,6 +82,7 @@ use bevy::input::keyboard::KeyboardInput;
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use cadrs_core::assembly::commands::DeleteMateFeatures;
+use cadrs_core::assembly::structure::own_part_instance;
 use cadrs_core::assembly::{Instance, InstanceId, Pose};
 use cadrs_core::rebuild::Build;
 use cadrs_core::{Element, ElementId, Feature, FeatureId, PartId};
@@ -95,6 +96,8 @@ pub struct AssemblyPlugin;
 impl Plugin for AssemblyPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<AssemblyParts>()
+            .init_resource::<AssemblyMode>()
+            .add_systems(PreUpdate, sync_assembly_mode)
             .init_resource::<ViewportGrab>()
             .init_resource::<PendingSelection>()
             .init_resource::<InstanceClipboard>()
@@ -707,10 +710,58 @@ pub fn occurrence_source(
     if let Some(i) = model.instance(id) {
         return Some((i.pose, i.source.element(), i.source.part()?));
     }
-    cadrs_core::assembly::structure::occurrences(&doc.doc, model)
+    if let Some(o) = cadrs_core::assembly::structure::occurrences(&doc.doc, model)
         .into_iter()
         .find(|o| o.id == id)
-        .map(|o| (o.pose, o.element, o.part))
+    {
+        return Some((o.pose, o.element, o.part));
+    }
+    // A part of the studio's own that no mate holds yet: where its features build it.
+    let part = occurrence_part(id);
+    let el = doc.active_element()?;
+    (el.has_own_parts() && own_part_instance(part) == id).then(|| (Pose::IDENTITY, el.id, part))
+}
+
+/// Makes the view's parts `own` (a studio's own, beside its instances') stand for the
+/// instances they are to mates ([`own_part_instance`]), so a pick on one names it.
+pub fn register_own_parts(own: impl Iterator<Item = PartId>) {
+    let Ok(mut t) = OCCURRENCES.write() else {
+        return;
+    };
+    let (by_part, by_occ) = t.get_or_insert_with(Default::default);
+    let mut changed = false;
+    for part in own {
+        let i = own_part_instance(part);
+        if by_part.insert(part, i) != Some(i) {
+            by_occ.insert(i, part);
+            changed = true;
+        }
+    }
+    if changed {
+        OCCURRENCES_VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// The command that makes the studio's own parts a mate feature names ground for it, when
+/// they aren't yet: run before the command that adds or sets the mate, in one undo step.
+pub fn ground_for(
+    doc: &ActiveDocument,
+    feature: &cadrs_core::assembly::mate::MateFeature,
+) -> Option<cadrs_core::assembly::commands::GroundOwnParts> {
+    let el = doc.active_element()?;
+    let model = el.studio_assembly()?;
+    let parts: Vec<PartId> = feature
+        .instances()
+        .into_iter()
+        .filter(|i| model.instance(*i).is_none())
+        .map(occurrence_part)
+        .filter(|p| model.instance(own_part_instance(*p)).is_none())
+        .filter(|p| feature.instances().contains(&own_part_instance(*p)))
+        .collect();
+    (!parts.is_empty()).then(|| cadrs_core::assembly::commands::GroundOwnParts {
+        element: el.id,
+        parts,
+    })
 }
 
 /// The active assembly as the solver sees it (its parts at any depth, [`solver_model`]).
@@ -886,7 +937,8 @@ impl AssemblyParts {
         else {
             return (None, true);
         };
-        if el.assembly_model().is_some() {
+        // (A studio of instances alone builds nothing of its own.)
+        if el.assembly_model().is_some() && !el.has_own_parts() {
             return (None, true);
         }
         // (A PCB Studio's boards as Derived features: a board's instance. A Part Studio's
@@ -1506,6 +1558,59 @@ pub fn instance_of(p: &Pick) -> Option<InstanceId> {
 pub fn instances_only(doc: &ActiveDocument) -> bool {
     doc.active_element()
         .is_some_and(|e| e.assembly_model().is_some() && !e.has_own_parts())
+}
+
+/// Whether a studio that builds parts and places instances is worked as an assembly now (its
+/// instances picked, dragged and mated) and not as a Part Studio: while an assembly tool is
+/// open, an instance or a mate is selected, or the toolbar shows its Assembly tab.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct AssemblyMode(pub bool);
+
+#[allow(clippy::type_complexity)]
+fn sync_assembly_mode(
+    doc: Option<Res<ActiveDocument>>,
+    selection: Res<Selection>,
+    cache: Res<PartCache>,
+    asm: Res<AssemblyParts>,
+    tab: Option<Res<crate::document::AssemblyTabShown>>,
+    mates: Option<Res<mate_display::MateSelection>>,
+    tools: (
+        Option<Res<mate_dialog::MateSession>>,
+        Option<Res<relation_dialog::RelationSession>>,
+        Option<Res<group_dialog::GroupSession>>,
+        Option<Res<connector_tool::ConnectorSession>>,
+        Option<Res<replicate_dialog::ReplicateSession>>,
+        Option<Res<insert::InsertSession>>,
+        Option<Res<animate::AnimateSession>>,
+    ),
+    modelling: (
+        Option<Res<crate::sketch::SketchSession>>,
+        Option<Res<crate::extrude::ExtrudeSession>>,
+        Option<Res<crate::applied::AppliedSession>>,
+    ),
+    mut mode: ResMut<AssemblyMode>,
+) {
+    let mixed = doc
+        .as_deref()
+        .and_then(|d| d.active_element())
+        .is_some_and(|e| e.assembly_model().is_some() && e.has_own_parts());
+    let tool = tools.0.is_some()
+        || tools.1.is_some()
+        || tools.2.is_some()
+        || tools.3.is_some()
+        || tools.4.is_some()
+        || tools.5.is_some()
+        || tools.6.is_some()
+        || !asm.preview.is_empty()
+        || !asm.ghosts.is_empty();
+    let modelling = modelling.0.is_some() || modelling.1.is_some() || modelling.2.is_some();
+    let picked = mates.is_some_and(|m| m.0.is_some())
+        || selection
+            .0
+            .iter()
+            .any(|p| p.part().is_some_and(|part| cache.is_instance_part(part)));
+    let on = mixed && !modelling && (tool || picked || tab.is_some_and(|t| t.0));
+    mode.set_if_neq(AssemblyMode(on));
 }
 
 /// Each placed instance's name as the list shows it ("Bolt <2>"); one that is not built

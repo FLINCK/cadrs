@@ -1166,6 +1166,7 @@ fn track_active_element(
     mut selection: ResMut<Selection>,
     rect: Res<ViewportRect>,
     cache: Res<crate::parts::PartCache>,
+    mode: Option<Res<crate::assembly::AssemblyMode>>,
 ) {
     let Some(doc) = doc else {
         return;
@@ -1173,11 +1174,12 @@ fn track_active_element(
     let Some(el) = doc.active_element() else {
         return;
     };
+    let assembling = mode.is_some_and(|m| m.0);
     let k = match el.kind {
-        // A studio of instances alone has an assembly's view; one that builds parts has a
-        // Part Studio's, its instances among them.
+        // A studio of instances alone is worked as an assembly; one that builds parts too as
+        // a Part Studio, or as an assembly while the toolbar shows its Assembly tab.
         cadrs_core::ElementKind::PartStudio { .. }
-            if el.assembly_model().is_some() && !el.has_own_parts() =>
+            if el.assembly_model().is_some() && (!el.has_own_parts() || assembling) =>
         {
             ActiveKind::Assembly
         }
@@ -1237,7 +1239,7 @@ fn built_points(
     kind: ActiveKind,
 ) -> Option<Vec<Vec3>> {
     if kind == ActiveKind::Assembly {
-        if cache.assembly != Some(element) || cache.rebuilding {
+        if !cache.shows_instances_of(element) || cache.rebuilding || cache.instances_rebuilding {
             return None;
         }
     } else if cache.rebuilding || cache.settled().map(|(id, ..)| id) != Some(element) {
@@ -2550,7 +2552,7 @@ pub fn scene_points(
     };
     if kind == ActiveKind::Assembly {
         // The shown instances, so they fill the view; the origin only when there are none.
-        match cache.filter(|c| c.assembly.is_some() && c.assembly == active && !c.rebuilding) {
+        match cache.filter(|c| active.is_some_and(|a| c.shows_instances_of(a)) && !c.rebuilding) {
             Some(c) => pts.extend(c.shown_points()),
             None => {
                 if let Some(d) = doc {

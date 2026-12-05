@@ -139,7 +139,7 @@ pub fn type_icon(t: Option<MateType>) -> &'static str {
 /// checks that need their solids wait for the rebuild instead of blocking a frame on it.
 fn parts_built(world: &World, element: ElementId) -> bool {
     let cache = world.resource::<PartCache>();
-    cache.assembly == Some(element) && !cache.rebuilding
+    cache.shows_instances_of(element) && !cache.rebuilding && !cache.instances_rebuilding
 }
 
 /// Up to this many instances every instance's degrees of freedom are counted; in a bigger

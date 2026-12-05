@@ -365,9 +365,46 @@ fn part_name(cache: &PartCache, i: InstanceId) -> String {
         .to_string()
 }
 
+/// A default plane as a mate connector (#434): on the Origin, its Z the plane's normal and its
+/// X the plane's.
+pub fn plane_connector(k: crate::viewport::PlaneKind) -> MateConnector {
+    let f = k.plane_ref().frame();
+    let (u, v) = (f.u, f.v);
+    MateConnector::at(
+        cadrs_core::assembly::InstanceId::ORIGIN,
+        ConnectorFrame {
+            origin: f.origin,
+            z: [
+                u[1] * v[2] - u[2] * v[1],
+                u[2] * v[0] - u[0] * v[2],
+                u[0] * v[1] - u[1] * v[0],
+            ],
+            x: u,
+        },
+    )
+}
+
+/// The default plane a connector on the Origin stands for ([`plane_connector`]); none for the
+/// Origin itself.
+pub fn connector_plane(c: &MateConnector) -> Option<crate::viewport::PlaneKind> {
+    if !c.is_origin() || *c == MateConnector::origin() {
+        return None;
+    }
+    crate::viewport::PlaneKind::ALL
+        .into_iter()
+        .find(|k| plane_connector(*k).frame == c.frame)
+}
+
 /// How a field or a list names a connector: "Origin", "Mate connector 2" (an explicit one's
 /// name), "Mate connector of Slot Plate" (an implicit one), "Face of Pin" (a Tangent entity).
 pub fn connector_label(doc: &ActiveDocument, cache: &PartCache, c: &MateConnector) -> String {
+    if let Some(k) = connector_plane(c) {
+        return tr(match k {
+            crate::viewport::PlaneKind::Top => "view-plane-top",
+            crate::viewport::PlaneKind::Front => "view-plane-front",
+            crate::viewport::PlaneKind::Right => "view-plane-right",
+        });
+    }
     if c.is_origin() {
         return tr("asm-connector-origin");
     }

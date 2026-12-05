@@ -60,6 +60,8 @@ impl Plugin for DocumentPlugin {
             .add_observer(remember_feature_split)
             .init_resource::<crate::WorkspaceUnits>()
             .init_resource::<ToolbarTab>()
+            .init_resource::<AssemblyTabShown>()
+            .add_systems(PreUpdate, sync_assembly_tab_shown)
             .init_resource::<ArrangedTabs>()
             .add_observer(open_tabs_menu)
             .add_observer(
@@ -1848,6 +1850,23 @@ impl ToolbarTab {
     fn pick(&mut self, tab: usize) {
         self.active[self.set as usize] = tab;
     }
+}
+
+/// Whether the toolbar shows its Assembly tab (a toolbar with labels has tabs).
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct AssemblyTabShown(pub bool);
+
+fn sync_assembly_tab_shown(
+    tab: Res<ToolbarTab>,
+    arranged: Res<ArrangedTabs>,
+    q_bar: Query<&Node, With<cadrs_ui::ToolbarTabBar>>,
+    mut shown: ResMut<AssemblyTabShown>,
+) {
+    let on = tab.set == ToolbarSet::Model
+        && tab.active[ToolbarSet::Model as usize] == ASSEMBLY_TAB
+        && !arranged.0.is_hidden(PART_STUDIO_TABS[ASSEMBLY_TAB])
+        && q_bar.iter().any(|n| n.display != Display::None);
+    shown.set_if_neq(AssemblyTabShown(on));
 }
 
 /// The Part Studio toolbar's built-in tabs, in order: a tab's place here is its section's index.
