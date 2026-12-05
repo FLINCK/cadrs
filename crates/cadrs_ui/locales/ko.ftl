@@ -171,7 +171,7 @@ share-tooltip = 이 문서 공유
 rename-document = 문서 이름 바꾸기
 
 ## The feature list (a Part Studio's history of modelling operations).
-features-count = 피처 ({ $count })
+features-count = 노드 ({ $count })
 filter-placeholder = 이름 또는 유형으로 필터링
 parts = 파트
 surfaces = 서피스

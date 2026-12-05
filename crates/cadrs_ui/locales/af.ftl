@@ -171,7 +171,7 @@ share-tooltip = Deel hierdie dokument
 rename-document = Hernoem dokument
 
 ## The feature list (a Part Studio's history of modelling operations).
-features-count = Kenmerke ({ $count })
+features-count = Nodusse ({ $count })
 filter-placeholder = Filtreer volgens naam of tipe
 parts = Onderdele
 surfaces = Oppervlakke

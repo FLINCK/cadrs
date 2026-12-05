@@ -330,9 +330,9 @@ share = Share
 share-tooltip = Share this document
 rename-document = Rename document
 
-## The feature list (a Part Studio's history of modelling operations).
+## The node list (a studio's features in order: its node graph read flat).
 # { $count } is how many features the list has.
-features-count = Features ({ $count })
+features-count = Nodes ({ $count })
 filter-placeholder = Filter by name or type
 # The solid bodies a Part Studio makes.
 parts = Parts

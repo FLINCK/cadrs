@@ -171,7 +171,7 @@ share-tooltip = Partager ce document
 rename-document = Renommer le document
 
 ## The feature list (a Part Studio's history of modelling operations).
-features-count = Fonctions ({ $count })
+features-count = Nœuds ({ $count })
 filter-placeholder = Filtrer par nom ou type
 parts = Pièces
 surfaces = Surfaces

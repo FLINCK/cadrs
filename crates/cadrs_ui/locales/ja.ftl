@@ -171,7 +171,7 @@ share-tooltip = このドキュメントを共有
 rename-document = ドキュメント名を変更
 
 ## The feature list (a Part Studio's history of modelling operations).
-features-count = フィーチャー ({ $count })
+features-count = ノード ({ $count })
 filter-placeholder = 名前または種類で絞り込み
 parts = パーツ
 surfaces = サーフェス

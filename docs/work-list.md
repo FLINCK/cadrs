@@ -241,3 +241,28 @@ peer still answers it.
 - ☐ Drive more values from a drawing: hole and fillet/chamfer sizes, revolve angles, Symmetric
   and second-end extrudes. **M**
 - ☐ A part number generator (#495). **M**
+
+## 11. One studio, node-based (2026-12-05)
+
+Part Studios and assemblies are one kind of tab; the node graph is the model, the list on the
+left its flat reading.
+
+- ✔ One studio holds features, instances and mates (an Assembly tab of an earlier document opens
+  as a studio without features, and takes features when the first is added). One left panel
+  (Nodes, Instances, Mate Features, Parts), one toolbar with an Assembly tab.
+- ✔ Configurations of assembly content (#490): an input suppresses an instance or a mate, drives
+  a mate's offset or angle, and picks an instance's configuration.
+- ✔ Node view of a studio's instances and mates: an instance is one Studio node whose sockets are
+  its source's configuration inputs, opened into a box of the source's nodes; mates are nodes.
+- ✔ Mates to the parts a studio's own features build (they are ground), and default planes as
+  mate references (#434).
+- ✔ Thumbnails, tab previews, exports, BOMs, drawings and MCP take a studio's own parts with its
+  instances.
+- ☐ Features that cut or drill a placed instance (#376). Today a feature acts on the studio's own
+  parts only. Design: a feature's scope names an instance, the cut is made in the instance's
+  frame and kept as that instance's override of its source part. **L**
+- ☐ Sketch and construction planes (not only the three default ones) as mate references. **S**
+- ☐ Editing a Studio node's inner nodes in place (today the box shows them; edits are made in
+  the source studio's tab). **M**
+- ☐ New documents still offer "Create Assembly"; it makes a studio without features. Decide
+  whether the menu keeps both names. **S**

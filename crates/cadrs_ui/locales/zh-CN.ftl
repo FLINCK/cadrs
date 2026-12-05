@@ -171,7 +171,7 @@ share-tooltip = 共享此文档
 rename-document = 重命名文档
 
 ## The feature list (a Part Studio's history of modelling operations).
-features-count = 特征（{ $count }）
+features-count = 节点（{ $count }）
 filter-placeholder = 按名称或类型筛选
 parts = 零件
 surfaces = 曲面
