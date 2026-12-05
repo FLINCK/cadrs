@@ -2907,6 +2907,7 @@ impl Command for SetInstanceConfiguration {
                 .map(|id| {
                     let i = a
                         .instance(*id)
+                        .filter(|i| !i.own)
                         .ok_or_else(|| CommandError::Invalid("no such instance".into()))?;
                     let studio = i
                         .configuration

@@ -46,6 +46,35 @@ use crate::thumbnail;
 ///   defaults), so the migration only changes the number.
 pub const SCHEMA_VERSION: u32 = 5;
 
+/// The version written for a document that holds what one studio added: instances beside a
+/// studio's features, or instances and mates that read variables. A cadrs from before refuses
+/// it, where it would have opened it without them and saved it so. Read as [`SCHEMA_VERSION`]:
+/// every field it adds defaults.
+pub const STUDIO_VERSION: u32 = 6;
+
+/// The version `doc` is written with: [`STUDIO_VERSION`] only when it needs it, so a document
+/// without such content still opens in an earlier cadrs.
+pub fn written_version(doc: &Document) -> u32 {
+    use crate::document::ElementKind;
+    let studio = |e: &crate::document::Element| {
+        let a = &e.assembly;
+        let reads = a
+            .instances
+            .iter()
+            .any(|i| i.own || i.suppress_by.is_some() || !i.configuration_exprs.is_empty())
+            || a.mates.iter().any(|m| m.suppress_by.is_some());
+        match e.kind {
+            ElementKind::PartStudio { .. } => !a.is_empty(),
+            ElementKind::Assembly => reads || !e.configuration.is_empty(),
+            _ => false,
+        }
+    };
+    let any = doc.elements.iter().any(studio)
+        || doc.configured.iter().any(|c| studio(&c.element))
+        || doc.linked.iter().any(|l| studio(&l.element));
+    if any { STUDIO_VERSION } else { SCHEMA_VERSION }
+}
+
 pub const DOCUMENT_FILE: &str = "document.ron";
 pub const THUMBNAIL_FILE: &str = "thumbnail.png";
 /// The details panel's larger picture ([`thumbnail::THUMB_LARGE_W`]), when the document has one.
@@ -102,7 +131,24 @@ pub fn pretty_config(doc: &Document, inside: usize) -> ron::ser::PrettyConfig {
 impl DocumentFile {
     /// The file's text ([`pretty_config`]).
     pub fn text(&self) -> Result<String, ron::Error> {
-        ron::ser::to_string_pretty(self, pretty_config(&self.document, 1))
+        /// The file as written: with [`written_version`].
+        #[derive(Serialize)]
+        #[serde(rename = "DocumentFile")]
+        struct Written<'a> {
+            version: u32,
+            meta: &'a DocumentMeta,
+            document: &'a Document,
+        }
+        let version = match self.version {
+            SCHEMA_VERSION => written_version(&self.document),
+            v => v,
+        };
+        let file = Written {
+            version,
+            meta: &self.meta,
+            document: &self.document,
+        };
+        ron::ser::to_string_pretty(&file, pretty_config(&self.document, 1))
     }
 
     pub fn entry(&self) -> DocumentEntry {
@@ -336,9 +382,10 @@ impl Store {
         // A current file parses in one typed pass (milliseconds). Probing its version first was
         // far slower: ron skips the fields the probe doesn't name value by value, which took
         // seconds for a big document. So only a file that isn't current is probed and migrated.
-        if let Ok(file) = ron::from_str::<DocumentFile>(text)
-            && file.version == SCHEMA_VERSION
+        if let Ok(mut file) = ron::from_str::<DocumentFile>(text)
+            && (file.version == SCHEMA_VERSION || file.version == STUDIO_VERSION)
         {
+            file.version = SCHEMA_VERSION;
             return Ok(file);
         }
         let probe: VersionProbe = ron::Options::default()
@@ -349,7 +396,7 @@ impl Store {
             2 => migrate::from_v2(text),
             3 => migrate::from_v3(text),
             4 => migrate::from_v4(text),
-            SCHEMA_VERSION => ron::from_str(text).map_err(|e| match e.code {
+            SCHEMA_VERSION | STUDIO_VERSION => ron::from_str(text).map_err(|e| match e.code {
                 // A kind this cadrs doesn't know: a newer cadrs added it within this version.
                 ron::Error::NoSuchEnumVariant { .. } => StoreError::Newer(e.to_string()),
                 _ => StoreError::Parse(e.to_string()),

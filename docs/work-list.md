@@ -258,7 +258,8 @@ left its flat reading.
   mate references (#434). The assembly tools open on any studio, before it places anything.
 - ✔ A parent's instance of a studio takes every part the studio builds with what it places.
 - ✔ Earlier documents open unchanged (an Assembly tab stays one in the file until it takes a
-  feature); documents with the new content need this version or later.
+  feature). A document with the new content is written as version 6, which an earlier cadrs
+  refuses; one without it stays version 5 and opens everywhere.
 - ✔ Thumbnails, tab previews, exports, BOMs, drawings and MCP take a studio's own parts with its
   instances.
 - ☐ Features that cut or drill a placed instance (#376). Today a feature acts on the studio's own

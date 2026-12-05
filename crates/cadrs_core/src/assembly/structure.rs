@@ -106,7 +106,8 @@ fn own_occurrences(doc: &Document, inst: &Instance, out: &mut Vec<Occurrence>) {
             hidden: inst.hidden,
             fixed: inst.fixed,
             base: false,
-            view_part: inst.id.part_id(),
+            // (A part the studio builds is itself in the view.)
+            view_part: if inst.own { part } else { inst.id.part_id() },
             own: inst.own,
         }),
         InstanceSource::Studio { element, .. } => {
@@ -145,13 +146,58 @@ pub fn child_assembly(
     if !el.has_own_parts() {
         return Some(std::borrow::Cow::Borrowed(asm));
     }
-    let build = crate::rebuild::build(&el.part_features());
-    let own = build
+    Some(std::borrow::Cow::Owned(
+        asm.with_own_parts(element, own_part_ids(el)),
+    ))
+}
+
+/// What [`own_part_ids`] found for a studio, and what it was found from.
+struct OwnParts {
+    /// Where the studio's features were, how many, and [`crate::command::revision_now`] then:
+    /// all the same, the features are (no deep comparison).
+    seen: (usize, usize, u64),
+    features: Vec<crate::Feature>,
+    ids: Vec<PartId>,
+}
+
+static OWN_PARTS: std::sync::Mutex<Option<std::collections::HashMap<ElementId, OwnParts>>> =
+    std::sync::Mutex::new(None);
+
+/// The solid parts the studio `el`'s features build. Remembered until the features change, so
+/// only the first walk after a change waits for the kernel (a drag walks every frame, once for
+/// each instance of the studio).
+pub fn own_part_ids(el: &crate::document::Element) -> Vec<PartId> {
+    let seen = (
+        el.features().as_ptr() as usize,
+        el.features().len(),
+        crate::command::revision_now(),
+    );
+    let features = el.part_features();
+    if let Ok(mut memo) = OWN_PARTS.lock()
+        && let Some(m) = memo.get_or_insert_with(Default::default).get_mut(&el.id)
+        && (m.seen == seen || m.features.as_slice() == &*features)
+    {
+        m.seen = seen;
+        return m.ids.clone();
+    }
+    let build = crate::rebuild::build(&features);
+    let ids: Vec<PartId> = build
         .parts
         .iter()
         .filter(|p| p.kind == crate::PartKind::Solid)
-        .map(|p| p.id);
-    Some(std::borrow::Cow::Owned(asm.with_own_parts(element, own)))
+        .map(|p| p.id)
+        .collect();
+    if let Ok(mut memo) = OWN_PARTS.lock() {
+        memo.get_or_insert_with(Default::default).insert(
+            el.id,
+            OwnParts {
+                seen,
+                features: features.into_owned(),
+                ids: ids.clone(),
+            },
+        );
+    }
+    ids
 }
 
 fn occurrences_at(doc: &Document, asm: &Assembly, depth: usize) -> Vec<Occurrence> {

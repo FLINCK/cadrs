@@ -405,11 +405,8 @@ fn ground_named(doc: &mut Document, element: ElementId, f: &MateFeature) {
     if missing.is_empty() {
         return;
     }
-    let build = crate::rebuild::build(&el.part_features());
-    let own: Vec<crate::ids::PartId> = build
-        .parts
-        .iter()
-        .map(|p| p.id)
+    let own: Vec<crate::ids::PartId> = super::structure::own_part_ids(el)
+        .into_iter()
         .filter(|p| missing.contains(&super::structure::own_part_instance(*p)))
         .collect();
     if let Some(asm) = doc.element_mut(element).and_then(|e| e.assembly_slot_mut()) {

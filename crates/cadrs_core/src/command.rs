@@ -236,6 +236,12 @@ pub struct History {
 /// workspaces) never share a revision.
 static REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
+/// The count every step, undo and redo of any history moves: unchanged, no document changed
+/// through one.
+pub(crate) fn revision_now() -> u64 {
+    REVISION.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 impl Default for History {
     fn default() -> Self {
         Self::new(200)

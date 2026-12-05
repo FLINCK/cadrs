@@ -1859,6 +1859,7 @@ fn assembly_keys(
     doc: Option<Res<ActiveDocument>>,
     highlight: Res<PlaneHighlight>,
     insert: Option<Res<insert::InsertSession>>,
+    mode: Res<AssemblyMode>,
     mut was_typing: Local<bool>,
     mut commands: Commands,
 ) {
@@ -1870,6 +1871,12 @@ fn assembly_keys(
         keys_in.clear();
         return;
     };
+    // A studio with parts of its own has the modelling keys (a sketch's M is Trim) until it is
+    // worked as an assembly.
+    if doc.mixed_studio().is_some() && !mode.0 {
+        keys_in.clear();
+        return;
+    }
     // A field that just took Enter or Esc (and dropped the focus) still counts as typing.
     let typing_now = focus.get().is_some_and(|e| q_fields.contains(e));
     let typing = typing_now || *was_typing;

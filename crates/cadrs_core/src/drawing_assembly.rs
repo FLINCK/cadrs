@@ -94,14 +94,7 @@ impl AssemblyState {
         // The parts the studio's own features build are drawn with its instances.
         let whole;
         let asm = if el.has_own_parts() {
-            let own = crate::rebuild::build(&el.part_features());
-            whole = asm.with_own_parts(
-                element,
-                own.parts
-                    .iter()
-                    .filter(|p| p.kind == crate::PartKind::Solid)
-                    .map(|p| p.id),
-            );
+            whole = asm.with_own_parts(element, crate::assembly::structure::own_part_ids(el));
             &whole
         } else {
             asm

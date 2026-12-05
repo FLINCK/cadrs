@@ -277,7 +277,7 @@ impl Command for ReplaceInstances {
             let Some(i) = asm.instance(*id) else {
                 return Err(CommandError::Invalid(format!("instance {id} not found")));
             };
-            if i.source.part().is_none() {
+            if i.source.part().is_none() || i.own {
                 return Err(CommandError::Invalid(
                     "only part instances are replaced".into(),
                 ));

@@ -610,3 +610,30 @@ fn a_group_grounds_the_studios_own_part() {
             .own
     );
 }
+
+/// A document with a studio's new content is written as a version an earlier cadrs refuses,
+/// and read back; one without it keeps the version every cadrs opens.
+#[test]
+fn only_a_document_with_studio_content_takes_the_new_version() {
+    use cadrs_core::store::{SCHEMA_VERSION, STUDIO_VERSION, written_version};
+    let b = Bench::new();
+    assert_eq!(written_version(&b.d), STUDIO_VERSION);
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/issue191_assembly_tests.ron"
+    );
+    let earlier =
+        cadrs_core::Store::parse_document(&std::fs::read_to_string(path).unwrap()).unwrap();
+    assert_eq!(written_version(&earlier.document), SCHEMA_VERSION);
+    assert!(earlier.text().unwrap().contains("version: 5,"));
+
+    let file = cadrs_core::store::DocumentFile {
+        document: b.d.clone(),
+        ..earlier.clone()
+    };
+    let text = file.text().unwrap();
+    assert!(text.contains("version: 6,"), "{}", &text[..80]);
+    let read = cadrs_core::Store::parse_document(&text).unwrap();
+    assert_eq!(read.version, SCHEMA_VERSION);
+    assert_eq!(read.document, b.d);
+}
