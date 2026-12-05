@@ -1,8 +1,9 @@
 // A sketch in a studio that also places instances keeps the pointer: a drag over an instance
 // moves it only once the sketch is closed.
 // 01 Part Studio 2 with a beam of its own and the plate placed beside it.
-// 02 Sketching on Top: a drag from the plate leaves it where it was.
-// 03 The sketch cancelled: the same drag moves the plate.
+// 02 The node view open (its nodes are cards, not dialogs): a drag moves the plate. Undone.
+// 03 Sketching on Top: a drag from the plate leaves it where it was.
+// 04 The sketch cancelled: the same drag moves the plate.
 Scenario(
     start: Some("document"),
     steps: [
@@ -28,19 +29,31 @@ Scenario(
         Wait(5),
         ExpectNear("instance-x", 0.0, 0.01),
         Screenshot("01-placed"),
+        Click(ui("feature-node-view")),
+        WaitFor("node-canvas"),
+        Wait(40),
+        Drag(world(50, 30), world(-10, 30)),
+        Wait(10),
+        ExpectNear("instance-x", -40.0, 30.0),
+        Screenshot("02-node-view-open"),
+        Key("Ctrl+Z"),
+        Wait(10),
+        ExpectNear("instance-x", 0.0, 0.01),
+        Click(ui("feature-node-view")),
+        Wait(20),
         Click(ui("sketch")),
         WaitFor("sketch-dialog"),
         Wait(5),
         Drag(world(50, 30), world(-10, 30)),
         Wait(10),
         ExpectNear("instance-x", 0.0, 0.01),
-        Screenshot("02-sketching"),
+        Screenshot("03-sketching"),
         Click(ui("sketch-dialog-cancel")),
         Wait(10),
         ExpectValue("dialogs-open", 0.0),
         Drag(world(50, 30), world(-10, 30)),
         Wait(10),
-        ExpectNear("instance-x", -38.0, 8.0),
-        Screenshot("03-moved"),
+        ExpectNear("instance-x", -40.0, 30.0),
+        Screenshot("04-moved"),
     ],
 )

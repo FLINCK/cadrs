@@ -188,6 +188,7 @@ impl Command for DuplicateElement {
             .ok_or(CommandError::ElementNotFound(self.source))?;
         let mut copy = source.clone();
         copy.id = self.id;
+        copy.assembly.own_at(self.id);
         let mut n = 1;
         copy.name = loop {
             let name = format!("{} ({n})", source.name);

@@ -277,5 +277,13 @@ left its flat reading.
   then the instances with their folders, menus and drag). **M**
 - ✔ The Insert dialog's configuration panel and the MCP's `insert_instance` give a studio
   placed whole its configuration. (The ghost shows the active one until it is placed.)
+- ☐ Switching branches in the node graph changes the list (the list follows the configuration
+  shown today; a graph has no branches to pick yet). **M**
+- ☐ In a studio with parts and instances, Simulation bonds and a board edited in context still
+  read it as an assembly only. **S**
+- ☐ A wire whose name nothing defines is kept and does nothing; refuse it, or show it as an
+  error on the node. **S**
+- ☐ A shared session has no version check: an earlier cadrs in it drops the studio content it
+  doesn't know. **S**
 - ☐ New documents still offer "Create Assembly"; it makes a studio without features. Decide
   whether the menu keeps both names. **S**

@@ -312,8 +312,34 @@ fn an_earlier_document_opens_and_is_written_back_the_same() {
         assert!(!asm.instances.is_empty());
         assert_eq!(asm.placed().count(), asm.instances.len());
     }
+    // Byte for byte: nothing this version adds is written into a document without it.
+    assert_eq!(file.text().unwrap(), text);
     let again = cadrs_core::Store::parse_document(&file.text().unwrap()).unwrap();
     assert_eq!(again.document, file.document);
+
+    // A node of its node view moved: it stays an Assembly, in a version 5 file.
+    let mut moved = file.document.clone();
+    let asm = assemblies[0];
+    History::default()
+        .execute(
+            &mut moved,
+            &cadrs_core::configuration::MoveGraphNodes {
+                element: asm.id,
+                positions: Vec::new(),
+                inputs: Vec::new(),
+                parts_node: None,
+                instances: vec![(asm.assembly.instances[0].id, [40.0, 20.0])],
+                mates: Vec::new(),
+            },
+        )
+        .unwrap();
+    let el = moved.element(asm.id).unwrap();
+    assert!(matches!(el.kind, cadrs_core::ElementKind::Assembly));
+    assert_eq!(el.node_layout().unwrap().instances.len(), 1);
+    assert_eq!(
+        cadrs_core::store::written_version(&moved),
+        cadrs_core::store::SCHEMA_VERSION
+    );
 
     // It takes a feature beside its instances, and that too is read back.
     let mut d = file.document.clone();
@@ -681,4 +707,72 @@ fn only_a_document_with_studio_content_takes_the_new_version() {
     let read = cadrs_core::Store::parse_document(&text).unwrap();
     assert_eq!(read.version, SCHEMA_VERSION);
     assert_eq!(read.document, b.d);
+}
+
+/// A Variable feature of the studio reaches its mates: the offset that names it follows it,
+/// when it is wired and when the Variable changes.
+#[test]
+fn a_variable_feature_drives_a_mate() {
+    use cadrs_core::assembly::commands::SetMateFeature;
+    use cadrs_core::assembly::mate::{MateKind, OffsetSlot};
+    use cadrs_core::{FeatureId, FeatureKind};
+    let mut b = Bench::new();
+    let gap = FeatureId::new();
+    b.run(&cadrs_core::commands::AddFeature {
+        element: b.bench,
+        feature: gap,
+        base_name: "#gap".into(),
+        kind: FeatureKind::Variable(cadrs_core::variables::VariableFeature::length(
+            "gap", "7 mm",
+        )),
+    });
+    let z = |b: &Bench| {
+        let m = b.d.element(b.bench).unwrap().assembly.mate(wh::BENCH_MATE);
+        let MateKind::Mate(m) = &m.unwrap().kind else {
+            panic!("a mate");
+        };
+        m.offset.as_ref().unwrap().translation[2]
+    };
+    let mut feature =
+        b.d.element(b.bench)
+            .unwrap()
+            .assembly
+            .mate(wh::BENCH_MATE)
+            .unwrap()
+            .clone();
+    feature.exprs = vec![(OffsetSlot::Z, "#gap".into())];
+    b.run(&SetMateFeature {
+        element: b.bench,
+        feature,
+        poses: Vec::new(),
+    });
+    rel(z(&b), 7.0);
+    let mut v = cadrs_core::variables::VariableFeature::length("gap", "12 mm");
+    v.evaluate(&b.d.units, &[]).unwrap();
+    b.run(&cadrs_core::commands::SetFeature {
+        element: b.bench,
+        feature: gap,
+        kind: FeatureKind::Variable(v),
+        label: "Variable".into(),
+    });
+    rel(z(&b), 12.0);
+    b.h.undo(&mut b.d).unwrap();
+    rel(z(&b), 7.0);
+}
+
+/// A copy of the Bench's tab grounds its own base, not the Bench's.
+#[test]
+fn a_copy_of_a_studio_grounds_its_own_parts() {
+    let mut b = Bench::new();
+    let copy = ElementId::new();
+    b.run(&cadrs_core::commands::DuplicateElement {
+        source: b.bench,
+        id: copy,
+    });
+    let el = b.d.element(copy).unwrap();
+    let own: Vec<_> = el.assembly.instances.iter().filter(|i| i.own).collect();
+    assert_eq!(own.len(), 1);
+    assert!(own.iter().all(|i| i.source.element() == copy));
+    let occ = structure::occurrences(&b.d, el.assembly_model().unwrap());
+    assert!(occ.iter().all(|o| o.element != b.bench), "{occ:?}");
 }

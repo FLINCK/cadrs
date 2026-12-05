@@ -1109,6 +1109,7 @@ pub fn open_edit_dialog(world: &mut World, instances: Vec<InstanceId>) {
     let d = world
         .spawn((
             StdEditDialog,
+            super::AssemblyDialog,
             DespawnOnExit(AppState::Document),
             FeatureDialog::new("std-edit-dialog")
                 .title(title)

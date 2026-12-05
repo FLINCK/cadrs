@@ -598,7 +598,7 @@ pub fn propagate(doc: &mut Document, scope: Option<Scope>) {
         if !values_changed {
             continue;
         }
-        let base = el.variable_base();
+        let base = el.mate_variable_base(&units);
         if let Some(asm) = el.assembly_model_mut() {
             crate::assembly::vars::refresh(&base, asm, &units);
         }

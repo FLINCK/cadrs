@@ -1396,9 +1396,9 @@ pub fn refresh_assembly(doc: &mut Document, element: ElementId, text: bool) -> b
     if el.assembly.is_empty() || !el.is_studio() {
         return false;
     }
-    let base = el.variable_base();
-    let (cfg, active) = (el.configuration.clone(), el.configuration.active.clone());
     let units = doc.units;
+    let base = el.mate_variable_base(&units);
+    let (cfg, active) = (el.configuration.clone(), el.configuration.active.clone());
     let mut asm = el.assembly.clone();
     let mut changed = false;
     {
@@ -1587,7 +1587,10 @@ pub fn refresh_reading(doc: &mut Document, also: &[ElementId]) -> bool {
                         .instances
                         .iter()
                         .any(|i| i.suppress_by.is_some() || !i.configuration_exprs.is_empty())
-                    || e.assembly.mates.iter().any(|m| m.suppress_by.is_some()))
+                    || e.assembly.mates.iter().any(|m| m.suppress_by.is_some())
+                    // (A Variable feature can be named by a mate's offset.)
+                    || (!e.features().is_empty()
+                        && e.assembly.mates.iter().any(|m| !m.exprs.is_empty())))
         })
         .map(|e| e.id)
         .collect();
@@ -1879,7 +1882,7 @@ pub fn generate_in(
         crate::parts::regenerate_now(&studio, features);
     }
     if !el.assembly.is_empty() {
-        let base = el.variable_base();
+        let base = el.mate_variable_base(units);
         assembly_targets::apply_text(&cfg, &cfg.active, child_of, &mut el.assembly, units);
         assembly_targets::refresh(&base, child_of, &mut el.assembly, units);
         for i in el.assembly.instances.iter_mut() {

@@ -251,6 +251,7 @@ fn dialog(t: &Theme, doc_name: String) -> impl Bundle {
     let tf = t.clone();
     (
         InsertDialog,
+        super::AssemblyDialog,
         DespawnOnExit(AppState::Document),
         FeatureDialog::new("insert-dialog")
             .title(tr("asm-insert-title"))

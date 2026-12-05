@@ -1,6 +1,5 @@
 //! An opened Studio node's box: the network of the studio the instance comes from, small and
-//! read-only. Its inputs are on the left, the features, instances and mates follow their wires
-//! to the right, and what the studio hands on (its parts) is the last node.
+//! read-only, its inputs on the left and its parts as the last node.
 
 use cadrs_core::assembly::Instance;
 use cadrs_core::assembly::InstanceId;

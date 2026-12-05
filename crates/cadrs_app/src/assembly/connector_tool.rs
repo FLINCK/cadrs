@@ -1215,6 +1215,7 @@ fn sync_dialog(
     let d = commands
         .spawn((
             ToolDialog,
+            super::AssemblyDialog,
             key,
             DespawnOnExit(AppState::Document),
             FeatureDialog::new("mate-connector-dialog")

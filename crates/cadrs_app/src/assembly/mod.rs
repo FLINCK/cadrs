@@ -95,10 +95,12 @@ pub struct AssemblyPlugin;
 
 impl Plugin for AssemblyPlugin {
     fn build(&self, app: &mut App) {
+        // (A walk of what a studio places never waits for the kernel here.)
+        cadrs_core::assembly::structure::own_parts_in_background(true);
         app.init_resource::<AssemblyParts>()
             .init_resource::<AssemblyMode>()
             .init_resource::<Modelling>()
-            .add_systems(PreUpdate, sync_assembly_mode)
+            .add_systems(PreUpdate, (sync_assembly_mode, follow_own_parts))
             .init_resource::<ViewportGrab>()
             .init_resource::<PendingSelection>()
             .init_resource::<InstanceClipboard>()
@@ -1568,7 +1570,7 @@ pub fn instances_only(doc: &ActiveDocument) -> bool {
 pub struct AssemblyMode(pub bool);
 
 /// Whether a feature is being made in the active studio (a sketch edited, a feature's dialog
-/// open): its instances are then neither dragged nor boxed.
+/// open; not a node's card or a plain panel): its instances are then neither dragged nor boxed.
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Modelling(pub bool);
 
@@ -1581,6 +1583,18 @@ pub struct AssemblyDialog;
 pub fn instances_take_pointer(doc: &ActiveDocument, modelling: Option<&Modelling>) -> bool {
     active_assembly(doc).is_some()
         && !(modelling.is_some_and(|m| m.0) && doc.mixed_studio().is_some())
+}
+
+/// Marks the document changed when a placed studio's rebuild found other parts than the walk
+/// before it had ([`cadrs_core::assembly::structure::own_parts_found`]).
+fn follow_own_parts(mut doc: Option<ResMut<ActiveDocument>>, mut seen: Local<u64>) {
+    let now = cadrs_core::assembly::structure::own_parts_found();
+    if *seen != now {
+        *seen = now;
+        if let Some(d) = doc.as_mut() {
+            d.set_changed();
+        }
+    }
 }
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
@@ -1602,7 +1616,15 @@ fn sync_assembly_mode(
     ),
     (studio_mode, q_dialogs): (
         Option<Res<State<crate::sketch::PartStudioMode>>>,
-        Query<(), (With<cadrs_ui::FeatureDialogState>, Without<AssemblyDialog>)>,
+        Query<
+            (),
+            (
+                With<cadrs_ui::FeatureDialogState>,
+                Without<AssemblyDialog>,
+                Without<cadrs_ui::StaticDialog>,
+                Without<cadrs_ui::PlainPanel>,
+            ),
+        >,
     ),
     (mut mode, mut modelling_now): (ResMut<AssemblyMode>, ResMut<Modelling>),
 ) {

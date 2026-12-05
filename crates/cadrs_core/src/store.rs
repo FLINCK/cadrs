@@ -46,10 +46,8 @@ use crate::thumbnail;
 ///   defaults), so the migration only changes the number.
 pub const SCHEMA_VERSION: u32 = 5;
 
-/// The version written for a document that holds what one studio added: instances beside a
-/// studio's features, or instances and mates that read variables. A cadrs from before refuses
-/// it, where it would have opened it without them and saved it so. Read as [`SCHEMA_VERSION`]:
-/// every field it adds defaults.
+/// The version written for a document with a studio that places instances, so a cadrs from
+/// before refuses it instead of saving it without them; read as [`SCHEMA_VERSION`].
 pub const STUDIO_VERSION: u32 = 6;
 
 /// The version `doc` is written with: [`STUDIO_VERSION`] only when it needs it, so a document
@@ -69,7 +67,7 @@ pub fn written_version(doc: &Document) -> u32 {
                     if doc.element(element).is_some_and(|c| matches!(c.kind, ElementKind::PartStudio { .. })))
             });
         match e.kind {
-            ElementKind::PartStudio { .. } => !a.is_empty(),
+            ElementKind::PartStudio { .. } => a.places_anything(),
             ElementKind::Assembly => reads || !e.configuration.is_empty(),
             _ => false,
         }

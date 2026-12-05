@@ -240,6 +240,19 @@ impl Element {
         }
     }
 
+    /// [`Self::variable_base`], then the Variable features the studio builds: what its mates'
+    /// and instances' expressions see.
+    pub fn mate_variable_base(
+        &self,
+        units: &cadrs_sketch::units::Units,
+    ) -> Vec<(String, cadrs_sketch::units::VarValue)> {
+        let base = self.variable_base();
+        if self.features().is_empty() {
+            return base;
+        }
+        crate::variables::defined_with(&base, &self.assembly_features(), units)
+    }
+
     /// The Variable Studios' variables as this Part Studio's or Assembly's expressions see
     /// them (defined above its own list), see [`crate::variable_studio`].
     /// A configured Part Studio's inputs come first, with the active preset's values
@@ -275,17 +288,20 @@ impl Element {
     pub fn node_layout(&self) -> Option<&crate::configuration::NodeLayout> {
         match &self.kind {
             ElementKind::PartStudio { node_layout, .. } => node_layout.as_deref(),
+            ElementKind::Assembly => self.assembly.node_layout.as_deref(),
             _ => None,
         }
     }
 
     /// The node view's layout, made empty if the Part Studio has none yet.
     pub fn node_layout_mut(&mut self) -> Option<&mut crate::configuration::NodeLayout> {
-        // (An Assembly of an earlier document has nodes too: its instances' and mates'.)
-        self.hold_features();
         match &mut self.kind {
             ElementKind::PartStudio { node_layout, .. } => {
                 Some(node_layout.get_or_insert_with(Box::default))
+            }
+            // (An Assembly of an earlier document stays one: its nodes' places are its own.)
+            ElementKind::Assembly => {
+                Some(self.assembly.node_layout.get_or_insert_with(Box::default))
             }
             _ => None,
         }
@@ -363,7 +379,9 @@ impl Element {
     pub fn assembly_model(&self) -> Option<&crate::assembly::Assembly> {
         match self.kind {
             ElementKind::Assembly => Some(&self.assembly),
-            ElementKind::PartStudio { .. } if !self.assembly.is_empty() => Some(&self.assembly),
+            ElementKind::PartStudio { .. } if self.assembly.places_anything() => {
+                Some(&self.assembly)
+            }
             _ => None,
         }
     }
@@ -371,7 +389,9 @@ impl Element {
     pub fn assembly_model_mut(&mut self) -> Option<&mut crate::assembly::Assembly> {
         match self.kind {
             ElementKind::Assembly => Some(&mut self.assembly),
-            ElementKind::PartStudio { .. } if !self.assembly.is_empty() => Some(&mut self.assembly),
+            ElementKind::PartStudio { .. } if self.assembly.places_anything() => {
+                Some(&mut self.assembly)
+            }
             _ => None,
         }
     }
@@ -407,6 +427,9 @@ impl Element {
     pub fn hold_features(&mut self) {
         if matches!(self.kind, ElementKind::Assembly) {
             self.kind = Element::part_studio(String::new()).kind;
+            if let ElementKind::PartStudio { node_layout, .. } = &mut self.kind {
+                *node_layout = self.assembly.node_layout.take();
+            }
         }
     }
 

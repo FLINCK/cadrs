@@ -158,68 +158,97 @@ struct OwnParts {
     seen: (usize, usize, u64),
     features: Vec<crate::Feature>,
     ids: Vec<PartId>,
+    /// The rebuild of changed features that is under way ([`own_parts_in_background`]).
+    pending: Option<(Vec<crate::Feature>, crate::rebuild::Pending)>,
 }
 
-static OWN_PARTS: std::sync::Mutex<Option<std::collections::HashMap<(ElementId, bool), OwnParts>>> =
+static OWN_PARTS: std::sync::Mutex<Option<std::collections::HashMap<ElementId, OwnParts>>> =
     std::sync::Mutex::new(None);
+static IN_BACKGROUND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static FOUND: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// For an app: a studio whose features changed keeps the parts it had until its rebuild is
+/// done, so no walk waits for the kernel; [`own_parts_found`] then moves.
+pub fn own_parts_in_background(on: bool) {
+    IN_BACKGROUND.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Counts the background rebuilds that changed a studio's parts: when it moves, what was
+/// walked before is out of date.
+pub fn own_parts_found() -> u64 {
+    FOUND.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn solid_ids(build: &crate::rebuild::Build) -> Vec<PartId> {
+    build
+        .parts
+        .iter()
+        .filter(|p| p.kind == crate::PartKind::Solid)
+        .map(|p| p.id)
+        .collect()
+}
 
 /// The solid parts of the studio `el` as another tab places it: what
 /// [`crate::document::Element::assembly_features`] build (no suppressed feature's, whatever
-/// the rollback bar).
+/// the rollback bar). Remembered until the features change.
 pub fn own_part_ids(el: &crate::document::Element) -> Vec<PartId> {
-    own_parts_memo(el, false)
-}
-
-/// The solid parts the studio `el` shows in its own tab: what its features above the rollback
-/// bar build.
-pub fn own_part_ids_shown(el: &crate::document::Element) -> Vec<PartId> {
-    own_parts_memo(el, true)
-}
-
-/// Remembered until the features change, so only the first walk after a change waits for the
-/// kernel (a drag walks every frame, once for each instance of the studio).
-fn own_parts_memo(el: &crate::document::Element, shown: bool) -> Vec<PartId> {
-    let key = (el.id, shown);
     let seen = (
         el.features().as_ptr() as usize,
         el.features().len(),
         crate::command::revision_now(),
     );
-    if let Ok(mut memo) = OWN_PARTS.lock()
-        && let Some(m) = memo.get_or_insert_with(Default::default).get(&key)
-        && m.seen == seen
-    {
-        return m.ids.clone();
-    }
-    let features: Vec<crate::Feature> = if shown {
-        el.active_part_features()
-    } else {
-        el.assembly_features().into_owned()
+    let Ok(mut memo) = OWN_PARTS.lock() else {
+        return solid_ids(&crate::rebuild::build(&el.assembly_features()));
     };
-    if let Ok(mut memo) = OWN_PARTS.lock()
-        && let Some(m) = memo.get_or_insert_with(Default::default).get_mut(&key)
-        && m.features == features
+    let memo = memo.get_or_insert_with(Default::default);
+    if let Some(m) = memo.get(&el.id)
+        && m.seen == seen
+        && m.pending.is_none()
     {
-        m.seen = seen;
         return m.ids.clone();
     }
-    let build = crate::rebuild::build(&features);
-    let ids: Vec<PartId> = build
-        .parts
-        .iter()
-        .filter(|p| p.kind == crate::PartKind::Solid)
-        .map(|p| p.id)
-        .collect();
-    if let Ok(mut memo) = OWN_PARTS.lock() {
-        memo.get_or_insert_with(Default::default).insert(
-            key,
-            OwnParts {
-                seen,
-                features,
-                ids: ids.clone(),
-            },
-        );
+    let features: Vec<crate::Feature> = el.assembly_features().into_owned();
+    if let Some(m) = memo.get_mut(&el.id) {
+        if m.features == features {
+            m.seen = seen;
+            m.pending = None;
+            return m.ids.clone();
+        }
+        if IN_BACKGROUND.load(std::sync::atomic::Ordering::Relaxed) {
+            if !m.pending.as_ref().is_some_and(|(f, _)| *f == features) {
+                let p = crate::rebuild::request(features.clone());
+                m.pending = Some((features, p));
+            }
+            let done = m
+                .pending
+                .as_mut()
+                .and_then(|(_, p)| p.wait(Some(std::time::Duration::ZERO)));
+            if let Some(build) = done {
+                let (features, _) = m.pending.take().expect("checked above");
+                let ids = solid_ids(&build);
+                if ids != m.ids {
+                    FOUND.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+                *m = OwnParts {
+                    seen,
+                    features,
+                    ids,
+                    pending: None,
+                };
+            }
+            return m.ids.clone();
+        }
     }
+    let ids = solid_ids(&crate::rebuild::build(&features));
+    memo.insert(
+        el.id,
+        OwnParts {
+            seen,
+            features,
+            ids: ids.clone(),
+            pending: None,
+        },
+    );
     ids
 }
 

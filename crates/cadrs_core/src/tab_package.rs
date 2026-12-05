@@ -445,6 +445,7 @@ pub fn paste(target: &Document, package: &Document, after: Option<ElementId>) ->
         let mut el = el.clone();
         if taken {
             el.id = ElementId::new();
+            el.assembly.own_at(el.id);
         }
         let base = el.name.clone();
         let mut n = 1;

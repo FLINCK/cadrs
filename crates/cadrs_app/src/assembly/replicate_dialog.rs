@@ -657,6 +657,7 @@ fn sync_dialog(
     let d = world
         .spawn((
             ReplicateDialog,
+            super::AssemblyDialog,
             key,
             DespawnOnExit(AppState::Document),
             FeatureDialog::new("replicate-dialog")

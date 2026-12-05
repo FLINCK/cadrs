@@ -369,6 +369,7 @@ fn sync_dialog(
     let d = commands
         .spawn((
             ItemDialog,
+            super::AssemblyDialog,
             DespawnOnExit(AppState::Document),
             FeatureDialog::new("item-dialog")
                 .title(if s.editing {

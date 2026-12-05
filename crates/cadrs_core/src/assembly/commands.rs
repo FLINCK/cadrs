@@ -397,16 +397,20 @@ fn prune_node_layout(doc: &mut Document, element: ElementId) {
     let Some(el) = doc.element_mut(element) else {
         return;
     };
-    let asm = &el.assembly;
-    if let crate::document::ElementKind::PartStudio {
-        node_layout: Some(layout),
-        ..
-    } = &mut el.kind
-    {
+    let asm = el.assembly.clone();
+    let layout = match &mut el.kind {
+        crate::document::ElementKind::PartStudio { node_layout, .. } => node_layout.as_deref_mut(),
+        _ => el.assembly.node_layout.as_deref_mut(),
+    };
+    if let Some(layout) = layout {
         layout.instances.retain(|i, _| asm.instance(*i).is_some());
         layout.mates.retain(|m, _| asm.mate(*m).is_some());
+        layout.expanded.retain(|i| asm.instance(*i).is_some());
     }
 }
+
+/// The most bodies one feature is looked through for, when a mate names one ([`ground_named`]).
+const OWN_PARTS_MOST: u32 = 4096;
 
 /// Makes ground of the studio's own parts `f` names that aren't yet ([`Instance::own_part`]),
 /// whichever tool made the mate.
@@ -422,8 +426,11 @@ fn ground_named(doc: &mut Document, element: ElementId, f: &MateFeature) {
     if missing.is_empty() {
         return;
     }
-    let own: Vec<crate::ids::PartId> = super::structure::own_part_ids_shown(el)
-        .into_iter()
+    // (By what a part's id can be, not by a rebuild: a command doesn't wait for the kernel.)
+    let own: Vec<crate::ids::PartId> = el
+        .part_features()
+        .iter()
+        .flat_map(|f| (0..OWN_PARTS_MOST).map(|k| crate::ids::PartId::new(f.id, k)))
         .filter(|p| missing.contains(&super::structure::own_part_instance(*p)))
         .collect();
     if let Some(asm) = doc.element_mut(element).and_then(|e| e.assembly_slot_mut()) {
@@ -554,7 +561,7 @@ impl Command for AddMateFeature {
         let units = doc.units;
         let base = doc
             .element(self.element)
-            .map(|e| e.variable_base())
+            .map(|e| e.mate_variable_base(&units))
             .unwrap_or_default();
         if let Ok(asm) = assembly_mut(doc, self.element) {
             super::vars::refresh(&base, asm, &units);
@@ -591,7 +598,7 @@ impl Command for SetMateFeature {
         let units = doc.units;
         let base = doc
             .element(self.element)
-            .map(|e| e.variable_base())
+            .map(|e| e.mate_variable_base(&units))
             .unwrap_or_default();
         if let Ok(asm) = assembly_mut(doc, self.element) {
             super::vars::refresh(&base, asm, &units);

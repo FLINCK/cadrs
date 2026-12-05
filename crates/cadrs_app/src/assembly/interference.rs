@@ -299,6 +299,7 @@ fn sync_panel(
     let d = commands
         .spawn((
             InterferencePanel(key),
+            super::AssemblyDialog,
             DespawnOnExit(AppState::Document),
             FeatureDialog::new("interference-dialog")
                 .title(tr("asm-interference-title"))

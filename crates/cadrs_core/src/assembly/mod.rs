@@ -500,9 +500,18 @@ pub struct Assembly {
     /// controller. `None`: an ordinary assembly.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<Box<machine::MachineDef>>,
+    /// Where the node view puts the nodes of an Assembly of an earlier document (a studio
+    /// keeps its own, [`crate::document::Element::node_layout`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_layout: Option<Box<crate::configuration::NodeLayout>>,
 }
 
 impl Assembly {
+    /// Whether it places or mates anything: what makes a studio with features an assembly too.
+    pub fn places_anything(&self) -> bool {
+        !self.instances.is_empty() || !self.mates.is_empty() || !self.connectors.is_empty()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.instances.is_empty()
             && self.mates.is_empty()
@@ -515,6 +524,7 @@ impl Assembly {
             && self.exploded_views.is_empty()
             && self.items.is_empty()
             && self.machine.is_none()
+            && self.node_layout.is_none()
     }
 
     pub fn local_connector(
@@ -536,6 +546,16 @@ impl Assembly {
             .flat_map(|f| self.feature_instances(f))
             .collect();
         self.instances.retain(|i| !i.own || used.contains(&i.id));
+    }
+
+    /// Points the ground of the studio's own parts at `element`: the studio under a new id (a
+    /// copy of the tab).
+    pub fn own_at(&mut self, element: ElementId) {
+        for i in self.instances.iter_mut().filter(|i| i.own) {
+            if let InstanceSource::Part { element: e, .. } = &mut i.source {
+                *e = element;
+            }
+        }
     }
 
     /// The studio `element`'s instances with one for each part its features build (`parts`),
