@@ -5024,6 +5024,29 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
             }
             ps.sort_by(|a, b| a.0.total_cmp(&b.0));
             ps.dedup_by(|a, b| (a.0 - b.0).abs() < tol::ROUNDOFF_FINE && a.1 == b.1);
+            // A vertex of the curve inside a boundary edge splits it: an edge lying on the other
+            // surface (a bore's rim, where a second branch leaves it) crosses no face there.
+            if !sectioning {
+                for &(_, v) in &ps {
+                    let p = pool.verts[v];
+                    for &e in face_edges[fa].iter().chain(&face_edges[fb]) {
+                        let ed = &pool.edges[e];
+                        if ed.degenerate
+                            || ed.v.contains(&v)
+                            || ed.splits.iter().any(|s| s.1 == v)
+                            || !ebox[e].grow(tf).contains(&p)
+                        {
+                            continue;
+                        }
+                        let s = ed
+                            .curve
+                            .closest(&p, ed.t[0].min(ed.t[1]), ed.t[0].max(ed.t[1]));
+                        if (ed.curve.point(s) - p).norm() < tf {
+                            pool.split(e, s, v);
+                        }
+                    }
+                }
+            }
             // Intervals.
             let mut ivs: Vec<(f64, f64, Option<usize>, Option<usize>)> = Vec::new();
             if ic.closed {
