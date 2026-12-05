@@ -455,7 +455,7 @@ pub(crate) fn ball_centre_in_plane(
     };
     (-6..=12)
         .map(|k| r * 2f64.powf(k as f64 / 2.0))
-        .find_map(|along| newton(p + bis * along + g1 * (s * r)).filter(&touches))
+        .find_map(|along| newton(p + bis * along + g1 * (s * r)).filter(touches))
 }
 
 /// The centre of the ball of radius `r` rolling on both faces in the plane through `p` square
