@@ -1569,14 +1569,20 @@ pub fn after_command(doc: &mut Document) -> bool {
     for id in &refresh {
         crate::commands::refresh_studio(doc, *id);
     }
-    // What the instances and mates read of the variables follows whatever changed them (a
-    // Variable feature, a Variable Studio, the configuration).
+    let read = refresh_reading(doc, &refresh);
+    !refresh.is_empty() || read
+}
+
+/// Makes the instances and mates that read variables follow whatever changed them (a Variable
+/// feature, a Variable Studio, the configuration; an undo or a redo of one), in the studios
+/// `also` and every studio with such a reader. True if one changed.
+pub fn refresh_reading(doc: &mut Document, also: &[ElementId]) -> bool {
     let reading: Vec<ElementId> = doc
         .elements
         .iter()
         .filter(|e| {
             e.is_studio()
-                && (refresh.contains(&e.id)
+                && (also.contains(&e.id)
                     || e.assembly
                         .instances
                         .iter()
@@ -1585,7 +1591,7 @@ pub fn after_command(doc: &mut Document) -> bool {
         })
         .map(|e| e.id)
         .collect();
-    let mut changed = !refresh.is_empty();
+    let mut changed = false;
     for id in reading {
         changed |= refresh_assembly(doc, id, false);
     }

@@ -386,6 +386,8 @@ impl History {
         entry.before.restore(doc);
         crate::parts::note_regenerated(doc);
         crate::variable_studio::propagate(doc, None);
+        // (Instances and mates outside the step's scope that read what it changed.)
+        crate::configuration::refresh_reading(doc, &[]);
         crate::derived::refresh(doc);
         crate::configuration::refresh_copies(doc);
         let label = entry.label.clone();
@@ -400,6 +402,8 @@ impl History {
         entry.after.restore(doc);
         crate::parts::note_regenerated(doc);
         crate::variable_studio::propagate(doc, None);
+        // (Instances and mates outside the step's scope that read what it changed.)
+        crate::configuration::refresh_reading(doc, &[]);
         crate::derived::refresh(doc);
         crate::configuration::refresh_copies(doc);
         let label = entry.label.clone();
