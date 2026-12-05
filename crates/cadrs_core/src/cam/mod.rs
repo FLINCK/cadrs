@@ -478,14 +478,13 @@ pub fn machine_key(doc: &Document, element: ElementId) -> u64 {
         }
         seen.push(e);
         let Some(el) = doc.element(e) else { continue };
-        match el.assembly_model() {
-            Some(sub) => {
-                h.update(format!("{:?}{:?}", sub.mates, sub.instances).as_bytes());
-                sources(sub, &mut todo);
-            }
-            None => {
-                h.update(format!("{:?}", el.features()).as_bytes());
-            }
+        if let Some(sub) = el.assembly_model() {
+            h.update(format!("{:?}{:?}", sub.mates, sub.instances).as_bytes());
+            sources(sub, &mut todo);
+        }
+        // (A studio with instances builds parts of its own too.)
+        if el.assembly_model().is_none() || el.has_own_parts() {
+            h.update(format!("{:?}", el.features()).as_bytes());
         }
     }
     let b = h.finalize();

@@ -15,8 +15,8 @@ pub(crate) fn assembly_mut(
 ) -> Result<&mut Assembly, CommandError> {
     doc.element_mut(element)
         .ok_or(CommandError::ElementNotFound(element))?
-        .assembly_model_mut()
-        .ok_or_else(|| CommandError::Invalid("not an assembly".into()))
+        .assembly_slot_mut()
+        .ok_or_else(|| CommandError::Invalid("not a studio".into()))
 }
 
 fn check_ids(asm: &Assembly, ids: &[InstanceId]) -> Result<(), CommandError> {
@@ -89,6 +89,19 @@ impl Command for InsertInstance {
             }
             None => self.instance.source.element(),
         };
+        // A studio's own parts are in it already: only as its mates' ground.
+        if src == self.element && !self.instance.own {
+            return Err(CommandError::Invalid(
+                "a studio can't hold an instance of its own".into(),
+            ));
+        }
+        if self.instance.own
+            && !matches!(self.instance.source, super::InstanceSource::Part { element, part }
+                if element == self.element
+                    && self.instance.id == super::structure::own_part_instance(part))
+        {
+            return Err(CommandError::Invalid("not a part of this studio".into()));
+        }
         match self.instance.source {
             super::InstanceSource::Part { .. } => {
                 if !doc.element(src).is_some_and(|e| {
@@ -134,9 +147,9 @@ impl Command for InsertInstance {
                 }
             }
             super::InstanceSource::Assembly { .. } => {
-                if doc.element(src).and_then(|e| e.assembly_model()).is_none() {
+                if !doc.element(src).is_some_and(|e| e.is_studio()) {
                     return Err(CommandError::Invalid(
-                        "the source is not an Assembly of this document".into(),
+                        "the source is not a studio of this document".into(),
                     ));
                 }
                 if super::structure::contains_assembly(doc, src, self.element) {
@@ -427,6 +440,34 @@ fn check_feature(doc: &Document, element: ElementId, f: &MateFeature) -> Result<
     }
 }
 
+/// Makes the studio's own parts `parts` ground for mates ([`Instance::own_part`]): run before
+/// the command that adds a mate on one. Those no mate names go again with the mate
+/// ([`Assembly::prune_own`]).
+#[derive(Debug, Clone)]
+pub struct GroundOwnParts {
+    pub element: ElementId,
+    pub parts: Vec<crate::ids::PartId>,
+}
+
+impl Command for GroundOwnParts {
+    fn label(&self) -> String {
+        "Mate to a part of the studio".into()
+    }
+    fn scope(&self) -> Scope {
+        Scope::Element(self.element)
+    }
+    fn apply(&self, doc: &mut Document) -> Result<(), CommandError> {
+        let asm = assembly_mut(doc, self.element)?;
+        for part in &self.parts {
+            let own = Instance::own_part(self.element, *part);
+            if asm.instance(own.id).is_none() {
+                asm.instances.push(own);
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Adds a mate or a group (✓ of the mate or Group dialog, A6.3, A13.2) at the end of the Mate
 /// Features list, with the placements the solver found for it: one undo step.
 #[derive(Debug, Clone)]
@@ -485,6 +526,7 @@ impl Command for SetMateFeature {
             return Err(CommandError::Invalid("mate not found".into()));
         };
         *slot = self.feature.clone();
+        asm.prune_own();
         // P3F.4: a changed variable reaches the offsets that name it.
         let units = doc.units;
         let base = doc
@@ -624,6 +666,7 @@ impl Command for DeleteMateFeatures {
                 v.steps.retain(|st| !st.instances.is_empty());
             }
         }
+        asm.prune_own();
         super::folders::tidy(asm);
         // #278: the machine's axes and actuators on the deleted mates go with them.
         super::machine::commands::prune(doc, self.element);

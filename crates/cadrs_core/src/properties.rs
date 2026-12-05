@@ -496,7 +496,7 @@ pub fn exists(doc: &Document, owner: PropertyOwner) -> bool {
     match owner {
         PropertyOwner::Part { element, .. } => doc
             .element(element)
-            .is_some_and(|e| e.assembly_model().is_none()),
+            .is_some_and(|e| !matches!(e.kind, crate::document::ElementKind::Assembly)),
         PropertyOwner::Assembly { element } => doc
             .element(element)
             .is_some_and(|e| e.assembly_model().is_some()),

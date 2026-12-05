@@ -78,6 +78,9 @@ pub struct Occurrence {
     pub base: bool,
     /// Its part in the view: `top`'s own part for a part instance, else `PartId(top, k)`.
     pub view_part: PartId,
+    /// A part this very studio builds, here as ground for its mates ([`Instance::own`]): the
+    /// studio's own view shows the part itself, not this.
+    pub own: bool,
 }
 
 /// Every part of `asm` at any depth, in list order (suppressed instances and missing tabs left
@@ -104,6 +107,7 @@ fn own_occurrences(doc: &Document, inst: &Instance, out: &mut Vec<Occurrence>) {
             fixed: inst.fixed,
             base: false,
             view_part: inst.id.part_id(),
+            own: inst.own,
         }),
         InstanceSource::Studio { element, .. } => {
             for (k, part) in inst.rigid_parts(doc).iter().enumerate() {
@@ -122,11 +126,39 @@ fn own_occurrences(doc: &Document, inst: &Instance, out: &mut Vec<Occurrence>) {
                     fixed: inst.fixed,
                     base: false,
                     view_part: PartId::new(FeatureId(inst.id.0), k as u32 + 1),
+                    own: false,
                 });
             }
         }
         InstanceSource::Assembly { .. } => {}
     }
+}
+
+/// The occurrences of the parts a subassembly instance lists of its studio's own
+/// ([`Instance::parts`]): where the studio builds them, so the base its instances are placed
+/// round. `first` is the first one's place among the instance's view parts.
+fn own_part_occurrences(inst: &Instance, element: ElementId, first: usize) -> Vec<Occurrence> {
+    inst.parts
+        .iter()
+        .enumerate()
+        .map(|(j, part)| Occurrence {
+            id: derive(inst.id, own_part_instance(*part)),
+            top: inst.id,
+            child: None,
+            element,
+            part: *part,
+            index: inst.index,
+            pose: inst.pose,
+            in_top: Pose::IDENTITY,
+            in_child: Pose::IDENTITY,
+            appearance: inst.appearance,
+            hidden: inst.hidden,
+            fixed: inst.fixed,
+            base: true,
+            view_part: PartId::new(FeatureId(inst.id.0), (first + j) as u32 + 1),
+            own: false,
+        })
+        .collect()
 }
 
 fn occurrences_at(doc: &Document, asm: &Assembly, depth: usize) -> Vec<Occurrence> {
@@ -140,7 +172,7 @@ fn occurrences_at(doc: &Document, asm: &Assembly, depth: usize) -> Vec<Occurrenc
                 if depth >= MAX_DEPTH {
                     continue;
                 }
-                let Some(child) = doc.element(element).and_then(|e| e.assembly_model()) else {
+                let Some(child) = doc.element(element).and_then(|e| e.studio_assembly()) else {
                     continue;
                 };
                 // A16.2: a rigid subassembly following a Named position of its tab.
@@ -148,10 +180,11 @@ fn occurrences_at(doc: &Document, asm: &Assembly, depth: usize) -> Vec<Occurrenc
                     .follow
                     .filter(|_| !inst.flexible)
                     .and_then(|f| child.named_position(f));
-                for (k, o) in occurrences_at(doc, child, depth + 1)
-                    .into_iter()
-                    .enumerate()
-                {
+                let inner = occurrences_at(doc, child, depth + 1);
+                let mut own = own_part_occurrences(inst, element, inner.len());
+                // (A part the child mates to is already among its occurrences.)
+                own.retain(|o| !inner.iter().any(|i| derive(inst.id, i.id) == o.id));
+                for (k, o) in inner.into_iter().enumerate() {
                     let Some(c) = child.instance(o.top) else {
                         continue;
                     };
@@ -174,8 +207,10 @@ fn occurrences_at(doc: &Document, asm: &Assembly, depth: usize) -> Vec<Occurrenc
                         fixed: inst.fixed,
                         base: c.fixed,
                         view_part: PartId::new(FeatureId(inst.id.0), k as u32 + 1),
+                        own: false,
                     });
                 }
+                out.extend(own);
             }
         }
     }
@@ -271,6 +306,7 @@ impl Group {
                     fixed: place.fixed,
                     base: if deep { place.base } else { o.fixed },
                     view_part: place.view_part(j),
+                    own: false,
                 }
             })
             .collect()
@@ -328,6 +364,7 @@ fn is_leaf(doc: &Document, element: ElementId) -> bool {
 /// its own for its parts.
 fn groupable(doc: &Document, inst: &Instance) -> bool {
     matches!(inst.source, InstanceSource::Assembly { element } if is_leaf(doc, element))
+        && inst.parts.is_empty()
         && inst.follow.is_none()
         && inst.overrides.is_empty()
         && inst.appearance.is_none()
@@ -402,7 +439,7 @@ fn layout_at(
         if depth >= MAX_DEPTH {
             continue;
         }
-        let Some(child) = doc.element(element).and_then(|e| e.assembly_model()) else {
+        let Some(child) = doc.element(element).and_then(|e| e.studio_assembly()) else {
             continue;
         };
         if groupable(doc, inst) {
@@ -466,6 +503,7 @@ fn layout_at(
                     fixed: inst.fixed,
                     base: fixed_there,
                     view_part: PartId::new(FeatureId(inst.id.0), k as u32 + 1),
+                    own: false,
                 },
             ));
         }
@@ -495,6 +533,10 @@ fn layout_at(
             ));
         }
         at += c_count;
+        for o in own_part_occurrences(inst, element, c_count) {
+            loose.push((at, o));
+            at += 1;
+        }
     }
     (loose, places, at)
 }
@@ -507,6 +549,13 @@ pub fn studio_part_key(part: PartId) -> InstanceId {
     ))
 }
 
+/// The instance a studio's own part `part` is to its mates: ground, where its features build
+/// it. A mate connector on it names this id; in a parent, [`derive`] of the subassembly's
+/// instance and this.
+pub fn own_part_instance(part: PartId) -> InstanceId {
+    derive(InstanceId::OWN, studio_part_key(part))
+}
+
 /// True if the Assembly tab `container` is `target` or has it inside, at any depth.
 pub fn contains_assembly(doc: &Document, container: ElementId, target: ElementId) -> bool {
     fn walk(doc: &Document, el: ElementId, target: ElementId, depth: usize) -> bool {
@@ -516,7 +565,7 @@ pub fn contains_assembly(doc: &Document, container: ElementId, target: ElementId
         if depth > MAX_DEPTH {
             return true;
         }
-        let Some(asm) = doc.element(el).and_then(|e| e.assembly_model()) else {
+        let Some(asm) = doc.element(el).and_then(|e| e.studio_assembly()) else {
             return false;
         };
         asm.instances.iter().any(|i| match i.source {
@@ -649,7 +698,7 @@ fn solver_model_at(doc: &Document, asm: &Assembly, depth: usize) -> Assembly {
         }
         let Some(child) = doc
             .element(inst.source.element())
-            .and_then(|e| e.assembly_model())
+            .and_then(|e| e.studio_assembly())
         else {
             continue;
         };

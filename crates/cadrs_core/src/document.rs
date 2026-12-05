@@ -263,13 +263,12 @@ impl Element {
 
     /// A Part Studio's configuration ([`crate::configuration`]), when it has inputs.
     pub fn configuration(&self) -> Option<&crate::configuration::Configuration> {
-        (matches!(self.kind, ElementKind::PartStudio { .. }) && !self.configuration.is_empty())
-            .then_some(&self.configuration)
+        (self.is_studio() && !self.configuration.is_empty()).then_some(&self.configuration)
     }
 
     /// A Part Studio's configuration for writing (`None` for another kind of element).
     pub fn configuration_mut(&mut self) -> Option<&mut crate::configuration::Configuration> {
-        matches!(self.kind, ElementKind::PartStudio { .. }).then_some(&mut self.configuration)
+        self.is_studio().then_some(&mut self.configuration)
     }
 
     /// Where the node view puts a Part Studio's nodes.
@@ -348,13 +347,47 @@ impl Element {
         }
     }
 
-    /// An Assembly tab's instances (P3B.1); `None` for a Part Studio.
+    /// A studio: the one kind of tab that models, with features that build parts and instances
+    /// placed by mates. (An Assembly tab of earlier documents is a studio without features.)
+    pub fn is_studio(&self) -> bool {
+        matches!(
+            self.kind,
+            ElementKind::PartStudio { .. } | ElementKind::Assembly
+        )
+    }
+
+    /// A studio's instances and mates when it has any (P3B.1); `None` for a studio that only
+    /// models parts, which then reads as a Part Studio everywhere.
     pub fn assembly_model(&self) -> Option<&crate::assembly::Assembly> {
-        matches!(self.kind, ElementKind::Assembly).then_some(&self.assembly)
+        match self.kind {
+            ElementKind::Assembly => Some(&self.assembly),
+            ElementKind::PartStudio { .. } if !self.assembly.is_empty() => Some(&self.assembly),
+            _ => None,
+        }
     }
 
     pub fn assembly_model_mut(&mut self) -> Option<&mut crate::assembly::Assembly> {
-        matches!(self.kind, ElementKind::Assembly).then_some(&mut self.assembly)
+        match self.kind {
+            ElementKind::Assembly => Some(&mut self.assembly),
+            ElementKind::PartStudio { .. } if !self.assembly.is_empty() => Some(&mut self.assembly),
+            _ => None,
+        }
+    }
+
+    /// Any studio's instances and mates, empty or not: what a parent's instance of it places.
+    pub fn studio_assembly(&self) -> Option<&crate::assembly::Assembly> {
+        self.is_studio().then_some(&self.assembly)
+    }
+
+    /// Any studio's instances and mates for writing, empty or not: where a command puts the
+    /// first instance.
+    pub fn assembly_slot_mut(&mut self) -> Option<&mut crate::assembly::Assembly> {
+        self.is_studio().then_some(&mut self.assembly)
+    }
+
+    /// Whether the studio builds parts of its own beside its instances.
+    pub fn has_own_parts(&self) -> bool {
+        self.is_studio() && !self.features().is_empty()
     }
 
     /// The feature list as the user sees it. A rebuild takes [`Self::active_features`] or
@@ -364,6 +397,14 @@ impl Element {
         match &self.kind {
             ElementKind::PartStudio { features, .. } => features,
             _ => &[],
+        }
+    }
+
+    /// Makes an Assembly of an earlier document a studio that holds features too (its first
+    /// feature is about to be added); its instances and mates stay.
+    pub fn hold_features(&mut self) {
+        if matches!(self.kind, ElementKind::Assembly) {
+            self.kind = Element::part_studio(String::new()).kind;
         }
     }
 

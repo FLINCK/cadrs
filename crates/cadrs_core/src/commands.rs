@@ -269,6 +269,7 @@ fn insert_feature(
     let el = doc
         .element_mut(element)
         .ok_or(CommandError::ElementNotFound(element))?;
+    el.hold_features();
     let at = el.rollback_index();
     let ElementKind::PartStudio {
         features, rollback, ..
