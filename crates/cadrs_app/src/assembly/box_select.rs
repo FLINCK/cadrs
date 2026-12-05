@@ -179,7 +179,7 @@ pub(super) fn box_select(
     let in_studio = doc
         .as_deref()
         .and_then(|d| d.active_element())
-        .is_some_and(|e| matches!(e.kind, cadrs_core::ElementKind::PartStudio { .. }));
+        .is_some_and(|e| e.is_studio());
     let plain_studio = !in_assembly
         && !studio_box
         && in_studio

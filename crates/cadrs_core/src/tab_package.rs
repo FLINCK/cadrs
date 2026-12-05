@@ -316,7 +316,7 @@ pub fn paste_features(
         .elements
         .iter()
         .find(|e| e.id == element)
-        .filter(|e| matches!(e.kind, ElementKind::PartStudio { .. }))
+        .filter(|e| e.is_studio())
         .ok_or("Features are pasted into a Part Studio")?;
     let mut from = package
         .elements

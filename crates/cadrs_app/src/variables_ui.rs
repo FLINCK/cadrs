@@ -446,10 +446,7 @@ pub fn begin_variable(world: &mut World) {
     let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() else {
         return;
     };
-    let Some(el) = doc
-        .active_element()
-        .filter(|e| matches!(e.kind, ElementKind::PartStudio { .. }))
-    else {
+    let Some(el) = doc.active_element().filter(|e| e.is_studio()) else {
         return;
     };
     let element = el.id;

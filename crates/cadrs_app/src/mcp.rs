@@ -1495,7 +1495,7 @@ pub fn part_studio(d: &ActiveDocument, name: Option<&str>) -> Result<ElementId, 
             .ok_or_else(|| format!("no tab named {n:?}"))?,
         None => d.active_element().ok_or("no tab is active")?,
     };
-    if !matches!(e.kind, ElementKind::PartStudio { .. }) {
+    if !e.is_studio() {
         return Err(format!(
             "{:?} is a {}, not a Part Studio",
             e.name,
@@ -1529,10 +1529,7 @@ pub(crate) fn describe_with(
     if let Some(o) = out.as_object_mut() {
         o.extend(extra);
     }
-    let Some(e) = d
-        .active_element()
-        .filter(|e| matches!(e.kind, ElementKind::PartStudio { .. }))
-    else {
+    let Some(e) = d.active_element().filter(|e| e.is_studio()) else {
         return Ok(out);
     };
     let (name, features, props) = (

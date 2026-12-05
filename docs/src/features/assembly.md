@@ -45,6 +45,8 @@ then **Instances**, **Mate Features** and **Parts**.
   the mate lands on the Origin, turned to face that plane.
 - A configuration of the studio can suppress an instance or a mate, drive a mate's offset, and
   choose the configuration an instance shows (see [Node view](../concepts/window.md#node-view)).
+  Right-click an instance or a mate and pick **Configure ▸** to add its column to the studio's
+  Configuration panel, or wire it in the node view.
 - A drawing, a bill of materials, an export and an instance of the studio elsewhere all take the
   parts it builds together with the instances it places.
 - **Insert** lists every other studio. One with a configuration shows its inputs in the dialog,

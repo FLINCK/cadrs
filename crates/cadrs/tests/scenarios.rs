@@ -398,6 +398,24 @@ fn scenario_studio_sketch_keys() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_studio_assembly_takes_features() {
+    run_scenario("studio_assembly_takes_features");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_studio_own_parts_late() {
+    run_scenario("studio_own_parts_late");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_studio_configure_instance() {
+    run_scenario("studio_configure_instance");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_studio_sketch_drag() {
     run_scenario("studio_sketch_drag");
 }

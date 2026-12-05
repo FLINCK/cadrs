@@ -1600,6 +1600,7 @@ pub fn instances_take_pointer(doc: &ActiveDocument, modelling: Option<&Modelling
 fn follow_own_parts(
     mut doc: Option<ResMut<ActiveDocument>>,
     budget: Option<Res<crate::parts::RebuildBudget>>,
+    mut parts: Option<ResMut<AssemblyParts>>,
     mut seen: Local<u64>,
 ) {
     use cadrs_core::assembly::structure;
@@ -1610,6 +1611,10 @@ fn follow_own_parts(
         *seen = now;
         if let Some(d) = doc.as_mut() {
             d.set_changed();
+        }
+        // (The same document places other parts now.)
+        if let Some(p) = parts.as_mut() {
+            p.seen = None;
         }
     }
 }

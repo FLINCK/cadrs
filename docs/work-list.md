@@ -248,10 +248,13 @@ Part Studios and assemblies are one kind of tab; the node graph is the model, th
 left its flat reading.
 
 - ✔ One studio holds features, instances and mates (an Assembly tab of an earlier document opens
-  as a studio without features, and takes features when the first is added). One left panel
+  as a studio without features, and takes features when the first is added: every feature tool
+  starts in it). One left panel
   (Nodes, Instances, Mate Features, Parts), one toolbar with an Assembly tab.
 - ✔ Configurations of assembly content (#490): an input suppresses an instance or a mate, drives
   a mate's offset or angle, and picks an instance's configuration.
+  The Configuration panel opens in every studio, and an instance's or a mate's menu has
+  Configure ▸ for its columns.
 - ✔ Node view of a studio's instances and mates: an instance is one Studio node whose sockets are
   its source's configuration inputs, opened into a box of the source's nodes; mates are nodes.
 - ✔ Mates to the parts a studio's own features build (they are ground), and default planes as

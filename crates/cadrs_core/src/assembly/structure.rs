@@ -271,11 +271,14 @@ pub fn own_part_ids(el: &crate::document::Element) -> Vec<PartId> {
         m.pending = None;
         return m.ids.clone();
     }
-    if !m.pending.as_ref().is_some_and(|(f, _)| *f == features) {
+    // (Only the walk that asks for a rebuild waits for it: the next ones look.)
+    if m.pending.as_ref().is_some_and(|(f, _)| *f == features) {
+        m.take_done(Some(std::time::Duration::ZERO));
+    } else {
         let p = crate::rebuild::request(features.clone());
         m.pending = Some((features, p));
+        m.take_done(wait);
     }
-    m.take_done(wait);
     // (A walk that got the parts of before is told when the rebuild has others.)
     m.walked = m.pending.is_some();
     m.ids.clone()

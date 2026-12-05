@@ -243,7 +243,10 @@ fn candidates(world: &mut World) -> Vec<(ElementId, PartId, String, String)> {
             .doc
             .elements
             .iter()
-            .filter(|e| e.assembly_model().is_none() || e.has_own_parts())
+            // (Not the studio's own parts: they are in it already.)
+            .filter(|e| {
+                (e.assembly_model().is_none() || e.has_own_parts()) && Some(e.id) != doc.active
+            })
         {
             let Some(b) = parts.build(&doc.doc, e.id) else {
                 continue;

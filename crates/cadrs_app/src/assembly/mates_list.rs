@@ -1594,6 +1594,17 @@ pub fn open_mate_menu(world: &mut World, at: Vec2, mate: MateId) {
     } else {
         MenuItem::new("mate-suppress", tr("common-suppress"))
     };
+    // #490: its suppression and its offset as columns of the studio's table.
+    let configure = {
+        let doc = &world.resource::<ActiveDocument>().doc;
+        let targets = cadrs_core::configuration::assembly_targets::configurable_mate(&f);
+        match doc.element(element) {
+            Some(el) => {
+                crate::configuration_ui::configure_assembly_entries(doc, el, &targets, "mate")
+            }
+            None => MenuItem::new("mate-configure", tr("config-configure")).disabled(true),
+        }
+    };
     // Expand ▸ / Collapse ▸: what to open or close (the mate's connectors).
     // (P3B.8 judge: a Replicate expands to its mates; P3B.9: a relation to its mates.)
     let what = tr(if is_mate {
@@ -1650,6 +1661,7 @@ pub fn open_mate_menu(world: &mut World, at: Vec2, mate: MateId) {
             .disabled(!movable),
         )
         .item(suppress)
+        .item(configure)
         .separator()
         .item(MenuItem::new("mate-animate", tr("asm-animate-ellipsis")).disabled(!movable))
         .item(off("mate-comment", &tr("common-add-comment")).icon("comments"))
@@ -1757,6 +1769,14 @@ fn act(world: &mut World, menu: MateMenu, item: &str) {
                 world.resource_mut::<crate::viewport::Selection>().0.clear();
                 world.resource_mut::<super::triad::Triad>().frame = None;
             }
+        }
+        s if s.starts_with("mate-configure-") => {
+            let targets = model
+                .as_ref()
+                .and_then(|m| m.mate(mate))
+                .map(cadrs_core::configuration::assembly_targets::configurable_mate)
+                .unwrap_or_default();
+            crate::configuration_ui::configure_assembly_action(world, &targets, s);
         }
         "mate-suppress" | "mate-unsuppress" => {
             super::run(

@@ -3699,8 +3699,7 @@ fn on_tab_context_menu(
     // Grouped like Onshape's tab menu (reference/onshape/tab_menu/tab-bar-wmenu-01.png).
     let el = doc.doc.element(tab.0);
     let name = el.map(|e| e.name.clone()).unwrap_or_default();
-    let is_part_studio =
-        el.is_some_and(|e| matches!(e.kind, cadrs_core::ElementKind::PartStudio { .. }));
+    let is_part_studio = el.is_some_and(|e| e.is_studio());
     let is_drawing = el.is_some_and(|e| matches!(e.kind, cadrs_core::ElementKind::Drawing(_)));
     // P3H.3: a PCB Studio can't be drawn (Create Drawing of … is off, as on a drawing).
     let is_pcb = el.is_some_and(|e| e.pcb().is_some());

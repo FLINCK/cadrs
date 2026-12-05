@@ -261,6 +261,11 @@ impl Command for ReplaceInstances {
                 "instances are replaced by a part".into(),
             ));
         };
+        if studio == self.element {
+            return Err(CommandError::Invalid(
+                "a studio's own part is in it already".into(),
+            ));
+        }
         if !doc
             .element(studio)
             .is_some_and(|e| matches!(e.kind, crate::document::ElementKind::PartStudio { .. }))

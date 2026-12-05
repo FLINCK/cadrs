@@ -757,12 +757,9 @@ fn on_part_context_menu(
         ));
     // Configure ▸ its properties (per configuration; `crate::configuration_ui`).
     let menu = match (doc.as_deref(), el) {
-        (Some(d), Some(e)) if matches!(e.kind, cadrs_core::ElementKind::PartStudio { .. }) => menu
-            .item(crate::configuration_ui::configure_property_entries(
-                e,
-                &d.doc.properties,
-                row.0,
-            )),
+        (Some(d), Some(e)) if e.is_studio() => menu.item(
+            crate::configuration_ui::configure_property_entries(e, &d.doc.properties, row.0),
+        ),
         _ => menu,
     };
     let menu = menu.separator().item(

@@ -31,7 +31,7 @@ use bevy::ui::{InteractionDisabled, UiTransform};
 use cadrs_core::commands::{
     AddSketch, DeleteFeature, ReplaceFeature, SetSketchImprinting, SetSketchPlane,
 };
-use cadrs_core::{ElementId, ElementKind, Feature, FeatureId};
+use cadrs_core::{ElementId, Feature, FeatureId};
 use cadrs_sketch::{ConstraintKind, PlaneRef};
 use cadrs_ui::ShortcutKey;
 use cadrs_ui::i18n::{tr, tr_with};
@@ -503,11 +503,7 @@ pub fn begin_sketch_on(world: &mut World, plane: Option<PlaneRef>) {
     let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() else {
         return;
     };
-    let Some(element) = doc
-        .active_element()
-        .filter(|e| matches!(e.kind, ElementKind::PartStudio { .. }))
-        .map(|e| e.id)
-    else {
+    let Some(element) = doc.active_element().filter(|e| e.is_studio()).map(|e| e.id) else {
         return;
     };
     let feature = FeatureId::new();

@@ -2805,8 +2805,7 @@ fn sync_planes_with_document(
 ) {
     let studio = doc.as_ref().and_then(|d| {
         let el = d.active_element()?;
-        matches!(el.kind, cadrs_core::ElementKind::PartStudio { .. })
-            .then(|| (el.id, el.hidden_planes()))
+        el.is_studio().then(|| (el.id, el.hidden_planes()))
     });
     let (Some(mut doc), Some((element, mut hidden))) = (doc, studio) else {
         *seen = None;
