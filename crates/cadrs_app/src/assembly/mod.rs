@@ -1587,11 +1587,9 @@ const LOOKING: [&str; 6] = [
 #[derive(Component, Debug, Default, Clone, Copy)]
 pub struct AssemblyDialog;
 
-/// Whether the active studio's instances take the pointer: not while a feature is made in a
-/// studio that builds parts too.
+/// Whether the active studio's instances take the pointer: not while a feature is made.
 pub fn instances_take_pointer(doc: &ActiveDocument, modelling: Option<&Modelling>) -> bool {
-    active_assembly(doc).is_some()
-        && !(modelling.is_some_and(|m| m.0) && doc.mixed_studio().is_some())
+    active_assembly(doc).is_some() && !modelling.is_some_and(|m| m.0)
 }
 
 /// Has a walk of what a studio places wait for the kernel as long as a frame waits for a

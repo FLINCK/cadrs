@@ -887,7 +887,7 @@ fn modeling_keys(
         }
         let part_studio = *kind == crate::viewport::ActiveKind::PartStudio;
         match k.shortcut_code() {
-            KeyCode::KeyS if shift && part_studio => commands.queue(begin_sketch),
+            KeyCode::KeyS if shift && kind.is_studio() => commands.queue(begin_sketch),
             KeyCode::Escape if !selection.0.is_empty() => selection.0.clear(),
             KeyCode::Delete | KeyCode::Backspace if part_studio => {
                 let features: Vec<FeatureId> = selection

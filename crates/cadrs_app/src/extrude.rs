@@ -1135,26 +1135,14 @@ fn extrude_keys(
             continue;
         }
         match k.shortcut_code() {
-            KeyCode::KeyE
-                if shift
-                    && session.is_none()
-                    && *kind == crate::viewport::ActiveKind::PartStudio =>
-            {
+            KeyCode::KeyE if shift && session.is_none() && kind.is_studio() => {
                 commands.queue(begin_extrude)
             }
-            KeyCode::KeyW
-                if shift
-                    && session.is_none()
-                    && *kind == crate::viewport::ActiveKind::PartStudio =>
-            {
+            KeyCode::KeyW if shift && session.is_none() && kind.is_studio() => {
                 commands.queue(crate::revolve::begin_revolve)
             }
             // P3.6: Shift+F, Fillet.
-            KeyCode::KeyF
-                if shift
-                    && session.is_none()
-                    && *kind == crate::viewport::ActiveKind::PartStudio =>
-            {
+            KeyCode::KeyF if shift && session.is_none() && kind.is_studio() => {
                 commands.queue(|world: &mut World| {
                     crate::applied::begin(world, crate::applied::AppliedKind::Fillet)
                 })

@@ -1428,6 +1428,9 @@ pub fn refresh_assembly(doc: &mut Document, element: ElementId, text: bool) -> b
 /// anything changed (the studios refreshed then).
 pub fn after_command(doc: &mut Document) -> bool {
     migrate(doc);
+    for el in &mut doc.elements {
+        el.settle();
+    }
     let units = doc.units;
     let mut refresh = Vec::new();
     // The configurations the instances' inputs are of (only where one is configured).

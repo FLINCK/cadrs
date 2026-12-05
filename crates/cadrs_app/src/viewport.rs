@@ -407,6 +407,13 @@ pub enum ActiveKind {
 }
 
 impl ActiveKind {
+    /// A tab of features, instances and mates, however it is worked now.
+    pub fn is_studio(self) -> bool {
+        matches!(self, Self::PartStudio | Self::Assembly)
+    }
+}
+
+impl ActiveKind {
     /// True for a tab with no 3D view (a drawing's sheet, a render).
     pub fn is_flat(self) -> bool {
         matches!(

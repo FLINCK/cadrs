@@ -260,8 +260,9 @@ left its flat reading.
 - ✔ Mates to the parts a studio's own features build (they are ground), and default planes as
   mate references (#434). The assembly tools open on any studio, before it places anything.
 - ✔ A parent's instance of a studio takes every part the studio builds with what it places.
-- ✔ Earlier documents open unchanged (an Assembly tab stays one in the file until it takes a
-  feature; where its nodes are in the node view is kept without that). A document with the new content (a Part
+- ✔ Earlier documents open unchanged (a studio with no feature that places something is an
+  Assembly tab in the file, as before: one that takes a feature and loses it again is one
+  again; where its nodes are in the node view is kept either way). A document with the new content (a Part
   Studio that places instances, or one placed whole) is written as version 6, which an earlier
   cadrs refuses; one without it stays version 5 and opens everywhere.
 - ✔ While a feature is made (a sketch, any feature's dialog) in a studio that builds parts and
@@ -286,6 +287,12 @@ left its flat reading.
   read it as an assembly only. **S**
 - ☐ A command that changes what a mate reads solves the studio's mates before it returns, so
   it waits for the parts' rebuilds (undo and redo too). Solve in the background. **M**
+- ☐ N, P and Delete on a feature are the Part Studio's keys only while a studio is worked as
+  one; the default planes hide while it is worked as an assembly. **S**
+- ☐ What a studio builds is remembered by its element alone, for the whole process: two
+  documents open on the same element ask for each other's rebuilds, and an export, a BOM or a
+  drawing source made before a placed studio was first built has none of its own parts. **M**
+- ☐ "Suppressed" and "Configuration" in a column's name are English in every language. **S**
 - ☐ A wire whose name nothing defines is kept and does nothing; refuse it, or show it as an
   error on the node. **S**
 - ☐ A shared session has no version check: an earlier cadrs in it drops the studio content it

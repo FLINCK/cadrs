@@ -431,6 +431,45 @@ impl Element {
         }
     }
 
+    /// A studio left with no feature that places something is an Assembly again, as an earlier
+    /// cadrs reads it (a sketch cancelled in one, an instance put into an empty studio).
+    pub fn settle(&mut self) {
+        let places = self.assembly.places_anything();
+        let ElementKind::PartStudio {
+            features,
+            parts,
+            sketch_visibility,
+            hidden_planes,
+            appearances,
+            curve_appearances,
+            folders,
+            suppressed,
+            rollback,
+            part_folders,
+            node_layout,
+        } = &mut self.kind
+        else {
+            return;
+        };
+        if !places
+            || !features.is_empty()
+            || !parts.is_empty()
+            || !sketch_visibility.is_empty()
+            || hidden_planes.iter().any(|h| *h)
+            || !appearances.is_empty()
+            || !curve_appearances.is_empty()
+            || !folders.is_empty()
+            || !suppressed.is_empty()
+            || rollback.is_some()
+            || !part_folders.is_empty()
+        {
+            return;
+        }
+        let layout = node_layout.take();
+        self.kind = ElementKind::Assembly;
+        self.assembly.node_layout = layout;
+    }
+
     /// The feature list of a Part Studio, for editing.
     pub fn features_mut(&mut self) -> Option<&mut Vec<Feature>> {
         match &mut self.kind {

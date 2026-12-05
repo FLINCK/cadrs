@@ -12,7 +12,13 @@ Scenario(
         WaitFor("create-assembly"),
         Click(ui("create-assembly")),
         Wait(10),
+        // (A sketch cancelled leaves no feature; Shift+S starts one as the button does.)
         Click(ui("sketch")),
+        WaitFor("sketch-dialog"),
+        Click(ui("sketch-dialog-cancel")),
+        Wait(5),
+        ExpectValue("features", 0.0),
+        Key("Shift+S"),
         WaitFor("sketch-dialog"),
         Click(ui("feature-top")),
         Wait(5),

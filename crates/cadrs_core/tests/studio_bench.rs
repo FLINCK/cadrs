@@ -841,3 +841,53 @@ fn a_studios_mass_has_its_own_part() {
         own + plate,
     );
 }
+
+/// A sketch started and cancelled in an Assembly of an earlier document leaves it one: the
+/// file is as an earlier cadrs reads it. A feature that stays makes it a studio of both.
+#[test]
+fn a_cancelled_sketch_leaves_an_assembly_one() {
+    use cadrs_core::commands::{AddSketch, DeleteFeature};
+    use cadrs_core::store::{SCHEMA_VERSION, STUDIO_VERSION, written_version};
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/issue191_assembly_tests.ron"
+    );
+    let mut d = cadrs_core::Store::parse_document(&std::fs::read_to_string(path).unwrap())
+        .unwrap()
+        .document;
+    let asm = d
+        .elements
+        .iter()
+        .find(|e| matches!(e.kind, cadrs_core::ElementKind::Assembly) && !e.assembly.is_empty())
+        .unwrap()
+        .id;
+    let mut h = History::default();
+    let feature = cadrs_core::FeatureId(uuid::Uuid::from_u128(77));
+    h.execute(
+        &mut d,
+        &AddSketch {
+            element: asm,
+            feature,
+            plane: Some(cadrs_sketch::PlaneRef::Top),
+        },
+    )
+    .unwrap();
+    assert!(d.element(asm).unwrap().has_own_parts());
+    assert_eq!(written_version(&d), STUDIO_VERSION);
+    h.execute(
+        &mut d,
+        &DeleteFeature {
+            element: asm,
+            feature,
+            label: "Cancel Sketch 1".into(),
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        d.element(asm).unwrap().kind,
+        cadrs_core::ElementKind::Assembly
+    ));
+    assert_eq!(written_version(&d), SCHEMA_VERSION);
+    h.undo(&mut d).unwrap();
+    assert!(d.element(asm).unwrap().has_own_parts());
+}
