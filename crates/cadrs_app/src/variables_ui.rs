@@ -1257,10 +1257,10 @@ mod tests {
     #[test]
     fn a_studio_that_places_an_instance_keeps_its_variables() {
         use cadrs_core::assembly::{Instance, InstanceId, InstanceSource, Pose};
-        let (mut app, element, _) = dialog_app();
+        let (mut app, _, _) = dialog_app();
         app.add_systems(Update, sync_active_variables);
         let mut doc = app.world_mut().resource_mut::<ActiveDocument>();
-        let other = cadrs_core::Element::part_studio("Other".into());
+        let other = cadrs_core::Element::part_studio("Other");
         let source = InstanceSource::Studio {
             element: other.id,
             board: None,
