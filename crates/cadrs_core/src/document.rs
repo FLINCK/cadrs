@@ -240,8 +240,8 @@ impl Element {
         }
     }
 
-    /// [`Self::variable_base`], then the Variable features the studio builds: what its mates'
-    /// and instances' expressions see.
+    /// [`Self::variable_base`], then the Variable features above the rollback bar: what the
+    /// studio's mates' and instances' expressions see, as its fields show them.
     pub fn mate_variable_base(
         &self,
         units: &cadrs_sketch::units::Units,
@@ -250,7 +250,7 @@ impl Element {
         if self.features().is_empty() {
             return base;
         }
-        crate::variables::defined_with(&base, &self.assembly_features(), units)
+        crate::variables::defined_with(&base, &self.active_features(), units)
     }
 
     /// The Variable Studios' variables as this Part Studio's or Assembly's expressions see
@@ -379,9 +379,7 @@ impl Element {
     pub fn assembly_model(&self) -> Option<&crate::assembly::Assembly> {
         match self.kind {
             ElementKind::Assembly => Some(&self.assembly),
-            ElementKind::PartStudio { .. } if self.assembly.places_anything() => {
-                Some(&self.assembly)
-            }
+            ElementKind::PartStudio { .. } if self.assembly.has_content() => Some(&self.assembly),
             _ => None,
         }
     }
@@ -389,7 +387,7 @@ impl Element {
     pub fn assembly_model_mut(&mut self) -> Option<&mut crate::assembly::Assembly> {
         match self.kind {
             ElementKind::Assembly => Some(&mut self.assembly),
-            ElementKind::PartStudio { .. } if self.assembly.places_anything() => {
+            ElementKind::PartStudio { .. } if self.assembly.has_content() => {
                 Some(&mut self.assembly)
             }
             _ => None,

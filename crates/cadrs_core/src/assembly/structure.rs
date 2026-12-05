@@ -158,25 +158,69 @@ struct OwnParts {
     seen: (usize, usize, u64),
     features: Vec<crate::Feature>,
     ids: Vec<PartId>,
-    /// The rebuild of changed features that is under way ([`own_parts_in_background`]).
+    /// The rebuild of changed features that is under way.
     pending: Option<(Vec<crate::Feature>, crate::rebuild::Pending)>,
+    /// Whether a walk took `ids` while `pending` was under way.
+    walked: bool,
+    /// [`POLLS`] when a walk last asked.
+    asked: u64,
 }
 
 static OWN_PARTS: std::sync::Mutex<Option<std::collections::HashMap<ElementId, OwnParts>>> =
     std::sync::Mutex::new(None);
-static IN_BACKGROUND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// How long a walk waits for a studio's rebuild, in ms (`u64::MAX`: until it is done).
+static WAIT_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
 static FOUND: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// For an app: a studio whose features changed keeps the parts it had until its rebuild is
-/// done, so no walk waits for the kernel; [`own_parts_found`] then moves.
-pub fn own_parts_in_background(on: bool) {
-    IN_BACKGROUND.store(on, std::sync::atomic::Ordering::Relaxed);
+/// For an app: a walk waits at most `wait` for a studio's rebuild and has the parts it had
+/// before (none, the first time) until [`poll_own_parts`] finds it done. `None` waits for
+/// every rebuild, as a walk does unless told.
+pub fn own_parts_wait(wait: Option<std::time::Duration>) {
+    let ms = wait.map_or(u64::MAX, |d| (d.as_millis() as u64).min(u64::MAX - 1));
+    WAIT_MS.store(ms, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Counts the background rebuilds that changed a studio's parts: when it moves, what was
-/// walked before is out of date.
+/// Counts the rebuilds that changed a studio's parts after a walk had them: when it moves,
+/// what was walked before is out of date.
 pub fn own_parts_found() -> u64 {
     FOUND.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// How many [`poll_own_parts`] a studio no walk asks about is remembered for.
+const KEPT_POLLS: u64 = 20_000;
+static POLLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Takes the rebuilds that are done and forgets the studios no walk has asked about for long
+/// (a closed document's): an app calls it every frame.
+pub fn poll_own_parts() {
+    let now = POLLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    let Ok(mut memo) = OWN_PARTS.lock() else {
+        return;
+    };
+    let Some(memo) = memo.as_mut() else {
+        return;
+    };
+    memo.retain(|_, m| m.pending.is_some() || now - m.asked < KEPT_POLLS);
+    for m in memo.values_mut() {
+        m.take_done(Some(std::time::Duration::ZERO));
+    }
+}
+
+impl OwnParts {
+    /// Takes the pending rebuild if it is done within `wait`.
+    fn take_done(&mut self, wait: Option<std::time::Duration>) {
+        let Some(build) = self.pending.as_mut().and_then(|(_, p)| p.wait(wait)) else {
+            return;
+        };
+        let (features, _) = self.pending.take().expect("checked above");
+        let ids = solid_ids(&build);
+        if ids != self.ids && self.walked {
+            FOUND.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.features = features;
+        self.ids = ids;
+        self.walked = false;
+    }
 }
 
 fn solid_ids(build: &crate::rebuild::Build) -> Vec<PartId> {
@@ -197,59 +241,44 @@ pub fn own_part_ids(el: &crate::document::Element) -> Vec<PartId> {
         el.features().len(),
         crate::command::revision_now(),
     );
+    let ms = WAIT_MS.load(std::sync::atomic::Ordering::Relaxed);
+    let wait = (ms != u64::MAX).then(|| std::time::Duration::from_millis(ms));
     let Ok(mut memo) = OWN_PARTS.lock() else {
         return solid_ids(&crate::rebuild::build(&el.assembly_features()));
     };
     let memo = memo.get_or_insert_with(Default::default);
-    if let Some(m) = memo.get(&el.id)
+    let now = POLLS.load(std::sync::atomic::Ordering::Relaxed);
+    if let Some(m) = memo.get_mut(&el.id)
         && m.seen == seen
         && m.pending.is_none()
     {
+        m.asked = now;
         return m.ids.clone();
     }
     let features: Vec<crate::Feature> = el.assembly_features().into_owned();
-    if let Some(m) = memo.get_mut(&el.id) {
-        if m.features == features {
-            m.seen = seen;
-            m.pending = None;
-            return m.ids.clone();
-        }
-        if IN_BACKGROUND.load(std::sync::atomic::Ordering::Relaxed) {
-            if !m.pending.as_ref().is_some_and(|(f, _)| *f == features) {
-                let p = crate::rebuild::request(features.clone());
-                m.pending = Some((features, p));
-            }
-            let done = m
-                .pending
-                .as_mut()
-                .and_then(|(_, p)| p.wait(Some(std::time::Duration::ZERO)));
-            if let Some(build) = done {
-                let (features, _) = m.pending.take().expect("checked above");
-                let ids = solid_ids(&build);
-                if ids != m.ids {
-                    FOUND.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                }
-                *m = OwnParts {
-                    seen,
-                    features,
-                    ids,
-                    pending: None,
-                };
-            }
-            return m.ids.clone();
-        }
+    let m = memo.entry(el.id).or_insert_with(|| OwnParts {
+        seen,
+        // (No studio's features: a first rebuild is always asked for.)
+        features: vec![],
+        ids: vec![],
+        pending: None,
+        walked: false,
+        asked: now,
+    });
+    m.seen = seen;
+    m.asked = now;
+    if m.features == features {
+        m.pending = None;
+        return m.ids.clone();
     }
-    let ids = solid_ids(&crate::rebuild::build(&features));
-    memo.insert(
-        el.id,
-        OwnParts {
-            seen,
-            features,
-            ids: ids.clone(),
-            pending: None,
-        },
-    );
-    ids
+    if !m.pending.as_ref().is_some_and(|(f, _)| *f == features) {
+        let p = crate::rebuild::request(features.clone());
+        m.pending = Some((features, p));
+    }
+    m.take_done(wait);
+    // (A walk that got the parts of before is told when the rebuild has others.)
+    m.walked = m.pending.is_some();
+    m.ids.clone()
 }
 
 fn occurrences_at(doc: &Document, asm: &Assembly, depth: usize) -> Vec<Occurrence> {

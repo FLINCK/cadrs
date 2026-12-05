@@ -95,8 +95,6 @@ pub struct AssemblyPlugin;
 
 impl Plugin for AssemblyPlugin {
     fn build(&self, app: &mut App) {
-        // (A walk of what a studio places never waits for the kernel here.)
-        cadrs_core::assembly::structure::own_parts_in_background(true);
         app.init_resource::<AssemblyParts>()
             .init_resource::<AssemblyMode>()
             .init_resource::<Modelling>()
@@ -1574,6 +1572,17 @@ pub struct AssemblyMode(pub bool);
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Modelling(pub bool);
 
+/// The dialogs outside this module that make no feature (they show, colour or bring in), so
+/// are not [`Modelling`].
+const LOOKING: [&str; 6] = [
+    "appearance-dialog",
+    "draft-analysis-dialog",
+    "import-dialog",
+    "replace-reference-dialog",
+    "section-dialog",
+    "sim-load-dialog",
+];
+
 /// Marks an assembly tool's dialog, which is not [`Modelling`].
 #[derive(Component, Debug, Default, Clone, Copy)]
 pub struct AssemblyDialog;
@@ -1585,10 +1594,18 @@ pub fn instances_take_pointer(doc: &ActiveDocument, modelling: Option<&Modelling
         && !(modelling.is_some_and(|m| m.0) && doc.mixed_studio().is_some())
 }
 
-/// Marks the document changed when a placed studio's rebuild found other parts than the walk
-/// before it had ([`cadrs_core::assembly::structure::own_parts_found`]).
-fn follow_own_parts(mut doc: Option<ResMut<ActiveDocument>>, mut seen: Local<u64>) {
-    let now = cadrs_core::assembly::structure::own_parts_found();
+/// Has a walk of what a studio places wait for the kernel as long as a frame waits for a
+/// rebuild, and marks the document changed when a rebuild found other parts than a walk had
+/// ([`cadrs_core::assembly::structure::own_parts_found`]).
+fn follow_own_parts(
+    mut doc: Option<ResMut<ActiveDocument>>,
+    budget: Option<Res<crate::parts::RebuildBudget>>,
+    mut seen: Local<u64>,
+) {
+    use cadrs_core::assembly::structure;
+    structure::own_parts_wait(budget.and_then(|b| b.0));
+    structure::poll_own_parts();
+    let now = structure::own_parts_found();
     if *seen != now {
         *seen = now;
         if let Some(d) = doc.as_mut() {
@@ -1617,7 +1634,7 @@ fn sync_assembly_mode(
     (studio_mode, q_dialogs): (
         Option<Res<State<crate::sketch::PartStudioMode>>>,
         Query<
-            (),
+            &Name,
             (
                 With<cadrs_ui::FeatureDialogState>,
                 Without<AssemblyDialog>,
@@ -1638,7 +1655,7 @@ fn sync_assembly_mode(
         || tools.6.is_some()
         || !asm.preview.is_empty()
         || !asm.ghosts.is_empty();
-    let modelling = !q_dialogs.is_empty()
+    let modelling = q_dialogs.iter().any(|n| !LOOKING.contains(&n.as_str()))
         || studio_mode.is_some_and(|m| *m.get() == crate::sketch::PartStudioMode::Sketching);
     modelling_now.set_if_neq(Modelling(modelling));
     let picked = mates.is_some_and(|m| m.0.is_some())

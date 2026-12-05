@@ -776,3 +776,68 @@ fn a_copy_of_a_studio_grounds_its_own_parts() {
     let occ = structure::occurrences(&b.d, el.assembly_model().unwrap());
     assert!(occ.iter().all(|o| o.element != b.bench), "{occ:?}");
 }
+
+/// A drawing's view of one part of a studio that places instances is that part's, and a view of
+/// the whole studio is the assembly's.
+#[test]
+fn a_part_view_is_the_parts_in_a_studio_that_places() {
+    use cadrs_drawing::{Drawing, NamedView, ObjectRef, Scale, View};
+    let b = Bench::new();
+    let part = ObjectRef {
+        element: b.bench.0,
+        part: Some((wh::BENCH_PART.feature.0, wh::BENCH_PART.index)),
+    };
+    let whole = ObjectRef {
+        element: b.bench.0,
+        part: None,
+    };
+    let mut d = Drawing::from_template(
+        &cadrs_drawing::template::builtin("ANSI_A_MM.dwt").unwrap(),
+        Some(part),
+    );
+    let src = cadrs_core::drawing_source::live_source(&b.d, b.bench).unwrap();
+    let mut views = Vec::new();
+    for r in [part, whole] {
+        let mut v = View::base(r, NamedView::Top, Scale::new(1, 2), [140.0, 110.0]);
+        v.source_hash = Some(src.hash_of(r.part).expect("the source has the view's hash"));
+        d.sheets[0].views.push(v.clone());
+        views.push(v);
+    }
+    d.sources.push(src);
+    let g = cadrs_core::drawing_export::view_geometry(&b.d, &d, &views[0]).unwrap();
+    assert_eq!(g.parts, vec![wh::BENCH_PART]);
+    let g = cadrs_core::drawing_export::view_geometry(&b.d, &d, &views[1]).unwrap();
+    assert_eq!(g.parts.len(), 2);
+    assert!(cadrs_core::drawing_source::out_of_date(&b.d, &d).is_empty());
+}
+
+/// A studio's mass is its own part's and its placed plate's.
+#[test]
+fn a_studios_mass_has_its_own_part() {
+    use cadrs_core::material;
+    use cadrs_core::properties::{PropertyOwner, mass};
+    let mut b = Bench::new();
+    for (element, part) in [(b.bench, wh::BENCH_PART), (b.plate, wh::PLATE_PART)] {
+        b.run(&cadrs_core::commands::SetPartMaterial {
+            element,
+            parts: vec![part],
+            material: material::library("Steel"),
+        });
+    }
+    let d = &b.d;
+    let mut build = |e: ElementId| Some(rebuild::build(&d.element(e)?.part_features()));
+    let mut of = |owner| mass(d, owner, &mut build).expect("every part has a material");
+    let own = of(PropertyOwner::Part {
+        element: b.bench,
+        part: wh::BENCH_PART,
+    });
+    let plate = of(PropertyOwner::Part {
+        element: b.plate,
+        part: wh::PLATE_PART,
+    });
+    assert!(own > 0.0 && plate > 0.0);
+    rel(
+        of(PropertyOwner::Assembly { element: b.bench }),
+        own + plate,
+    );
+}

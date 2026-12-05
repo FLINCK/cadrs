@@ -873,9 +873,13 @@ fn on_button(
         .is_ok_and(|n| n.as_str() == "mate-connector")
     {
         commands.queue(|world: &mut World| {
+            // (In a studio that builds parts too, while it is worked as an assembly.)
+            let assembling = world
+                .get_resource::<super::AssemblyMode>()
+                .is_some_and(|m| m.0);
             if world
                 .get_resource::<ActiveDocument>()
-                .is_some_and(super::instances_only)
+                .is_some_and(|d| super::instances_only(d) || assembling)
             {
                 open_new(world);
             }

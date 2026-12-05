@@ -625,7 +625,7 @@ impl Command for SetLocalConnector {
     fn apply(&self, doc: &mut Document) -> Result<(), CommandError> {
         let asm = doc
             .element(self.element)
-            .and_then(|e| e.assembly_model())
+            .and_then(|e| e.studio_assembly())
             .ok_or_else(|| CommandError::Invalid("not an assembly".into()))?;
         let owner = self.connector.connector.instance;
         let occ: std::collections::HashSet<InstanceId> = super::structure::occurrences(doc, asm)

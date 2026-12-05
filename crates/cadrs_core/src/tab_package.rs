@@ -260,6 +260,7 @@ impl Command for PasteFeatures {
         let el = doc
             .element_mut(self.element)
             .ok_or(CommandError::ElementNotFound(self.element))?;
+        el.hold_features();
         let at = el.rollback_index();
         let ElementKind::PartStudio {
             features,

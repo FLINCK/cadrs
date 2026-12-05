@@ -258,7 +258,7 @@ left its flat reading.
   mate references (#434). The assembly tools open on any studio, before it places anything.
 - ✔ A parent's instance of a studio takes every part the studio builds with what it places.
 - ✔ Earlier documents open unchanged (an Assembly tab stays one in the file until it takes a
-  feature or a node of it is moved in the node view). A document with the new content (a Part
+  feature; where its nodes are in the node view is kept without that). A document with the new content (a Part
   Studio that places instances, or one placed whole) is written as version 6, which an earlier
   cadrs refuses; one without it stays version 5 and opens everywhere.
 - ✔ While a feature is made (a sketch, any feature's dialog) in a studio that builds parts and
@@ -281,6 +281,8 @@ left its flat reading.
   shown today; a graph has no branches to pick yet). **M**
 - ☐ In a studio with parts and instances, Simulation bonds and a board edited in context still
   read it as an assembly only. **S**
+- ☐ A command that changes what a mate reads solves the studio's mates before it returns, so
+  it waits for the parts' rebuilds (undo and redo too). Solve in the background. **M**
 - ☐ A wire whose name nothing defines is kept and does nothing; refuse it, or show it as an
   error on the node. **S**
 - ☐ A shared session has no version check: an earlier cadrs in it drops the studio content it

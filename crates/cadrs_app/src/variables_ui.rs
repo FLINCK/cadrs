@@ -90,6 +90,7 @@ fn sync_active_variables(
     doc: Option<Res<ActiveDocument>>,
     units: Res<crate::WorkspaceUnits>,
     mut vars: ResMut<ActiveVariables>,
+    modelling: Option<Res<crate::assembly::Modelling>>,
 ) {
     let Some(doc) = doc else {
         if !vars.0.is_empty() {
@@ -97,9 +98,13 @@ fn sync_active_variables(
         }
         return;
     };
-    if !doc.is_changed() && !units.is_changed() {
+    if !doc.is_changed()
+        && !units.is_changed()
+        && !modelling.as_ref().is_some_and(|m| m.is_changed())
+    {
         return;
     }
+    let modelling = modelling.is_some_and(|m| m.0);
     let want = doc
         .active_element()
         .map(|e| match e.assembly_model() {
@@ -107,7 +112,12 @@ fn sync_active_variables(
             Some(asm) if e.has_own_parts() || !e.features().is_empty() => {
                 let own =
                     variables::defined_with(&e.variable_base(), &e.active_features(), &units.0);
-                cadrs_core::assembly::vars::defined(&own, asm, &units.0)
+                // (A feature's field doesn't read a mate's variable: its rebuild has none.)
+                if modelling {
+                    own
+                } else {
+                    cadrs_core::assembly::vars::defined(&own, asm, &units.0)
+                }
             }
             // P3F.4 (A1.8): an assembly's own variables, for its mate offsets.
             Some(asm) => cadrs_core::assembly::vars::defined(&e.variable_base(), asm, &units.0),

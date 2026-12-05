@@ -185,6 +185,30 @@ impl AssemblyState {
     }
 }
 
+/// Whether a view of `r` in drawing `d` is drawn as an assembly: of a whole studio that places
+/// instances, as the drawing's source of it was taken (a Part Studio's until the view is
+/// updated). A view of one part never is.
+pub fn view_is_assembly(
+    doc: &Document,
+    d: Option<&cadrs_drawing::Drawing>,
+    r: &cadrs_drawing::ObjectRef,
+) -> bool {
+    if r.part.is_some() {
+        return false;
+    }
+    match d.and_then(|d| d.source(r.element)) {
+        Some(src) => src.assembly.is_some(),
+        None => is_assembly(doc, ElementId(r.element)),
+    }
+}
+
+/// The state of studio `element` in a drawing source's snapshot: a Part Studio's, or the
+/// studio's own in an assembly's.
+pub fn studio_in(snapshot: &str, element: ElementId) -> Option<StudioState> {
+    StudioState::parse(snapshot)
+        .or_else(|| AssemblyState::parse(snapshot)?.studio(element).cloned())
+}
+
 /// Whether `element` of `doc` is an Assembly tab.
 pub fn is_assembly(doc: &Document, element: ElementId) -> bool {
     doc.element(element)
@@ -331,6 +355,16 @@ pub fn source_of(
                     hash: assembly_hash(doc, element, &shown, &shown_info, builds),
                 }
             }))
+            // The parts the studio itself builds: a view of one of them reads its own hash.
+            .chain(
+                state
+                    .studio(element)
+                    .zip(builds.get(&element))
+                    .map(|(st, b)| crate::drawing_source::part_hashes(b, st))
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|h| h.part.is_some()),
+            )
             .collect(),
         assembly: Some(info),
         pinned: false,

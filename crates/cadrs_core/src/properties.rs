@@ -722,7 +722,8 @@ pub fn mass(
             Some(rho * b.part(part)?.mass?.volume)
         }
         PropertyOwner::Assembly { element } => {
-            let asm = doc.element(element)?.assembly_model()?;
+            // (With the parts the studio's own features build.)
+            let asm = crate::assembly::structure::child_assembly(doc, element)?;
             let mut total = 0.0;
             for inst in asm.instances.iter().filter(|i| !i.suppressed) {
                 match inst.source {

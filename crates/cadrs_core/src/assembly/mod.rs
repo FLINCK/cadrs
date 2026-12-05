@@ -512,6 +512,17 @@ impl Assembly {
         !self.instances.is_empty() || !self.mates.is_empty() || !self.connectors.is_empty()
     }
 
+    /// Whether a studio with features reads as an assembly too: it places something, or holds
+    /// what only an assembly has (its properties, items, positions, exploded views, machine).
+    pub fn has_content(&self) -> bool {
+        self.places_anything()
+            || !self.properties.is_empty()
+            || !self.items.is_empty()
+            || !self.named_positions.is_empty()
+            || !self.exploded_views.is_empty()
+            || self.machine.is_some()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.instances.is_empty()
             && self.mates.is_empty()
