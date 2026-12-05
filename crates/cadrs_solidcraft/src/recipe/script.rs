@@ -671,7 +671,7 @@ impl Recipe {
                     "Draft",
                     |flip| {
                         FeatureKind::Draft(DraftFeature {
-                            neutral: Some(neutral.clone()),
+                            neutral: Some(neutral),
                             faces: faces.clone(),
                             angle: a,
                             angle_expr: format!("{a} deg"),
@@ -870,7 +870,7 @@ impl Recipe {
                 .iter()
                 .find(|x| x.name == e.edge)
                 .into_iter()
-                .flat_map(|x| x.faces.iter())
+                .flat_map(|x| x.name.faces.iter())
                 .filter_map(|n| part.solid.face(n)?.plane)
                 .map(|pl| unit(cross(pl.u, pl.v))[2])
                 .find(|z| z.abs() > 1.0 - 1e-9);

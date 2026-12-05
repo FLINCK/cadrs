@@ -191,3 +191,33 @@ fn a_refusal_is_judged_by_the_item() {
         assert_eq!(v.outcome, outcome, "{}", v.detail);
     }
 }
+
+/// Batch 01 of the corpus (`tests/stress_corpus`): nothing built wrong, and no fewer good
+/// items than the README's "Stress corpus" records.
+#[test]
+#[ignore = "slow: a hundred parts"]
+fn batch_01_holds_its_floor() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/stress_corpus/batch-01.jsonl"
+    );
+    let text = std::fs::read_to_string(path).unwrap();
+    let records: Vec<serde_json::Value> = text
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let mut good = 0;
+    for record in &records {
+        let v = run_item(record);
+        assert_ne!(
+            v.outcome,
+            Outcome::WrongResult,
+            "{}: {}",
+            record["id"],
+            v.detail
+        );
+        good += usize::from(v.outcome.good());
+    }
+    assert!(good >= 89, "{good} of {} good", records.len());
+}
