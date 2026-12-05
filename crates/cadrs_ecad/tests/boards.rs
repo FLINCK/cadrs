@@ -110,7 +110,7 @@ fn an_outline_a_cutout_and_a_free_hole() {
         .iter()
         .filter(|s| s.layer == Layer::Outline)
         .count();
-    assert!(edge >= 8, "{edge} outline shapes");
+    assert_eq!(edge, 8, "four sides and a four-sided cutout");
     assert!(close(b.thickness, mm(1.6)));
     let free = &b.footprints[0];
     assert!(free.footprint.attrs.board_only);

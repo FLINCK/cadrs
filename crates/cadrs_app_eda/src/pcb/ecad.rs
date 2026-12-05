@@ -31,11 +31,6 @@ fn is_gerber(p: &Path) -> bool {
     cadrs_ecad::GERBER_EXTENSIONS.contains(&extension(p).as_str())
 }
 
-/// Whether `p` is a file this module imports.
-pub fn is_ecad(p: &Path) -> bool {
-    is_altium(p) || is_gerber(p)
-}
-
 /// A Gerber set read from the folder of `entry`: every Gerber file there is offered, and the
 /// reader takes the ones that belong with `entry`.
 fn read_gerber(entry: &Path) -> Result<cadrs_ecad::Imported, String> {

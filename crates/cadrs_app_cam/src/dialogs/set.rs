@@ -1270,8 +1270,8 @@ pub(super) fn import_library(world: &mut World, path: std::path::PathBuf) {
     };
     // A Fusion library (`.tools`, or its JSON export) is read as cadrs tools; the ones cadrs
     // has no kind for are named.
-    let (read, skipped) = if cadrs_cam::fusion::is_fusion(&bytes) {
-        match cadrs_cam::fusion::read(&bytes) {
+    let (read, skipped) = if cadrs_core::cam::cadrs_cam::fusion::is_fusion(&bytes) {
+        match cadrs_core::cam::cadrs_cam::fusion::read(&bytes) {
             Ok(got) => (Ok(got.library), got.skipped),
             Err(e) => (Err(e), Vec::new()),
         }
