@@ -434,14 +434,14 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
             _ => Err("plane-shown takes a plane's name: Top, Front or Right".into()),
         };
     }
-    // The shown Assembly's instances (#265).
+    // The shown studio's instances (#265).
     if what == "instances" {
         return world
             .get_resource::<ActiveDocument>()
             .and_then(|d| d.active_element())
-            .and_then(|e| e.assembly_model())
+            .and_then(|e| e.studio_assembly())
             .map(|m| m.placed().count() as f64)
-            .ok_or_else(|| "no Assembly is shown".into());
+            .ok_or_else(|| "no studio is shown".into());
     }
     // The node view's nodes and wires (`graph-nodes`, `graph-wires`), and the shown studio's
     // mates (`mates`, `mates-suppressed`) and suppressed instances (`instances-suppressed`).

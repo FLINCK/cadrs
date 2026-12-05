@@ -3295,9 +3295,21 @@ fn sync_studio_sections(
             n.display = show(mates);
         }
     }
+    // Beside instances the studio's own parts take the rows they need, so the pane reads as one
+    // list: the parts, then what is placed among them.
+    let (grow, basis, most) = if instances {
+        (0.0, Val::Auto, Val::Percent(45.0))
+    } else {
+        (1.0, Val::Px(0.0), Val::Auto)
+    };
     for mut n in &mut q_own {
         if n.display != show(own) {
             n.display = show(own);
+        }
+        if n.flex_grow != grow {
+            n.flex_grow = grow;
+            n.flex_basis = basis;
+            n.max_height = most;
         }
     }
     for mut n in &mut q_instances {

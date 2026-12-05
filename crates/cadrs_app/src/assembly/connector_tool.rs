@@ -178,13 +178,13 @@ fn close_others(world: &mut World) {
 
 /// The Mate connector tool (the toolbar button, Ctrl+M): a new connector of the assembly.
 pub fn open_new(world: &mut World) {
+    let Some(element) = super::begin_assembling(world) else {
+        return;
+    };
     let Some(doc) = world.get_resource::<ActiveDocument>() else {
         return;
     };
-    let Some(element) = super::active_assembly(doc) else {
-        return;
-    };
-    let Some(asm) = doc.active_element().and_then(|e| e.assembly_model()) else {
+    let Some(asm) = super::active_model(doc) else {
         return;
     };
     let name = next_name(asm);
@@ -214,7 +214,7 @@ pub fn open_at_instance_origin(world: &mut World, instance: InstanceId) {
     let Some(element) = super::active_assembly(doc) else {
         return;
     };
-    let Some(asm) = doc.active_element().and_then(|e| e.assembly_model()) else {
+    let Some(asm) = super::active_model(doc) else {
         return;
     };
     let Some(inst) = asm.instance(instance) else {
@@ -410,7 +410,7 @@ pub fn connector_label(doc: &ActiveDocument, cache: &PartCache, c: &MateConnecto
     }
     match c.anchor {
         ConnectorAnchor::Explicit { feature } => {
-            let model = doc.active_element().and_then(|e| e.assembly_model());
+            let model = super::active_model(doc);
             let name = model.and_then(|m| {
                 let o = cadrs_core::assembly::structure::occurrences(&doc.doc, m)
                     .into_iter()
@@ -544,7 +544,7 @@ pub fn explicit_connectors(
         out.push((c, local.moved(&pose)));
     }
     // The subassemblies' own connectors (as Onshape shows them), on their occurrences here.
-    if let Some(m) = doc.active_element().and_then(|e| e.assembly_model()) {
+    if let Some(m) = super::active_model(doc) {
         for (owner, l) in nested_connectors(&doc.doc, m, 0) {
             let Some((pose, s)) = solid(parts, owner) else {
                 continue;

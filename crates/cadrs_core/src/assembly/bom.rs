@@ -335,9 +335,10 @@ fn structured(
                 }
             }
             InstanceSource::Assembly { element } => {
-                let Some(child) = doc.element(element).and_then(|e| e.assembly_model()) else {
+                let Some(child) = super::structure::child_assembly(doc, element) else {
                     continue;
                 };
+                let child = &*child;
                 if depth >= MAX_DEPTH {
                     continue;
                 }
@@ -502,9 +503,10 @@ fn flattened(
                 }
             }
             InstanceSource::Assembly { element } => {
-                let Some(child) = doc.element(element).and_then(|e| e.assembly_model()) else {
+                let Some(child) = super::structure::child_assembly(doc, element) else {
                     continue;
                 };
+                let child = &*child;
                 if depth >= MAX_DEPTH {
                     continue;
                 }

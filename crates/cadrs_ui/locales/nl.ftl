@@ -4817,6 +4817,7 @@ node-view-offset-y = Y-afstand
 node-view-offset-z = Z-afstand
 node-view-offset-angle = Hoek
 # An instance's node: opens it to the nodes of the studio it comes from, or closes it.
+node-view-enabled = Ingeschakeld (onderdrukt zolang onwaar)
 node-view-show-nodes = Toon de nodes
 node-view-hide-nodes = Verberg de nodes
 common-yes = Ja

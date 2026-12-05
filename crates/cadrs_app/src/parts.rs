@@ -2242,10 +2242,7 @@ fn sync_instance_layer(
     let Some(doc) = doc else {
         return;
     };
-    let mixed = doc
-        .active_element()
-        .filter(|e| e.assembly_model().is_some() && e.has_own_parts());
-    let Some(el) = mixed else {
+    let Some(el) = doc.mixed_studio() else {
         if cache.instances.is_some() {
             cache.drop_instance_layer();
         }

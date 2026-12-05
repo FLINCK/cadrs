@@ -448,7 +448,7 @@ fn whole_selection_frame(
     selection: &Selection,
     cache: &PartCache,
 ) -> Option<TriadFrame> {
-    let model = doc.active_element()?.assembly_model()?;
+    let model = super::active_model(doc)?;
     let ids = super::selected_instances(selection);
     let instance = ids
         .iter()

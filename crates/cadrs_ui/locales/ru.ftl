@@ -4817,6 +4817,7 @@ node-view-offset-y = Смещение по Y
 node-view-offset-z = Смещение по Z
 node-view-offset-angle = Угол
 # An instance's node: opens it to the nodes of the studio it comes from, or closes it.
+node-view-enabled = Включено (подавлено, пока ложно)
 node-view-show-nodes = Показать его узлы
 node-view-hide-nodes = Скрыть его узлы
 common-yes = Да

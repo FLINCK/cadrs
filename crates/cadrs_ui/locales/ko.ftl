@@ -4817,6 +4817,7 @@ node-view-offset-y = Y 오프셋
 node-view-offset-z = Z 오프셋
 node-view-offset-angle = 각도
 # An instance's node: opens it to the nodes of the studio it comes from, or closes it.
+node-view-enabled = 사용 (거짓인 동안 억제됨)
 node-view-show-nodes = 노드 표시
 node-view-hide-nodes = 노드 숨기기
 common-yes = 예

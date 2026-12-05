@@ -4817,6 +4817,7 @@ node-view-offset-y = Y 偏移
 node-view-offset-z = Z 偏移
 node-view-offset-angle = 角度
 # An instance's node: opens it to the nodes of the studio it comes from, or closes it.
+node-view-enabled = 启用（为假时抑制）
 node-view-show-nodes = 显示其节点
 node-view-hide-nodes = 隐藏其节点
 common-yes = 是

@@ -71,7 +71,7 @@ struct PartRow(ElementId, PartId);
 
 /// The part instances among `ids` (subassemblies and rigid studios are not replaced).
 fn part_instances(doc: &ActiveDocument, ids: &[InstanceId]) -> Vec<InstanceId> {
-    let Some(model) = doc.active_element().and_then(|e| e.assembly_model()) else {
+    let Some(model) = super::active_model(doc) else {
         return Vec::new();
     };
     ids.iter()

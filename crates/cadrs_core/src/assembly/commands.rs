@@ -19,6 +19,21 @@ pub(crate) fn assembly_mut(
         .ok_or_else(|| CommandError::Invalid("not a studio".into()))
 }
 
+/// [`check_ids`] of instances a person placed: a part the studio's own features build
+/// ([`Instance::own`]) is not deleted, hidden or freed as an instance.
+fn check_placed(asm: &Assembly, ids: &[InstanceId]) -> Result<(), CommandError> {
+    check_ids(asm, ids)?;
+    match ids
+        .iter()
+        .find(|i| asm.instance(**i).is_some_and(|i| i.own))
+    {
+        Some(_) => Err(CommandError::Invalid(
+            "a part this studio builds is not an instance".into(),
+        )),
+        None => Ok(()),
+    }
+}
+
 fn check_ids(asm: &Assembly, ids: &[InstanceId]) -> Result<(), CommandError> {
     if ids.is_empty() {
         return Err(CommandError::Invalid("no instances".into()));
@@ -211,7 +226,7 @@ impl Command for DeleteInstances {
             );
         }
         let asm = assembly_mut(doc, self.element)?;
-        check_ids(asm, &self.instances)?;
+        check_placed(asm, &self.instances)?;
         // P3B.8: a Replicate whose seed (or the seed mate's other instance) goes takes its copies
         // with it; a copy deleted leaves it.
         let mut with: Vec<InstanceId> = Vec::new();
@@ -276,6 +291,7 @@ impl Command for DeleteInstances {
         // P3B.9: a relation goes with its mates.
         asm.drop_orphan_relations();
         super::folders::tidy(asm);
+        asm.prune_own();
         // #278: so do the machine's axes, actuators and mounts on them.
         super::machine::commands::prune(doc, self.element);
         Ok(())
@@ -334,7 +350,7 @@ impl Command for SetInstancesHidden {
     }
     fn apply(&self, doc: &mut Document) -> Result<(), CommandError> {
         let asm = assembly_mut(doc, self.element)?;
-        check_ids(asm, &self.instances)?;
+        check_placed(asm, &self.instances)?;
         for i in &mut asm.instances {
             if self.instances.contains(&i.id) {
                 i.hidden = self.hidden;
@@ -365,7 +381,7 @@ impl Command for SetInstancesFixed {
     }
     fn apply(&self, doc: &mut Document) -> Result<(), CommandError> {
         let asm = assembly_mut(doc, self.element)?;
-        check_ids(asm, &self.instances)?;
+        check_placed(asm, &self.instances)?;
         for i in &mut asm.instances {
             if self.instances.contains(&i.id) {
                 i.fixed = self.fixed;
@@ -375,11 +391,39 @@ impl Command for SetInstancesFixed {
     }
 }
 
+/// Makes ground of the studio's own parts `f` names that aren't yet ([`Instance::own_part`]),
+/// whichever tool made the mate.
+fn ground_named(doc: &mut Document, element: ElementId, f: &MateFeature) {
+    let Some(el) = doc.element(element).filter(|e| e.has_own_parts()) else {
+        return;
+    };
+    let missing: Vec<InstanceId> = f
+        .instances()
+        .into_iter()
+        .filter(|i| el.assembly.instance(*i).is_none())
+        .collect();
+    if missing.is_empty() {
+        return;
+    }
+    let build = crate::rebuild::build(&el.part_features());
+    let own: Vec<crate::ids::PartId> = build
+        .parts
+        .iter()
+        .map(|p| p.id)
+        .filter(|p| missing.contains(&super::structure::own_part_instance(*p)))
+        .collect();
+    if let Some(asm) = doc.element_mut(element).and_then(|e| e.assembly_slot_mut()) {
+        for part in own {
+            asm.instances.push(Instance::own_part(element, part));
+        }
+    }
+}
+
 fn check_feature(doc: &Document, element: ElementId, f: &MateFeature) -> Result<(), CommandError> {
     let asm = doc
         .element(element)
-        .and_then(|e| e.assembly_model())
-        .ok_or_else(|| CommandError::Invalid("not an assembly".into()))?;
+        .and_then(|e| e.studio_assembly())
+        .ok_or_else(|| CommandError::Invalid("not a studio".into()))?;
     // A mate names occurrences (parts inside subassemblies too); a group, top-level instances.
     match &f.kind {
         MateKind::Mate(m) => {
@@ -485,6 +529,7 @@ impl Command for AddMateFeature {
         Scope::Element(self.element)
     }
     fn apply(&self, doc: &mut Document) -> Result<(), CommandError> {
+        ground_named(doc, self.element, &self.feature);
         check_feature(doc, self.element, &self.feature)?;
         let asm = assembly_mut(doc, self.element)?;
         if asm.mate(self.feature.id).is_some() {
@@ -520,6 +565,7 @@ impl Command for SetMateFeature {
         Scope::Element(self.element)
     }
     fn apply(&self, doc: &mut Document) -> Result<(), CommandError> {
+        ground_named(doc, self.element, &self.feature);
         check_feature(doc, self.element, &self.feature)?;
         let asm = assembly_mut(doc, self.element)?;
         let Some(slot) = asm.mates.iter_mut().find(|m| m.id == self.feature.id) else {
@@ -729,6 +775,11 @@ impl Command for SetMatesSuppressed {
         let asm = assembly_mut(doc, self.element)?;
         if self.mates.is_empty() || self.mates.iter().any(|m| asm.mate(*m).is_none()) {
             return Err(CommandError::Invalid("mate not found".into()));
+        }
+        if (asm.mates.iter()).any(|f| self.mates.contains(&f.id) && f.suppress_by.is_some()) {
+            return Err(CommandError::Invalid(
+                "a variable suppresses this mate: change the variable, or unwire it".into(),
+            ));
         }
         for f in &mut asm.mates {
             if self.mates.contains(&f.id) {

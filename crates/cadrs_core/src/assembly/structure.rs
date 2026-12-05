@@ -134,31 +134,24 @@ fn own_occurrences(doc: &Document, inst: &Instance, out: &mut Vec<Occurrence>) {
     }
 }
 
-/// The occurrences of the parts a subassembly instance lists of its studio's own
-/// ([`Instance::parts`]): where the studio builds them, so the base its instances are placed
-/// round. `first` is the first one's place among the instance's view parts.
-fn own_part_occurrences(inst: &Instance, element: ElementId, first: usize) -> Vec<Occurrence> {
-    inst.parts
+/// The studio `element` as a parent's instance of it places it: its instances and mates, with
+/// every part its own features build as ground ([`Assembly::with_own_parts`]).
+pub fn child_assembly(
+    doc: &Document,
+    element: ElementId,
+) -> Option<std::borrow::Cow<'_, Assembly>> {
+    let el = doc.element(element)?;
+    let asm = el.studio_assembly()?;
+    if !el.has_own_parts() {
+        return Some(std::borrow::Cow::Borrowed(asm));
+    }
+    let build = crate::rebuild::build(&el.part_features());
+    let own = build
+        .parts
         .iter()
-        .enumerate()
-        .map(|(j, part)| Occurrence {
-            id: derive(inst.id, own_part_instance(*part)),
-            top: inst.id,
-            child: None,
-            element,
-            part: *part,
-            index: inst.index,
-            pose: inst.pose,
-            in_top: Pose::IDENTITY,
-            in_child: Pose::IDENTITY,
-            appearance: inst.appearance,
-            hidden: inst.hidden,
-            fixed: inst.fixed,
-            base: true,
-            view_part: PartId::new(FeatureId(inst.id.0), (first + j) as u32 + 1),
-            own: false,
-        })
-        .collect()
+        .filter(|p| p.kind == crate::PartKind::Solid)
+        .map(|p| p.id);
+    Some(std::borrow::Cow::Owned(asm.with_own_parts(element, own)))
 }
 
 fn occurrences_at(doc: &Document, asm: &Assembly, depth: usize) -> Vec<Occurrence> {
@@ -172,18 +165,16 @@ fn occurrences_at(doc: &Document, asm: &Assembly, depth: usize) -> Vec<Occurrenc
                 if depth >= MAX_DEPTH {
                     continue;
                 }
-                let Some(child) = doc.element(element).and_then(|e| e.studio_assembly()) else {
+                let Some(child) = child_assembly(doc, element) else {
                     continue;
                 };
+                let child = &*child;
                 // A16.2: a rigid subassembly following a Named position of its tab.
                 let followed = inst
                     .follow
                     .filter(|_| !inst.flexible)
                     .and_then(|f| child.named_position(f));
                 let inner = occurrences_at(doc, child, depth + 1);
-                let mut own = own_part_occurrences(inst, element, inner.len());
-                // (A part the child mates to is already among its occurrences.)
-                own.retain(|o| !inner.iter().any(|i| derive(inst.id, i.id) == o.id));
                 for (k, o) in inner.into_iter().enumerate() {
                     let Some(c) = child.instance(o.top) else {
                         continue;
@@ -210,7 +201,6 @@ fn occurrences_at(doc: &Document, asm: &Assembly, depth: usize) -> Vec<Occurrenc
                         own: false,
                     });
                 }
-                out.extend(own);
             }
         }
     }
@@ -439,9 +429,10 @@ fn layout_at(
         if depth >= MAX_DEPTH {
             continue;
         }
-        let Some(child) = doc.element(element).and_then(|e| e.studio_assembly()) else {
+        let Some(child) = child_assembly(doc, element) else {
             continue;
         };
+        let child = &*child;
         if groupable(doc, inst) {
             let n = inner
                 .entry(element)
@@ -533,10 +524,6 @@ fn layout_at(
             ));
         }
         at += c_count;
-        for o in own_part_occurrences(inst, element, c_count) {
-            loose.push((at, o));
-            at += 1;
-        }
     }
     (loose, places, at)
 }
@@ -559,7 +546,9 @@ pub fn own_part_instance(part: PartId) -> InstanceId {
 /// True if the Assembly tab `container` is `target` or has it inside, at any depth.
 pub fn contains_assembly(doc: &Document, container: ElementId, target: ElementId) -> bool {
     fn walk(doc: &Document, el: ElementId, target: ElementId, depth: usize) -> bool {
-        if el == target {
+        // (An instance in a configuration names its studio's configured copy.)
+        let studio = |e| crate::configuration::copy_of(doc, e).map_or(e, |(s, _)| s);
+        if studio(el) == studio(target) {
             return true;
         }
         if depth > MAX_DEPTH {
@@ -696,16 +685,13 @@ fn solver_model_at(doc: &Document, asm: &Assembly, depth: usize) -> Assembly {
             }
             continue;
         }
-        let Some(child) = doc
-            .element(inst.source.element())
-            .and_then(|e| e.studio_assembly())
-        else {
+        let Some(child) = child_assembly(doc, inst.source.element()) else {
             continue;
         };
         if depth >= MAX_DEPTH {
             continue;
         }
-        for mut f in solver_model_at(doc, child, depth + 1).mates {
+        for mut f in solver_model_at(doc, &child, depth + 1).mates {
             let s = inst.id;
             map_instances(&mut f, &|x| derive(s, x));
             f.id = MateId(derive(s, InstanceId(f.id.0)).0);
@@ -784,7 +770,8 @@ pub fn place_in(
     let mut occ: Option<HashMap<InstanceId, Occurrence>> = None;
     let mut done: HashSet<InstanceId> = HashSet::new();
     for (id, pose) in poses {
-        if let Some(i) = asm.instance_mut(*id) {
+        // (A part the studio's own features build stays where they build it.)
+        if let Some(i) = asm.instance_mut(*id).filter(|i| !i.own) {
             i.pose = *pose;
             continue;
         }
@@ -821,7 +808,7 @@ pub fn place_in(
 
 /// Every id of `ids` is a top-level instance of `asm`.
 fn check_top(asm: &Assembly, ids: &[InstanceId]) -> Result<(), CommandError> {
-    match ids.iter().find(|i| asm.instance(**i).is_none()) {
+    match ids.iter().find(|i| asm.instance(**i).is_none_or(|i| i.own)) {
         Some(i) => Err(CommandError::Invalid(format!("instance {i} not found"))),
         None => Ok(()),
     }
@@ -1452,6 +1439,12 @@ impl Command for SetInstancesSuppressed {
     fn apply(&self, doc: &mut Document) -> Result<(), CommandError> {
         let asm = assembly_mut(doc, self.element)?;
         check_top(asm, &self.instances)?;
+        if (asm.instances.iter()).any(|i| self.instances.contains(&i.id) && i.suppress_by.is_some())
+        {
+            return Err(CommandError::Invalid(
+                "a variable suppresses this instance: change the variable, or unwire it".into(),
+            ));
+        }
         for i in asm
             .instances
             .iter_mut()

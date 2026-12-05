@@ -4817,6 +4817,7 @@ node-view-offset-y = Décalage Y
 node-view-offset-z = Décalage Z
 node-view-offset-angle = Angle
 # An instance's node: opens it to the nodes of the studio it comes from, or closes it.
+node-view-enabled = Activé (supprimé tant que c’est faux)
 node-view-show-nodes = Afficher ses nœuds
 node-view-hide-nodes = Masquer ses nœuds
 common-yes = Oui

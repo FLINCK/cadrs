@@ -4817,6 +4817,7 @@ node-view-offset-y = Offset Y
 node-view-offset-z = Offset Z
 node-view-offset-angle = Angolo
 # An instance's node: opens it to the nodes of the studio it comes from, or closes it.
+node-view-enabled = Attivo (soppresso finché è falso)
 node-view-show-nodes = Mostra i suoi nodi
 node-view-hide-nodes = Nascondi i suoi nodi
 common-yes = Sì

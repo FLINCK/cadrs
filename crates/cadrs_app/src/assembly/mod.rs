@@ -215,7 +215,7 @@ pub fn copy_instance(world: &mut World, instance: InstanceId) {
 pub fn copy_instances(world: &mut World, instances: &[InstanceId]) {
     let Some(model) = world
         .get_resource::<ActiveDocument>()
-        .and_then(|d| d.active_element()?.assembly_model().cloned())
+        .and_then(|d| active_model(d).cloned())
     else {
         return;
     };
@@ -706,7 +706,7 @@ pub fn occurrence_source(
     if let Some(g) = parts.ghosts.iter().find(|g| g.id == id) {
         return Some((g.pose, g.source.element(), g.source.part()?));
     }
-    let model = doc.active_element()?.assembly_model()?;
+    let model = active_model(doc)?;
     if let Some(i) = model.instance(id) {
         return Some((i.pose, i.source.element(), i.source.part()?));
     }
@@ -768,7 +768,7 @@ pub fn ground_for(
 ///
 /// [`solver_model`]: cadrs_core::assembly::structure::solver_model
 pub fn flat_model(doc: &ActiveDocument) -> Option<cadrs_core::assembly::Assembly> {
-    let model = doc.active_element()?.assembly_model()?;
+    let model = active_model(doc)?;
     Some(cadrs_core::assembly::structure::solver_model(
         &doc.doc, model,
     ))
@@ -778,7 +778,7 @@ pub fn flat_model(doc: &ActiveDocument) -> Option<cadrs_core::assembly::Assembly
 /// flattened alone: the whole model, of every part at every depth, was made to ask after
 /// the one under the pointer on each press (issue 400).
 pub fn flat_instance(doc: &ActiveDocument, id: InstanceId) -> Option<Instance> {
-    let model = doc.active_element()?.assembly_model()?;
+    let model = active_model(doc)?;
     match model.instance(id) {
         Some(i) if i.source.part().is_some() => {
             let one = cadrs_core::assembly::Assembly {
@@ -811,7 +811,7 @@ pub fn flat_instance(doc: &ActiveDocument, id: InstanceId) -> Option<Instance> {
 /// The instance of the open assembly an occurrence is, or is inside (a part of a
 /// subassembly's): `None` when it isn't known among the view's parts.
 pub fn top_of(doc: &ActiveDocument, occurrence: InstanceId) -> Option<InstanceId> {
-    let model = doc.active_element()?.assembly_model()?;
+    let model = active_model(doc)?;
     if model.instance(occurrence).is_some() {
         return Some(occurrence);
     }
@@ -822,7 +822,7 @@ pub fn top_of(doc: &ActiveDocument, occurrence: InstanceId) -> Option<InstanceId
 /// For a subassembly instance: its first part's occurrence and its placement in the
 /// subassembly (so a triad on the subassembly can drag that part).
 pub fn first_part_of(doc: &ActiveDocument, instance: InstanceId) -> Option<(InstanceId, Pose)> {
-    let model = doc.active_element()?.assembly_model()?;
+    let model = active_model(doc)?;
     if !model.instance(instance)?.source.is_composite() {
         return None;
     }
@@ -1568,7 +1568,7 @@ pub struct AssemblyMode(pub bool);
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn sync_assembly_mode(
-    doc: Option<Res<ActiveDocument>>,
+    mut doc: Option<ResMut<ActiveDocument>>,
     selection: Res<Selection>,
     cache: Res<PartCache>,
     asm: Res<AssemblyParts>,
@@ -1590,10 +1590,7 @@ fn sync_assembly_mode(
     ),
     mut mode: ResMut<AssemblyMode>,
 ) {
-    let mixed = doc
-        .as_deref()
-        .and_then(|d| d.active_element())
-        .is_some_and(|e| e.assembly_model().is_some() && e.has_own_parts());
+    let mixed = doc.as_deref().is_some_and(|d| d.mixed_studio().is_some());
     let tool = tools.0.is_some()
         || tools.1.is_some()
         || tools.2.is_some()
@@ -1611,6 +1608,13 @@ fn sync_assembly_mode(
             .any(|p| p.part().is_some_and(|part| cache.is_instance_part(part)));
     let on = mixed && !modelling && (tool || picked || tab.is_some_and(|t| t.0));
     mode.set_if_neq(AssemblyMode(on));
+    // The last tool closed: a studio that placed nothing is as it was.
+    if !tool
+        && let Some(d) = doc.as_mut()
+        && d.assembling.is_some()
+    {
+        d.assembling = None;
+    }
 }
 
 /// Each placed instance's name as the list shows it ("Bolt <2>"); one that is not built
@@ -1646,11 +1650,29 @@ pub fn instance_names(
         .collect()
 }
 
-/// The active tab, if it is an assembly.
+/// The active tab, if it is an assembly: a studio that places instances, or one an assembly
+/// tool is open on.
 pub fn active_assembly(doc: &ActiveDocument) -> Option<ElementId> {
     doc.active_element()
-        .filter(|e| e.assembly_model().is_some())
+        .filter(|e| e.assembly_model().is_some() || (doc.assembling == Some(e.id) && e.is_studio()))
         .map(|e| e.id)
+}
+
+/// The instances and mates of [`active_assembly`] (none yet, for a studio a tool just opened on).
+pub fn active_model(doc: &ActiveDocument) -> Option<&cadrs_core::assembly::Assembly> {
+    active_assembly(doc)?;
+    doc.active_element()?.studio_assembly()
+}
+
+/// The active studio for an assembly tool that is opening: from here its tools work on it,
+/// until the last of them closes ([`sync_assembly_mode`]).
+pub fn begin_assembling(world: &mut World) -> Option<ElementId> {
+    let mut doc = world.get_resource_mut::<ActiveDocument>()?;
+    let id = doc.active_element().filter(|e| e.is_studio())?.id;
+    if doc.assembling != Some(id) {
+        doc.assembling = Some(id);
+    }
+    Some(id)
 }
 
 /// The instances selected (in the list or the view; a face or edge selects its instance).
@@ -1669,7 +1691,7 @@ pub fn selected_instances(selection: &Selection) -> Vec<InstanceId> {
 
 /// The points of the shown instances of the active assembly, for zoom to fit.
 pub fn shown_points(doc: &ActiveDocument) -> Vec<Vec3> {
-    let Some(model) = doc.active_element().and_then(|e| e.assembly_model()) else {
+    let Some(model) = active_model(doc) else {
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -1972,7 +1994,7 @@ fn assembly_keys(
                 commands.queue(|world: &mut World| {
                     let Some(model) = world
                         .get_resource::<ActiveDocument>()
-                        .and_then(|d| d.active_element()?.assembly_model().cloned())
+                        .and_then(|d| active_model(d).cloned())
                     else {
                         return;
                     };

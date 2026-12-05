@@ -386,6 +386,12 @@ fn scenario_studio_plane_mate() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_studio_first_insert() {
+    run_scenario("studio_first_insert");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_tabs_create_assembly() {
     run_scenario("tabs_create_assembly");
 }

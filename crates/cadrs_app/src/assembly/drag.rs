@@ -129,7 +129,7 @@ fn movement_targets(
     selection: &crate::viewport::Selection,
     grabbed: InstanceId,
 ) -> Vec<InstanceId> {
-    let Some(asm) = doc.active_element().and_then(|e| e.assembly_model()) else {
+    let Some(asm) = super::active_model(doc) else {
         return Vec::new();
     };
     // The occurrences that can be among them: those of the grabbed instance and of the
@@ -529,7 +529,7 @@ fn top_level_moves(
     changed: Vec<(InstanceId, Pose)>,
     flexed: &[InstanceId],
 ) -> Vec<(InstanceId, Pose)> {
-    let Some(model) = doc.active_element().and_then(|e| e.assembly_model()) else {
+    let Some(model) = super::active_model(doc) else {
         return changed;
     };
     let mut out: Vec<(InstanceId, Pose)> = Vec::new();

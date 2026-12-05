@@ -4817,6 +4817,7 @@ node-view-offset-y = Y オフセット
 node-view-offset-z = Z オフセット
 node-view-offset-angle = 角度
 # An instance's node: opens it to the nodes of the studio it comes from, or closes it.
+node-view-enabled = 有効（偽の間は抑制）
 node-view-show-nodes = ノードを表示
 node-view-hide-nodes = ノードを隠す
 common-yes = はい

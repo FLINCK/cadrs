@@ -288,3 +288,325 @@ fn own_parts_count_in_the_bom_and_drawings() {
             .any(|o| o.element == b.bench && o.part == wh::BENCH_PART)
     );
 }
+
+/// A document an earlier cadrs wrote opens as it was: its Assembly tabs are studios with their
+/// instances and mates, nothing is added to them, and it is written back the same.
+#[test]
+fn an_earlier_document_opens_and_is_written_back_the_same() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/issue191_assembly_tests.ron"
+    );
+    let text = std::fs::read_to_string(path).unwrap();
+    let file = cadrs_core::Store::parse_document(&text).unwrap();
+    let assemblies: Vec<_> = file
+        .document
+        .elements
+        .iter()
+        .filter(|e| matches!(e.kind, cadrs_core::ElementKind::Assembly))
+        .collect();
+    assert!(!assemblies.is_empty());
+    for e in &assemblies {
+        let asm = e.assembly_model().unwrap();
+        assert!(e.is_studio() && !e.has_own_parts());
+        assert!(!asm.instances.is_empty());
+        assert_eq!(asm.placed().count(), asm.instances.len());
+    }
+    let again = cadrs_core::Store::parse_document(&file.text().unwrap()).unwrap();
+    assert_eq!(again.document, file.document);
+
+    // It takes a feature beside its instances, and that too is read back.
+    let mut d = file.document.clone();
+    let asm = assemblies[0].id;
+    let before = d.element(asm).unwrap().assembly.clone();
+    let mut h = History::default();
+    h.execute(
+        &mut d,
+        &cadrs_core::commands::AddSketch {
+            element: asm,
+            feature: cadrs_core::FeatureId::new(),
+            plane: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(d.element(asm).unwrap().assembly, before);
+    let mixed = cadrs_core::store::DocumentFile {
+        document: d.clone(),
+        ..file.clone()
+    };
+    let read = cadrs_core::Store::parse_document(&mixed.text().unwrap()).unwrap();
+    assert_eq!(read.document, d);
+    h.undo(&mut d).unwrap();
+    assert_eq!(d, file.document);
+}
+
+/// A new studio `Top` with one instance of the whole Bench, in `configuration` if given.
+fn top_of(
+    b: &mut Bench,
+    configuration: Option<cadrs_core::configuration::InstanceConfiguration>,
+) -> Result<(ElementId, assembly::InstanceId), cadrs_core::CommandError> {
+    use cadrs_core::assembly::{InstanceSource, Pose, commands::InsertInstance};
+    let top = ElementId::new();
+    b.run(&cadrs_core::commands::AddElement {
+        id: top,
+        kind: cadrs_core::commands::NewElementKind::PartStudio,
+        name: Some("Top".into()),
+        after: None,
+    });
+    let id = assembly::InstanceId::new();
+    let mut instance = Instance::new(
+        id,
+        InstanceSource::Assembly { element: b.bench },
+        Pose::IDENTITY,
+    );
+    instance.configuration = configuration;
+    b.h.execute(
+        &mut b.d,
+        &InsertInstance {
+            element: top,
+            instance,
+        },
+    )?;
+    Ok((top, id))
+}
+
+/// A parent's instance of the Bench takes the part the Bench builds, mated there or not, with
+/// the plate it places: in its occurrences, its layout and its BOM.
+#[test]
+fn a_parent_takes_the_benchs_own_part_with_its_plates() {
+    use cadrs_core::assembly::bom;
+    use cadrs_core::assembly::commands::DeleteMateFeatures;
+    let mut b = Bench::new();
+    for mated in [true, false] {
+        if !mated {
+            b.run(&DeleteMateFeatures {
+                element: b.bench,
+                mates: vec![wh::BENCH_MATE],
+            });
+            let bench = &b.d.element(b.bench).unwrap().assembly;
+            assert!(bench.instances.iter().all(|i| !i.own));
+        }
+        let (top, _) = top_of(&mut b, None).unwrap();
+        let asm = b.d.element(top).unwrap().assembly_model().unwrap();
+        let occ = structure::occurrences(&b.d, asm);
+        assert_eq!(occ.len(), 2, "mated: {mated}");
+        let base = |o: &&structure::Occurrence| o.element == b.bench && o.part == wh::BENCH_PART;
+        assert_eq!(occ.iter().filter(base).count(), 1);
+        let mut ids: Vec<_> = occ.iter().map(|o| o.id).collect();
+        let mut laid: Vec<_> = structure::layout(&b.d, asm)
+            .occurrences()
+            .iter()
+            .map(|o| o.id)
+            .collect();
+        ids.sort();
+        laid.sort();
+        assert_eq!(ids, laid);
+        ids.dedup();
+        assert_eq!(ids.len(), 2);
+
+        let d = &b.d;
+        let table = bom::compute(
+            d,
+            top,
+            &bom::BomOptions {
+                expand_all: true,
+                ..Default::default()
+            },
+            &Default::default(),
+            |e| Some(rebuild::build(&d.element(e)?.part_features())),
+        )
+        .unwrap();
+        let owner = cadrs_core::properties::PropertyOwner::Part {
+            element: b.bench,
+            part: wh::BENCH_PART,
+        };
+        let rows = table.rows.iter().filter(|r| r.key.owner == owner);
+        assert_eq!(rows.map(|r| r.quantity).sum::<u32>(), 1, "mated: {mated}");
+    }
+}
+
+/// A studio can't be placed inside itself, through another studio or through a configuration
+/// of itself.
+#[test]
+fn a_studio_is_not_placed_inside_itself() {
+    use cadrs_core::assembly::{InstanceSource, Pose, commands::InsertInstance};
+    for configured in [false, true] {
+        let mut b = Bench::new();
+        let configuration = configured.then(|| {
+            let c = &b.d.element(b.bench).unwrap().configuration;
+            let mut values = ConfigValues::default();
+            values.set(
+                c.input_named("Variant").unwrap().id,
+                b.row("Variant", "Heavy"),
+            );
+            cadrs_core::configuration::InstanceConfiguration {
+                studio: b.bench,
+                values,
+            }
+        });
+        let (top, _) = top_of(&mut b, configuration).unwrap();
+        let back = Instance::new(
+            assembly::InstanceId::new(),
+            InstanceSource::Assembly { element: top },
+            Pose::IDENTITY,
+        );
+        let r = b.h.execute(
+            &mut b.d,
+            &InsertInstance {
+                element: b.bench,
+                instance: back,
+            },
+        );
+        assert!(r.is_err(), "configured: {configured}");
+    }
+}
+
+/// The part a studio builds, as its mates' ground, is no instance to delete, hide or free; it
+/// goes when the last mate on it does, with the instance that mate held.
+#[test]
+fn the_ground_of_a_studios_own_part_is_kept_by_its_mates_alone() {
+    use cadrs_core::assembly::commands::{DeleteInstances, SetInstancesFixed, SetInstancesHidden};
+    let mut b = Bench::new();
+    let own = own_part_instance(wh::BENCH_PART);
+    let (element, instances) = (b.bench, vec![own]);
+    assert!(
+        b.h.execute(
+            &mut b.d,
+            &DeleteInstances {
+                element,
+                instances: instances.clone()
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        b.h.execute(
+            &mut b.d,
+            &SetInstancesHidden {
+                element,
+                instances: instances.clone(),
+                hidden: true
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        b.h.execute(
+            &mut b.d,
+            &SetInstancesFixed {
+                element,
+                instances: instances.clone(),
+                fixed: false
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        b.h.execute(
+            &mut b.d,
+            &structure::SetInstancesSuppressed {
+                element,
+                instances,
+                suppressed: true
+            }
+        )
+        .is_err()
+    );
+    b.run(&DeleteInstances {
+        element,
+        instances: vec![wh::BENCH_PLATE],
+    });
+    let asm = &b.d.element(b.bench).unwrap().assembly;
+    assert!(asm.mates.is_empty());
+    assert!(asm.instance(own).is_none());
+    b.h.undo(&mut b.d).unwrap();
+    assert!(
+        b.d.element(b.bench)
+            .unwrap()
+            .assembly
+            .instance(own)
+            .is_some()
+    );
+}
+
+/// An instance or a mate a variable suppresses is not switched by hand.
+#[test]
+fn a_variable_keeps_what_it_suppresses() {
+    use cadrs_core::assembly::commands::SetMatesSuppressed;
+    let mut b = Bench::new();
+    let spare = b.instance(wh::BENCH_SPARE);
+    assert!(spare.suppress_by.is_some() && spare.suppressed);
+    let r = b.h.execute(
+        &mut b.d,
+        &structure::SetInstancesSuppressed {
+            element: b.bench,
+            instances: vec![wh::BENCH_SPARE],
+            suppressed: false,
+        },
+    );
+    assert!(r.is_err());
+    assert!(b.instance(wh::BENCH_SPARE).suppressed);
+    // The plate has no variable: it is.
+    b.run(&structure::SetInstancesSuppressed {
+        element: b.bench,
+        instances: vec![wh::BENCH_PLATE],
+        suppressed: true,
+    });
+    b.add_checkbox("Hold", true);
+    b.run(&SetMateSuppressBy {
+        element: b.bench,
+        mate: wh::BENCH_MATE,
+        by: Some(SuppressByVariable {
+            expr: "#Hold".into(),
+            invert: true,
+        }),
+    });
+    let r = b.h.execute(
+        &mut b.d,
+        &SetMatesSuppressed {
+            element: b.bench,
+            mates: vec![wh::BENCH_MATE],
+            suppressed: true,
+        },
+    );
+    assert!(r.is_err());
+}
+
+/// Any mate feature that names a part the studio builds makes it ground: a group here.
+#[test]
+fn a_group_grounds_the_studios_own_part() {
+    use cadrs_core::assembly::commands::{AddMateFeature, DeleteMateFeatures};
+    use cadrs_core::assembly::mate::{MateFeature, MateId, MateKind};
+    let mut b = Bench::new();
+    let own = own_part_instance(wh::BENCH_PART);
+    b.run(&DeleteMateFeatures {
+        element: b.bench,
+        mates: vec![wh::BENCH_MATE],
+    });
+    assert!(
+        b.d.element(b.bench)
+            .unwrap()
+            .assembly
+            .instance(own)
+            .is_none()
+    );
+    b.run(&AddMateFeature {
+        element: b.bench,
+        feature: MateFeature::new(
+            MateId::new(),
+            "Group 1",
+            MateKind::Group {
+                instances: vec![wh::BENCH_PLATE, own],
+            },
+        ),
+        poses: Vec::new(),
+    });
+    assert!(
+        b.d.element(b.bench)
+            .unwrap()
+            .assembly
+            .instance(own)
+            .unwrap()
+            .own
+    );
+}

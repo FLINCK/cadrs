@@ -370,13 +370,13 @@ pub fn open_mate_dialog(world: &mut World, t: MateType) {
     world.remove_resource::<super::relation_dialog::RelationSession>();
     world.remove_resource::<super::group_dialog::GroupSession>();
     super::animate::stop(world);
+    let Some(element) = super::begin_assembling(world) else {
+        return;
+    };
     let Some(doc) = world.get_resource::<ActiveDocument>() else {
         return;
     };
-    let Some(element) = super::active_assembly(doc) else {
-        return;
-    };
-    let Some(model) = doc.active_element().and_then(|e| e.assembly_model()) else {
+    let Some(model) = super::active_model(doc) else {
         return;
     };
     let name = next_name(&model.mates, t.label());
@@ -496,7 +496,7 @@ pub fn model_and_solids_of(
         let doc = world.get_resource::<ActiveDocument>()?;
         let element_model = match part {
             Some(p) => p,
-            None => doc.active_element()?.assembly_model()?,
+            None => super::active_model(doc)?,
         };
         // The parts at any depth (P3B.4): subassemblies rigid or flexible, as the solver sees
         // them; the solutions are placements of these occurrences.
@@ -883,7 +883,7 @@ fn on_button(a: On<bevy::ui_widgets::Activate>, q: Query<&Name>, mut commands: C
                 } else {
                     let Some(doc) = world
                         .get_resource::<ActiveDocument>()
-                        .and_then(|d| d.active_element()?.assembly_model().cloned())
+                        .and_then(|d| super::active_model(d).cloned())
                     else {
                         return;
                     };
@@ -993,7 +993,7 @@ fn on_list_activate(
 fn tangent_side(world: &World, s: &MateSession) -> bool {
     let Some(model) = world
         .get_resource::<ActiveDocument>()
-        .and_then(|d| d.active_element()?.assembly_model())
+        .and_then(|d| super::active_model(d))
     else {
         return false;
     };
