@@ -180,7 +180,7 @@ fn resolve_cursor(
 }
 
 /// Shows [`CursorBadge`]'s icon beside the mouse pointer, or hides it.
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn place_badge(
     badge: Res<CursorBadge>,
     state: Res<CursorState>,
