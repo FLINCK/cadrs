@@ -358,6 +358,10 @@ mod native {
         pub version: String,
         pub started: String,
         pub gpu: String,
+        /// The graphics backend the session asked for (empty: wgpu's own choice).
+        pub renderer: String,
+        /// Until the session's first frames are drawn ([`START_FRAMES`]).
+        pub starting: bool,
         pub document: Option<(DocumentId, String)>,
         pub tab: String,
     }
@@ -423,6 +427,18 @@ mod native {
             }
             s
         }
+    }
+
+    /// The backend this start asks for (`None`: wgpu's own choice), kept in `<root>/renderer`.
+    /// `crashed` is the last session that ended without closing, and whether it panicked: one
+    /// that ended in its first frames with no panic (a driver's crash) moves on to the backend
+    /// after its own in `order`.
+    fn renderer_for_start(
+        _root: &Path,
+        _order: &[&'static str],
+        _crashed: Option<(&Context, bool)>,
+    ) -> Option<&'static str> {
+        None
     }
 
     /// The running session's files (a person's runs only).
@@ -887,6 +903,51 @@ mod native {
             assert!(!lock_path(&logs, "20260101-000000-1").exists());
             assert!(lock_path(&logs, "20260101-000001-2").exists());
             drop(running);
+            let _ = fs::remove_dir_all(&root);
+        }
+
+        /// Issue #540: Vulkan on an Intel UHD 620 crashed every start, with DirectX 12 unused.
+        #[test]
+        fn a_start_that_crashed_in_the_renderer_asks_for_the_next_backend() {
+            let root = std::env::temp_dir().join(format!("cadrs-crash-{}", uuid::Uuid::new_v4()));
+            fs::create_dir_all(&root).unwrap();
+            let order = ["vulkan", "dx12"];
+            assert_eq!(renderer_for_start(&root, &order, None), None);
+            let mut c = Context {
+                starting: true,
+                ..default()
+            };
+            assert_eq!(
+                renderer_for_start(&root, &order, Some((&c, false))),
+                Some("dx12")
+            );
+            // Kept for the starts after it.
+            assert_eq!(renderer_for_start(&root, &order, None), Some("dx12"));
+            // A crash after the first frames, or a panic, is not the backend's.
+            c.renderer = "dx12".into();
+            c.starting = false;
+            assert_eq!(
+                renderer_for_start(&root, &order, Some((&c, false))),
+                Some("dx12")
+            );
+            c.starting = true;
+            assert_eq!(
+                renderer_for_start(&root, &order, Some((&c, true))),
+                Some("dx12")
+            );
+            // The second one crashing too: round to the first.
+            assert_eq!(
+                renderer_for_start(&root, &order, Some((&c, false))),
+                Some("vulkan")
+            );
+            // With one backend (Linux, macOS) there is nothing to move on to.
+            assert_eq!(
+                renderer_for_start(&root, &["vulkan"], Some((&c, false))),
+                None
+            );
+            // What the lock file keeps of it; one of an older version says neither.
+            assert_eq!(Context::parse(&c.write()), c);
+            assert!(!Context::parse("version=0.1\n").starting);
             let _ = fs::remove_dir_all(&root);
         }
     }
