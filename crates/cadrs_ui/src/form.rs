@@ -321,13 +321,14 @@ pub fn spawn_fields(b: &mut ChildSpawner, t: &Theme, prefix: &str, fields: &[Fie
                 let c = if *error { t.danger } else { t.muted_foreground };
                 b.spawn((
                     t.text(text, 11.0, FontWeight::NORMAL, c),
-                    // (Its own width, or a long note is one line cut off at the dialog's edge.)
                     Node {
                         margin: UiRect::vertical(Val::Px(2.0)),
                         width: Val::Percent(100.0),
                         ..default()
                     },
-                ));
+                ))
+                // (Wrapped at the dialog's width: a long note was one line cut off.)
+                .insert(TextLayout::default());
             }
             Field::Number {
                 key,
