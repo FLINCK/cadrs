@@ -20,7 +20,8 @@ line, and an arrow asking for it to go above the line.
   put, the line runs 0.8 mm under its box, unbroken and under all of it when the text is
   dragged past an extension line. The arrows go inside whenever the span holds them, as the
   text no longer takes room on the line.
-- Angular dimensions: the arc runs just inside the text, unbroken.
+- Angular dimensions: the arc runs inside the text's box, unbroken. A text close to the
+  corner keeps the arc no smaller than the text is wide, as before, and is then still cut.
 
 ## Left as it was
 
@@ -33,4 +34,6 @@ line, and an arrow asking for it to go above the line.
 
 `cargo test -r -p cadrs_drawing`: `text_above_the_line_leaves_it_unbroken`,
 `a_style_saved_before_text_position_still_loads`, and `every_field_round_trips` covers the new
-panel field. No screenshots: the session that made this had no GPU.
+panel field. No screenshots of the app: the session that made this had no GPU.
+`in-line-and-above.png` is the same six dimensions' graphics (`annotation_graphics`) drawn by a
+throwaway test as an SVG, In line on top and Above line below; it is not the app's rendering.

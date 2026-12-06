@@ -2217,7 +2217,10 @@ fn angle_graphics(
     // instead (the text sits outside it).
     let d = dist(t, x);
     let text_along = 2.0 * half[0].max(half[1]);
-    let rho = if sz.above || d * sweep.abs() < text_along + 2.0 * sz.arrow {
+    let rho = if sz.above {
+        // Clear of the whole box, so nothing is cut out of the arc.
+        (d - box_reach(half, unit(sub(t, x))) - 0.8).max(sz.arrow * 2.0)
+    } else if d * sweep.abs() < text_along + 2.0 * sz.arrow {
         (d - label_extent(half, unit(sub(t, x)), 0.8)).max(sz.arrow * 2.0)
     } else {
         d.max(sz.arrow * 2.0)
@@ -2946,6 +2949,22 @@ mod tests {
         assert!((to - from - 20.0).abs() < 1e-9);
         assert!(inline[0].1 < from - 1.0 && inline[1].2 > to + 1.0);
         assert_eq!(arrows, 2);
+        // An angle's arc is cut where it passes through the text; above, it passes inside it.
+        let angle = Annotation::new(AnnotationKind::Dimension(Dimension {
+            kind: DimKind::Angle {
+                a: r(&m, 0),
+                b: r(&m, 1),
+            },
+            text: [-20.0, 50.0],
+            format: DimFormat::default(),
+            last: None,
+        }));
+        let arcs = |style: &DrawingStyle| {
+            let g = annotation_graphics(style, &v, &m, &angle).unwrap();
+            g.strokes.iter().filter(|s| s.len() > 2).count()
+        };
+        assert_eq!(arcs(&DrawingStyle::default()), 2);
+        assert_eq!(arcs(&style), 1);
     }
 
     #[test]
