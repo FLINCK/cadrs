@@ -645,11 +645,9 @@ pub fn open_editor(world: &mut World, id: DimensionId) {
             // P3F.4: a dimension typed as a formula opens on it, all selected. (The wheel
             // steps a formula of constants from its value; one of variables it leaves.)
             match editor_formula(world, id, &d, &u) {
-                // Typed as "3 in": it opens as typed, whatever the workspace unit, with the
-                // number selected (the wheel steps it in its own unit, to "4 in").
-                Some(e) if units::is_value_with_unit(&e) => {
-                    DimEdit::new("dimension-edit", e.clone()).select_prefix(units::number_len(&e))
-                }
+                // Typed as "3 in": it opens as typed, whatever the workspace unit, and the
+                // wheel steps it in its own unit, to "4 in".
+                Some(e) if units::is_value_with_unit(&e) => DimEdit::new("dimension-edit", e),
                 Some(e) => {
                     let plain = (!units::names_variable(&e)).then(|| u.with_unit(d.value, q));
                     DimEdit::new("dimension-edit", e).wheel_from(plain)

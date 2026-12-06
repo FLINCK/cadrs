@@ -1210,21 +1210,12 @@ pub fn is_formula(text: &str) -> bool {
 
 /// Whether `text` is one number with its unit, such as "3 in", "-2.5mm" or "45 deg": not a
 /// formula, but kept with a dimension's value all the same, so its editor opens on the unit it
-/// was typed in. The editor selects its number, [`number_len`] characters.
+/// was typed in.
 pub fn is_value_with_unit(text: &str) -> bool {
     matches!(
         tokenize(text).as_deref(),
         Ok([Tok::Num(_), Tok::Unit(_)] | [Tok::Op('-' | '+'), Tok::Num(_), Tok::Unit(_)])
     )
-}
-
-/// The characters of the number at the start of `text` ("3.5" of "3.5 in"), its sign included.
-pub fn number_len(text: &str) -> usize {
-    text.trim_start()
-        .chars()
-        .enumerate()
-        .take_while(|&(i, c)| c.is_ascii_digit() || c == '.' || (i == 0 && matches!(c, '-' | '+')))
-        .count()
 }
 
 /// [`eval_with`] of tokens already read.
@@ -1472,11 +1463,9 @@ mod tests {
         }
         assert!(!is_formula(""));
         // One number with its unit is kept as typed, though no formula.
-        for (with_unit, number) in [("50 mm", 2), (" 2.5cm ", 3), ("-5 mm", 2), ("3in", 1)] {
+        for with_unit in ["50 mm", " 2.5cm ", "-5 mm", "3in", "45°"] {
             assert!(is_value_with_unit(with_unit), "{with_unit}");
-            assert_eq!(number_len(with_unit), number, "{with_unit}");
         }
-        assert!(is_value_with_unit("45°"));
         for not in [
             "50", "-5", "", "100/2", "2*20 mm", "#width", "#w mm", "(3 in)",
         ] {
