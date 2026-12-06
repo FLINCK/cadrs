@@ -206,7 +206,8 @@ impl Plugin for ScriptPlugin {
 ///   (0 with no menu open); `menu-no-match-shown`: 1 while that menu displays its "No matches"
 ///   line, else 0. (`ExpectText` can't tell: it finds the text of rows that are not displayed.)
 /// - `cursor-badge line`: 1 while the icon of that name is shown beside the cursor, else 0;
-///   `cursor-badge`: 1 while any is (#547).
+///   `cursor-badge`: 1 while any is (#547);
+/// - `ui-named mate-offset-x`: how many things have that name (0: it isn't there).
 fn probe(world: &mut World, query: &str) -> Result<f64, String> {
     let (what, part) = match query.trim().split_once(' ') {
         Some((w, p)) => (w, Some(p.trim())),
@@ -218,6 +219,11 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
             Some(icon) => shown.as_deref() == Some(icon),
             None => shown.is_some(),
         }));
+    }
+    if what == "ui-named" {
+        let name = part.ok_or("ui-named takes a UI element's name")?;
+        let mut q = world.query::<&Name>();
+        return Ok(q.iter(world).filter(|n| n.as_str() == name).count() as f64);
     }
     if what == "hover-look" {
         let name = part.ok_or("hover-look takes a UI element's name")?;
