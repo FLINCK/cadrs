@@ -116,6 +116,33 @@ impl Studio {
         self.add("Sheet metal model", FeatureKind::SheetMetalModel(x))
     }
 
+    /// An ordinary (3D) Extrude.
+    fn extrude(&mut self, extrude: ExtrudeFeature) -> FeatureId {
+        let feature = FeatureId::new();
+        self.h
+            .execute(
+                &mut self.d,
+                &AddExtrude {
+                    element: self.el,
+                    feature,
+                    extrude: ExtrudeFeature::default(),
+                },
+            )
+            .unwrap();
+        self.h
+            .execute(
+                &mut self.d,
+                &SetExtrude {
+                    element: self.el,
+                    feature,
+                    extrude,
+                    label: "Extrude".into(),
+                },
+            )
+            .unwrap();
+        feature
+    }
+
     /// A sketch on the model's first flat part (its plane as the rebuild has it).
     fn flat_sketch(&mut self, model: FeatureId, ops: Vec<SketchOp>) -> FeatureId {
         let b = self.ok();
@@ -352,31 +379,12 @@ fn an_ordinary_extrude_remove_of_a_flat_sketch_cuts_in_the_flat() {
             .collect();
         let hole = n as f64 / 2.0 * r * r * (std::f64::consts::TAU / n as f64).sin();
         let s = st.flat_sketch(model, vec![poly(&ring, true)]);
-        let f = FeatureId::new();
-        st.h.execute(
-            &mut st.d,
-            &AddExtrude {
-                element: st.el,
-                feature: f,
-                extrude: ExtrudeFeature::default(),
-            },
-        )
-        .unwrap();
-        st.h.execute(
-            &mut st.d,
-            &SetExtrude {
-                element: st.el,
-                feature: f,
-                extrude: ExtrudeFeature {
-                    sketches: vec![s],
-                    op: BooleanOp::Remove,
-                    end: EndType::ThroughAll,
-                    ..Default::default()
-                },
-                label: "Extrude".into(),
-            },
-        )
-        .unwrap();
+        st.extrude(ExtrudeFeature {
+            sketches: vec![s],
+            op: BooleanOp::Remove,
+            end: EndType::ThroughAll,
+            ..Default::default()
+        });
         let b = st.ok();
         assert_eq!(b.parts.len(), 1);
         let flat = &b.sheet_metal[0].flat.parts[0];
@@ -385,10 +393,42 @@ fn an_ordinary_extrude_remove_of_a_flat_sketch_cuts_in_the_flat() {
             "{off}: the flat lost {} of {hole}",
             area0 - flat.area()
         );
+        // The folded bend loses the round cut in slices (`wedge_boxes`), a little more than it.
         let v1 = volume(&b.parts[0]);
-        assert!(close(v1, predicted(&b), 1e-6), "{v1} vs {}", predicted(&b));
+        assert!(close(v1, predicted(&b), 1e-3), "{v1} vs {}", predicted(&b));
         assert!(v0 - v1 > hole * 2.0 * 0.9, "{off}: {v0} → {v1}");
     }
+}
+
+/// And its Add of one grows the sheet like a tab drawn in the flat.
+#[test]
+fn an_ordinary_extrude_add_of_a_flat_sketch_adds_in_the_flat() {
+    let mut st = Studio::new();
+    let model = st.channel();
+    let b = st.ok();
+    let v0 = volume(&b.parts[0]);
+    let (lo, hi) = b.sheet_metal[0].flat.parts[0].bounds().unwrap();
+    let mx = (lo.x + hi.x) / 2.0;
+    let s = st.flat_sketch(
+        model,
+        vec![poly(
+            &[
+                (mx - 10.0, lo.y - 8.0),
+                (mx + 10.0, lo.y - 8.0),
+                (mx + 10.0, lo.y),
+                (mx - 10.0, lo.y),
+            ],
+            true,
+        )],
+    );
+    st.extrude(ExtrudeFeature {
+        sketches: vec![s],
+        op: BooleanOp::Add,
+        ..Default::default()
+    });
+    let b = st.ok();
+    let v1 = volume(&b.parts[0]);
+    assert!(close(v1 - v0, 20.0 * 8.0 * 2.0, 1e-6), "{}", v1 - v0);
 }
 
 #[test]
