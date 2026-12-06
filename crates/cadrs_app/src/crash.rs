@@ -841,6 +841,8 @@ mod native {
                 version: "0.2.9".into(),
                 started: "2026-11-24 17:43:02 +0200".into(),
                 gpu: "AMD (Vulkan, radv\nMesa)".into(),
+                renderer: "dx12".into(),
+                starting: true,
                 document: Some((DocumentId::new(), "Untitled = 1".into())),
                 tab: "Drawing 2".into(),
             };
