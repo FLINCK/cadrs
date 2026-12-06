@@ -2694,7 +2694,7 @@ drawing-hint-pick-chamfer-edge = { $tool }：面取りのエッジを選択
 drawing-hint-pick-arc = { $tool }：円弧を選択
 drawing-hint-pick-an-edge = { $tool }：エッジを選択
 drawing-hint-click-to-place = { $tool }：クリックして配置 · Esc でキャンセル
-drawing-hint-hole-callout-pick = 穴寸法表記：穴のエッジを選択
+drawing-hint-hole-callout-pick = 穴寸法表記：穴またはねじのエッジを選択
 drawing-hint-hole-callout-place = 穴寸法表記：クリックして配置
 drawing-hint-centermark = 中心マーク：円または円弧を選択 · Esc で終了
 drawing-hint-virtual-sharp = 仮想シャープ：2 本の直線エッジを選択
@@ -3399,6 +3399,7 @@ cam-machine-name-taken = { $name } は組み込みのマシンです。別の名
 cam-no-machine-folder = マシンを保存する場所がありません
 cam-couldnt-read-file = { $path }を読み込めませんでした：{ $error }
 cam-imported-tools = { $count } 個の新しい工具をインポートしました
+cam-fusion-tools-skipped = Fusion の工具 { $count } 個を除外しました: { $names }
 
 ## crates/cadrs_app_cam/src/dialogs/toolpath_fields.rs
 cam-tool-axis = 工具軸
@@ -4233,6 +4234,7 @@ pcb-import-choose-files = ファイルを選択
 pcb-import-no-file = ファイルが選択されていません
 pcb-import-hint = IDF 基板ファイル (.emn) とそのライブラリファイル (.emp) を選択してください。
 pcb-import-hint-kicad = IDF 基板ファイル (.emn) とそのライブラリファイル (.emp)、または KiCad プロジェクト (.kicad_pro) を選択してください。
+pcb-import-hint-ecad = IDF 基板ファイル (.emn) とそのライブラリファイル (.emp)、KiCad プロジェクト (.kicad_pro)、Altium 基板 (.PcbDoc)、または Gerber ジョブファイル (.gbrjob) を選択してください。
 pcb-import-picker-title = ECAD ファイルを選択
 pcb-import-choose-first = 先に基板ファイル (.emn) とライブラリファイル (.emp) を選択してください。
 pcb-import-failed = インポートできませんでした：{ $errors }

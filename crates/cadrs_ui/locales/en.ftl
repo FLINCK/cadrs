@@ -4015,7 +4015,7 @@ drawing-hint-pick-arc = { $tool }: pick an arc
 drawing-hint-pick-an-edge = { $tool }: pick an edge
 # { $tool } is the annotation tool's name (Feature control frame, Weld symbol…).
 drawing-hint-click-to-place = { $tool }: click to place · Esc to cancel
-drawing-hint-hole-callout-pick = Hole callout: pick a hole's edge
+drawing-hint-hole-callout-pick = Hole callout: pick a hole's or a thread's edge
 drawing-hint-hole-callout-place = Hole callout: click to place the callout
 drawing-hint-centermark = Centermark: pick circles or arcs · Esc to finish
 # A virtual sharp: the point where two edges would meet.
@@ -5070,6 +5070,8 @@ cam-no-machine-folder = Nowhere to keep machines
 cam-couldnt-read-file = Couldn't read { $path }: { $error }
 # { $count } is how many tools were added to the library.
 cam-imported-tools = Imported { $count } new tools
+# { $count } is how many tools of a Fusion library cadrs has no kind for; { $names } names each with why.
+cam-fusion-tools-skipped = { $count } Fusion tools were left out: { $names }
 
 ## crates/cadrs_app_cam/src/dialogs/toolpath_fields.rs
 # The direction the cutting tool points along (section heading and field).
@@ -6379,6 +6381,7 @@ pcb-import-no-file = No file chosen
 pcb-import-hint = Choose an IDF board file (.emn) and its library file (.emp).
 # IDF is a board exchange format: .emn and .emp are its file extensions; KiCad is an ECAD program.
 pcb-import-hint-kicad = Choose an IDF board file (.emn) and its library file (.emp), or a KiCad project (.kicad_pro).
+pcb-import-hint-ecad = Choose an IDF board file (.emn) and its library file (.emp), a KiCad project (.kicad_pro), an Altium board (.PcbDoc) or a Gerber job file (.gbrjob).
 # The file picker's title.
 pcb-import-picker-title = Choose ECAD files
 pcb-import-choose-first = Choose the board (.emn) and library (.emp) files first.

@@ -2694,7 +2694,7 @@ drawing-hint-pick-chamfer-edge = { $tool }: kies 'n afskuinsing se rand
 drawing-hint-pick-arc = { $tool }: kies 'n boog
 drawing-hint-pick-an-edge = { $tool }: kies 'n rand
 drawing-hint-click-to-place = { $tool }: klik om te plaas · Esc om te kanselleer
-drawing-hint-hole-callout-pick = Gatnota: kies 'n gat se rand
+drawing-hint-hole-callout-pick = Gatnota: kies 'n gat of 'n skroefdraad se rand
 drawing-hint-hole-callout-place = Gatnota: klik om die nota te plaas
 drawing-hint-centermark = Middelpuntmerk: kies sirkels of boë · Esc om klaar te maak
 drawing-hint-virtual-sharp = Virtuele skerp punt: kies twee reguit rande
@@ -3399,6 +3399,7 @@ cam-machine-name-taken = { $name } is 'n ingeboude masjien: gee joune 'n ander n
 cam-no-machine-folder = Geen plek om masjiene te hou nie
 cam-couldnt-read-file = Kon { $path } nie lees nie: { $error }
 cam-imported-tools = { $count } nuwe gereedskapstukke ingevoer
+cam-fusion-tools-skipped = { $count } Fusion-gereedskapstukke is uitgelaat: { $names }
 
 ## crates/cadrs_app_cam/src/dialogs/toolpath_fields.rs
 cam-tool-axis = Gereedskapas
@@ -4233,6 +4234,7 @@ pcb-import-choose-files = Kies lêers
 pcb-import-no-file = Geen lêer gekies nie
 pcb-import-hint = Kies 'n IDF-bordlêer (.emn) en sy biblioteeklêer (.emp).
 pcb-import-hint-kicad = Kies 'n IDF-bordlêer (.emn) en sy biblioteeklêer (.emp), of 'n KiCad-projek (.kicad_pro).
+pcb-import-hint-ecad = Kies 'n IDF-bordlêer (.emn) en sy biblioteeklêer (.emp), 'n KiCad-projek (.kicad_pro), 'n Altium-bord (.PcbDoc) of 'n Gerber-taaklêer (.gbrjob).
 pcb-import-picker-title = Kies ECAD-lêers
 pcb-import-choose-first = Kies eers die bordlêer (.emn) en biblioteeklêer (.emp).
 pcb-import-failed = Kon nie invoer nie: { $errors }

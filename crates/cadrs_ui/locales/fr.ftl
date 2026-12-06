@@ -2694,7 +2694,7 @@ drawing-hint-pick-chamfer-edge = { $tool } : choisissez l'arête d'un chanfrein
 drawing-hint-pick-arc = { $tool } : choisissez un arc
 drawing-hint-pick-an-edge = { $tool } : choisissez une arête
 drawing-hint-click-to-place = { $tool } : cliquez pour placer · Esc pour annuler
-drawing-hint-hole-callout-pick = Annotation de perçage : choisissez l'arête d'un trou
+drawing-hint-hole-callout-pick = Annotation de perçage : choisissez l'arête d'un trou ou d'un filetage
 drawing-hint-hole-callout-place = Annotation de perçage : cliquez pour placer l'annotation
 drawing-hint-centermark = Marque de centre : choisissez des cercles ou des arcs · Esc pour terminer
 drawing-hint-virtual-sharp = Intersection virtuelle : choisissez deux arêtes droites
@@ -3399,6 +3399,7 @@ cam-machine-name-taken = { $name } est une machine intégrée : donnez un autre 
 cam-no-machine-folder = Aucun emplacement pour conserver les machines
 cam-couldnt-read-file = Impossible de lire { $path } : { $error }
 cam-imported-tools = { $count } nouveaux outils importés
+cam-fusion-tools-skipped = { $count } outils Fusion ont été laissés de côté : { $names }
 
 ## crates/cadrs_app_cam/src/dialogs/toolpath_fields.rs
 cam-tool-axis = Axe de l'outil
@@ -4233,6 +4234,7 @@ pcb-import-choose-files = Choisir des fichiers
 pcb-import-no-file = Aucun fichier choisi
 pcb-import-hint = Choisissez un fichier de carte IDF (.emn) et son fichier de bibliothèque (.emp).
 pcb-import-hint-kicad = Choisissez un fichier de carte IDF (.emn) et son fichier de bibliothèque (.emp), ou un projet KiCad (.kicad_pro).
+pcb-import-hint-ecad = Choisissez un fichier de carte IDF (.emn) et son fichier de bibliothèque (.emp), un projet KiCad (.kicad_pro), une carte Altium (.PcbDoc) ou un fichier de travail Gerber (.gbrjob).
 pcb-import-picker-title = Choisir des fichiers ECAD
 pcb-import-choose-first = Choisissez d'abord les fichiers de carte (.emn) et de bibliothèque (.emp).
 pcb-import-failed = Import impossible : { $errors }

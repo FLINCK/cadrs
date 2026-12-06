@@ -149,6 +149,10 @@ Scenario(
         Click(xyz(-16.46, -83.54, 20)),
         // The pin's top 16 mm above the floor: its bottom on the floor.
         Click(ui("mate-offset-checkbox")),
+        // #556: a Planar holds one distance, so its offset has Z alone.
+        WaitFor("mate-offset-z"),
+        ExpectValue("ui-named mate-offset-x", 0),
+        ExpectValue("ui-named mate-offset-y", 0),
         Click(ui("mate-offset-z")),
         Key("Ctrl+A"),
         Type("-16 mm"),

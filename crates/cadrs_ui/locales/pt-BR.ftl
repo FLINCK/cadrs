@@ -2694,7 +2694,7 @@ drawing-hint-pick-chamfer-edge = { $tool }: escolha a aresta de um chanfro
 drawing-hint-pick-arc = { $tool }: escolha um arco
 drawing-hint-pick-an-edge = { $tool }: escolha uma aresta
 drawing-hint-click-to-place = { $tool }: clique para colocar · Esc para cancelar
-drawing-hint-hole-callout-pick = Chamada de furo: escolha a aresta de um furo
+drawing-hint-hole-callout-pick = Chamada de furo: escolha a aresta de um furo ou de uma rosca
 drawing-hint-hole-callout-place = Chamada de furo: clique para colocar a chamada
 drawing-hint-centermark = Marca de centro: escolha círculos ou arcos · Esc para concluir
 drawing-hint-virtual-sharp = Interseção virtual: escolha duas arestas retas
@@ -3399,6 +3399,7 @@ cam-machine-name-taken = { $name } é uma máquina integrada: dê outro nome à 
 cam-no-machine-folder = Não há onde guardar máquinas
 cam-couldnt-read-file = Não foi possível ler { $path }: { $error }
 cam-imported-tools = { $count } novas ferramentas importadas
+cam-fusion-tools-skipped = { $count } ferramentas do Fusion foram deixadas de fora: { $names }
 
 ## crates/cadrs_app_cam/src/dialogs/toolpath_fields.rs
 cam-tool-axis = Eixo da ferramenta
@@ -4233,6 +4234,7 @@ pcb-import-choose-files = Escolher arquivos
 pcb-import-no-file = Nenhum arquivo escolhido
 pcb-import-hint = Escolha um arquivo de placa IDF (.emn) e o arquivo de biblioteca dele (.emp).
 pcb-import-hint-kicad = Escolha um arquivo de placa IDF (.emn) e o arquivo de biblioteca dele (.emp), ou um projeto KiCad (.kicad_pro).
+pcb-import-hint-ecad = Escolha um arquivo de placa IDF (.emn) e o arquivo de biblioteca dele (.emp), um projeto KiCad (.kicad_pro), uma placa Altium (.PcbDoc) ou um arquivo de trabalho Gerber (.gbrjob).
 pcb-import-picker-title = Escolher arquivos ECAD
 pcb-import-choose-first = Escolha primeiro os arquivos da placa (.emn) e da biblioteca (.emp).
 pcb-import-failed = Não foi possível importar: { $errors }

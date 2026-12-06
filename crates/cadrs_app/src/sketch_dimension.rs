@@ -639,19 +639,16 @@ pub fn open_editor(world: &mut World, id: DimensionId) {
     let variables = listed_variables(world);
     let entity = world
         .spawn((
-            // "50 mm" with the number selected, as Onshape opens it (typing replaces the
-            // number and keeps the unit).
+            // "50 mm", all selected, as Onshape opens it: typing replaces the unit too, so
+            // "3in" reads as 3 inches (not "3in mm"), and a bare "3" is in the workspace unit.
             // P3F.4: a dimension typed as a formula opens on it, all selected. (The wheel
             // steps a formula of constants from its value; one of variables it leaves.)
             match editor_formula(world, id, &d, &u) {
                 Some(e) => {
                     let plain = (!units::names_variable(&e)).then(|| u.with_unit(d.value, q));
-                    DimEdit::new("dimension-edit", e.clone())
-                        .select_prefix(e.chars().count())
-                        .wheel_from(plain)
+                    DimEdit::new("dimension-edit", e).wheel_from(plain)
                 }
-                None => DimEdit::new("dimension-edit", u.with_unit(d.value, q))
-                    .select_prefix(u.live_value(d.value, q).chars().count()),
+                None => DimEdit::new("dimension-edit", u.with_unit(d.value, q)),
             }
             .variables(variables)
             .build(&theme),
@@ -1301,6 +1298,19 @@ mod tests {
             value_for(w, dim, "#"),
             Err("Type a variable's name after #".into())
         );
+    }
+
+    /// The editor opens on "50 mm" all selected, so what is typed is the whole text: a unit
+    /// typed with the number is read as that unit, and a bare number as the workspace unit.
+    #[test]
+    fn a_unit_typed_with_the_number_is_read_as_that_unit() {
+        let (app, dim) = variables_app();
+        let w = app.world();
+        let v = value_for(w, dim, "3in").unwrap();
+        assert!((v - 76.2).abs() < 1e-9, "{v}");
+        assert_eq!(value_for(w, dim, "3"), Ok(3.0));
+        // What the old number-only selection gave ("3in" typed over the "50" of "50 mm").
+        assert!(value_for(w, dim, "3in mm").is_err());
     }
 
     #[test]

@@ -81,7 +81,8 @@ Onshape-style CAD in Rust + Bevy (main, 0.21-dev). Notes in `docs/` (tracked): t
 - Cold builds take 4+ minutes. Never run two cargo builds at once.
 - Project site: https://cadrs.net is `site/` (see its README): a page about cadrs in the app's
   twelve languages (`python3 site/build.py target/site`), with the browser build at `/app/` and
-  the documentation at `/docs/`. `.github/workflows/pages.yml` builds and deploys it for every
+  the documentation at `/docs/`, and the owner's page of issues, agents and CI at `/dashboard/`
+  (`site/dashboard/`, reads GitHub's API in the browser). `.github/workflows/pages.yml` builds and deploys it for every
   push to main (also by hand), without waiting for CI; a build that has started is never
   cancelled, and a commit that doesn't build leaves the site as it was. `site/screenshots.sh` retakes its screenshots.
 
