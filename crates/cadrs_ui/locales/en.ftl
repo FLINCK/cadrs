@@ -7955,9 +7955,8 @@ node-view-show-configuration = Show this configuration (double-click to rename)
 # An input node's button: a new output (a row, a value per configuration, wired out on the right).
 node-view-add-output = Output
 node-view-remove-output = Remove output
-# A Checkbox's own variable (its name, 1 when checked): removed, the Checkbox sets only its outputs.
+# A Checkbox's own variable (its name, 1 when checked): removed, the Checkbox sets only its outputs (a Switch output stands in for it).
 node-view-remove-variable = Remove this variable (expressions that read it keep its value)
-node-view-add-variable = Give the Checkbox its own variable again
 node-view-remove-input = Remove input
 node-view-kind-length = Length
 node-view-kind-angle = Angle

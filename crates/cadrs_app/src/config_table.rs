@@ -85,9 +85,9 @@ pub(crate) enum ConfigRole {
     Cell(ConfigInputId, usize, usize),
     RemoveOutput(ConfigInputId, usize),
     RemoveInput(ConfigInputId),
-    /// A Checkbox's own `#name` removed (what read it keeps its value), and given back.
+    /// A Checkbox's own `#name` removed (what read it keeps its value); a Switch output
+    /// stands in for it.
     RemoveVariable(ConfigInputId),
-    AddVariable(ConfigInputId),
 }
 
 /// The Part Studio the configuration table's controls under it change.
@@ -188,10 +188,11 @@ fn kind_key(k: cfg::ValueKind) -> &'static str {
 }
 
 /// The kinds a free output can be.
-const FREE_KINDS: [cfg::ColumnKind; 3] = [
+const FREE_KINDS: [cfg::ColumnKind; 4] = [
     cfg::ColumnKind::Length,
     cfg::ColumnKind::Angle,
     cfg::ColumnKind::Number,
+    cfg::ColumnKind::Boolean,
 ];
 
 /// A row of the table.
@@ -580,33 +581,15 @@ pub(crate) fn spawn_table(b: &mut ChildSpawner, t: &Theme, s: &TableSpec) {
         if is_value {
             r.spawn(Node::default());
         } else {
-            r.spawn(Node {
-                column_gap: Val::Px(4.0),
-                ..default()
-            })
-            .with_children(|r| {
-                r.spawn((
-                    ConfigRole::AddOutput(id),
-                    cadrs_ui::Button::new(format!("{config}-add-output"))
-                        .label(tr("node-view-add-output"))
-                        .icon("plus")
-                        .small()
-                        .ghost()
-                        .build(t),
-                ));
-                if input.no_variable && matches!(input.kind, InputKind::Checkbox { .. }) {
-                    r.spawn((
-                        ConfigRole::AddVariable(id),
-                        cadrs_ui::Button::new(format!("{config}-add-variable"))
-                            .label(format!("#{}", input.name))
-                            .icon("plus")
-                            .small()
-                            .ghost()
-                            .build(t),
-                        Tooltip::new(tr("node-view-add-variable")),
-                    ));
-                }
-            });
+            r.spawn((
+                ConfigRole::AddOutput(id),
+                cadrs_ui::Button::new(format!("{config}-add-output"))
+                    .label(tr("node-view-add-output"))
+                    .icon("plus")
+                    .small()
+                    .ghost()
+                    .build(t),
+            ));
         }
         r.spawn((
             ConfigRole::RemoveInput(id),
@@ -1216,38 +1199,24 @@ fn on_config_button(a: On<Activate>, mut commands: Commands) {
                     c.inputs.len() != n
                 })
             }
-            ConfigRole::RemoveVariable(input) => set_no_variable(world, element, input, true),
-            ConfigRole::AddVariable(input) => set_no_variable(world, element, input, false),
+            ConfigRole::RemoveVariable(input) => remove_variable(world, element, input),
             _ => {}
         }
     });
 }
 
-/// Removes a Checkbox's own `#name` (what read it keeps the value it shows), or gives it back.
-fn set_no_variable(world: &mut World, element: ElementId, input: ConfigInputId, off: bool) {
-    let mut problem = None;
-    edit_config(world, element, "Edit configuration input", |c, taken| {
-        let Some(i) = c.input(input) else {
-            return false;
-        };
-        if i.no_variable == off || !matches!(i.kind, InputKind::Checkbox { .. }) {
-            return false;
-        }
-        // (Another variable may have taken the name while it was gone.)
-        if !off {
-            problem = c.name_problem(&i.name, Some(&i.name), taken);
-            if problem.is_some() {
-                return false;
+/// Removes a Checkbox's own `#name` (what read it keeps the value it shows). A Switch output
+/// (+ Output) does what it did.
+fn remove_variable(world: &mut World, element: ElementId, input: ConfigInputId) {
+    edit_config(world, element, "Edit configuration input", |c, _| {
+        match c.input_mut(input) {
+            Some(i) if !i.no_variable && matches!(i.kind, InputKind::Checkbox { .. }) => {
+                i.no_variable = true;
+                true
             }
+            _ => false,
         }
-        if let Some(i) = c.input_mut(input) {
-            i.no_variable = off;
-        }
-        true
     });
-    if let Some(why) = problem {
-        toast(world, why);
-    }
 }
 
 fn on_config_checkbox(ev: On<CheckboxChange>, mut commands: Commands) {
@@ -1292,7 +1261,7 @@ fn on_config_select(ev: On<SelectChange>, mut commands: Commands) {
                 });
             }
             // A free output's type: a value that is a number and a unit kept as the number in
-            // the new one ("3 mm" → "3 deg").
+            // the new one ("3 mm" → "3 deg"); to a Switch, on where it isn't 0, and back, 1 or 0.
             ConfigRole::OutputKind(input, j) => {
                 let Some(k) = FREE_KINDS.get(index).copied() else {
                     return;
@@ -1304,16 +1273,23 @@ fn on_config_select(ev: On<SelectChange>, mut commands: Commands) {
                     let cfg::ParamTarget::Free { kind } = &mut p.target else {
                         return false;
                     };
+                    if *kind == k {
+                        return false;
+                    }
                     *kind = k;
                     for v in &mut p.values {
-                        if let cfg::CellValue::Expr(e) = v {
-                            let mut words = e.split_whitespace();
-                            let number = words.next().and_then(|w| w.parse::<f64>().ok());
-                            if let Some(x) = number
-                                && words.count() <= 1
-                            {
-                                *e = cfg::plain(x, k.quantity());
+                        let number = match v {
+                            cfg::CellValue::Bool(b) => Some(if *b { 1.0 } else { 0.0 }),
+                            cfg::CellValue::Expr(e) => {
+                                let mut words = e.split_whitespace();
+                                let x = words.next().and_then(|w| w.parse::<f64>().ok());
+                                x.filter(|_| words.count() <= 1)
                             }
+                        };
+                        if k == cfg::ColumnKind::Boolean {
+                            *v = cfg::CellValue::Bool(number.is_some_and(|x| x != 0.0));
+                        } else if let Some(x) = number {
+                            *v = cfg::CellValue::Expr(cfg::plain(x, k.quantity()));
                         }
                     }
                     true

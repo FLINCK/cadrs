@@ -1,9 +1,9 @@
-// A Checkbox's own variable removed and given back in the Configuration panel
-// (`crate::config_table`), on the 60 × 40 plate with a Ø16 hole of `with-hole`.
+// A Checkbox's own variable removed in the Configuration panel (`crate::config_table`), and a
+// Switch output standing in for it, on the 60 × 40 plate with a Ø16 hole of `with-hole`.
 // 01 Add input ▸ Checkbox: "Checkbox" with its own row `#Checkbox` (0, 1) and a ×.
-// 02 The row's × removes the variable: the row goes, "+ #Checkbox" shows beside + Output.
-// 03 "+ #Checkbox" gives it back: the row is there again.
-// 04 Ctrl+Z: removed again.
+// 02 The row's × removes the variable: the row goes, + Output alone under the table.
+// 03 + Output, its type set to Switch (the dropdown's 4th): a checkbox per configuration.
+// 04 Ctrl+Z: a Length output again, its cells text.
 Scenario(
     start: Some("document"),
     steps: [
@@ -21,17 +21,22 @@ Scenario(
         Wait(3),
         Screenshot("01-checkbox-variable"),
         Click(ui("configuration-output-Checkbox-remove")),
-        WaitFor("configuration-config-Checkbox-add-variable"),
-        ExpectText("configuration-config-Checkbox-add-variable", "#Checkbox"),
+        Wait(10),
         Hover(ui_at("viewport-area", 0.502, 0.943)),
         Wait(3),
         Screenshot("02-variable-removed"),
-        Click(ui("configuration-config-Checkbox-add-variable")),
-        WaitFor("configuration-output-Checkbox-remove"),
+        Click(ui("configuration-config-Checkbox-add-output")),
+        WaitFor("configuration-output-output-type"),
+        ExpectText("configuration-output-output-type", "Length"),
+        Click(ui("configuration-output-output-type")),
+        WaitFor("configuration-output-output-type-option-3"),
+        Click(ui("configuration-output-output-type-option-3")),
+        ExpectText("configuration-output-output-type", "Switch"),
         Hover(ui_at("viewport-area", 0.502, 0.943)),
         Wait(3),
-        Screenshot("03-variable-back"),
+        Screenshot("03-switch-output"),
         Key("Ctrl+Z"),
-        WaitFor("configuration-config-Checkbox-add-variable"),
+        ExpectText("configuration-output-output-type", "Length"),
+        Screenshot("04-undone"),
     ],
 )
