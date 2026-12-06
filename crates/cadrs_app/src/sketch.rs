@@ -2999,7 +2999,7 @@ mod tests {
             ..default()
         };
         app.update();
-        scale(&mut app, 3.0);
+        scale(&mut app, 1.0 / 1.2);
         assert_eq!(app.world().resource::<ViewportView>().target(), away);
 
         // Nor does a change made while a button is held (a drag); it is judged on release.
