@@ -99,7 +99,7 @@ pub enum HoleEnd {
     UpToEntity,
 }
 
-/// A Hole feature's spec, as a callout shows it (lengths in mm).
+/// A Hole feature's spec or a Thread feature's thread, as a callout shows it (lengths in mm).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HoleInfo {
     pub diameter: f64,
@@ -152,7 +152,7 @@ pub trait ViewModel {
     fn model_edge(&self, name: &EdgeName) -> Option<&ModelEdge>;
     /// The Hole feature with this id (a face name's `op`).
     fn hole(&self, feature: &Uuid) -> Option<&HoleInfo>;
-    /// The callout of the Thread feature on this cylindrical face (#554), named with `split` 0.
+    /// The callout of the Thread feature on this cylindrical face (#554).
     fn threaded(&self, _face: &FaceName) -> Option<&HoleInfo> {
         None
     }
@@ -1461,7 +1461,7 @@ pub fn hole_of<'a>(m: &'a dyn ViewModel, e: &EdgeRef) -> Option<&'a HoleInfo> {
     };
     faces
         .iter()
-        .find_map(|f| m.threaded(&FaceName { split: 0, ..**f }))
+        .find_map(|f| m.threaded(f))
         .or_else(|| faces.iter().find_map(|f| m.hole(&f.op)))
 }
 
@@ -2013,7 +2013,7 @@ pub fn edge_refs(a: &AnnotationKind) -> Vec<&EdgeRef> {
 }
 
 /// Whether the annotation dangles (D13.3): one of its references no longer resolves, or a hole
-/// callout's hole feature is gone.
+/// callout's hole feature or thread is gone.
 pub fn is_dangling(view: &View, m: &dyn ViewModel, a: &Annotation) -> bool {
     if edge_refs(&a.kind)
         .into_iter()

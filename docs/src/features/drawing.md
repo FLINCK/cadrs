@@ -277,7 +277,8 @@ Hole callout labels a hole made by a Hole feature with what the feature says: it
 thread, its depth or THRU, and its counterbore or countersink. It labels a Thread feature's
 thread the same way, modelled or cosmetic: `M10x1.50 ↧12` in a hole, `M10x1.50 x 12` on a
 shaft (the designation alone when the whole shaft is threaded), ending in `-LH` when it is
-left-hand. A thread put on a Hole feature's hole is added to that hole's callout.
+left-hand. A thread put on a Hole feature's hole is added to that hole's callout, when the
+callout is picked by the threaded wall's edge.
 
 - Click the edge of a hole, or a circular edge of a threaded cylinder, in a view.
 - The callout follows the pointer on a leader; click to place it.

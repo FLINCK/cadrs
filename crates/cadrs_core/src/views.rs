@@ -175,8 +175,8 @@ pub fn hole_info(spec: &crate::hole::HoleSpec) -> HoleInfo {
     }
 }
 
-/// The Thread features' callouts (#554), by the cylindrical face each is on (`split` 0): a
-/// thread on a Hole feature's hole adds to that hole's callout.
+/// The Thread features' callouts (#554), by the cylindrical face each is on: a thread on a
+/// Hole feature's hole adds to that hole's callout.
 pub fn thread_callouts(
     parts: &[&Part],
     features: &[Feature],
@@ -191,10 +191,20 @@ pub fn thread_callouts(
         let (Some(r), Some(label), Some(major)) = (&x.edge, x.designation(), x.major()) else {
             continue;
         };
-        let Some((face, height, external)) = parts
+        // The picked part first: a hole through two parts names its wall the same in both.
+        let Some(crate::thread::ThreadedFace {
+            faces,
+            length: height,
+            external,
+        }) = parts
             .iter()
+            .filter(|p| p.id == r.part)
+            .chain(parts.iter().filter(|p| p.id != r.part))
             .find_map(|p| crate::thread::threaded_face(&p.solid, r))
         else {
+            continue;
+        };
+        let Some(face) = faces.first().copied() else {
             continue;
         };
         let full = x.end == ThreadEnd::Full || x.length >= height - 1e-6;
@@ -227,7 +237,7 @@ pub fn thread_callouts(
                 external,
             },
         };
-        out.insert(face, info);
+        out.extend(faces.into_iter().map(|f| (f, info.clone())));
     }
     out
 }

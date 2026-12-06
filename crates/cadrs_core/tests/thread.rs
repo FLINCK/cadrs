@@ -578,5 +578,58 @@ fn a_modelled_thread_in_a_hole_has_a_callout() {
         .values()
         .map(|h| cadrs_drawing::annotation::hole_text(&Default::default(), h, "").plain())
         .collect();
-    assert_eq!(texts, ["M10x1.50-LH ↧8.00"]);
+    assert!(!texts.is_empty());
+    assert!(texts.iter().all(|t| t == "M10x1.50-LH ↧8.00"), "{texts:?}");
+    // An edge of what the groove left of the wall is still there to pick.
+    use cadrs_drawing::annotation::{EdgeRef, ModelData, Shape, hole_of};
+    let m = ModelData {
+        threaded: all,
+        ..Default::default()
+    };
+    let picked = b.parts[0].solid.edges.iter().any(|e| {
+        let r = EdgeRef {
+            edge: Some(e.name),
+            face: None,
+            shape: Shape::Point([0.0, 0.0]),
+        };
+        e.circle.is_some() && hole_of(&m, &r).is_some()
+    });
+    assert!(picked, "no circular edge of the threaded wall");
+}
+
+/// #554: a relief groove splits the shaft's face in two: only the threaded piece has the
+/// callout, with that piece's length.
+#[test]
+fn a_thread_beside_a_relief_groove_keeps_to_its_own_piece() {
+    let mut st = Studio::new();
+    let s = st.sketch(PlaneRef::Top, vec![circle(5.0)]);
+    st.extrude(ExtrudeFeature {
+        sketches: vec![s],
+        depth: 40.0,
+        depth_expr: "40 mm".into(),
+        ..Default::default()
+    });
+    let shaft = st.parts()[0].clone();
+    let face = shaft
+        .solid
+        .faces
+        .iter()
+        .find(|f| f.kind == Some(cadrs_kernel::SurfaceKind::Cylinder))
+        .unwrap()
+        .name;
+    // The same face in two pieces, as a groove from z 26 to 28 leaves it.
+    let mut solid: cadrs_core::solid::Solid = (*shaft.solid).clone();
+    let i = solid.faces.iter().position(|f| f.name == face).unwrap();
+    let mut far = solid.faces[i].clone();
+    far.name.split = 1;
+    for (f, (lo, hi)) in [(&mut solid.faces[i], (28.0, 40.0)), (&mut far, (0.0, 26.0))] {
+        for p in f.loops.iter_mut().flatten() {
+            p[2] = p[2].clamp(lo, hi);
+        }
+    }
+    solid.faces.push(far);
+    let t = cadrs_core::thread::threaded_face(&solid, &edge_near(&shaft, [5.0, 0.0, 40.0]))
+        .expect("the threaded piece");
+    assert_eq!(t.faces, [face]);
+    assert!((t.length - 12.0).abs() < 1e-9 && t.external, "{t:?}");
 }
