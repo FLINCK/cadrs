@@ -113,9 +113,8 @@ pub struct CursorBadge(pub Option<&'static str>);
 #[derive(Component)]
 struct BadgeNode;
 
-/// The badge's icon and its box (logical px).
+/// The badge's icon (logical px).
 const BADGE_ICON: f32 = 14.0;
-const BADGE_PAD: f32 = 2.0;
 /// From the cursor's hotspot to the badge's corner: clear of the arrow and of the crosshair.
 const BADGE_OFFSET: Vec2 = Vec2::new(14.0, 16.0);
 
@@ -187,10 +186,7 @@ fn place_badge(
     theme: Res<Theme>,
     ui_scale: Res<UiScale>,
     pointers: Query<(&PointerId, &PointerLocation)>,
-    mut q_badge: Query<
-        (&mut Node, &mut BackgroundColor, &mut BorderColor, &Children),
-        With<BadgeNode>,
-    >,
+    mut q_badge: Query<(&mut Node, &Children), With<BadgeNode>>,
     mut q_icon: Query<(&mut Icon, &mut ImageNode)>,
     mut commands: Commands,
 ) {
@@ -200,7 +196,7 @@ fn place_badge(
         .and_then(|(_, at)| at.location.as_ref())
         .map(|l| l.position / ui_scale.0);
     let shown = badge.0.filter(|_| state.viewport).zip(at);
-    let Ok((mut node, mut background, mut border, children)) = q_badge.single_mut() else {
+    let Ok((mut node, children)) = q_badge.single_mut() else {
         if let Some((name, at)) = shown {
             commands.spawn(badge_node(name, at, &theme));
         }
@@ -217,10 +213,6 @@ fn place_badge(
         node.display = Display::Flex;
         node.left = left;
         node.top = top;
-    }
-    if theme.is_changed() {
-        background.0 = theme.popover;
-        *border = BorderColor::all(theme.border);
     }
     if let Some(&child) = children.first()
         && let Ok((mut icon, mut image)) = q_icon.get_mut(child)
@@ -258,13 +250,8 @@ fn badge_node(name: &'static str, at: Vec2, t: &Theme) -> impl Bundle {
             position_type: PositionType::Absolute,
             left,
             top,
-            padding: UiRect::all(Val::Px(BADGE_PAD)),
-            border: UiRect::all(Val::Px(1.0)),
-            border_radius: BorderRadius::all(Val::Px(t.radius_sm)),
             ..default()
         },
-        BackgroundColor(t.popover),
-        BorderColor::all(t.border),
         GlobalZIndex(crate::z::TOOLTIP + 1),
         Pickable::IGNORE,
         children![(
