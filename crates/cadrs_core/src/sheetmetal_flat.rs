@@ -75,8 +75,8 @@ pub fn on_flat(features: &[Feature], sketches: &[FeatureId]) -> bool {
         .any(|s| sketch_target(features, *s).is_some())
 }
 
-/// The flat extrude a 3D Extrude of flat-pattern sketches stands for: a solid Add or Remove of
-/// nothing but their regions (its depth has no meaning in the flat).
+/// The flat extrude a 3D Extrude stands for when it is a solid Add or Remove of nothing but
+/// flat-pattern sketches' regions.
 pub fn as_flat_extrude(
     features: &[Feature],
     e: &crate::document::ExtrudeFeature,

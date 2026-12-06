@@ -358,7 +358,7 @@ fn an_ordinary_extrude_of_a_flat_sketch_fails() {
 }
 
 /// Issue 559: the 3D Extrude's Remove of a flat-pattern sketch cuts in the flat, on both sides
-/// of a bend (it cut along the anchor wall's normal, which misses the wall past the bend).
+/// of a bend.
 #[test]
 fn an_ordinary_extrude_remove_of_a_flat_sketch_cuts_in_the_flat() {
     for off in [-5.0, 5.0] {
@@ -400,7 +400,7 @@ fn an_ordinary_extrude_remove_of_a_flat_sketch_cuts_in_the_flat() {
     }
 }
 
-/// And its Add of one grows the sheet like a tab drawn in the flat.
+/// The 3D Extrude's Add of a flat-pattern sketch grows the sheet in the flat.
 #[test]
 fn an_ordinary_extrude_add_of_a_flat_sketch_adds_in_the_flat() {
     let mut st = Studio::new();
@@ -429,6 +429,45 @@ fn an_ordinary_extrude_add_of_a_flat_sketch_adds_in_the_flat() {
     let b = st.ok();
     let v1 = volume(&b.parts[0]);
     assert!(close(v1 - v0, 20.0 * 8.0 * 2.0, 1e-6), "{}", v1 - v0);
+}
+
+/// A 3D Extrude Remove of a flat-pattern sketch and a model-space one together is refused, not
+/// cut in 3D.
+#[test]
+fn an_extrude_remove_mixing_flat_and_model_sketches_fails() {
+    let mut st = Studio::new();
+    let model = st.channel();
+    let (lo, hi) = st.ok().sheet_metal[0].flat.parts[0].bounds().unwrap();
+    let (cx, cy) = ((lo.x + hi.x) / 2.0, (lo.y + hi.y) / 2.0);
+    let square = |x: f64, y: f64| {
+        poly(
+            &[
+                (x - 5.0, y - 5.0),
+                (x + 5.0, y - 5.0),
+                (x + 5.0, y + 5.0),
+                (x - 5.0, y + 5.0),
+            ],
+            true,
+        )
+    };
+    let flat = st.flat_sketch(model, vec![square(cx, cy)]);
+    let top = st.sketch(PlaneRef::Top, vec![square(30.0, 50.0)]);
+    let f = st.extrude(ExtrudeFeature {
+        sketches: vec![flat, top],
+        op: BooleanOp::Remove,
+        end: EndType::ThroughAll,
+        ..Default::default()
+    });
+    let b = st.build();
+    assert_eq!(
+        b.errors
+            .iter()
+            .find(|(id, _)| *id == f)
+            .map(|(_, e)| e.as_str()),
+        Some(MODEL_SPACE),
+        "{:?}",
+        b.errors
+    );
 }
 
 #[test]
