@@ -568,6 +568,12 @@ fn scenario_cursors_tooltips() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sketch_right_click_escape() {
+    run_scenario("sketch_right_click_escape");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_tooltip_details() {
     run_scenario("tooltip_details");
 }
