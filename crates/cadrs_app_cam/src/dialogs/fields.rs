@@ -1295,9 +1295,9 @@ pub(super) fn edge_middle(ctx: &Ctx, pick: Pick) -> Option<[f64; 3]> {
 pub(super) fn edge_loop(
     ctx: &Ctx,
     part: PartId,
-    name: &cadrs_core::EdgeName,
+    name: &cadrs_core::solid::EdgeName,
     z: Option<[f64; 3]>,
-) -> Vec<cadrs_core::EdgeName> {
+) -> Vec<cadrs_core::solid::EdgeName> {
     use cadrs_core::cam::cadrs_cam::geom::{cross, dist, dot, normalize};
     let alone = vec![name.clone()];
     let Some(solid) = ctx.parts.iter().find(|p| p.id == part).map(|p| &p.solid) else {

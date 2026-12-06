@@ -375,6 +375,8 @@ pub fn cut(input: &Input) -> Result<Toolpath, String> {
     Ok(tp)
 }
 
+const NO_LEAD: &str = "A lead-in doesn't fit beside a contour: it is pierced on the cut";
+
 /// How far `p` is from a contour.
 fn contour_distance(c: &Contour, p: P2) -> f64 {
     if c.closed {
@@ -439,6 +441,15 @@ fn cut_one(
         };
         if k > 0 {
             beam_off(b, z);
+        }
+        // Pierced on the cut itself: the crater is in the part's edge.
+        if c.closed
+            && lead.is_none()
+            && l.lead_in != LeadKind::None
+            && l.lead_radius > 0.0
+            && !b.warnings.iter().any(|w| w == NO_LEAD)
+        {
+            b.warnings.push(NO_LEAD.into());
         }
         pierce(b, lead.map_or(start, |(s, _)| s), z, power, delay);
         if let Some((_, arc)) = lead {
