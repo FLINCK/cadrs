@@ -2952,6 +2952,24 @@ fn scenario_configurations() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_configurations_feature_tree() {
+    run_scenario("configurations_feature_tree");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_node_view_config_values() {
+    run_scenario("node_view_config_values");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_configurations_checkbox_variable() {
+    run_scenario("configurations_checkbox_variable");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_configurations_drawing() {
     run_scenario("configurations_drawing");
 }

@@ -24,6 +24,7 @@ pub mod collab;
 pub mod composite_ui;
 pub mod compute;
 pub mod config_table;
+pub mod configuration_tree;
 pub mod configuration_ui;
 pub mod crash;
 pub mod create_selection;
@@ -1086,6 +1087,7 @@ impl Plugin for CadrsAppPlugin {
                 replace_reference::ReplaceReferencePlugin,
                 configuration_ui::ConfigurationPlugin,
                 config_table::ConfigTablePlugin,
+                configuration_tree::ConfigurationTreePlugin,
             ))
             .add_plugins((
                 appearance::AppearancePlugin,
