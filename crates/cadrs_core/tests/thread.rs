@@ -483,7 +483,7 @@ fn a_right_hand_thread_is_right_handed() {
     }
 }
 
-/// The callout a drawing's Hole callout tool writes on circular edge `e` of the built parts.
+/// The callout a drawing's Hole callout tool writes on the built part's edge at `near`.
 fn callout(b: &rebuild::Build, features: &[Feature], near: [f64; 3]) -> Option<String> {
     use cadrs_drawing::annotation::{EdgeRef, ModelData, Shape, hole_of, hole_text};
     let parts: Vec<&Part> = b.parts.iter().collect();
