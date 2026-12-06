@@ -2377,10 +2377,12 @@ fn a_cut_about_a_bulging_sweeps_base_circle_takes_its_share() {
         let mut k = NativeKernel::new();
         let body = block_with_bulging_sweep(&mut k);
         let tool = bulge_tool(&mut k, inner, outer);
+        // (What a Remove with no parts chosen asks first: none, and it has nothing to cut.)
+        assert!(k.overlaps(body, tool).unwrap(), "{what}: they overlap");
         let cut = k.boolean(BoolOp::Subtract, body, &[tool]).unwrap().bodies;
         let left: f64 = cut.iter().map(|&b| volume(&k, b)).sum();
         let removed = bulge_within(outer) - bulge_within(inner);
-        close(all - left, removed, 0.05, &what);
+        close(all - left, removed, 1e-3, &what);
         for &b in &cut {
             sound(&k, b, &what);
         }
