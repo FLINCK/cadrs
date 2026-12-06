@@ -21,7 +21,8 @@ use crate::views::ViewGeometry;
 /// X3), from the property model (P3B.6, [`crate::properties`]; P3C.5): a part's Name (its
 /// rename, else its studio's name), Part number, Description, Revision, Material and Vendor; an
 /// assembly's (its tab name and its own properties); a whole Part Studio's name only. Undefined
-/// properties are `None` (the title block shows dashes).
+/// properties are `None` (the title block shows dashes). `more` holds every property that has a
+/// value, by its name, custom ones included (#555).
 pub fn reference_props(doc: &Document, r: Option<ObjectRef>) -> ReferenceProps {
     use crate::properties::{PropertyKey, PropertyOwner, text};
     let Some(r) = r else {
@@ -60,6 +61,12 @@ pub fn reference_props(doc: &Document, r: Option<ObjectRef>) -> ReferenceProps {
     props.revision = get(PropertyKey::Revision);
     props.material = get(PropertyKey::Material);
     props.vendor = get(PropertyKey::Vendor);
+    props.more = doc
+        .properties
+        .all_keys()
+        .into_iter()
+        .filter_map(|k| Some((k.label(&doc.properties), get(k)?)))
+        .collect();
     props
 }
 
