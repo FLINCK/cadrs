@@ -527,7 +527,8 @@ from the referenced part or assembly, as before.
   - Of the referenced part or assembly: `{Name}`, `{Description}`, `{Part number}`,
     `{Revision}`, `{Material}`, `{Vendor}`, `{Configuration}`, `{Category}`,
     `{Unit of measure}`, and any property you defined for the document, by its name:
-    `{Finish}`.
+    `{Finish}`. A sheet that references a whole Part Studio has only its `{Name}`: pick a
+    part.
   - Of the sheet: `{Sheet scale}`, `{Sheet name}`, `{Sheet number}`, `{Number of sheets}`,
     `{Sheet n of m}`, `{Sheet size}`, `{Projection}`.
   - Of the title block: `{Drawn by}`, `{Drawn on}`, `{Checked by}`, `{Checked on}`,
@@ -549,7 +550,9 @@ dialog, under the **Template name**, with the sheet's size and orientation and t
 units and projection. A drawing made from that template starts with its title block, and
 **Update properties from a template…** in Drawing properties gives it to a drawing that
 exists. The names and dates typed for one drawing are not kept in the template (one that reads
-a property is). Saving under a name already in My templates replaces that template.
+a property is). Saving under a name already in My templates replaces that template. A
+built-in template has no title block of its own, so updating from one leaves the drawing's as
+it is; clear a cell or a caption to get the block's own back.
 
 ## Insert sheet
 

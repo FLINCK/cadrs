@@ -187,6 +187,20 @@ fn save_as_template(world: &mut World) {
         return;
     };
     let title = typed_title(world, &old).for_template();
+    // The size and orientation as the dialog has them now.
+    let mut qs = world.query::<(&Name, &SelectState)>();
+    let mut picked = |name: &str| {
+        qs.iter(world)
+            .find(|(n, _)| n.as_str() == name)
+            .map(|(_, s)| s.selected)
+    };
+    let size = picked("sheet-props-size").and_then(|i| SheetSize::ALL.get(i).copied());
+    let orientation =
+        picked("sheet-props-orientation").and_then(|i| Orientation::ALL.get(i).copied());
+    let format = SheetFormat::new(
+        size.unwrap_or(format.size),
+        orientation.unwrap_or(format.orientation),
+    );
     let mut qt = world.query::<(&Name, &bevy::text::EditableText)>();
     let name = qt
         .iter(world)
