@@ -147,7 +147,8 @@ at the original until it has a count: drag that arrow (a copy follows the pointe
 pattern's arrow is dragged round the centre to set the angle.
 
 <kbd>Esc</kbd> leaves the active tool; pressed again, it clears the selection. It never leaves
-the sketch itself.
+the sketch itself. With a tool active, a right-click in the view does what <kbd>Esc</kbd> does,
+so a tool can be left with the mouse alone; with no tool it opens a menu.
 
 ## Construction geometry
 
