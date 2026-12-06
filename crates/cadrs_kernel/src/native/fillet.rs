@@ -6762,7 +6762,7 @@ fn plan(
                 let ef = &efs[i];
                 // An edge running on smoothly into one left as it is, or into one between the
                 // same two faces (past a kink, where tangent propagation stops): the faces run on
-                // past the vertex, and the strip stops square.
+                // past the vertex, and the strip stops square. (A seam of its faces is no edge.)
                 let out = leaving(b, ef.e, v);
                 let faces_of = |e: usize| {
                     sides(b, e)
@@ -6772,6 +6772,7 @@ fn plan(
                 let own = faces_of(ef.e);
                 if all.iter().any(|&o| {
                     o != ef.e
+                        && !ef.faces.iter().any(|&f| is_seam(b, f, o))
                         && (leaving(b, o, v).dot(&-out) > 1.0 - tol::ANGULAR
                             || (own.is_some() && faces_of(o) == own))
                 }) {
