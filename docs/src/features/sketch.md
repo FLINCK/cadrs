@@ -147,7 +147,8 @@ at the original until it has a count: drag that arrow (a copy follows the pointe
 pattern's arrow is dragged round the centre to set the angle.
 
 <kbd>Esc</kbd> leaves the active tool; pressed again, it clears the selection. It never leaves
-the sketch itself.
+the sketch itself. With a tool active, a right-click in the view does what <kbd>Esc</kbd> does,
+so a tool can be left with the mouse alone; with no tool it opens a menu.
 
 ## Construction geometry
 
@@ -217,6 +218,11 @@ pointer; click to place it. What it measures depends on the picks:
   side of the circle you clicked;
 - a point and a construction line, placed across the line: a diameter (twice the distance), as a
   revolve about that line will have.
+
+A **Sketch fillet** or **Sketch chamfer** keeps the corner it took away as a small hollow point,
+the virtual sharp, where the two lines would still meet: pick it as a point to dimension to the
+corner. For two lines that never met, place a **Point** and make it **Coincident** with each
+line.
 
 Once placed, the value box opens: type the value and press <kbd>Enter</kbd>, and the geometry
 moves to match. <kbd>Esc</kbd> keeps the measured value. Double-click a dimension's value to edit

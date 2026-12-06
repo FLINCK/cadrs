@@ -2694,7 +2694,7 @@ drawing-hint-pick-chamfer-edge = { $tool }: die Kante einer Fase auswählen
 drawing-hint-pick-arc = { $tool }: einen Bogen auswählen
 drawing-hint-pick-an-edge = { $tool }: eine Kante auswählen
 drawing-hint-click-to-place = { $tool }: klicken zum Platzieren · Esc zum Abbrechen
-drawing-hint-hole-callout-pick = Bohrungsbeschriftung: die Kante einer Bohrung auswählen
+drawing-hint-hole-callout-pick = Bohrungsbeschriftung: die Kante einer Bohrung oder eines Gewindes auswählen
 drawing-hint-hole-callout-place = Bohrungsbeschriftung: klicken, um die Beschriftung zu platzieren
 drawing-hint-centermark = Mittelpunktmarkierung: Kreise oder Bögen auswählen · Esc zum Beenden
 drawing-hint-virtual-sharp = Virtueller Schnittpunkt: zwei gerade Kanten auswählen
@@ -3408,6 +3408,7 @@ cam-machine-name-taken = { $name } ist eine eingebaute Maschine: Geben Sie Ihrer
 cam-no-machine-folder = Kein Ort zum Speichern von Maschinen
 cam-couldnt-read-file = { $path } konnte nicht gelesen werden: { $error }
 cam-imported-tools = { $count } neue Werkzeuge importiert
+cam-fusion-tools-skipped = { $count } Fusion-Werkzeuge wurden ausgelassen: { $names }
 
 ## crates/cadrs_app_cam/src/dialogs/toolpath_fields.rs
 cam-tool-axis = Werkzeugachse
@@ -4242,6 +4243,7 @@ pcb-import-choose-files = Dateien wählen
 pcb-import-no-file = Keine Datei gewählt
 pcb-import-hint = Eine IDF-Platinendatei (.emn) und ihre Bibliotheksdatei (.emp) wählen.
 pcb-import-hint-kicad = Eine IDF-Platinendatei (.emn) und ihre Bibliotheksdatei (.emp) oder ein KiCad-Projekt (.kicad_pro) wählen.
+pcb-import-hint-ecad = Eine IDF-Platinendatei (.emn) und ihre Bibliotheksdatei (.emp), ein KiCad-Projekt (.kicad_pro), eine Altium-Platine (.PcbDoc) oder eine Gerber-Jobdatei (.gbrjob) wählen.
 pcb-import-picker-title = ECAD-Dateien wählen
 pcb-import-choose-first = Zuerst die Platinendatei (.emn) und die Bibliotheksdatei (.emp) wählen.
 pcb-import-failed = Import nicht möglich: { $errors }
@@ -4829,3 +4831,21 @@ config-yes = Ja
 config-no = Nein
 node-view-configuration-open = Klicken, um das Konfigurationsfenster zu öffnen
 node-view-configuration-unchecked = Ohne { $name }
+
+## The CAM Studio for a plasma table (issue 539): crates/cadrs_app/src/machine_form.rs, crates/cadrs_app_cam/src/dialogs
+cam-machine-type = Maschinentyp
+cam-own-start = Programmkopf
+cam-own-start-note = Mit diesen Zeilen beginnt jedes Programm, anstelle der üblichen der Steuerung. Eine Zeile leeren, um sie zu entfernen.
+cam-own-end = Programmfuß
+cam-own-end-note = Mit diesen Zeilen endet jedes Programm, anstelle der üblichen der Steuerung (auch Halt und Programmende). Eine Zeile leeren, um sie zu entfernen.
+cam-pick-loops = Ganze Konturen wählen
+cam-entry-points = Einstiegspunkte (ein Eckpunkt oder eine Kante für ihre Mitte)
+cam-entry-at = Einstieg bei ({ $x }, { $y })
+cam-my-machines = Meine Maschinen
+cam-machine-saved-note = Der Auftrag behält diese Maschine, wie hier eingestellt, im Dokument. In „Meine Maschinen“ speichern, um sie in anderen Dokumenten zu wählen.
+cam-origin-note = X0 Y0 Z0 des Programms: wo die Maschine am Werkstück genullt wird.
+cam-orientation-note = Das Werkzeug zeigt nach −Z und hebt entlang +Z ab; X ist die Richtung der X-Achse der Maschine am Werkstück.
+cam-datum-note = Die Nullpunktverschiebung, die das Programm an der Maschine wählt. Automatisch: G54.
+cam-fixed-z = Feste Z-Höhe
+cam-side-on-no-kerf = Auf der Linie (keine Schnittfugenkorrektur)
+cam-machine-limits = Grenzen

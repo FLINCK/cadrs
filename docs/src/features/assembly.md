@@ -109,7 +109,10 @@ The dialog's choices:
   go to. An instance can't be in both.
 - **Offset** (every type but Tangent and Width): **X**, **Y** and **Z** distances, and a
   **Rotation angle** about the axis chosen in **Rotate about X**, **Rotate about Y** or **Rotate
-  about Z**.
+  about Z**. The axes are the second mate connector's, not the model's. Only the distances the
+  type holds are there: a Planar has **Z** alone, the gap between its two faces; a Slider and a
+  Cylindrical have **X** and **Y**, across the axis they slide along; a Parallel has none. (A
+  mate saved with one of the others set still shows it: it moves the zero its limits count from.)
 - **Limits** (Revolute, Slider, Cylindrical, Pin slot and Planar): a minimum and maximum for each
   of the type's motions. Dragging and animation stop there.
 - **Simulation connection:** bonds the two parts in a simulation.

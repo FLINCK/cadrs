@@ -1538,7 +1538,10 @@ fn viewport_pointer(
                     {
                         // A click in the viewport: toggle what is under the cursor, or clear.
                         let picked = match (*kind, filter) {
-                            (ActiveKind::Assembly, Some(f)) if forced.is_some() => {
+                            // (A CAM Studio picks only for its dialogs' pick lists.)
+                            (ActiveKind::Assembly | ActiveKind::CamStudio, Some(f))
+                                if forced.is_some() =>
+                            {
                                 crate::parts::pick_scene_selected(
                                     &parts,
                                     &view.view,
@@ -2706,6 +2709,15 @@ fn update_hover(
             } else {
                 crate::assembly::pick_filter()
             })
+        }
+        // A CAM Studio dialog's pick list: what a click would take lights up.
+        Some(f)
+            if over
+                && !drag.navigating
+                && *kind == ActiveKind::CamStudio
+                && pick_override.0.is_some() =>
+        {
+            Some(f)
         }
         _ => None,
     };

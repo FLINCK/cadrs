@@ -2694,7 +2694,7 @@ drawing-hint-pick-chamfer-edge = { $tool }: escolha a aresta de um chanfro
 drawing-hint-pick-arc = { $tool }: escolha um arco
 drawing-hint-pick-an-edge = { $tool }: escolha uma aresta
 drawing-hint-click-to-place = { $tool }: clique para colocar · Esc para cancelar
-drawing-hint-hole-callout-pick = Chamada de furo: escolha a aresta de um furo
+drawing-hint-hole-callout-pick = Chamada de furo: escolha a aresta de um furo ou de uma rosca
 drawing-hint-hole-callout-place = Chamada de furo: clique para colocar a chamada
 drawing-hint-centermark = Marca de centro: escolha círculos ou arcos · Esc para concluir
 drawing-hint-virtual-sharp = Interseção virtual: escolha duas arestas retas
@@ -3408,6 +3408,7 @@ cam-machine-name-taken = { $name } é uma máquina integrada: dê outro nome à 
 cam-no-machine-folder = Não há onde guardar máquinas
 cam-couldnt-read-file = Não foi possível ler { $path }: { $error }
 cam-imported-tools = { $count } novas ferramentas importadas
+cam-fusion-tools-skipped = { $count } ferramentas do Fusion foram deixadas de fora: { $names }
 
 ## crates/cadrs_app_cam/src/dialogs/toolpath_fields.rs
 cam-tool-axis = Eixo da ferramenta
@@ -4242,6 +4243,7 @@ pcb-import-choose-files = Escolher arquivos
 pcb-import-no-file = Nenhum arquivo escolhido
 pcb-import-hint = Escolha um arquivo de placa IDF (.emn) e o arquivo de biblioteca dele (.emp).
 pcb-import-hint-kicad = Escolha um arquivo de placa IDF (.emn) e o arquivo de biblioteca dele (.emp), ou um projeto KiCad (.kicad_pro).
+pcb-import-hint-ecad = Escolha um arquivo de placa IDF (.emn) e o arquivo de biblioteca dele (.emp), um projeto KiCad (.kicad_pro), uma placa Altium (.PcbDoc) ou um arquivo de trabalho Gerber (.gbrjob).
 pcb-import-picker-title = Escolher arquivos ECAD
 pcb-import-choose-first = Escolha primeiro os arquivos da placa (.emn) e da biblioteca (.emp).
 pcb-import-failed = Não foi possível importar: { $errors }
@@ -4829,3 +4831,21 @@ config-yes = Sim
 config-no = Não
 node-view-configuration-open = Clique para abrir o painel Configuração
 node-view-configuration-unchecked = Sem { $name }
+
+## The CAM Studio for a plasma table (issue 539): crates/cadrs_app/src/machine_form.rs, crates/cadrs_app_cam/src/dialogs
+cam-machine-type = Tipo de máquina
+cam-own-start = Cabeçalho do programa
+cam-own-start-note = Estas linhas iniciam cada programa, no lugar das habituais do controle. Esvazie uma linha para removê-la.
+cam-own-end = Rodapé do programa
+cam-own-end-note = Estas linhas encerram cada programa, no lugar das habituais do controle (também a parada e o fim de programa). Esvazie uma linha para removê-la.
+cam-pick-loops = Selecionar contornos inteiros
+cam-entry-points = Pontos de entrada (um vértice, ou uma aresta para o seu meio)
+cam-entry-at = Entrada em ({ $x }, { $y })
+cam-my-machines = Minhas máquinas
+cam-machine-saved-note = O trabalho mantém esta máquina, como ajustada aqui, no documento. Salve-a em minhas máquinas para escolhê-la em outros documentos.
+cam-origin-note = X0 Y0 Z0 do programa: onde a máquina é zerada na peça.
+cam-orientation-note = A ferramenta aponta para −Z e recua ao longo de +Z; X é o sentido do eixo X da máquina ao longo da peça.
+cam-datum-note = O deslocamento de origem que o programa seleciona na máquina. Automático: G54.
+cam-fixed-z = Altura Z fixa
+cam-side-on-no-kerf = Sobre a linha (sem compensação de corte)
+cam-machine-limits = Limites

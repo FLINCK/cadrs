@@ -2694,7 +2694,7 @@ drawing-hint-pick-chamfer-edge = { $tool }：选择倒角的边
 drawing-hint-pick-arc = { $tool }：选择圆弧
 drawing-hint-pick-an-edge = { $tool }：选择一条边
 drawing-hint-click-to-place = { $tool }：单击以放置 · 按 Esc 取消
-drawing-hint-hole-callout-pick = 孔标注：选择孔的边
+drawing-hint-hole-callout-pick = 孔标注：选择孔或螺纹的边
 drawing-hint-hole-callout-place = 孔标注：单击以放置标注
 drawing-hint-centermark = 中心符号线：选择圆或圆弧 · 按 Esc 完成
 drawing-hint-virtual-sharp = 虚拟交点：选择两条直边
@@ -3408,6 +3408,7 @@ cam-machine-name-taken = { $name } 是内置机床：请为您的机床另取名
 cam-no-machine-folder = 没有可保存机床的位置
 cam-couldnt-read-file = 无法读取 { $path }：{ $error }
 cam-imported-tools = 已导入 { $count } 把新刀具
+cam-fusion-tools-skipped = 已略过 { $count } 把 Fusion 刀具：{ $names }
 
 ## crates/cadrs_app_cam/src/dialogs/toolpath_fields.rs
 cam-tool-axis = 刀轴
@@ -4242,6 +4243,7 @@ pcb-import-choose-files = 选择文件
 pcb-import-no-file = 未选择文件
 pcb-import-hint = 请选择 IDF 电路板文件 (.emn) 及其库文件 (.emp)。
 pcb-import-hint-kicad = 请选择 IDF 电路板文件 (.emn) 及其库文件 (.emp)，或 KiCad 项目 (.kicad_pro)。
+pcb-import-hint-ecad = 请选择 IDF 电路板文件 (.emn) 及其库文件 (.emp)、KiCad 项目 (.kicad_pro)、Altium 电路板 (.PcbDoc) 或 Gerber 作业文件 (.gbrjob)。
 pcb-import-picker-title = 选择 ECAD 文件
 pcb-import-choose-first = 请先选择电路板文件 (.emn) 和库文件 (.emp)。
 pcb-import-failed = 无法导入：{ $errors }
@@ -4829,3 +4831,21 @@ config-yes = 是
 config-no = 否
 node-view-configuration-open = 点击打开配置面板
 node-view-configuration-unchecked = 无 { $name }
+
+## The CAM Studio for a plasma table (issue 539): crates/cadrs_app/src/machine_form.rs, crates/cadrs_app_cam/src/dialogs
+cam-machine-type = 机床类型
+cam-own-start = 程序头
+cam-own-start-note = 每个程序都以这些行开头,代替控制器的常规行。清空一行即可删除。
+cam-own-end = 程序尾
+cam-own-end-note = 每个程序都以这些行结尾,代替控制器的常规行(包括停止和程序结束)。清空一行即可删除。
+cam-pick-loops = 选取整个环
+cam-entry-points = 切入点(顶点,或边线的中点)
+cam-entry-at = 切入点 ({ $x }, { $y })
+cam-my-machines = 我的机床
+cam-machine-saved-note = 作业将此处设置的这台机床保存在文档中。保存到我的机床后,可在其他文档中选用。
+cam-origin-note = 程序的 X0 Y0 Z0:在工件上将机床对零的位置。
+cam-orientation-note = 刀具指向 −Z,沿 +Z 抬起;X 是机床 X 轴沿工件的方向。
+cam-datum-note = 程序在机床上选用的工件偏置。自动:G54。
+cam-fixed-z = 固定 Z 高度
+cam-side-on-no-kerf = 沿线(无割缝补偿)
+cam-machine-limits = 限制

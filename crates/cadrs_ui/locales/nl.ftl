@@ -2694,7 +2694,7 @@ drawing-hint-pick-chamfer-edge = { $tool }: kies de rand van een afschuining
 drawing-hint-pick-arc = { $tool }: kies een boog
 drawing-hint-pick-an-edge = { $tool }: kies een rand
 drawing-hint-click-to-place = { $tool }: klik om te plaatsen · Esc om te annuleren
-drawing-hint-hole-callout-pick = Gataanduiding: kies de rand van een gat
+drawing-hint-hole-callout-pick = Gataanduiding: kies de rand van een gat of van schroefdraad
 drawing-hint-hole-callout-place = Gataanduiding: klik om de aanduiding te plaatsen
 drawing-hint-centermark = Hartkruis: kies cirkels of bogen · Esc om te voltooien
 drawing-hint-virtual-sharp = Virtueel snijpunt: kies twee rechte randen
@@ -3408,6 +3408,7 @@ cam-machine-name-taken = { $name } is een ingebouwde machine: geef de uwe een an
 cam-no-machine-folder = Geen plek om machines te bewaren
 cam-couldnt-read-file = Kan { $path } niet lezen: { $error }
 cam-imported-tools = { $count } nieuwe gereedschappen geïmporteerd
+cam-fusion-tools-skipped = { $count } Fusion-gereedschappen zijn overgeslagen: { $names }
 
 ## crates/cadrs_app_cam/src/dialogs/toolpath_fields.rs
 cam-tool-axis = Gereedschapsas
@@ -4242,6 +4243,7 @@ pcb-import-choose-files = Bestanden kiezen
 pcb-import-no-file = Geen bestand gekozen
 pcb-import-hint = Kies een IDF-printplaatbestand (.emn) en het bibliotheekbestand ervan (.emp).
 pcb-import-hint-kicad = Kies een IDF-printplaatbestand (.emn) en het bibliotheekbestand ervan (.emp), of een KiCad-project (.kicad_pro).
+pcb-import-hint-ecad = Kies een IDF-printplaatbestand (.emn) en het bibliotheekbestand ervan (.emp), een KiCad-project (.kicad_pro), een Altium-printplaat (.PcbDoc) of een Gerber-jobbestand (.gbrjob).
 pcb-import-picker-title = ECAD-bestanden kiezen
 pcb-import-choose-first = Kies eerst het printplaatbestand (.emn) en het bibliotheekbestand (.emp).
 pcb-import-failed = Kan niet importeren: { $errors }
@@ -4829,3 +4831,21 @@ config-yes = Ja
 config-no = Nee
 node-view-configuration-open = Klik om het paneel Configuratie te openen
 node-view-configuration-unchecked = Geen { $name }
+
+## The CAM Studio for a plasma table (issue 539): crates/cadrs_app/src/machine_form.rs, crates/cadrs_app_cam/src/dialogs
+cam-machine-type = Machinetype
+cam-own-start = Programmakop
+cam-own-start-note = Met deze regels begint elk programma, in plaats van de gebruikelijke van de besturing. Maak een regel leeg om hem te verwijderen.
+cam-own-end = Programmavoet
+cam-own-end-note = Met deze regels eindigt elk programma, in plaats van de gebruikelijke van de besturing (ook de stop en het programma-einde). Maak een regel leeg om hem te verwijderen.
+cam-pick-loops = Hele contouren kiezen
+cam-entry-points = Instappunten (een hoekpunt, of een rand voor zijn midden)
+cam-entry-at = Instap bij ({ $x }, { $y })
+cam-my-machines = Mijn machines
+cam-machine-saved-note = De taak bewaart deze machine, zoals hier ingesteld, in het document. Sla hem op in mijn machines om hem in andere documenten te kiezen.
+cam-origin-note = X0 Y0 Z0 van het programma: waar de machine op het werkstuk op nul wordt gezet.
+cam-orientation-note = Het gereedschap wijst naar −Z en trekt terug langs +Z; X is de richting van de X-as van de machine langs het werkstuk.
+cam-datum-note = De nulpuntverschuiving die het programma op de machine kiest. Automatisch: G54.
+cam-fixed-z = Vaste Z-hoogte
+cam-side-on-no-kerf = Op de lijn (geen snedecompensatie)
+cam-machine-limits = Limieten

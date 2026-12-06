@@ -2694,7 +2694,7 @@ drawing-hint-pick-chamfer-edge = { $tool }：面取りのエッジを選択
 drawing-hint-pick-arc = { $tool }：円弧を選択
 drawing-hint-pick-an-edge = { $tool }：エッジを選択
 drawing-hint-click-to-place = { $tool }：クリックして配置 · Esc でキャンセル
-drawing-hint-hole-callout-pick = 穴寸法表記：穴のエッジを選択
+drawing-hint-hole-callout-pick = 穴寸法表記：穴またはねじのエッジを選択
 drawing-hint-hole-callout-place = 穴寸法表記：クリックして配置
 drawing-hint-centermark = 中心マーク：円または円弧を選択 · Esc で終了
 drawing-hint-virtual-sharp = 仮想シャープ：2 本の直線エッジを選択
@@ -3408,6 +3408,7 @@ cam-machine-name-taken = { $name } は組み込みのマシンです。別の名
 cam-no-machine-folder = マシンを保存する場所がありません
 cam-couldnt-read-file = { $path }を読み込めませんでした：{ $error }
 cam-imported-tools = { $count } 個の新しい工具をインポートしました
+cam-fusion-tools-skipped = Fusion の工具 { $count } 個を除外しました: { $names }
 
 ## crates/cadrs_app_cam/src/dialogs/toolpath_fields.rs
 cam-tool-axis = 工具軸
@@ -4242,6 +4243,7 @@ pcb-import-choose-files = ファイルを選択
 pcb-import-no-file = ファイルが選択されていません
 pcb-import-hint = IDF 基板ファイル (.emn) とそのライブラリファイル (.emp) を選択してください。
 pcb-import-hint-kicad = IDF 基板ファイル (.emn) とそのライブラリファイル (.emp)、または KiCad プロジェクト (.kicad_pro) を選択してください。
+pcb-import-hint-ecad = IDF 基板ファイル (.emn) とそのライブラリファイル (.emp)、KiCad プロジェクト (.kicad_pro)、Altium 基板 (.PcbDoc)、または Gerber ジョブファイル (.gbrjob) を選択してください。
 pcb-import-picker-title = ECAD ファイルを選択
 pcb-import-choose-first = 先に基板ファイル (.emn) とライブラリファイル (.emp) を選択してください。
 pcb-import-failed = インポートできませんでした：{ $errors }
@@ -4829,3 +4831,21 @@ config-yes = はい
 config-no = いいえ
 node-view-configuration-open = クリックしてコンフィギュレーションパネルを開く
 node-view-configuration-unchecked = { $name } なし
+
+## The CAM Studio for a plasma table (issue 539): crates/cadrs_app/src/machine_form.rs, crates/cadrs_app_cam/src/dialogs
+cam-machine-type = 機械の種類
+cam-own-start = プログラムヘッダー
+cam-own-start-note = 各プログラムは、コントローラー標準の行の代わりにこれらの行で始まります。行を空にすると削除されます。
+cam-own-end = プログラムフッター
+cam-own-end-note = 各プログラムは、コントローラー標準の行(停止とプログラム終了を含む)の代わりにこれらの行で終わります。行を空にすると削除されます。
+cam-pick-loops = ループ全体を選択
+cam-entry-points = 進入点(頂点、またはエッジの中点)
+cam-entry-at = 進入点 ({ $x }, { $y })
+cam-my-machines = マイ機械
+cam-machine-saved-note = ジョブは、ここで設定したこの機械をドキュメントに保持します。他のドキュメントで選ぶには、マイ機械に保存します。
+cam-origin-note = プログラムの X0 Y0 Z0:ワーク上で機械をゼロに合わせる位置です。
+cam-orientation-note = 工具は −Z を向き、+Z 方向に退避します。X はワークに沿った機械の X 軸の向きです。
+cam-datum-note = プログラムが機械で選択するワークオフセット。自動:G54。
+cam-fixed-z = Z 高さ固定
+cam-side-on-no-kerf = 線上(カーフ補正なし)
+cam-machine-limits = 制限

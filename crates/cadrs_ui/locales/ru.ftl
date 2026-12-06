@@ -2694,7 +2694,7 @@ drawing-hint-pick-chamfer-edge = { $tool }: выберите ребро фаск
 drawing-hint-pick-arc = { $tool }: выберите дугу
 drawing-hint-pick-an-edge = { $tool }: выберите ребро
 drawing-hint-click-to-place = { $tool }: щелкните, чтобы разместить · Esc — отмена
-drawing-hint-hole-callout-pick = Обозначение отверстия: выберите ребро отверстия
+drawing-hint-hole-callout-pick = Обозначение отверстия: выберите ребро отверстия или резьбы
 drawing-hint-hole-callout-place = Обозначение отверстия: щелкните, чтобы разместить
 drawing-hint-centermark = Центровая метка: выберите окружности или дуги · Esc — завершить
 drawing-hint-virtual-sharp = Виртуальная вершина: выберите два прямых ребра
@@ -3408,6 +3408,7 @@ cam-machine-name-taken = { $name } — встроенный станок: дай
 cam-no-machine-folder = Негде хранить станки
 cam-couldnt-read-file = Не удалось прочитать { $path }: { $error }
 cam-imported-tools = Импортировано новых инструментов: { $count }
+cam-fusion-tools-skipped = Пропущено инструментов Fusion: { $count }: { $names }
 
 ## crates/cadrs_app_cam/src/dialogs/toolpath_fields.rs
 cam-tool-axis = Ось инструмента
@@ -4242,6 +4243,7 @@ pcb-import-choose-files = Выбрать файлы
 pcb-import-no-file = Файл не выбран
 pcb-import-hint = Выберите файл платы IDF (.emn) и его файл библиотеки (.emp).
 pcb-import-hint-kicad = Выберите файл платы IDF (.emn) и его файл библиотеки (.emp) или проект KiCad (.kicad_pro).
+pcb-import-hint-ecad = Выберите файл платы IDF (.emn) и его файл библиотеки (.emp), проект KiCad (.kicad_pro), плату Altium (.PcbDoc) или файл задания Gerber (.gbrjob).
 pcb-import-picker-title = Выбор файлов ECAD
 pcb-import-choose-first = Сначала выберите файлы платы (.emn) и библиотеки (.emp).
 pcb-import-failed = Не удалось импортировать: { $errors }
@@ -4829,3 +4831,21 @@ config-yes = Да
 config-no = Нет
 node-view-configuration-open = Нажмите, чтобы открыть панель «Конфигурация»
 node-view-configuration-unchecked = Без { $name }
+
+## The CAM Studio for a plasma table (issue 539): crates/cadrs_app/src/machine_form.rs, crates/cadrs_app_cam/src/dialogs
+cam-machine-type = Тип станка
+cam-own-start = Заголовок программы
+cam-own-start-note = Этими строками начинается каждая программа вместо обычных строк системы ЧПУ. Очистите строку, чтобы удалить её.
+cam-own-end = Окончание программы
+cam-own-end-note = Этими строками заканчивается каждая программа вместо обычных строк системы ЧПУ (включая останов и конец программы). Очистите строку, чтобы удалить её.
+cam-pick-loops = Выбирать контуры целиком
+cam-entry-points = Точки входа (вершина или ребро — его середина)
+cam-entry-at = Вход в ({ $x }, { $y })
+cam-my-machines = Мои станки
+cam-machine-saved-note = Задание хранит этот станок с заданными здесь настройками в документе. Сохраните его в моих станках, чтобы выбирать в других документах.
+cam-origin-note = X0 Y0 Z0 программы: место, где станок обнуляется на заготовке.
+cam-orientation-note = Инструмент направлен вдоль −Z и отводится вдоль +Z; X — направление оси X станка вдоль заготовки.
+cam-datum-note = Смещение нуля, которое программа выбирает на станке. Автоматически: G54.
+cam-fixed-z = Фиксированная высота Z
+cam-side-on-no-kerf = По линии (без компенсации реза)
+cam-machine-limits = Пределы

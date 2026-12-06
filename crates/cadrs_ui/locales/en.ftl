@@ -4015,7 +4015,7 @@ drawing-hint-pick-arc = { $tool }: pick an arc
 drawing-hint-pick-an-edge = { $tool }: pick an edge
 # { $tool } is the annotation tool's name (Feature control frame, Weld symbol…).
 drawing-hint-click-to-place = { $tool }: click to place · Esc to cancel
-drawing-hint-hole-callout-pick = Hole callout: pick a hole's edge
+drawing-hint-hole-callout-pick = Hole callout: pick a hole's or a thread's edge
 drawing-hint-hole-callout-place = Hole callout: click to place the callout
 drawing-hint-centermark = Centermark: pick circles or arcs · Esc to finish
 # A virtual sharp: the point where two edges would meet.
@@ -4939,7 +4939,7 @@ cam-beam = Beam
 cam-power = Power
 cam-pierce-delay = Pierce delay
 cam-pierce-height = Pierce height
-cam-torch-height-control = Torch height control
+cam-torch-height-control = Torch height control (THC)
 cam-material-number = Material number (0: as set)
 cam-cut-height = Cut height
 cam-air-assist = Air assist
@@ -5079,6 +5079,8 @@ cam-no-machine-folder = Nowhere to keep machines
 cam-couldnt-read-file = Couldn't read { $path }: { $error }
 # { $count } is how many tools were added to the library.
 cam-imported-tools = Imported { $count } new tools
+# { $count } is how many tools of a Fusion library cadrs has no kind for; { $names } names each with why.
+cam-fusion-tools-skipped = { $count } Fusion tools were left out: { $names }
 
 ## crates/cadrs_app_cam/src/dialogs/toolpath_fields.rs
 # The direction the cutting tool points along (section heading and field).
@@ -5832,6 +5834,8 @@ io-units-radian = Radian
 io-units-mass = Mass units
 io-units-length-decimals = Length decimal places
 io-units-angle-decimals = Angle decimal places
+# A checkbox: sketch dimensions show their length unit after the number ("50 mm").
+io-units-show-unit = Show units on dimensions
 
 ## crates/cadrs_app/src/window_title.rs
 # The window's title while the Documents page is open (cadrs is the app's name).
@@ -6386,6 +6390,7 @@ pcb-import-no-file = No file chosen
 pcb-import-hint = Choose an IDF board file (.emn) and its library file (.emp).
 # IDF is a board exchange format: .emn and .emp are its file extensions; KiCad is an ECAD program.
 pcb-import-hint-kicad = Choose an IDF board file (.emn) and its library file (.emp), or a KiCad project (.kicad_pro).
+pcb-import-hint-ecad = Choose an IDF board file (.emn) and its library file (.emp), a KiCad project (.kicad_pro), an Altium board (.PcbDoc) or a Gerber job file (.gbrjob).
 # The file picker's title.
 pcb-import-picker-title = Choose ECAD files
 pcb-import-choose-first = Choose the board (.emn) and library (.emp) files first.
@@ -8045,3 +8050,41 @@ config-configure = Configure
 config-instance-configuration = Configuration
 # The Insert dialog's configuration section for the picked item; { $name } is its Part Studio.
 config-insert-title = Configuration of { $name }
+
+## The CAM Studio for a plasma table (issue 539): crates/cadrs_app/src/machine_form.rs, crates/cadrs_app_cam/src/dialogs
+# A select in the Machine dialog: what the machine does (milling machine, laser cutter, plasma cutter…), chosen apart from its controller.
+cam-machine-type = Machine type
+# A checkbox in the Machine dialog: the G-code lines every program starts with are typed below it, in place of the controller's usual ones.
+cam-own-start = Program header
+cam-own-start-note = These lines start every program, in place of the controller's usual ones. Empty a line to remove it.
+# As cam-own-start, for the lines every program ends with.
+cam-own-end = Program footer
+cam-own-end-note = These lines end every program, in place of the controller's usual ones (its stop and program end too). Empty a line to remove it.
+# A checkbox under a toolpath's drive edges: clicking an edge takes every edge of the closed outline it is part of.
+cam-pick-loops = Pick whole loops
+# A pick list of a beam cut: the places its cuts start (after the pierce and lead-in).
+cam-entry-points = Entry points (a vertex, or an edge for its middle)
+# { $x } and { $y } are an entry point's coordinates.
+cam-entry-at = Entry at ({ $x }, { $y })
+# A heading in the Machine dialog, over the buttons that save the machine to the user's own list.
+cam-my-machines = My machines
+cam-machine-saved-note = The job keeps this machine, as set here, in the document. Save it to my machines to choose it in other documents.
+# A note under Origin in the Setup and Work plane dialogs.
+cam-origin-note = The program's X0 Y0 Z0: where the machine is zeroed on the work.
+# A note under Orientation in the Setup and Work plane dialogs.
+cam-orientation-note = The tool points down −Z and lifts along +Z; X is the way the machine's X axis runs along the work.
+# A note under Override datum (cam-override-datum).
+cam-datum-note = The work offset the program selects on the machine. Automatic: G54.
+# A check on a plasma, laser or waterjet machine: the program has no Z words, for a table whose torch height is set by hand.
+cam-fixed-z = Fixed Z height
+cam-fixed-z-note = On: the program has no Z moves, for a table whose torch height is set by hand.
+# A beam cut's last Side option (after Automatic, Outside, Inside): the beam's centre follows the picked line and no kerf is taken off.
+cam-side-on-no-kerf = On the line (no kerf compensation)
+# A heading in the Machine dialog over the machine's travel and fastest rates.
+cam-machine-limits = Limits
+cam-advanced-work-planes-note = On: an operation whose work plane has its own datum is written in that datum's work offset (G55, G56 …). Off: every operation is written in the setup's work offset.
+cam-output-arcs-note = On: arcs are written as G2/G3. Off: as short straight moves, for a controller that doesn't read arcs.
+cam-decimal-places-note = For positions and lengths. Feeds, speeds and dwell times have their own.
+cam-machine-mating-note = Where the parts sit on the machine's table, for the simulation and the travel check. The program doesn't change with it.
+cam-material-number-note = QtPlasmaC only: the program selects this material of its material table (M190 P…) for the torch's heights and pierce delay.
+cam-assembly-number-note = The number the program calls this tool by (T…) and its length offset (H…).

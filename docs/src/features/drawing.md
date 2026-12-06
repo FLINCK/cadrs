@@ -234,8 +234,9 @@ their angle. **Radial dimension** also starts with <kbd>Shift</kbd>+<kbd>R</kbd>
 
 With a dimension tool on, the geometry under the pointer shows its snap points in orange: the
 ends and middles of lines, the ends and centres of arcs and the centres of circles. A click near
-one picks that point; a click elsewhere on the edge picks the edge. All the picks of one
-dimension are in one view.
+one picks that point; a click elsewhere on the edge picks the edge. A
+[virtual sharp](#virtual-sharp)'s mark is a snap point too. All the picks of one dimension are
+in one view.
 
 Once the picks make a dimension, it follows the pointer in orange and a click places it. A
 line's length is placed by clicking away from the view's geometry, since a click on a second
@@ -274,13 +275,18 @@ first, and a view of a configuration is changed in the Part Studio's Configurati
 ## Hole callout
 
 Hole callout labels a hole made by a Hole feature with what the feature says: its diameter or
-thread, its depth or THRU, and its counterbore or countersink.
+thread, its depth or THRU, and its counterbore or countersink. It labels a Thread feature's
+thread the same way, modelled or cosmetic: `M10x1.50 ↧12` in a hole, `M10x1.50 x 12` on a
+shaft (the designation alone when the whole shaft is threaded), ending in `-LH` when it is
+left-hand. A thread put on a Hole feature's hole is added to that hole's callout, when the
+callout is picked by the threaded wall's edge.
 
-- Click the edge of a hole in a view.
+- Click the edge of a hole, or a circular edge of a threaded cylinder, in a view.
 - The callout follows the pointer on a leader; click to place it.
 - Right-click a callout and choose **Edit…** to give it a **Prefix**, such as `4x`.
 
-An edge that isn't a Hole feature's can't be picked. The tool stays on for the next hole.
+An edge that isn't a Hole feature's or a thread's can't be picked. The tool stays on for the
+next hole.
 
 ## Surface finish symbol
 
@@ -453,6 +459,10 @@ such as the corner a fillet or a chamfer took away.
 - The mark is added with the second click, and the tool stays on for the next pair.
 - Press <kbd>Esc</kbd> to drop a first pick, and again to end the tool.
 
+The mark is a point to measure to: with a dimension tool on, click it as one of the picks, or
+drag a dimension's attachment grip onto it. Centerlines and a note's leader take it as well.
+What is attached there keeps to the two edges, also after the mark itself is deleted.
+
 ## Line
 
 Line draws straight lines on the sheet itself; they belong to no view.
@@ -571,6 +581,9 @@ whole drawing is drawn with, such as its units, precision, text heights and arro
 - Its icon tabs are **Units and precision**, **Dimensions**, **Annotations**, **Views**,
   **Construction geometry**, **Formats** and **Tables**.
 - A change applies to every sheet of the drawing at once, and is one undo step.
+- **Dimensions** › **Text position** puts a dimension's value **In line**, in a break of the
+  dimension line, or **Above line**, over a line that runs unbroken under it, as ISO drawings
+  have it. It applies to linear and angular dimensions.
 - **Update properties from a template…** replaces the drawing's properties, units and
   projection with a template's.
 - **Lock drawing properties** keeps the properties from being changed until it is turned off.
