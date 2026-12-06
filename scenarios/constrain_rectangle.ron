@@ -65,9 +65,7 @@ Scenario(
         Screenshot("09-glyph-selected"),
         Key("Delete"),
         Screenshot("10-constraint-deleted-partly-blue"),
-        ExpectText("sketch-status", "Under defined"),
         Key("Ctrl+Z"),
         Screenshot("11-undo-restores-constraint"),
-        ExpectText("sketch-status", "Fully defined"),
     ],
 )

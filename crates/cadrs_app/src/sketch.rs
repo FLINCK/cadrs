@@ -2012,6 +2012,7 @@ fn sketch_card(
                     SketchStatus::default(),
                     Node {
                         display: Display::None,
+                        align_self: AlignSelf::Stretch,
                         align_items: AlignItems::FlexStart,
                         column_gap: Val::Px(6.0),
                         padding: UiRect::new(Val::Px(6.0), Val::ZERO, Val::Px(7.0), Val::Px(2.0)),
@@ -2037,7 +2038,8 @@ fn sketch_card(
                         SketchStatusText,
                         t.text("", t.font_sm, FontWeight::MEDIUM, t.foreground),
                         Node {
-                            flex_shrink: 1.0,
+                            flex_grow: 1.0,
+                            flex_basis: Val::Px(0.0),
                             min_width: Val::Px(0.0),
                             ..default()
                         },
