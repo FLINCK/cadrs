@@ -19,6 +19,11 @@
 //! sent anywhere without the person. The app menu's *Report a problem…* opens the same dialog
 //! for the running session.
 //!
+//! A session that ended in its first frames with no panic is taken for a graphics driver's crash
+//! (issue #540: Vulkan on an Intel UHD 620, every start): the next start asks for the other
+//! backend, where there is one (Windows: Vulkan, then DirectX 12), and `renderer` in the data dir
+//! keeps the choice. `WGPU_BACKEND` decides instead when it is set.
+//!
 //! In a page (the browser build) there are no files: *Report a problem…* opens a new issue.
 
 use bevy::prelude::*;
@@ -37,8 +42,14 @@ pub struct CrashPlugin;
 impl Plugin for CrashPlugin {
     fn build(&self, app: &mut App) {
         #[cfg(not(target_arch = "wasm32"))]
-        app.add_systems(Update, (native::track_context, native::open_pending))
-            .add_systems(Last, native::closing);
+        app.add_systems(
+            Update,
+            (
+                (native::past_start, native::track_context).chain(),
+                native::open_pending,
+            ),
+        )
+        .add_systems(Last, native::closing);
         let _ = app;
     }
 }
@@ -349,6 +360,13 @@ mod native {
     const KEEP: usize = 10;
     /// The log lines a report ends with.
     const LOG_TAIL: usize = 200;
+    /// The frames that are a session's start: Bevy compiles its first pipelines in them.
+    const START_FRAMES: u32 = 30;
+    /// The graphics backends compiled in, wgpu's first choice first.
+    #[cfg(target_os = "windows")]
+    const BACKENDS: &[&str] = &["vulkan", "dx12"];
+    #[cfg(not(target_os = "windows"))]
+    const BACKENDS: &[&str] = &[];
 
     pub(super) static SESSION: OnceLock<Session> = OnceLock::new();
 
@@ -370,10 +388,12 @@ mod native {
         fn write(&self) -> String {
             let one = |s: &str| s.replace(['\n', '\r'], " ");
             let mut s = format!(
-                "version={}\nstarted={}\ngpu={}\ntab={}\n",
+                "version={}\nstarted={}\ngpu={}\nrenderer={}\nstarting={}\ntab={}\n",
                 one(&self.version),
                 one(&self.started),
                 one(&self.gpu),
+                one(&self.renderer),
+                u8::from(self.starting),
                 one(&self.tab)
             );
             if let Some((id, name)) = &self.document {
@@ -395,6 +415,8 @@ mod native {
                     "version" => c.version = v,
                     "started" => c.started = v,
                     "gpu" => c.gpu = v,
+                    "renderer" => c.renderer = v,
+                    "starting" => c.starting = v == "1",
                     "tab" => c.tab = v,
                     "document" => doc = uuid::Uuid::parse_str(&v).ok().map(DocumentId),
                     "document_name" => doc_name = v,
@@ -419,6 +441,12 @@ mod native {
                 },
                 self.started
             );
+            if !self.renderer.is_empty() {
+                s.push_str(&format!("Backend asked for: {}\n", self.renderer));
+            }
+            if self.starting {
+                s.push_str("Ended in its first frames\n");
+            }
             if let Some((id, name)) = &self.document {
                 s.push_str(&format!("Document: {name} ({id})\n"));
             }
@@ -434,11 +462,28 @@ mod native {
     /// that ended in its first frames with no panic (a driver's crash) moves on to the backend
     /// after its own in `order`.
     fn renderer_for_start(
-        _root: &Path,
-        _order: &[&'static str],
-        _crashed: Option<(&Context, bool)>,
+        root: &Path,
+        order: &[&'static str],
+        crashed: Option<(&Context, bool)>,
     ) -> Option<&'static str> {
-        None
+        if order.len() < 2 {
+            return None;
+        }
+        let file = root.join("renderer");
+        let at = |name: &str| order.iter().position(|b| *b == name);
+        match crashed {
+            Some((c, false)) if c.starting => {
+                let next = order[(at(&c.renderer).unwrap_or(0) + 1) % order.len()];
+                if let Err(e) = fs::write(&file, next) {
+                    eprintln!("cannot write {}: {e}", file.display());
+                }
+                Some(next)
+            }
+            _ => fs::read_to_string(&file)
+                .ok()
+                .and_then(|s| at(s.trim()))
+                .map(|i| order[i]),
+        }
     }
 
     /// The running session's files (a person's runs only).
@@ -452,6 +497,7 @@ mod native {
         log: Arc<File>,
         lock: Mutex<File>,
         context: Mutex<Context>,
+        renderer: Option<&'static str>,
     }
 
     /// A session found ended without closing, for the dialog at start.
@@ -482,9 +528,25 @@ mod native {
         if lock.try_lock().is_err() {
             return None;
         }
+        let newest = previous.into_iter().max_by(|a, b| a.0.cmp(&b.0));
+        let order = if std::env::var_os("WGPU_BACKEND").is_some() {
+            &[]
+        } else {
+            BACKENDS
+        };
+        let renderer = renderer_for_start(
+            root,
+            order,
+            newest.as_ref().map(|(id, c)| {
+                let panics = fs::read_to_string(crashes.join(id).join("panic.txt"));
+                (c, panics.is_ok_and(|p| !p.trim().is_empty()))
+            }),
+        );
         let context = Context {
             version: VERSION.into(),
             started: now.format("%Y-%m-%d %H:%M:%S %z").to_string(),
+            renderer: renderer.unwrap_or_default().into(),
+            starting: true,
             ..default()
         };
         let session = Session(Arc::new(Inner {
@@ -494,6 +556,7 @@ mod native {
             log: Arc::new(log),
             lock: Mutex::new(lock),
             context: Mutex::new(Context::default()),
+            renderer,
         }));
         session.set_context(context);
         let _ = SESSION.set(session.clone());
@@ -501,7 +564,7 @@ mod native {
         // The newest session that ended without closing gets the report; older ones (several
         // crashes without a start between, which can't happen, or a lock left by a copy of the
         // data dir) only lose their lock.
-        if let Some((id, context)) = previous.into_iter().max_by(|a, b| a.0.cmp(&b.0)) {
+        if let Some((id, context)) = newest {
             match write_report(&logs, &crashes, &id, &context, true) {
                 Ok(r) => {
                     app.insert_resource(PendingReport(r));
@@ -691,6 +754,17 @@ mod native {
     }
 
     impl Session {
+        /// The graphics backend this start is to use, after one that crashed at start; `None`
+        /// leaves the choice to wgpu.
+        pub fn backends(&self) -> Option<bevy::render::settings::Backends> {
+            use bevy::render::settings::Backends;
+            match self.0.renderer? {
+                "vulkan" => Some(Backends::VULKAN),
+                "dx12" => Some(Backends::DX12),
+                _ => None,
+            }
+        }
+
         fn set_context(&self, c: Context) {
             let Ok(mut cur) = self.0.context.lock() else {
                 return;
@@ -759,6 +833,21 @@ mod native {
             chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
             thread.name().unwrap_or("unnamed"),
         )
+    }
+
+    /// Notes in the session's lock file that its first frames are drawn.
+    pub(super) fn past_start(session: Option<Res<Session>>, mut frames: Local<u32>) {
+        *frames = frames.saturating_add(1);
+        if *frames != START_FRAMES {
+            return;
+        }
+        let Some(session) = session else {
+            return;
+        };
+        if let Ok(mut c) = session.0.context.lock().map(|c| c.clone()) {
+            c.starting = false;
+            session.set_context(c);
+        }
     }
 
     /// Keeps the session's lock file saying what is going on: the GPU, the open document and
@@ -850,6 +939,8 @@ mod native {
             assert_eq!(back.document, c.document);
             assert_eq!(back.gpu, "AMD (Vulkan, radv Mesa)");
             assert_eq!(back.tab, c.tab);
+            assert_eq!(back.renderer, "dx12");
+            assert!(back.starting);
         }
 
         #[test]

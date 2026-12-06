@@ -281,6 +281,9 @@ fn main() -> AppExit {
         .then(|| data_dir.clone().or_else(Store::default_root))
         .flatten()
         .and_then(|root| cadrs_app::crash::start(&root, &mut app));
+    if let Some(session) = &crash_session {
+        opts.backends = session.backends();
+    }
     app.add_plugins(
         cadrs_harness::default_plugins(&opts).set(bevy::log::LogPlugin {
             filter: cadrs_app::log_filter(),
