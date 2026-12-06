@@ -9988,6 +9988,10 @@ fn split_across_seam(
         )
     })?;
     let (ed, vz) = (nb.edges[ce].clone(), nb.edges[ce].v[1]);
+    // (An end on the seam's line is no crossing.)
+    if ed.v.contains(&cv) {
+        return Ok(None);
+    }
     nb.edges[ce].t = [ed.t[0], tc];
     nb.edges[ce].v[1] = cv;
     let ce2 = nb.add_edge(ed.curve, tc, ed.t[1], cv, vz);

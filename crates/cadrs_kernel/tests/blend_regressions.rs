@@ -3501,3 +3501,9 @@ fn assert_notched_ball_shell_twins(p: [f64; 3], radii: &[f64]) {
 fn a_fillet_ending_where_a_seam_runs_on_ends_on_the_face_beyond() {
     assert_notched_ball_shell_twins([84f64.sqrt(), 0.0, 4.0], &[1.0, 2.0]);
 }
+
+/// A fillet's end cut on a ball that starts on the line of the ball's seam isn't split there.
+#[test]
+fn a_fillet_end_starting_on_a_seams_line_is_not_split_there() {
+    assert_notched_ball_shell_twins([6.0, 0.0, 6.0], &[3.0]);
+}
