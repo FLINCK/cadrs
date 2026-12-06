@@ -199,6 +199,7 @@ impl Plugin for ScriptPlugin {
 ///   is scrolled in, is scrolled (logical px);
 /// - `planes-shown`: how many of the default planes are shown; `plane-shown Front`: 1 if that
 ///   one (`Top`, `Front`, `Right`) is, else 0 (#204).
+/// - `dialogs-folded`: how many feature dialogs are folded to their title bar (#545);
 /// - `menus-open`: how many menus are open (a submenu counts); `menu-typed`: how many
 ///   characters are typed into an open menu to narrow it (#229); `menu-rows-shown`: how many
 ///   item rows the menu that has the keys (the deepest open one) displays, narrowed or not
@@ -399,6 +400,9 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
                 .count(),
             _ => s.patterns.len(),
         } as f64);
+    }
+    if what == "dialogs-folded" {
+        return Ok(world.resource::<cadrs_ui::CollapsedDialogs>().0.len() as f64);
     }
     if let "menus-open" | "menu-typed" = what {
         let mut q = world.query_filtered::<&cadrs_ui::MenuNav, With<cadrs_ui::menu::MenuPopup>>();

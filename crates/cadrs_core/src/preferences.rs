@@ -642,6 +642,10 @@ pub struct Preferences {
     /// Whether the toolbar's tools have their names under them ([`ToolbarStyle`]).
     #[serde(default)]
     pub toolbar_style: ToolbarStyle,
+    /// Whether tools, tooltips and menus say their keyboard shortcuts (issue #545). On unless
+    /// the user turns it off; off in a browser, which a phone has no keyboard for.
+    #[serde(default = "default_show_shortcuts")]
+    pub show_shortcuts: bool,
     #[serde(default)]
     pub color_scheme: ColorScheme,
     /// The last edition of the app's "What's new" notice the user has seen.
@@ -1012,6 +1016,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_show_shortcuts() -> bool {
+    !cfg!(target_arch = "wasm32")
+}
+
 /// Online at start in a browser only.
 fn default_autoconnect() -> bool {
     cfg!(target_arch = "wasm32")
@@ -1039,6 +1047,7 @@ impl Default for Preferences {
             ui_scale: 100,
             toolbar_rows: default_toolbar_rows(),
             toolbar_style: ToolbarStyle::default(),
+            show_shortcuts: default_show_shortcuts(),
             color_scheme: ColorScheme::default(),
             whats_new_seen: 0,
             autoconnect_p2p: default_autoconnect(),
@@ -1415,6 +1424,7 @@ mod tests {
             ui_scale: 125,
             toolbar_rows: 3,
             toolbar_style: ToolbarStyle::Buttons,
+            show_shortcuts: false,
             color_scheme: ColorScheme::Dark,
             whats_new_seen: 1,
             autoconnect_p2p: true,

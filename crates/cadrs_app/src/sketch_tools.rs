@@ -669,7 +669,7 @@ fn spline_handle_at(
     spline_handles(s, selection)
         .into_iter()
         .map(|(h, _)| (h, map.to_screen(h.pos).distance(pos)))
-        .filter(|(_, d)| *d <= cadrs_sketch::hit::POINT_TOLERANCE_PX as f32)
+        .filter(|(_, d)| *d <= cadrs_sketch::hit::point_tolerance_px() as f32)
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(h, _)| h)
 }

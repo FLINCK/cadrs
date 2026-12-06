@@ -155,4 +155,11 @@ Onshape-style CAD in Rust + Bevy (main, 0.21-dev). Notes in `docs/` (tracked): t
   https://github.com/fixed-width/skills, Apache-2.0) whenever you write or change one: one fact
   the reader cannot get from the code, in one sentence.
 - Units are mm.
+- Pull requests: one that changes what is seen shows it, with screenshots in its description,
+  before and after where that says more. Take them from a scenario's `Screenshot` steps (GPU:
+  `cargo run -r -- --headless --scenario <name>` → `target/scenarios/<name>/`), commit them on
+  the PR's branch in the issue's folder (`issues/<number>/`), or with no issue under
+  `.github/images/pr/<topic>/`, and link each by its raw URL at the commit
+  (`https://github.com/netrondev/cadrs/raw/<sha>/…`), which outlives the branch. With no GPU
+  (a cloud session) say in the description that the screenshots are missing, and why.
 - End commit messages with `Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>`.
