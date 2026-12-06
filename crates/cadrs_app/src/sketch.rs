@@ -65,6 +65,7 @@ impl Plugin for SketchPlugin {
                     sync_session,
                     fit_sketch_plane,
                     sync_sketch_dialog.after(crate::sketch_constrain::update_analysis),
+                    sync_sketch_status,
                     sync_sketch_toolbar,
                     sync_sketch_final,
                     draw_sketch_plane.after(crate::viewport::apply_view_to_camera),
@@ -2005,6 +2006,44 @@ fn sketch_card(
                         ));
                     }
                 });
+                // #538: filled in by `sync_sketch_status`, which shows it once there is geometry.
+                b.spawn((
+                    Name::new("sketch-status"),
+                    SketchStatus::default(),
+                    Node {
+                        display: Display::None,
+                        align_items: AlignItems::FlexStart,
+                        column_gap: Val::Px(6.0),
+                        padding: UiRect::new(Val::Px(6.0), Val::ZERO, Val::Px(7.0), Val::Px(2.0)),
+                        ..default()
+                    },
+                ))
+                .with_children(|row| {
+                    row.spawn((
+                        SketchStatusDot,
+                        Node {
+                            width: Val::Px(8.0),
+                            height: Val::Px(8.0),
+                            margin: UiRect::top(Val::Px(4.0)),
+                            flex_shrink: 0.0,
+                            border_radius: BorderRadius::all(Val::Px(4.0)),
+                            ..default()
+                        },
+                        BackgroundColor(t.link),
+                    ));
+                    // A long one ("Under defined: 12 degrees of freedom" in French) wraps.
+                    row.spawn((
+                        Name::new("sketch-status-text"),
+                        SketchStatusText,
+                        t.text("", t.font_sm, FontWeight::MEDIUM, t.foreground),
+                        Node {
+                            flex_shrink: 1.0,
+                            min_width: Val::Px(0.0),
+                            ..default()
+                        },
+                    ))
+                    .insert(TextLayout::default());
+                });
                 if let Some(img) = thumbnail {
                     b.spawn((
                         Name::new("sketch-thumbnail"),
@@ -2059,6 +2098,63 @@ fn sketch_card(
                 ));
                 f.spawn(crate::help::help_icon("sketch-help", "sketch"));
             })
+    }
+}
+
+/// The sketch dialog's status line (#538) and what it says, in which language.
+#[derive(Component, Default)]
+struct SketchStatus(Option<(crate::sketch_constrain::Definition, &'static str)>);
+
+#[derive(Component)]
+struct SketchStatusDot;
+
+#[derive(Component)]
+struct SketchStatusText;
+
+/// Keeps the sketch dialog's status line in step with the solver's analysis: "Fully defined",
+/// "Under defined: 3 degrees of freedom" or "Over defined", after a green, blue or red dot.
+/// Hidden for an empty sketch.
+fn sync_sketch_status(
+    analysis: Res<crate::sketch_constrain::SketchAnalysis>,
+    theme: Res<Theme>,
+    mut q_row: Query<
+        (&mut SketchStatus, &mut Node, &Children),
+        Without<cadrs_ui::node_graph::StaticCopy>,
+    >,
+    mut q_dot: Query<&mut BackgroundColor, With<SketchStatusDot>>,
+    mut q_text: Query<(&mut Text, &mut TextColor), With<SketchStatusText>>,
+) {
+    use crate::sketch_constrain::Definition;
+    let want = analysis
+        .definition()
+        .map(|d| (d, cadrs_ui::i18n::language()));
+    for (mut status, mut node, children) in &mut q_row {
+        if status.0 == want {
+            continue;
+        }
+        status.0 = want;
+        node.display = if want.is_some() {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        let Some((definition, _)) = want else {
+            continue;
+        };
+        let (dot, ink) = match definition {
+            Definition::Over => (theme.feature_error, theme.feature_error),
+            Definition::Under(_) => (theme.link, theme.foreground),
+            Definition::Full => (theme.success, theme.foreground),
+        };
+        for &child in children {
+            if let Ok(mut bg) = q_dot.get_mut(child) {
+                bg.0 = dot;
+            }
+            if let Ok((mut text, mut color)) = q_text.get_mut(child) {
+                text.0 = definition.label();
+                color.0 = ink;
+            }
+        }
     }
 }
 

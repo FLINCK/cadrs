@@ -2036,6 +2036,13 @@ sketch-disable-imprinting = Disable imprinting
 sketch-show-constraints = Show constraints
 sketch-show-expressions = Show expressions
 sketch-show-errors = Show errors
+# The sketch dialog's status line: how much of the sketch the constraints and dimensions pin.
+sketch-status-fully-defined = Fully defined
+# A degree of freedom is one way the sketch can still move.
+sketch-status-one-dof = Under defined: 1 degree of freedom
+# { $count } is how many degrees of freedom are left (2 or more).
+sketch-status-dofs = Under defined: { $count } degrees of freedom
+sketch-status-over-defined = Over defined: constraints conflict
 sketch-diagnostics-tooltip = Show sketch diagnostic tools
 # A button: shows the Part Studio's final result while editing an earlier sketch.
 sketch-final = Final
