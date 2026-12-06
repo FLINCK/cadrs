@@ -4822,3 +4822,21 @@ config-yes = はい
 config-no = いいえ
 node-view-configuration-open = クリックしてコンフィギュレーションパネルを開く
 node-view-configuration-unchecked = { $name } なし
+
+## The CAM Studio for a plasma table (issue 539): crates/cadrs_app/src/machine_form.rs, crates/cadrs_app_cam/src/dialogs
+cam-machine-type = 機械の種類
+cam-own-start = プログラムヘッダー
+cam-own-start-note = 各プログラムは、コントローラー標準の行の代わりにこれらの行で始まります。行を空にすると削除されます。
+cam-own-end = プログラムフッター
+cam-own-end-note = 各プログラムは、コントローラー標準の行(停止とプログラム終了を含む)の代わりにこれらの行で終わります。行を空にすると削除されます。
+cam-pick-loops = ループ全体を選択
+cam-entry-points = 進入点(頂点、またはエッジの中点)
+cam-entry-at = 進入点 ({ $x }, { $y })
+cam-my-machines = マイ機械
+cam-machine-saved-note = ジョブは、ここで設定したこの機械をドキュメントに保持します。他のドキュメントで選ぶには、マイ機械に保存します。
+cam-origin-note = プログラムの X0 Y0 Z0:ワーク上で機械をゼロに合わせる位置です。
+cam-orientation-note = 工具は −Z を向き、+Z 方向に退避します。X はワークに沿った機械の X 軸の向きです。
+cam-datum-note = プログラムが機械で選択するワークオフセット。自動:G54。
+cam-fixed-z = Z 高さ固定
+cam-side-on-no-kerf = 線上(カーフ補正なし)
+cam-machine-limits = 制限

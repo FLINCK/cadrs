@@ -4822,3 +4822,21 @@ config-yes = Oui
 config-no = Non
 node-view-configuration-open = Cliquez pour ouvrir le panneau Configuration
 node-view-configuration-unchecked = Sans { $name }
+
+## The CAM Studio for a plasma table (issue 539): crates/cadrs_app/src/machine_form.rs, crates/cadrs_app_cam/src/dialogs
+cam-machine-type = Type de machine
+cam-own-start = En-tête du programme
+cam-own-start-note = Ces lignes commencent chaque programme, à la place de celles habituelles de la commande. Videz une ligne pour la supprimer.
+cam-own-end = Pied du programme
+cam-own-end-note = Ces lignes terminent chaque programme, à la place de celles habituelles de la commande (arrêt et fin de programme compris). Videz une ligne pour la supprimer.
+cam-pick-loops = Sélectionner des boucles entières
+cam-entry-points = Points d'entrée (un sommet, ou une arête pour son milieu)
+cam-entry-at = Entrée en ({ $x }, { $y })
+cam-my-machines = Mes machines
+cam-machine-saved-note = Le travail garde cette machine, telle que réglée ici, dans le document. Enregistrez-la dans mes machines pour la choisir dans d'autres documents.
+cam-origin-note = X0 Y0 Z0 du programme : là où la machine est mise à zéro sur la pièce.
+cam-orientation-note = L'outil pointe vers −Z et se dégage le long de +Z ; X est le sens de l'axe X de la machine le long de la pièce.
+cam-datum-note = Le décalage d'origine que le programme sélectionne sur la machine. Automatique : G54.
+cam-fixed-z = Hauteur Z fixe
+cam-side-on-no-kerf = Sur la ligne (sans compensation de saignée)
+cam-machine-limits = Limites
