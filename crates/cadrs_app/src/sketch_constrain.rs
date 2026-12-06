@@ -86,6 +86,46 @@ impl SketchAnalysis {
     }
 }
 
+/// How well a sketch is defined, as the sketch dialog's status line says it (#538).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Definition {
+    /// Some constraints conflict.
+    Over,
+    /// It can still move, in this many ways.
+    Under(usize),
+    Full,
+}
+
+impl Definition {
+    /// `None` for a sketch with nothing to define: no curve, and no point that can move.
+    pub fn of(g: &Sketch, a: &Analysis) -> Option<Self> {
+        if a.has_conflicts() {
+            Some(Self::Over)
+        } else if a.dof > 0 {
+            Some(Self::Under(a.dof))
+        } else {
+            (!g.curves.is_empty()).then_some(Self::Full)
+        }
+    }
+
+    pub fn label(self) -> String {
+        match self {
+            Self::Over => tr("sketch-status-over-defined"),
+            Self::Under(1) => tr("sketch-status-one-dof"),
+            Self::Under(n) => tr_with("sketch-status-dofs", &[("count", &n.to_string())]),
+            Self::Full => tr("sketch-status-fully-defined"),
+        }
+    }
+}
+
+impl SketchAnalysis {
+    /// The edited sketch's [`Definition`] (as of the last analysis: a drag keeps it).
+    pub fn definition(&self) -> Option<Definition> {
+        let (_, g) = self.key.as_ref()?;
+        Definition::of(g, &self.analysis)
+    }
+}
+
 /// The sketch features (of the active Part Studio) with conflicting constraints.
 #[derive(Resource, Debug, Default, PartialEq)]
 pub struct SketchErrors(pub HashSet<FeatureId>);
@@ -1083,7 +1123,43 @@ fn sync_conflict_banner(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cadrs_sketch::{ConstraintOf, Orient, PointRef};
+    use cadrs_sketch::{ConstraintOf, CurveRef, Orient, PointRef};
+
+    /// #538: the status line counts a sketch's freedoms down to "fully defined", and a
+    /// conflict wins over both.
+    #[test]
+    fn a_sketch_is_under_fully_or_over_defined() {
+        let define = |g: &Sketch| Definition::of(g, &solve::analyze(g));
+        let mut g = Sketch::new();
+        assert_eq!(define(&g), None);
+        SketchOp::AddCircle {
+            center: SVec2::new(20.0, 30.0),
+            radius: 8.0,
+            construction: false,
+        }
+        .apply(&mut g)
+        .unwrap();
+        assert_eq!(define(&g), Some(Definition::Under(3)));
+        let center = g.point_at(SVec2::new(20.0, 30.0), 1e-9).unwrap();
+        g.add_constraint(ConstraintOf::FixPoint(PointRef::Point(center)));
+        assert_eq!(define(&g), Some(Definition::Under(1)));
+        let circle = g.curves.keys().next().unwrap();
+        g.add_constraint(ConstraintOf::FixCurve(CurveRef::Curve(circle)));
+        assert_eq!(define(&g), Some(Definition::Full));
+        // A line can't be both horizontal and vertical.
+        SketchOp::AddPolyline {
+            points: vec![SVec2::new(0.0, 50.0), SVec2::new(40.0, 50.0)],
+            closed: false,
+            construction: false,
+            label: "Add line",
+        }
+        .apply(&mut g)
+        .unwrap();
+        let line = CurveRef::Curve(g.curves.keys().find(|c| *c != circle).unwrap());
+        g.add_constraint(ConstraintOf::Horizontal(Orient::Line(line)));
+        g.add_constraint(ConstraintOf::Vertical(Orient::Line(line)));
+        assert_eq!(define(&g), Some(Definition::Over));
+    }
 
     #[test]
     fn a_drag_records_the_constraint_it_inferred_in_the_same_step() {

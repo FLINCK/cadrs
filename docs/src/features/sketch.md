@@ -38,6 +38,10 @@ Besides the plane, the dialog has four options:
 The display options are remembered from one sketch to the next, except **Show expressions**,
 which starts off each time.
 
+Under the options, a status line says how well the sketch is
+[defined](#fully-and-under-defined-geometry): **Fully defined**, or **Under defined** with the
+degrees of freedom that are left.
+
 At the bottom of the dialog, the diagnostics button opens the
 [Profile inspector and Constraint manager](#checking-a-sketch). When you edit a sketch that isn't
 the last feature, **Final** shows the Part Studio's final result while you work.
@@ -236,6 +240,11 @@ Geometry is coloured by how well its constraints and dimensions pin it down:
 - **blue:** under-defined: it can still move;
 - **black:** fully defined;
 - **red:** part of a conflict.
+
+The sketch dialog says the same of the whole sketch: **Fully defined** once nothing can move,
+**Under defined: 3 degrees of freedom** while three independent movements are left (a free point
+has two, a free circle three: its centre and its radius), and **Over defined** when constraints
+conflict. A sketch need not be fully defined to be used.
 
 When constraints conflict, the sketch shows "Some constraints are not applicable to the current
 geometry and have not been solved." and its row in the feature list turns red. Undo the last
