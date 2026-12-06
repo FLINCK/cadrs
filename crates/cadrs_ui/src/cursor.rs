@@ -222,7 +222,9 @@ fn place_badge(
         background.0 = theme.popover;
         *border = BorderColor::all(theme.border);
     }
-    for (mut icon, mut image) in q_icon.iter_many_mut(children) {
+    if let Some(&child) = children.first()
+        && let Ok((mut icon, mut image)) = q_icon.get_mut(child)
+    {
         if icon.name != name {
             icon.name = name.into();
         }
@@ -301,13 +303,15 @@ mod tests {
         let world = app.world_mut();
         world.init_resource::<Theme>();
         world.init_resource::<UiScale>();
+        world.init_resource::<bevy::picking::pointer::PointerMap>();
         world.insert_resource(CursorBadge(Some("line")));
         world.insert_resource(CursorState {
             kind: CursorKind::Crosshair,
             viewport: true,
         });
         let window = world.spawn_empty().id();
-        let target = WindowRef::Entity(window).normalize(None).unwrap();
+        let target =
+            NormalizedRenderTarget::Window(WindowRef::Entity(window).normalize(None).unwrap());
         let pointer = world.spawn(PointerId::Mouse).id();
         let move_to = |world: &mut World, target: &NormalizedRenderTarget, at: Vec2| {
             world.get_mut::<PointerLocation>(pointer).unwrap().location = Some(Location {
