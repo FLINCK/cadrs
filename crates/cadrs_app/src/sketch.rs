@@ -228,6 +228,24 @@ impl SketchTool {
         }
     }
 
+    /// The tool's icon: its toolbar button's, or its entry's in the button's ▾ menu.
+    pub fn icon(self) -> &'static str {
+        match self {
+            SketchTool::Select => "cursor",
+            SketchTool::Use => "use",
+            SketchTool::Point => "point",
+            SketchTool::Text => "text",
+            SketchTool::Mirror => "mirror",
+            SketchTool::Dimension => "dimension",
+            SketchTool::Spline => "spline",
+            SketchTool::Constrain(k) => constraint_icon(k),
+            t => tool_variants(t.family())
+                .iter()
+                .find(|v| v.1 == Some(t))
+                .map_or("sketch", |v| v.3),
+        }
+    }
+
     /// True for the tools cadrs has. The others' buttons stay disabled and their shortcuts do
     /// nothing (`intro-to-sketching-gaps.md`: a tool that is not there must not look like one).
     pub fn implemented(self) -> bool {

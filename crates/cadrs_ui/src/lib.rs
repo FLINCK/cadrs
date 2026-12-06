@@ -118,7 +118,7 @@ pub use color_scheme::{
 pub use command_palette::{
     CommandPalette, CommandPaletteClose, CommandPaletteLayer, CommandPaletteResults, palette_row,
 };
-pub use cursor::{CursorKind, CursorRequest, CursorState};
+pub use cursor::{CursorBadge, CursorKind, CursorRequest, CursorState};
 pub use dialog::{Dialog, DialogClose, DialogOpen, DialogRoot};
 pub use dialog_fields::{
     FieldVariables, NumberField, NumberFieldCancel, NumberFieldCommit, NumberFieldEdit,
