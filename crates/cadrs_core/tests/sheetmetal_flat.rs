@@ -5,7 +5,7 @@
 #![cfg(feature = "brep")]
 
 use cadrs_core::commands::{AddExtrude, AddFeature, AddSketch, EditSketch, SetExtrude};
-use cadrs_core::document::{Document, ExtrudeFeature, FeatureKind};
+use cadrs_core::document::{BooleanOp, Document, EndType, ExtrudeFeature, FeatureKind};
 use cadrs_core::rebuild::Build;
 use cadrs_core::sheetmetal::{SheetMetalModelFeature, SheetMetalOp};
 use cadrs_core::sheetmetal_flat::{FlatExtrudeFeature, MODEL_SPACE, flat_plane_id};
@@ -328,6 +328,67 @@ fn an_ordinary_extrude_of_a_flat_sketch_fails() {
     );
     let b = st.build();
     assert!(!b.errors.iter().any(|(id, _)| *id == g), "{:?}", b.errors);
+}
+
+/// Issue 559: the 3D Extrude's Remove of a flat-pattern sketch cuts in the flat, on both sides
+/// of a bend (it cut along the anchor wall's normal, which misses the wall past the bend).
+#[test]
+fn an_ordinary_extrude_remove_of_a_flat_sketch_cuts_in_the_flat() {
+    for off in [-5.0, 5.0] {
+        let mut st = Studio::new();
+        let model = st.channel();
+        let b = st.ok();
+        let v0 = volume(&b.parts[0]);
+        let area0 = b.sheet_metal[0].flat.parts[0].area();
+        let bend = b.sheet_metal[0].flat.parts[0].bends[0].clone();
+        let mid = P2::from((bend.center.a.coords + bend.center.b.coords) / 2.0);
+        let c = mid + perp(bend.center.dir()) * off;
+        let (r, n) = (10.0, 48);
+        let ring: Vec<(f64, f64)> = (0..n)
+            .map(|k| {
+                let a = std::f64::consts::TAU * k as f64 / n as f64;
+                (c.x + r * a.cos(), c.y + r * a.sin())
+            })
+            .collect();
+        let hole = n as f64 / 2.0 * r * r * (std::f64::consts::TAU / n as f64).sin();
+        let s = st.flat_sketch(model, vec![poly(&ring, true)]);
+        let f = FeatureId::new();
+        st.h.execute(
+            &mut st.d,
+            &AddExtrude {
+                element: st.el,
+                feature: f,
+                extrude: ExtrudeFeature::default(),
+            },
+        )
+        .unwrap();
+        st.h.execute(
+            &mut st.d,
+            &SetExtrude {
+                element: st.el,
+                feature: f,
+                extrude: ExtrudeFeature {
+                    sketches: vec![s],
+                    op: BooleanOp::Remove,
+                    end: EndType::ThroughAll,
+                    ..Default::default()
+                },
+                label: "Extrude".into(),
+            },
+        )
+        .unwrap();
+        let b = st.ok();
+        assert_eq!(b.parts.len(), 1);
+        let flat = &b.sheet_metal[0].flat.parts[0];
+        assert!(
+            (area0 - flat.area() - hole).abs() < 1e-6,
+            "{off}: the flat lost {} of {hole}",
+            area0 - flat.area()
+        );
+        let v1 = volume(&b.parts[0]);
+        assert!(close(v1, predicted(&b), 1e-6), "{v1} vs {}", predicted(&b));
+        assert!(v0 - v1 > hole * 2.0 * 0.9, "{off}: {v0} → {v1}");
+    }
 }
 
 #[test]
