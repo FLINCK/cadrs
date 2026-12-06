@@ -360,8 +360,10 @@ mod native {
     const KEEP: usize = 10;
     /// The log lines a report ends with.
     const LOG_TAIL: usize = 200;
-    /// The frames that are a session's start: Bevy compiles its first pipelines in them.
+    /// A session's start: Bevy compiles its first pipelines in these frames, and a driver may
+    /// still be at them for these seconds.
     const START_FRAMES: u32 = 30;
+    const START_SECONDS: f32 = 5.0;
     /// The graphics backends compiled in, wgpu's first choice first.
     #[cfg(target_os = "windows")]
     const BACKENDS: &[&str] = &["vulkan", "dx12"];
@@ -378,7 +380,7 @@ mod native {
         pub gpu: String,
         /// The graphics backend the session asked for (empty: wgpu's own choice).
         pub renderer: String,
-        /// Until the session's first frames are drawn ([`START_FRAMES`]).
+        /// Until the session's start is over ([`START_FRAMES`], [`START_SECONDS`]).
         pub starting: bool,
         pub document: Option<(DocumentId, String)>,
         pub tab: String,
@@ -459,8 +461,9 @@ mod native {
 
     /// The backend this start asks for (`None`: wgpu's own choice), kept in `<root>/renderer`.
     /// `crashed` is the last session that ended without closing, and whether it panicked: one
-    /// that ended in its first frames with no panic (a driver's crash) moves on to the backend
-    /// after its own in `order`.
+    /// that ended at its start with no panic (a driver's crash) moves on to the backend after
+    /// its own in `order`, and so does any end at the start on a backend chosen here (it may
+    /// have no adapter at all, which panics).
     fn renderer_for_start(
         root: &Path,
         order: &[&'static str],
@@ -472,7 +475,7 @@ mod native {
         let file = root.join("renderer");
         let at = |name: &str| order.iter().position(|b| *b == name);
         match crashed {
-            Some((c, false)) if c.starting => {
+            Some((c, panicked)) if c.starting && !(panicked && c.renderer.is_empty()) => {
                 let next = order[(at(&c.renderer).unwrap_or(0) + 1) % order.len()];
                 if let Err(e) = fs::write(&file, next) {
                     eprintln!("cannot write {}: {e}", file.display());
@@ -836,11 +839,17 @@ mod native {
     }
 
     /// Notes in the session's lock file that its first frames are drawn.
-    pub(super) fn past_start(session: Option<Res<Session>>, mut frames: Local<u32>) {
+    pub(super) fn past_start(
+        session: Option<Res<Session>>,
+        time: Res<Time<Real>>,
+        mut frames: Local<u32>,
+        mut done: Local<bool>,
+    ) {
         *frames = frames.saturating_add(1);
-        if *frames != START_FRAMES {
+        if *done || *frames < START_FRAMES || time.elapsed_secs() < START_SECONDS {
             return;
         }
+        *done = true;
         let Some(session) = session else {
             return;
         };
@@ -1016,22 +1025,28 @@ mod native {
             );
             // Kept for the starts after it.
             assert_eq!(renderer_for_start(&root, &order, None), Some("dx12"));
-            // A crash after the first frames, or a panic, is not the backend's.
+            // A panic on wgpu's own choice, or a crash after the start, is not the backend's.
+            assert_eq!(
+                renderer_for_start(&root, &order, Some((&c, true))),
+                Some("dx12")
+            );
             c.renderer = "dx12".into();
             c.starting = false;
             assert_eq!(
                 renderer_for_start(&root, &order, Some((&c, false))),
                 Some("dx12")
             );
-            c.starting = true;
-            assert_eq!(
-                renderer_for_start(&root, &order, Some((&c, true))),
-                Some("dx12")
-            );
             // The second one crashing too: round to the first.
+            c.starting = true;
             assert_eq!(
                 renderer_for_start(&root, &order, Some((&c, false))),
                 Some("vulkan")
+            );
+            // A machine with no Vulkan panics on it (no adapter): on again, not stuck there.
+            c.renderer = "vulkan".into();
+            assert_eq!(
+                renderer_for_start(&root, &order, Some((&c, true))),
+                Some("dx12")
             );
             // With one backend (Linux, macOS) there is nothing to move on to.
             assert_eq!(
