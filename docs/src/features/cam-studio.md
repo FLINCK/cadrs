@@ -95,14 +95,14 @@ up with the Machine Builder.
   feed**.
 - **Post settings:** the program's output unit, sequence numbers, arcs, decimal places,
   retracts and comments.
-- **Own start of program** and **Own end of program:** the G-code lines every program starts
+- **Program header** and **Program footer:** the G-code lines every program starts
   and ends with, in place of the controller's usual ones. Ticking one fills in the usual lines
   to change; each line has a field, the empty one after them adds a line, and emptying a line
   removes it. The end lines replace the stop and the program end (`M30`) too.
-- **Z moves in the program** (laser, plasma, waterjet): untick it for a table whose torch has
-  no Z axis the program drives; the program then has X and Y moves only.
+- **Fixed Z height** (laser, plasma, waterjet): tick it for a table whose torch has no Z axis
+  the program drives; the program then has X and Y moves only.
 
-A plasma table's height control is its torch's: the tool's **Torch height control**. Only
+A plasma table's height control is its torch's: the tool's **Torch height control (THC)**. Only
 QtPlasmaC is told of it by the program; on the other controllers the pierce is a dwell at the
 pierce height and the torch then drops to its cut height.
 
@@ -285,11 +285,11 @@ does; click another pick list to pick for that one, and the drive list to come b
 **Cut** with no edges picked cuts every hole and then the outline of the job's bodies. Pick
 edges to cut only those, one operation for each group of cuts you want to order or set apart.
 
-- **Kerf compensation:** **Automatic** runs the beam half a kerf outside outlines and inside
+- **Side:** **Automatic** runs the beam half a kerf outside outlines and inside
   holes, **Outside** and **Inside** force a side, and **On the line** turns it off: the beam's
   centre follows the edges exactly. **Extra offset** adds to the half kerf.
 - A cut that is not a closed loop (a slot one kerf wide, a slit) is a line of its own: pick its
-  edge with **Pick whole loops** off and set **Kerf compensation** to **On the line**. It is
+  edge with **Pick whole loops** off and set **Side** to **On the line (no kerf compensation)**. It is
   pierced at one end and cut to the other.
 - **Entry points:** where the cuts start. Click the list, then a vertex, or an edge for its
   middle: the contour nearest each point is pierced beside it and led in there, and an open cut

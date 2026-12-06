@@ -4819,13 +4819,11 @@ node-view-configuration-unchecked = Sem { $name }
 
 ## The CAM Studio for a plasma table (issue 539): crates/cadrs_app/src/machine_form.rs, crates/cadrs_app_cam/src/dialogs
 cam-machine-type = Tipo de máquina
-cam-output-z = Movimentos em Z no programa
-cam-own-start = Início de programa próprio
+cam-own-start = Cabeçalho do programa
 cam-own-start-note = Estas linhas iniciam cada programa, no lugar das habituais do controle. Esvazie uma linha para removê-la.
-cam-own-end = Fim de programa próprio
+cam-own-end = Rodapé do programa
 cam-own-end-note = Estas linhas encerram cada programa, no lugar das habituais do controle (também a parada e o fim de programa). Esvazie uma linha para removê-la.
 cam-pick-loops = Selecionar contornos inteiros
-cam-kerf-compensation = Compensação de sangria
 cam-entry-points = Pontos de entrada (um vértice, ou uma aresta para o seu meio)
 cam-entry-at = Entrada em ({ $x }, { $y })
 cam-my-machines = Minhas máquinas
@@ -4833,3 +4831,6 @@ cam-machine-saved-note = O trabalho mantém esta máquina, como ajustada aqui, n
 cam-origin-note = X0 Y0 Z0 do programa: onde a máquina é zerada na peça.
 cam-orientation-note = A ferramenta aponta para −Z e recua ao longo de +Z; X é o sentido do eixo X da máquina ao longo da peça.
 cam-datum-note = O deslocamento de origem que o programa seleciona na máquina. Automático: G54.
+cam-fixed-z = Altura Z fixa
+cam-side-on-no-kerf = Sobre a linha (sem compensação de corte)
+cam-machine-limits = Limites

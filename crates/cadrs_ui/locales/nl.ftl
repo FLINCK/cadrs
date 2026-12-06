@@ -4819,13 +4819,11 @@ node-view-configuration-unchecked = Geen { $name }
 
 ## The CAM Studio for a plasma table (issue 539): crates/cadrs_app/src/machine_form.rs, crates/cadrs_app_cam/src/dialogs
 cam-machine-type = Machinetype
-cam-output-z = Z-bewegingen in het programma
-cam-own-start = Eigen programmabegin
+cam-own-start = Programmakop
 cam-own-start-note = Met deze regels begint elk programma, in plaats van de gebruikelijke van de besturing. Maak een regel leeg om hem te verwijderen.
-cam-own-end = Eigen programma-einde
+cam-own-end = Programmavoet
 cam-own-end-note = Met deze regels eindigt elk programma, in plaats van de gebruikelijke van de besturing (ook de stop en het programma-einde). Maak een regel leeg om hem te verwijderen.
 cam-pick-loops = Hele contouren kiezen
-cam-kerf-compensation = Snedecompensatie
 cam-entry-points = Instappunten (een hoekpunt, of een rand voor zijn midden)
 cam-entry-at = Instap bij ({ $x }, { $y })
 cam-my-machines = Mijn machines
@@ -4833,3 +4831,6 @@ cam-machine-saved-note = De taak bewaart deze machine, zoals hier ingesteld, in 
 cam-origin-note = X0 Y0 Z0 van het programma: waar de machine op het werkstuk op nul wordt gezet.
 cam-orientation-note = Het gereedschap wijst naar −Z en trekt terug langs +Z; X is de richting van de X-as van de machine langs het werkstuk.
 cam-datum-note = De nulpuntverschuiving die het programma op de machine kiest. Automatisch: G54.
+cam-fixed-z = Vaste Z-hoogte
+cam-side-on-no-kerf = Op de lijn (geen snedecompensatie)
+cam-machine-limits = Limieten

@@ -1312,7 +1312,7 @@ fn a_plasma_table_on_any_controller_with_its_own_lines() {
         _ => unreachable!(),
     };
     let f = fields(&s, &d, 0);
-    assert!(has_key(&f, "kind") && has_key(&f, "dialect") && has_key(&f, "z-moves"));
+    assert!(has_key(&f, "kind") && has_key(&f, "dialect") && has_key(&f, "fixed-z"));
     assert!(!has_key(&f, "start-0"));
     let mut world = World::new();
     let grbl = Dialect::ALL
@@ -1349,14 +1349,14 @@ fn a_plasma_table_on_any_controller_with_its_own_lines() {
     assert_eq!(machine(&d).post.preamble, Some(vec!["G92 X0 Y0".into()]));
     d.set(&mut world, "own-end", &Value::Bool(true), &s.cam);
     assert_eq!(machine(&d).post.postamble, Some(vec!["M2".into()]));
-    d.set(&mut world, "z-moves", &Value::Bool(false), &s.cam);
+    d.set(&mut world, "fixed-z", &Value::Bool(true), &s.cam);
     assert!(!machine(&d).post.output_z);
     // Another kind keeps the person's own lines; a mill's settings come with the mill.
     d.set(&mut world, "kind", &Value::Index(0), &s.cam);
     let m = machine(&d);
     assert_eq!((m.kind, m.dialect), (MachineKind::Mill, Dialect::Grbl));
     assert_eq!(m.post.preamble, Some(vec!["G92 X0 Y0".into()]));
-    assert!(m.max_spindle > 1.0 && !has_key(&fields(&s, &d, 0), "z-moves"));
+    assert!(m.max_spindle > 1.0 && !has_key(&fields(&s, &d, 0), "fixed-z"));
     d.set(&mut world, "own-start", &Value::Bool(false), &s.cam);
     assert_eq!(machine(&d).post.preamble, None);
 }

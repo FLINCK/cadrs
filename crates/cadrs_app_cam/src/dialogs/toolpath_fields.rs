@@ -473,13 +473,15 @@ pub(super) fn toolpath_fields(
     if matches!(pat, Profile2D | Cut) {
         f.push(Field::select(
             "side",
-            // A beam's side is where its kerf is taken off; "On the line" takes none off.
-            &tr(if tk.is_beam() {
-                "cam-kerf-compensation"
-            } else {
-                "cam-side"
-            }),
-            labels(&Side::ALL, Side::label),
+            &tr("cam-side"),
+            // A beam's side is where its kerf is taken off: on the line takes none off.
+            Side::ALL
+                .iter()
+                .map(|s| match s {
+                    Side::On if tk.is_beam() => tr("cam-side-on-no-kerf"),
+                    s => s.label().to_string(),
+                })
+                .collect::<Vec<_>>(),
             index_of(&Side::ALL, p.side),
         ));
     }

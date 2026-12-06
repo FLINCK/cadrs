@@ -471,6 +471,7 @@ impl Draft {
                         Mating::Mount { .. } => 2,
                     },
                 ));
+                f.push(Field::note(tr("cam-machine-mating-note")));
                 match setup.mating {
                     Mating::Automatic => {}
                     Mating::Manual(o) => {
@@ -923,6 +924,7 @@ impl Draft {
                     &tr("cam-material-number"),
                     tool.beam.material as i64,
                 ));
+                f.push(Field::note(tr("cam-material-number-note")));
             }
             if tool.kind != ToolKind::Laser {
                 f.push(Field::number(
@@ -1037,6 +1039,7 @@ impl Draft {
             &tr("cam-assembly-number"),
             t.number as i64,
         ));
+        f.push(Field::note(tr("cam-assembly-number-note")));
     }
 
     /// The Toolpath draft's fields.

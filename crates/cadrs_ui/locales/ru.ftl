@@ -4819,13 +4819,11 @@ node-view-configuration-unchecked = Без { $name }
 
 ## The CAM Studio for a plasma table (issue 539): crates/cadrs_app/src/machine_form.rs, crates/cadrs_app_cam/src/dialogs
 cam-machine-type = Тип станка
-cam-output-z = Перемещения по Z в программе
-cam-own-start = Своё начало программы
+cam-own-start = Заголовок программы
 cam-own-start-note = Этими строками начинается каждая программа вместо обычных строк системы ЧПУ. Очистите строку, чтобы удалить её.
-cam-own-end = Свой конец программы
+cam-own-end = Окончание программы
 cam-own-end-note = Этими строками заканчивается каждая программа вместо обычных строк системы ЧПУ (включая останов и конец программы). Очистите строку, чтобы удалить её.
 cam-pick-loops = Выбирать контуры целиком
-cam-kerf-compensation = Компенсация ширины реза
 cam-entry-points = Точки входа (вершина или ребро — его середина)
 cam-entry-at = Вход в ({ $x }, { $y })
 cam-my-machines = Мои станки
@@ -4833,3 +4831,6 @@ cam-machine-saved-note = Задание хранит этот станок с з
 cam-origin-note = X0 Y0 Z0 программы: место, где станок обнуляется на заготовке.
 cam-orientation-note = Инструмент направлен вдоль −Z и отводится вдоль +Z; X — направление оси X станка вдоль заготовки.
 cam-datum-note = Смещение нуля, которое программа выбирает на станке. Автоматически: G54.
+cam-fixed-z = Фиксированная высота Z
+cam-side-on-no-kerf = По линии (без компенсации реза)
+cam-machine-limits = Пределы

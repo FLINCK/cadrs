@@ -152,6 +152,7 @@ pub fn controller_fields(
             &tr("cam-machine-model"),
             &machine.model,
         ));
+        f.push(Field::section(&tr("cam-machine-limits")));
         for (i, a) in ["X", "Y", "Z"].iter().enumerate() {
             f.push(Field::number(
                 &format!("travel-{i}"),
@@ -238,6 +239,7 @@ pub fn controller_fields(
         &tr("cam-advanced-work-planes"),
         s.advanced_work_planes,
     ));
+    f.push(Field::note(tr("cam-advanced-work-planes-note")));
     f.push(Field::check(
         "seq",
         &tr("cam-sequence-numbers"),
@@ -274,7 +276,9 @@ pub fn controller_fields(
         ));
     }
     f.push(Field::check("arcs", &tr("cam-output-arcs"), s.output_arcs));
-    if s.output_arcs {
+    f.push(Field::note(tr("cam-output-arcs-note")));
+    // (A beam's cut is flat: it has no helix.)
+    if s.output_arcs && !machine.kind.is_cutting() {
         f.push(Field::check(
             "helices",
             &tr("cam-output-helices"),
@@ -286,6 +290,7 @@ pub fn controller_fields(
         &tr("cam-decimal-places"),
         s.decimals as i64,
     ));
+    f.push(Field::note(tr("cam-decimal-places-note")));
     f.push(Field::check(
         "dec-point",
         &tr("cam-always-write-decimal-point"),
@@ -340,7 +345,8 @@ pub fn controller_fields(
         ));
     }
     if machine.kind.is_cutting() {
-        f.push(Field::check("z-moves", &tr("cam-output-z"), s.output_z));
+        f.push(Field::check("fixed-z", &tr("cam-fixed-z"), !s.output_z));
+        f.push(Field::note(tr("cam-fixed-z-note")));
     }
     f.push(Field::check(
         "comments",
@@ -595,7 +601,7 @@ pub fn set_controller(
             }
         }
         ("comments", Value::Bool(b)) => s.comments = *b,
-        ("z-moves", Value::Bool(b)) => s.output_z = *b,
+        ("fixed-z", Value::Bool(b)) => s.output_z = !*b,
         ("tcp", Value::Bool(b)) => s.rotary.tcp = *b,
         ("tcp-on", Value::Text(t)) => s.rotary.tcp_on = t.trim().to_string(),
         ("tcp-off", Value::Text(t)) => s.rotary.tcp_off = t.trim().to_string(),
