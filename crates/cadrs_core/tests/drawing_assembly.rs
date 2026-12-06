@@ -592,18 +592,11 @@ fn a_title_block_cell_reads_a_custom_property() {
     // Studio's.
     let unit = |r| {
         let props = cadrs_core::drawing_export::reference_props(&doc, Some(r));
-        props
-            .more
-            .iter()
-            .find(|(n, _)| n == "Vendor")
-            .cloned()
+        props.more.iter().find(|(n, _)| n == "Vendor").cloned()
     };
     assert_eq!(unit(r), Some(("Vendor".into(), String::new())));
     let studio = ObjectRef { part: None, ..r };
-    assert_eq!(
-        unit(studio),
-        Some(("Vendor".into(), String::new()))
-    );
+    assert_eq!(unit(studio), Some(("Vendor".into(), String::new())));
     assert!(!before.iter().any(|s| s.contains("Anodised")));
     let mut title = d.title.clone();
     title.material = Some("{finish}".into());
