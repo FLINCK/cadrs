@@ -112,6 +112,10 @@ preferences-toolbar-rows = Toolbar rows
 preferences-toolbar-style = Toolbar style
 preferences-toolbar-style-buttons = Buttons only
 preferences-toolbar-style-labels = Buttons with labels
+# The row's name, beside the switch.
+preferences-shortcuts = Keyboard shortcuts
+preferences-show-shortcuts = Show in tools, tooltips and menus
+preferences-show-shortcuts-note = The keys that start a tool, in its corner on the toolbar, in its tooltip and beside it in a menu. Off, they still work; a touch screen has no use for them.
 toolbar-tabs-create = Create tab
 toolbar-tabs-delete = Delete tab
 toolbar-tabs-reset = Reset toolbar to default
@@ -385,6 +389,8 @@ ui-entry-list-expand = Expand
 ui-feature-dialog-accept = Accept (Enter)
 # Tooltip of a feature dialog's × button. Keep "(Esc)" as it is: the tooltip shows it as a key.
 ui-feature-dialog-cancel = Cancel (Esc)
+# The arrow at the left of a dialog's title: folds the dialog down to its title, and opens it again.
+ui-feature-dialog-collapse = Show or hide the dialog's settings
 
 ## crates/cadrs_ui/src/file_picker.rs
 # The file types the file picker shows when any file will do.

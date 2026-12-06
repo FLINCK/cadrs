@@ -208,6 +208,9 @@ pub struct Theme {
     pub sidebar_width: f32,
 
     // Behavior
+    /// Whether tools, tooltips and menus say their keyboard shortcuts (the app sets it from
+    /// the preference).
+    pub show_shortcuts: bool,
     pub tooltip_delay: Duration,
     /// How long the pointer stays on an element before its tooltip's detail shows.
     pub tooltip_detail_delay: Duration,
@@ -361,6 +364,7 @@ impl Theme {
             tab_bar_height: 29.0,
             sidebar_width: 202.0,
 
+            show_shortcuts: true,
             tooltip_delay: Duration::from_millis(300),
             tooltip_detail_delay: Duration::from_millis(1100),
             caret_blink_period: Duration::from_secs(1),

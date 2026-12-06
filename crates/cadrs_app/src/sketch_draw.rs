@@ -584,6 +584,7 @@ fn dot<C: GizmoConfigGroup>(
 ) {
     let n = frame.normal();
     let rot = Quat::from_rotation_arc(Vec3::Z, Vec3::new(n[0] as f32, n[1] as f32, n[2] as f32));
+    let px = px * crate::sketch_glyphs::mark_scale();
     g.circle(Isometry3d::new(world(frame, p), rot), px / px_per_mm, color)
         .resolution(10);
 }
@@ -598,6 +599,7 @@ fn square_dot<C: GizmoConfigGroup>(
     px_per_mm: f32,
     color: Color,
 ) {
+    let px = px * crate::sketch_glyphs::mark_scale();
     let half = ((px + 1.5) / px_per_mm) as f64;
     let row = (px / px_per_mm) as f64;
     for y in [-row, 0.0, row] {
@@ -1582,7 +1584,8 @@ fn draw_sketches(
         // picking).
         {
             let ppm = map.px_per_mm() as f64;
-            let h = crate::sketch_glyphs::GLYPH_HALF as f64 / ppm;
+            let h = (crate::sketch_glyphs::GLYPH_HALF * crate::sketch_glyphs::mark_scale()) as f64
+                / ppm;
             for g in &glyphs {
                 let Some(at) = map.to_sketch(g.center) else {
                     continue;
@@ -2183,7 +2186,11 @@ fn draw_rubber(
         let rot =
             Quat::from_rotation_arc(Vec3::Z, Vec3::new(n[0] as f32, n[1] as f32, n[2] as f32));
         rings
-            .circle(Isometry3d::new(world(&frame, p), rot), 2.5 / ppm, color)
+            .circle(
+                Isometry3d::new(world(&frame, p), rot),
+                2.5 * crate::sketch_glyphs::mark_scale() / ppm,
+                color,
+            )
             .resolution(16);
     };
     let arc_preview =
@@ -2270,6 +2277,8 @@ fn draw_rubber(
                 return;
             }
             if start.distance(cursor) < 1e-9 {
+                // (A finger's tap leaves the pointer on the point it placed: #545.)
+                dot_at(start);
                 return;
             }
             stroke(
@@ -2318,6 +2327,7 @@ fn draw_rubber(
         DrawState::Circle { center } => {
             let r = center.distance(cursor);
             if r < 1e-9 {
+                dot_at(center);
                 return;
             }
             let pts = ArcGeom {
@@ -2377,6 +2387,7 @@ fn draw_rubber(
         }
         DrawState::Arc { start, end: None } => {
             if start.distance(cursor) < 1e-9 {
+                dot_at(start);
                 return;
             }
             // Between the first two clicks the preview is the chord, with its length.
@@ -2391,6 +2402,7 @@ fn draw_rubber(
             ..
         } => {
             if center.distance(cursor) < 1e-9 {
+                dot_at(center);
                 return;
             }
             // The radius line, dashed, with the radius.
@@ -2439,6 +2451,7 @@ fn draw_rubber(
         DrawState::MidLine { mid } => {
             let (a, b) = cadrs_sketch::entity::midpoint_line(mid, cursor);
             if a.distance(b) < 1e-9 {
+                dot_at(mid);
                 return;
             }
             // Both halves, the middle dot and the whole length (`entity_tools/midpoint-line-01.png`).
@@ -2492,6 +2505,7 @@ fn draw_rubber(
         }
         DrawState::AlignedRect { p0, p1: None } => {
             if p0.distance(cursor) < 1e-9 {
+                dot_at(p0);
                 return;
             }
             stroke(
@@ -2528,6 +2542,7 @@ fn draw_rubber(
         }
         DrawState::Circle3 { p1, p2: None } => {
             if p1.distance(cursor) < 1e-9 {
+                dot_at(p1);
                 return;
             }
             // The chord between the first two points (`circle_arc.md`).

@@ -427,6 +427,13 @@ fn scenario_gestures_toolbar() {
     run_scenario("gestures_toolbar");
 }
 
+/// Issues #545, #544: fingers roll the view, pick from a tool's menu, fold a dialog.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_gestures_touch_ui() {
+    run_scenario("gestures_touch_ui");
+}
+
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_plane_hover_select() {

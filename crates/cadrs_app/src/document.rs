@@ -1792,8 +1792,8 @@ fn search_tools(tb: &mut ChildSpawnerCommands, t: &Theme) {
                 },
                 Pickable::IGNORE,
             ));
-            s.spawn(Kbd::new("alt/⌥").build(t));
-            s.spawn(Kbd::new("c").build(t));
+            s.spawn((Kbd::new("alt/⌥").build(t), cadrs_ui::ShortcutHint));
+            s.spawn((Kbd::new("c").build(t), cadrs_ui::ShortcutHint));
         });
     });
 }

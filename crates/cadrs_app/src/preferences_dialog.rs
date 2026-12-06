@@ -265,6 +265,7 @@ impl PrefsDialog {
                 p.ui_scale = d.ui_scale;
                 p.toolbar_rows = d.toolbar_rows;
                 p.toolbar_style = d.toolbar_style;
+                p.show_shortcuts = d.show_shortcuts;
                 p.language = d.language;
                 p.grid = d.grid;
                 p.origin = d.origin;
@@ -693,6 +694,13 @@ fn groups(section: Section, s: &PrefsDialog, facts: &Facts) -> Vec<Group> {
                                 usize::from(p.toolbar_row_count() - 1),
                             ),
                         ),
+                        Row::new(
+                            "pref-show-shortcuts",
+                            tr("preferences-shortcuts"),
+                            "keyboard shortcuts keys labels hide show toolbar tooltips menus touch phone",
+                            Control::Switch(tr("preferences-show-shortcuts"), p.show_shortcuts),
+                        )
+                        .note("preferences-show-shortcuts-note"),
                         Row::new(
                             "pref-language",
                             tr("preferences-language"),
@@ -1612,6 +1620,7 @@ fn previewed(base: Preferences, draft: &Preferences, kept: &Preferences) -> Pref
         ui_scale: draft.ui_scale,
         toolbar_rows: draft.toolbar_rows,
         toolbar_style: draft.toolbar_style,
+        show_shortcuts: draft.show_shortcuts,
         grid: draft.grid,
         origin: draft.origin,
         gizmo: draft.gizmo,
@@ -1804,6 +1813,7 @@ fn on_switch(ev: On<SwitchChange>, q: Query<&Name>, mut commands: Commands) {
     let on = ev.on;
     let change: fn(&mut PrefsDialog, bool) = match name.as_str() {
         "pref-vsync" => |s, on| s.draft.vsync = on,
+        "pref-show-shortcuts" => |s, on| s.draft.show_shortcuts = on,
         "pref-profile-cpu" => |s, on| s.draft.profile_cpu = on,
         "pref-keep-camera-up" => |s, on| s.draft.keep_camera_up = on,
         "pref-orbit-about-pointer" => |s, on| s.draft.orbit_about_pointer = on,

@@ -48,6 +48,7 @@
     location.replace("phone.html" + location.hash);
   }
   import { listenForDrops, openFiles } from "./files.js?v=dev";
+  import { touchKeyboard } from "./keyboard.js?v=dev";
 
   const status = document.getElementById("status");
   const message = document.getElementById("message");
@@ -118,6 +119,8 @@
 
   // From the start, so a file dropped while the app loads waits for it instead of replacing the page.
   listenForDrops(document.getElementById("cadrs"));
+  // A phone's keyboard for the app's text fields: the app says where they are.
+  globalThis.cadrsTextFields = touchKeyboard(document.getElementById("cadrs"));
 
   async function start() {
     const kind = await graphics();
