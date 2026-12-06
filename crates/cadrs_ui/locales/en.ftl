@@ -4015,7 +4015,7 @@ drawing-hint-pick-arc = { $tool }: pick an arc
 drawing-hint-pick-an-edge = { $tool }: pick an edge
 # { $tool } is the annotation tool's name (Feature control frame, Weld symbol…).
 drawing-hint-click-to-place = { $tool }: click to place · Esc to cancel
-drawing-hint-hole-callout-pick = Hole callout: pick a hole's edge
+drawing-hint-hole-callout-pick = Hole callout: pick a hole's or a thread's edge
 drawing-hint-hole-callout-place = Hole callout: click to place the callout
 drawing-hint-centermark = Centermark: pick circles or arcs · Esc to finish
 # A virtual sharp: the point where two edges would meet.
