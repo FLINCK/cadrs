@@ -111,6 +111,9 @@ pub struct HoleInfo {
     pub csink: Option<(f64, f64)>,
     /// A tapped hole's thread ("1/4-20 UNC") and thread depth.
     pub thread: Option<(String, f64)>,
+    /// A thread on a shaft (#554): `Through` is its whole length, else `thread`'s depth of it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub external: bool,
 }
 
 /// A tapped hole's thread as views draw it (P3C.8, Show threads): lengths in mm, model
@@ -149,6 +152,10 @@ pub trait ViewModel {
     fn model_edge(&self, name: &EdgeName) -> Option<&ModelEdge>;
     /// The Hole feature with this id (a face name's `op`).
     fn hole(&self, feature: &Uuid) -> Option<&HoleInfo>;
+    /// The callout of the Thread feature on this cylindrical face (#554), named with `split` 0.
+    fn threaded(&self, _face: &FaceName) -> Option<&HoleInfo> {
+        None
+    }
     /// The cut faces of a section or broken-out view (P3C.8): closed loops in the view's 2D
     /// frame, outer loops counter-clockwise and holes clockwise.
     fn hatch(&self) -> &[Vec<[f64; 2]>] {
@@ -193,6 +200,7 @@ pub struct ModelData {
     pub hatch: Vec<Vec<[f64; 2]>>,
     pub threads: Vec<ThreadInfo>,
     pub chamfers: HashMap<Uuid, ChamferInfo>,
+    pub threaded: HashMap<FaceName, HoleInfo>,
 }
 
 impl ViewModel for ModelData {
@@ -204,6 +212,9 @@ impl ViewModel for ModelData {
     }
     fn hole(&self, feature: &Uuid) -> Option<&HoleInfo> {
         self.holes.get(feature)
+    }
+    fn threaded(&self, face: &FaceName) -> Option<&HoleInfo> {
+        self.threaded.get(face)
     }
     fn hatch(&self) -> &[Vec<[f64; 2]>] {
         &self.hatch
@@ -1412,6 +1423,8 @@ fn merge_lines(lines: Vec<Vec<Run>>) -> Vec<Vec<Run>> {
 pub fn hole_text(style: &DrawingStyle, h: &HoleInfo, prefix: &str) -> TextBlock {
     let l = |v: f64| style.format_length(v);
     let main = match (&h.thread, h.end) {
+        (Some((t, _)), HoleEnd::Through) if h.external => t.clone(),
+        (Some((t, d)), _) if h.external => format!("{t} x {}", l(*d)),
         (Some((t, _)), HoleEnd::Through) => format!("{t} THRU"),
         (Some((t, d)), _) => format!("{t} ↧{}", l(*d)),
         (None, HoleEnd::Through) => format!("Ø{} THRU", l(h.diameter)),
@@ -1438,14 +1451,18 @@ pub fn hole_text(style: &DrawingStyle, h: &HoleInfo, prefix: &str) -> TextBlock 
     TextBlock { lines }
 }
 
-/// The hole feature an edge belongs to: the first of its faces made by a Hole feature.
+/// The hole or thread an edge belongs to: the first of its faces a Thread feature is on, else
+/// the first made by a Hole feature.
 pub fn hole_of<'a>(m: &'a dyn ViewModel, e: &EdgeRef) -> Option<&'a HoleInfo> {
     let faces: Vec<&FaceName> = match (&e.edge, &e.face) {
         (Some(n), _) => n.faces.iter().collect(),
         (None, Some(f)) => vec![f],
         _ => Vec::new(),
     };
-    faces.into_iter().find_map(|f| m.hole(&f.op))
+    faces
+        .iter()
+        .find_map(|f| m.threaded(&FaceName { split: 0, ..**f }))
+        .or_else(|| faces.iter().find_map(|f| m.hole(&f.op)))
 }
 
 /// The text a dimension shows now, with its value.
@@ -2815,6 +2832,7 @@ mod tests {
             cbore: Some((0.438 * 25.4, 0.25 * 25.4)),
             csink: None,
             thread: None,
+            external: false,
         };
         assert_eq!(
             hole_text(&inch, &cb, "4x").plain(),
@@ -2826,6 +2844,33 @@ mod tests {
         };
         assert_eq!(hole_text(&inch, &plain, "8x").plain(), "8x Ø.266 THRU");
         assert_eq!(hole_text(&inch, &plain, "").plain(), "Ø.266 THRU");
+    }
+
+    /// #554: a Thread feature's callout: a hole's with its depth, a shaft's with its length,
+    /// or the designation alone when the whole shaft is threaded.
+    #[test]
+    fn thread_callouts_name_the_thread_and_its_length() {
+        let mm = DrawingStyle::default();
+        let hole = HoleInfo {
+            diameter: 10.0,
+            end: HoleEnd::Blind,
+            depth: 12.0,
+            cbore: None,
+            csink: None,
+            thread: Some(("M10x1.50".into(), 12.0)),
+            external: false,
+        };
+        assert_eq!(hole_text(&mm, &hole, "").plain(), "M10x1.50 ↧12.00");
+        let shaft = HoleInfo {
+            external: true,
+            ..hole.clone()
+        };
+        assert_eq!(hole_text(&mm, &shaft, "2x").plain(), "2x M10x1.50 x 12.00");
+        let whole = HoleInfo {
+            end: HoleEnd::Through,
+            ..shaft
+        };
+        assert_eq!(hole_text(&mm, &whole, "").plain(), "M10x1.50");
     }
 
     #[test]

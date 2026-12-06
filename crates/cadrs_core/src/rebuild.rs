@@ -2751,6 +2751,7 @@ impl Rebuilder {
             holes,
             threads: crate::views::threads(&parts, features),
             chamfers: crate::views::chamfers(features),
+            threaded: crate::views::thread_callouts(&parts, features),
             ..Default::default()
         };
         if req.shaded {

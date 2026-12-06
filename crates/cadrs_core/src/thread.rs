@@ -269,6 +269,27 @@ impl ThreadFeature {
         }
     }
 
+    /// The thread as a drawing calls it out (#554): "M10x1.50", "1/4-20 UNC", a typed-in
+    /// size's "M12x1.25"; a left-hand one ends in "-LH" (ISO 965-1).
+    pub fn designation(&self) -> Option<String> {
+        let name = if self.custom {
+            format!(
+                "M{}x{:.2}",
+                crate::hole::fmt(self.diameter),
+                self.custom_pitch
+            )
+        } else if self.pitch.is_empty() {
+            return None;
+        } else {
+            crate::hole::thread_label(&self.pitch)
+        };
+        Some(if self.clockwise {
+            name
+        } else {
+            format!("{name}-LH")
+        })
+    }
+
     /// The name the feature list gives a new thread.
     pub fn base_name(external: bool) -> &'static str {
         if external {
@@ -413,6 +434,40 @@ pub fn cylinder(solid: &Solid, edge: usize) -> Option<Cylinder> {
             external: dot(n, radial) > 0.0,
             x,
         });
+    }
+    None
+}
+
+/// The cylindrical face of `solid` a thread's picked edge bounds, as it is now (the thread's
+/// own groove may have split it): its name with `split` 0, its length along its axis, and
+/// whether it is a shaft's (else a hole's).
+pub fn threaded_face(solid: &Solid, edge: &EdgeRef) -> Option<(cadrs_kernel::FaceName, f64, bool)> {
+    for name in &edge.edge.faces {
+        let pieces = || {
+            solid.faces.iter().enumerate().filter(|(_, f)| {
+                f.name.op == name.op
+                    && f.name.origin == name.origin
+                    && f.kind == Some(cadrs_kernel::SurfaceKind::Cylinder)
+            })
+        };
+        let Some((i, (o, d))) = pieces().find_map(|(i, f)| Some((i, f.axis?))) else {
+            continue;
+        };
+        let d = unit(d);
+        let (lo, hi) = pieces()
+            .flat_map(|(_, f)| f.loops.iter().flatten())
+            .map(|p| dot(sub(*p, o), d))
+            .fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(v), b.max(v)));
+        if hi - lo < 1e-6 {
+            continue;
+        }
+        let (Some(n), Some(p)) = (solid.face_normal(i), solid.face_point(i)) else {
+            continue;
+        };
+        let q = sub(p, o);
+        let radial = sub(q, scale(d, dot(q, d)));
+        let name = cadrs_kernel::FaceName { split: 0, ..*name };
+        return Some((name, hi - lo, dot(n, radial) > 0.0));
     }
     None
 }
