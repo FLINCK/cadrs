@@ -182,6 +182,19 @@ impl MateSession {
         }
     }
 
+    /// The offset's X, Y and Z fields shown (#556): those the type holds, and any that is set
+    /// (it moves the zero of the mate's limits).
+    fn offset_fields(&self) -> [bool; 3] {
+        use cadrs_core::assembly::mate::OffsetSlot;
+        let held = self.offset.held(self.mate_type);
+        let slots = [OffsetSlot::X, OffsetSlot::Y, OffsetSlot::Z];
+        std::array::from_fn(|k| {
+            held[k]
+                || self.offset.translation[k] != 0.0
+                || self.exprs.iter().any(|(s, _)| *s == slots[k])
+        })
+    }
+
     pub fn mate(&self) -> Option<Mate> {
         let [a, b] = [self.connectors.first()?, self.connectors.get(1)?];
         let mut m = if self.mate_type == MateType::Width {
@@ -192,9 +205,7 @@ impl MateSession {
         } else {
             Mate::new(self.mate_type, *a, *b)
         };
-        // #556: only what the type holds; the fields of the rest are not shown.
-        m.offset = (self.offset_on && self.mate_type.has_offset())
-            .then(|| self.offset.kept(self.mate_type));
+        m.offset = (self.offset_on && self.mate_type.has_offset()).then_some(self.offset);
         m.limits = (self.limits_on && self.mate_type.has_limits()).then(|| {
             let mut l = MateLimits::default();
             for d in self.mate_type.limit_dofs() {
@@ -213,8 +224,6 @@ impl MateSession {
         f.suppressed = self.suppressed;
         if self.offset_on {
             f.exprs = self.exprs.clone();
-            f.exprs
-                .retain(|(slot, _)| self.offset.keeps(self.mate_type, *slot));
         }
         Some(f)
     }
@@ -326,7 +335,7 @@ impl MateLayout {
             name: s.name.clone(),
             mate_type: s.mate_type,
             offset_on: s.offset_on,
-            offset_fields: s.offset.held(s.mate_type),
+            offset_fields: s.offset_fields(),
             limits_on: s.limits_on,
             propagate: s.propagate,
         }
@@ -1573,8 +1582,6 @@ fn mate_dialog(theme: &Theme, s: &MateSession, lists: Lists, tx: Texts) -> impl 
                             .build(t),
                     );
                     if offset_on {
-                        // #556: only the directions the type holds the parts apart in (a
-                        // Planar's one distance).
                         let fields = [
                             (Role::OffsetX, "mate-offset-x", "X", "arrow-down-right", RED),
                             (Role::OffsetY, "mate-offset-y", "Y", "arrow-up-right", GREEN),

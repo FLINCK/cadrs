@@ -211,34 +211,11 @@ impl MateOffset {
         Pose::rotation_about([0.0; 3], a, self.angle).then(&Pose::translation(self.translation))
     }
 
-    /// Which of its X, Y and Z translations move what a mate of type `t` holds (#556): the
-    /// others only slide the part where the mate lets it go anyway, so they are not offered.
-    /// The translation is along the second connector's axes and the mate holds along the turned
-    /// ones, so a Planar turned a quarter about X is set apart by Y.
+    /// Which of its X, Y and Z translations set what a mate of type `t` holds, turned as it is
+    /// (#556); the others only move the zero its free motions are measured from.
     pub fn held(&self, t: MateType) -> [bool; 3] {
         let (r, held) = (self.pose().rotation, t.held_axes());
         std::array::from_fn(|k| (0..3).any(|j| held[j] && r[k][j].abs() > 1e-9))
-    }
-
-    /// The offset a mate of type `t` keeps: without the translations it doesn't hold.
-    pub fn kept(mut self, t: MateType) -> Self {
-        let held = self.held(t);
-        for (v, held) in self.translation.iter_mut().zip(held) {
-            if !held {
-                *v = 0.0;
-            }
-        }
-        self
-    }
-
-    /// Whether a mate of type `t` keeps what `slot` sets.
-    pub fn keeps(&self, t: MateType, slot: OffsetSlot) -> bool {
-        match slot {
-            OffsetSlot::X => self.held(t)[0],
-            OffsetSlot::Y => self.held(t)[1],
-            OffsetSlot::Z => self.held(t)[2],
-            OffsetSlot::Angle => true,
-        }
     }
 }
 

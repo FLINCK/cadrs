@@ -177,12 +177,6 @@ fn an_offset_offers_the_translations_its_mate_holds() {
         ..none
     };
     assert_eq!(quarter.held(MateType::Planar), [false, true, false]);
-    let kept = MateOffset {
-        translation: [3.0, -5.0, 7.0],
-        ..none
-    }
-    .kept(MateType::Planar);
-    assert_eq!(kept.translation, [0.0, 0.0, 7.0]);
 
     // Against the solver: a translation not offered leaves a placed mate holding; one offered
     // doesn't (a Pin slot's X is held only once the pin has turned in the slot).

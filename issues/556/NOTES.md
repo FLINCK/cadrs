@@ -16,9 +16,14 @@ Z, so its X and Y moved the part where a pick snapped it and held nothing: a dra
    (`MateOffset::held`). Planar Z; Slider and Cylindrical X and Y; Parallel none; Fastened,
    Revolute, Pin slot and Ball all three. The distances are along the second connector's axes and
    the mate holds along the offset's turned ones, so with a rotation offset the fields follow: a
-   Planar turned a quarter about X is set apart by Y. A distance not shown is not kept in the mate
-   (`MateOffset::kept`), nor its expression. Z keeps its name: it is the mate connector's Z (the
-   glyph's blue axis), as in Limits; the documentation now says so.
+   Planar turned a quarter about X is set apart by Y. Z keeps its name: it is the mate
+   connector's Z (the glyph's blue axis), as in Limits; the documentation now says so.
+
+   The other distances are not dead (the review found this): a mate's free motions are measured
+   from the target frame, offset included, so a Planar's X moves the zero of its X limits, drives
+   and relations. So nothing is dropped from a mate: a distance the type doesn't hold that is set
+   (a saved mate, an expression, a type changed in the dialog) keeps its field, and only an unset
+   one is hidden. The same zero can be had by shifting the limits.
 
 **Left as it was.** The rotation's axis choice still lists axes a type turns freely about
 (Revolute about Z; all of a Ball's).
