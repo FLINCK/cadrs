@@ -659,6 +659,18 @@ struct SketchLabel(usize);
 #[derive(Component)]
 struct SketchLabelIcon;
 
+/// A [`SketchLabel`]'s text: a child of its own, as the layout measures text only on a node
+/// without children (on the label itself, beside the ƒx, it measured nothing: the label was
+/// placed as an empty box and its value hung off that box's corner, below and right of the
+/// dimension line).
+#[derive(Component)]
+struct SketchLabelText;
+
+/// The space round a dimension value inside its knockout background (px).
+const LABEL_PAD: f32 = 2.0;
+/// The space between the ƒx and the value (px).
+const ICON_GAP: f32 = 3.0;
+
 /// Everything drawn for the sketches of the active Part Studio.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn draw_sketches(
@@ -3703,9 +3715,6 @@ fn sync_labels(
     mut q: Query<(
         Entity,
         &SketchLabel,
-        &mut Text,
-        &mut TextColor,
-        &mut TextFont,
         &mut Node,
         &mut UiTransform,
         &ComputedNode,
@@ -3715,6 +3724,7 @@ fn sync_labels(
     )>,
     q_children: Query<&Children>,
     mut q_icon: Query<(&mut Node, &mut ImageNode), (With<SketchLabelIcon>, Without<SketchLabel>)>,
+    mut q_text: Query<(&mut Text, &mut TextColor, &mut TextFont), With<SketchLabelText>>,
     mut commands: Commands,
 ) {
     // In the viewport area, or the flat view while a sketch on the flat is edited (P3I.6): a
@@ -3729,28 +3739,16 @@ fn sync_labels(
         return;
     }
     let mut have = 0;
-    for (
-        e,
-        l,
-        mut text,
-        mut color,
-        mut font,
-        mut node,
-        mut transform,
-        computed,
-        mut vis,
-        mut bg,
-        mut name,
-    ) in &mut q
-    {
+    for (e, l, mut node, mut transform, computed, mut vis, mut bg, mut name) in &mut q {
         let Some(spec) = labels.0.get(l.0) else {
             commands.entity(e).try_despawn();
             continue;
         };
         have = have.max(l.0 + 1);
+        let icon_shown = spec.variable && !spec.text.is_empty();
         for c in q_children.get(e).into_iter().flatten() {
             if let Ok((mut icon_node, mut image)) = q_icon.get_mut(*c) {
-                let display = if spec.variable && !spec.text.is_empty() {
+                let display = if icon_shown {
                     Display::Flex
                 } else {
                     Display::None
@@ -3762,24 +3760,34 @@ fn sync_labels(
                     image.color = spec.color;
                 }
             }
+            if let Ok((mut text, mut color, mut font)) = q_text.get_mut(*c) {
+                if text.0 != spec.text {
+                    text.0 = spec.text.clone();
+                }
+                color.set_if_neq(TextColor(spec.color));
+                let want_size = bevy::text::FontSize::Px(spec.size);
+                if font.font_size != want_size {
+                    font.font_size = want_size;
+                }
+                if font.weight != spec.weight {
+                    font.weight = spec.weight;
+                }
+            }
         }
         let want_name = label_name(spec);
         if name.as_str() != want_name {
             name.set(want_name);
         }
-        if text.0 != spec.text {
-            text.0 = spec.text.clone();
-        }
-        color.set_if_neq(TextColor(spec.color));
-        let want_size = bevy::text::FontSize::Px(spec.size);
-        if font.font_size != want_size {
-            font.font_size = want_size;
-        }
-        if font.weight != spec.weight {
-            font.weight = spec.weight;
-        }
         bg.set_if_neq(BackgroundColor(spec.background.unwrap_or(Color::NONE)));
-        let pad = UiRect::all(Val::Px(if spec.background.is_some() { 2.0 } else { 0.0 }));
+        let p = if spec.background.is_some() {
+            LABEL_PAD
+        } else {
+            0.0
+        };
+        let mut pad = UiRect::all(Val::Px(p));
+        if icon_shown {
+            pad.left = Val::Px(p + spec.size + ICON_GAP);
+        }
         if node.padding != pad {
             node.padding = pad;
         }
@@ -3833,7 +3841,6 @@ fn sync_labels(
             .spawn((
                 Name::new(label_name(spec)),
                 SketchLabel(i),
-                theme.text(spec.text.clone(), spec.size, spec.weight, spec.color),
                 Node {
                     position_type: PositionType::Absolute,
                     ..default()
@@ -3846,25 +3853,35 @@ fn sync_labels(
                 Pickable::IGNORE,
                 // Over the glyphs, under the sketch dialog and other overlays in the viewport.
                 ZIndex(-1),
-                children![(
-                    Name::new("dim-label-variable"),
-                    SketchLabelIcon,
-                    cadrs_ui::Icon::new("variables", spec.size),
-                    ImageNode {
-                        color: spec.color,
-                        ..default()
-                    },
-                    Node {
-                        display: Display::None,
-                        position_type: PositionType::Absolute,
-                        right: Val::Percent(100.0),
-                        margin: UiRect::right(Val::Px(3.0)),
-                        width: Val::Px(spec.size),
-                        height: Val::Px(spec.size),
-                        ..default()
-                    },
-                    Pickable::IGNORE,
-                )],
+                children![
+                    (
+                        SketchLabelText,
+                        theme.text(spec.text.clone(), spec.size, spec.weight, spec.color),
+                        KeepColors,
+                        Pickable::IGNORE,
+                    ),
+                    (
+                        Name::new("dim-label-variable"),
+                        SketchLabelIcon,
+                        cadrs_ui::Icon::new("variables", spec.size),
+                        ImageNode {
+                            color: spec.color,
+                            ..default()
+                        },
+                        // (In the label's left padding, widened for it: the label's background
+                        // knocks the dimension line out behind it too.)
+                        Node {
+                            display: Display::None,
+                            position_type: PositionType::Absolute,
+                            left: Val::Px(LABEL_PAD),
+                            top: Val::Px(LABEL_PAD),
+                            width: Val::Px(spec.size),
+                            height: Val::Px(spec.size),
+                            ..default()
+                        },
+                        Pickable::IGNORE,
+                    )
+                ],
             ))
             .id();
         commands.entity(area).add_child(label);
