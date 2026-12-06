@@ -1893,8 +1893,8 @@ pub trait Kernel {
 
     /// The edges tangent-connected to `edge` (Onshape's "tangent propagation"): `edge` and
     /// every edge reached from it through vertices where the two edges' tangents are parallel
-    /// (within [`TANGENT_ANGLE`]), but for smooth edges (their faces tangent: nothing to
-    /// round). In id order.
+    /// (within [`TANGENT_ANGLE`]), but for smooth edges and seams (their faces tangent, or one
+    /// face: nothing to round). In id order.
     fn tangent_chain(&self, body: BodyId, edge: EdgeId) -> Result<Vec<EdgeId>> {
         tangent_chain_of(&self.edges(body)?, &self.vertices(body)?, edge, &|_, _| {
             true
@@ -1939,7 +1939,7 @@ pub(crate) fn tangent_chain_of(
                     continue;
                 }
                 let Some(o) = get(other) else { continue };
-                if o.smooth {
+                if o.smooth || (o.faces[0].is_some() && o.faces[0] == o.faces[1]) {
                     continue;
                 }
                 let tangent = tangents_at(o, v.point)

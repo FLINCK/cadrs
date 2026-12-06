@@ -3399,3 +3399,65 @@ fn a_fillet_that_runs_off_the_plate_s_side_is_cut_by_the_wall() {
         assert!((9.5 * r * r..13.0 * r * r).contains(&gain), "r {r}: {gain}");
     }
 }
+
+/// A shell between balls of radii 7 and 10 (seams at `seam` round z), cut flat above z = 6 and
+/// notched to z = 2 beside the plane y = 0, moved by `to` and scaled: alike either side of x = 0.
+fn notched_ball_shell(k: &mut NativeKernel, seam: f64, to: &Motion, scale: f64) -> BodyId {
+    use nalgebra::{Point3, Unit, Vector3};
+    let mut ball = |radius: f64| {
+        k.primitive(&Primitive::Sphere {
+            center: Point3::origin(),
+            radius,
+            axis: Vector3::z_axis(),
+            seam: Unit::new_normalize(Vector3::new(seam.cos(), seam.sin(), 0.0)),
+        })
+        .unwrap()
+        .bodies[0]
+    };
+    let (outer, inner) = (ball(10.0), ball(7.0));
+    let mut block = |min: [f64; 3]| {
+        k.primitive(&Primitive::Box {
+            min: min.into(),
+            max: [20.0; 3].into(),
+        })
+        .unwrap()
+        .bodies[0]
+    };
+    let (notch, top) = (block([-20.0, 0.0, 2.0]), block([-20.0, -20.0, 6.0]));
+    let cut = k
+        .boolean(BoolOp::Subtract, outer, &[inner, notch, top])
+        .unwrap()
+        .bodies[0];
+    let moved = k.transform_motion(cut, to).unwrap().bodies[0];
+    k.scale(moved, Point3::origin(), scale).unwrap().bodies[0]
+}
+
+/// The frames [`notched_ball_shell`] is tried in: the seam's angle, the motion and the scale.
+fn notched_ball_shell_frames() -> Vec<(f64, Motion, f64)> {
+    use nalgebra::{Point3, Vector3};
+    let turned = Motion::rotation(
+        &Axis::new(Point3::new(1.0, 2.0, 3.0), Vector3::new(1.0, -2.0, 4.0)),
+        0.7,
+    );
+    vec![
+        (0.0, Motion::identity(), 1.0),
+        (std::f64::consts::FRAC_PI_2, Motion::identity(), 1.0),
+        (std::f64::consts::PI, turned, 3.0),
+    ]
+}
+
+/// Tangent propagation from a wall's edge on a ball stops where the ball's seam runs on.
+#[test]
+fn a_tangent_chain_stops_at_a_seam() {
+    use nalgebra::Point3;
+    for (seam, to, scale) in notched_ball_shell_frames() {
+        let mut k = NativeKernel::new();
+        let b = notched_ball_shell(&mut k, seam, &to, scale);
+        for x in [84f64.sqrt(), -(84f64.sqrt())] {
+            let edge = k
+                .edge_at(b, to.point(&Point3::new(x, 0.0, 4.0)) * scale)
+                .unwrap();
+            assert_eq!(k.tangent_chain(b, edge).unwrap(), [edge], "seam {seam}");
+        }
+    }
+}
