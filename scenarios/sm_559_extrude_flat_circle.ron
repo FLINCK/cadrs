@@ -19,7 +19,7 @@ Scenario(
         Type("120"),
         Key("Tab"),
         Click(ui("sheet-metal-model-dialog-accept")),
-        ExpectValue("errors", 0),
+        ExpectNear("volume Part 1", 26005.49, 0.5),
         Click(ui("panel-sheet-metal")),
         Key("F"),
         RightClick(ui("smt-flat")),
@@ -38,6 +38,8 @@ Scenario(
         Click(ui("flat-extrude-dialog-accept")),
         ExpectValue("errors", 0),
         ExpectValue("parts", 1),
-        ExpectNear("volume Part 1", 0, 1),
+        ExpectValue("features", 4),
+        // Less the Ø30 through the 1 mm sheet: 706.9 mm³ flat, a little more round the bend.
+        ExpectNear("volume Part 1", 25288.37, 0.5),
     ],
 )
