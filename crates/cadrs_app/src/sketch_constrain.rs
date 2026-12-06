@@ -1151,6 +1151,7 @@ mod tests {
             points: vec![SVec2::new(0.0, 50.0), SVec2::new(40.0, 50.0)],
             closed: false,
             construction: false,
+            label: "Add line",
         }
         .apply(&mut g)
         .unwrap();
