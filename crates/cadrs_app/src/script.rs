@@ -204,11 +204,20 @@ impl Plugin for ScriptPlugin {
 ///   item rows the menu that has the keys (the deepest open one) displays, narrowed or not
 ///   (0 with no menu open); `menu-no-match-shown`: 1 while that menu displays its "No matches"
 ///   line, else 0. (`ExpectText` can't tell: it finds the text of rows that are not displayed.)
+/// - `cursor-badge line`: 1 while the icon of that name is shown beside the cursor, else 0;
+///   `cursor-badge`: 1 while any is (#547).
 fn probe(world: &mut World, query: &str) -> Result<f64, String> {
     let (what, part) = match query.trim().split_once(' ') {
         Some((w, p)) => (w, Some(p.trim())),
         None => (query.trim(), None),
     };
+    if what == "cursor-badge" {
+        let shown = cadrs_ui::cursor::badge_shown(world);
+        return Ok(f64::from(match part {
+            Some(icon) => shown.as_deref() == Some(icon),
+            None => shown.is_some(),
+        }));
+    }
     if what == "hover-look" {
         let name = part.ok_or("hover-look takes a UI element's name")?;
         let mut q = world.query::<(
