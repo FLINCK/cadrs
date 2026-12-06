@@ -841,8 +841,8 @@ fn fit_sketch_plane(
     }
 }
 
-/// How much of the viewport [`follow_sketch`] fills with the sketch: less than zoom to fit, for
-/// room to go on drawing and for the dimensions beside it.
+/// How much of the viewport [`follow_sketch`] fills with a sketch that shrank: less than zoom to
+/// fit, for room to go on drawing and for the dimensions beside it.
 const FOLLOW_FILL: f32 = 0.6;
 
 /// A sketch drawn smaller than this (px, its longer side) is too small to work on.
@@ -853,6 +853,8 @@ const FOLLOW_MIN_PX: f32 = 24.0;
 struct Followed {
     feature: Option<FeatureId>,
     bounds: Option<(Vec2, Vec2)>,
+    /// How many points and curves it had.
+    count: usize,
     /// All of it was in the viewport.
     inside: bool,
     /// It was at least [`FOLLOW_MIN_PX`] across.
@@ -874,10 +876,12 @@ fn sketch_in_view(view: &crate::camera::ViewState, corners: &[Vec3], half: Vec2)
     )
 }
 
-/// Issue #557: a change to the sketch that takes it out of the view, or shrinks it to a speck
-/// (a typed dimension, mostly), zooms to fit it. A sketch that was already out of view or that
-/// small is left alone: someone chose that view.
+/// Issue #557: a change to the sketch that takes it out of the view zooms to fit, as F does, and
+/// one that shrinks it to a speck (a typed dimension, mostly) zooms in on the sketch. A sketch
+/// that was already out of view or that small is left alone (someone chose that view), and so
+/// is one that only lost geometry (an undo, a delete).
 fn follow_sketch(
+    mut commands: Commands,
     doc: Option<Res<ActiveDocument>>,
     session: Option<Res<SketchSession>>,
     rect: Res<ViewportRect>,
@@ -910,10 +914,14 @@ fn follow_sketch(
         Some(_) => sketch_in_view(&view.target(), &corners, size / 2.0),
         None => (true, false),
     };
-    let changed = seen.feature == Some(feature) && seen.bounds != bounds;
+    let count = sketch.geometry.points.len() + sketch.geometry.curves.len();
+    let changed = seen.feature == Some(feature) && seen.bounds != bounds && count >= seen.count;
     // (A lone point has no size to fit.)
     let sized = bounds.is_some_and(|(lo, hi)| (hi - lo).max_element() > 1e-6);
-    if changed && sized && ((seen.inside && !inside) || (seen.large && !large)) {
+    if changed && sized && seen.inside && !inside {
+        commands.queue(crate::viewport::zoom_to_fit);
+        (inside, large) = (true, true);
+    } else if changed && sized && seen.large && !large {
         let to = view.target().fitted(&corners, size, FOLLOW_FILL);
         view.animate_to(to);
         (inside, large) = (true, true);
@@ -921,6 +929,7 @@ fn follow_sketch(
     *seen = Followed {
         feature: Some(feature),
         bounds,
+        count,
         inside,
         large,
     };
@@ -2956,6 +2965,9 @@ mod tests {
     fn the_view_follows_a_sketch_that_outgrows_it() {
         let mut app = app();
         app.add_systems(Update, follow_sketch);
+        app.init_resource::<crate::viewport::ActiveKind>()
+            .insert_resource(crate::viewport::PlanesVisible([false; 3]))
+            .init_resource::<crate::viewport::DialogInset>();
         let w = app.world_mut();
         begin_sketch(w);
         set_plane(w, Some(PlaneRef::Top));
@@ -3019,6 +3031,27 @@ mod tests {
             .release(MouseButton::Left);
         app.update();
         assert_ne!(app.world().resource::<ViewportView>().target(), before);
+
+        // Geometry taken away (an undo) leaves the view too, however small what is left.
+        scale(&mut app, 1e-4);
+        edit(
+            app.world_mut(),
+            SketchOp::AddPolyline {
+                points: vec![SVec2::new(0.0, 0.0), SVec2::new(300.0, 100.0)],
+                closed: false,
+                construction: false,
+                label: "Add line",
+            },
+        );
+        app.update();
+        let wide = app.world().resource::<ViewportView>().target();
+        app.world_mut().resource_mut::<ActiveDocument>().undo();
+        app.update();
+        assert!(
+            line_seen(app.world(), 1e-3).1 < 1.0,
+            "the line left is a speck"
+        );
+        assert_eq!(app.world().resource::<ViewportView>().target(), wide);
     }
 
     fn curves(world: &World) -> Vec<usize> {

@@ -19,9 +19,15 @@ viewed properly."
 ## What was built
 
 `cadrs_app::sketch::follow_sketch`: each frame it compares the sketch's bounds
-(`contents_bounds`) with the last it saw; on a change that crosses one of the two lines above it
-animates to the view fitted to the sketch at 60% of the viewport (room for dimensions and for
-drawing on). The view is not part of the document, so no undo step.
+(`contents_bounds`) with the last it saw.
+- A change that takes a sketch that was in view out of it: zoom to fit, exactly as F does (the
+  parts and planes stay framed with it, so what the sketch refers to is still there).
+- A change that shrinks a sketch that was large enough to under 24 px: the view zooms in on the
+  sketch alone, at 60% of the viewport (F would leave it a dot beside a large part).
+- A change that only removes geometry (undo, delete) never moves the view: the first version
+  dived into the one hole left after an undo (scenario `sketch_pattern_part_edge` caught it).
+
+The view is not part of the document, so no undo step.
 
 ## Tests
 
