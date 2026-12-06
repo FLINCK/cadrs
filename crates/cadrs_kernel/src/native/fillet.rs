@@ -5711,6 +5711,66 @@ fn end_chain_traced(b: &Body, ef: &EdgeFillet, j: usize, exits: &[Exit; 2]) -> R
                 at: u,
             }))
         };
+    // Where the cut on face `cur` runs over one of the strip's own rails (error `e`, that rail
+    // beyond the face's surface between two crossings): onto the rail's face at the crossing the
+    // cut comes to first, back onto `cur` at the other.
+    let over = |e: KernelError, cur: usize| -> Result<[Link; 2]> {
+        if !matches!(e, KernelError::Unsupported(why) if why == WHOLE_STRIP) {
+            return Err(e);
+        }
+        let g = &b.faces[cur];
+        // Rail k's two crossings of the face's surface, from its exit (onto another face).
+        let crossings = |k: usize| -> Option<[Mark; 2]> {
+            let (x, far) = (&exits[k], b.edges[ef.e].t[1 - j]);
+            if x.into == cur {
+                return None;
+            }
+            let ball = std::cell::Cell::new((x.t, x.ball));
+            let sd = |t: f64| -> Option<f64> {
+                let (t0, b0) = ball.get();
+                let q = ef.ball_from(b, &b0, t0, t)?;
+                ball.set((t, q));
+                let c = geom::contact(g, geom::foot(g, &q.q[k].p, None));
+                Some((q.q[k].p - c.p).dot(&c.n))
+            };
+            let n = (10.0 * ef.spine_len(x.t, far) / ef.r()) as usize + 1;
+            let at = |i: usize| x.t + (far - x.t) * i as f64 / n as f64;
+            let mut a = (x.t, sd(x.t)?);
+            let mut found = Vec::new();
+            for i in 1..=n {
+                let z = (at(i), sd(at(i))?);
+                if a.1 * z.1 < 0.0 {
+                    let t = geom::bracket_root(sd, a, z);
+                    sd(t)?;
+                    found.push(Mark::rail(t, ball.get().1, k));
+                }
+                a = z;
+            }
+            found.try_into().ok()
+        };
+        let (k, [a, z]) = match [crossings(0), crossings(1)] {
+            [Some(x), None] => (0, x),
+            [None, Some([a, z])] => (1, [z, a]),
+            _ => return Err(e),
+        };
+        let link = |mark: Mark, after: usize| Link {
+            mark,
+            after,
+            past: false,
+            at: b.edges[ef.e].v[j],
+        };
+        Ok([link(a, ef.faces[k]), link(z, cur)])
+    };
+    // `meet`, from where the cut comes back onto the strip when it runs over a rail first.
+    let meet =
+        |cur: usize, after: usize, d: usize, u: usize, from: &Mark, links: &mut Vec<Link>| {
+            meet(cur, after, d, u, from).or_else(|e| {
+                let two = over(e, cur)?;
+                let l = meet(cur, after, d, u, &two[1].mark);
+                links.extend(two);
+                l
+            })
+        };
     // Rail 0 leaving into a face that doesn't reach the vertex: it meets the face round the
     // vertex beside rail 0's a step back along that face's boundary, where the cut crosses
     // onto it first.
@@ -5734,7 +5794,7 @@ fn end_chain_traced(b: &Body, ef: &EdgeFillet, j: usize, exits: &[Exit; 2]) -> R
                 ef.e, ef.faces[0]
             )
         });
-        let Some(l) = meet(cur, h, d, u, &from)? else {
+        let Some(l) = meet(cur, h, d, u, &from, &mut links)? else {
             return Ok(links);
         };
         from = l.mark;
@@ -5767,7 +5827,7 @@ fn end_chain_traced(b: &Body, ef: &EdgeFillet, j: usize, exits: &[Exit; 2]) -> R
             });
             (v, after) = (u, g);
         }
-        let Some(l) = meet(cur, after, d, v, &from)? else {
+        let Some(l) = meet(cur, after, d, v, &from, &mut links)? else {
             return Ok(links);
         };
         from = l.mark;
@@ -10190,6 +10250,9 @@ struct StripRails<'a> {
     st: &'a Strip,
     rv: [[usize; 2]; 2],
     rt: [[f64; 2]; 2],
+    /// Each rail's stretch an end's cut runs over (its ends' vertices and rail parameters): no
+    /// rail there.
+    gone: [Option<[(usize, f64); 2]>; 2],
     vtol: f64,
     /// The strip's weld (its index in the plan's) if it has one.
     weld: Option<(usize, WeldSide)>,
@@ -10284,6 +10347,16 @@ impl StripRails<'_> {
         given: &mut Vec<(usize, Curve)>,
         out: &mut Pieces,
     ) {
+        if let Some([a, z]) = self.gone[k].filter(|[a, _]| (a.1 - t0) * (a.1 - t1) < 0.0) {
+            let (a, z) = if (a.1 - t0).abs() < (z.1 - t0).abs() {
+                (a, z)
+            } else {
+                (z, a)
+            };
+            self.rail(nb, k, (v0, t0), a, fe, given, out);
+            self.rail(nb, k, z, (v1, t1), fe, given, out);
+            return;
+        }
         // Along an edge of the face from end to end (the strip takes the whole face): that
         // edge is the rail.
         let fi = self.ef.faces[k];
@@ -13288,6 +13361,7 @@ fn trim(
         // Each end: the rails' end vertices and the edge(s) across the strip.
         let mut rv = [[0usize; 2]; 2]; // [end][side]
         let mut rt = [[0.0f64; 2]; 2];
+        let mut gone: [Option<[(usize, f64); 2]>; 2] = [None; 2];
         // The ends at tangent junctions where a rail is off its face ([`Crossing::w`]).
         let mut junction: [[Option<Crossing>; 2]; 2] = [[None; 2]; 2];
         let mut across: Vec<usize> = Vec::new();
@@ -13521,6 +13595,12 @@ fn trim(
                             let x = add_edge(&mut nb, de.curve.clone(), tv, tx, l.at, xv);
                             ext.push(Some((x, l.at)));
                             marks.push((l.mark, xv, l.after));
+                        } else if ef.faces.contains(&l.after)
+                            || ef.faces.contains(&marks[marks.len() - 1].2)
+                        {
+                            // (Where the cut runs over a rail: inside the rail's face.)
+                            ext.push(None);
+                            marks.push((l.mark, nb.add_vertex(l.mark.p), l.after));
                         } else {
                             let xv = vertex_on_boundary(&mut nb, l.after, &l.mark.p, vtol)
                                 .ok_or_else(|| {
@@ -13538,6 +13618,28 @@ fn trim(
                     let mut cuts: Vec<(usize, usize)> = Vec::new(); // (face, cut)
                     for w in marks.windows(2) {
                         let ((ma, va, g), (mz, vz, _)) = (&w[0], &w[1]);
+                        // Over a rail: the rail's face is cut by the face the cut is on (their
+                        // surfaces' curve, a piece of that face's cut), the strip has no edge.
+                        if let Some(k) = ef.faces.iter().position(|f| f == g) {
+                            let whole = || unsupported(WHOLE_STRIP);
+                            let h = cuts.last().ok_or_else(whole)?.0;
+                            let (c, c0, c1) = exact_end_curve(
+                                &b.faces[*g].surf,
+                                &b.faces[h].surf,
+                                &ma.p,
+                                &mz.p,
+                                &nalgebra::center(&ma.p, &mz.p),
+                            )
+                            .ok_or_else(whole)?;
+                            let x = add_edge(&mut nb, c, c0, c1, *va, *vz);
+                            out.cuts.entry(*g).or_default().push(x);
+                            cuts.push((h, x));
+                            gone[k] = Some(
+                                [(*va, ma), (*vz, mz)]
+                                    .map(|(v, m)| (v, st.rail_param(k, &m.p, m.t, m.t))),
+                            );
+                            continue;
+                        }
                         // A crossing on the second rail, which runs on to its exit along an edge
                         // of its face (between it and this face): that edge is the strip's.
                         if (ma.w - 1.0).abs() < tol::REL_POINT && mz.w == 1.0 && va != vz {
@@ -13582,15 +13684,19 @@ fn trim(
                         .map(|&(g, ee)| inside_face(b, g, &nb.edges[ee]))
                         .collect();
                     let last = cuts.len() - 1;
-                    for (i, &(g, ee)) in cuts.iter().enumerate() {
+                    // (A face's cut in pieces where it runs over a rail: one cut.)
+                    let mut next = 0;
+                    for run in cuts.chunk_by(|x, y| x.0 == y.0) {
+                        let (g, i, iz) = (run[0].0, next, next + run.len() - 1);
+                        next = iz + 1;
                         let before = if i > 0 { ext[i - 1] } else { None };
-                        let after = if i < last { ext[i] } else { None };
+                        let after = if iz < last { ext[iz] } else { None };
                         if inside[i] {
                             // Inside its face the cut splits it (the faces meeting at the edges
                             // between them, not past the vertex).
                             let cs = out.cuts.entry(g).or_default();
                             cs.extend(before.map(|x| x.0));
-                            cs.push(ee);
+                            cs.extend(run.iter().map(|x| x.1));
                             cs.extend(after.map(|x| x.0));
                             continue;
                         }
@@ -13602,13 +13708,13 @@ fn trim(
                             from = at;
                             path.push((x, true));
                         }
-                        path.push((ee, true));
-                        let mut to = marks[i + 1].1;
+                        path.extend(run.iter().map(|x| (x.1, true)));
+                        let mut to = marks[iz + 1].1;
                         if let Some((x, at)) = after {
                             path.push((x, false));
                             to = at;
                         }
-                        if i == last && g != exits[1].into {
+                        if iz == last && g != exits[1].into {
                             // The cut ran to the other rail's exit on this face: back to the
                             // vertex along the edge that exit is on.
                             let back = (0..nb.edges.len())
@@ -14399,6 +14505,7 @@ fn trim(
             st: &st,
             rv,
             rt,
+            gone,
             vtol,
             weld,
         };
