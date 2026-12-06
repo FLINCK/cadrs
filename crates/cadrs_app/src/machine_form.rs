@@ -376,6 +376,22 @@ fn own_lines_fields(f: &mut Vec<Field>, key: &str, label: &str, lines: Option<&[
     f.push(Field::note(tr(&format!("{label}-note"))));
 }
 
+/// A catalogue machine about to be another kind or on another controller is named for the
+/// new pair (its catalogue name says the old one); a machine the person named keeps its name.
+fn rename_changed(
+    machine: &mut Machine,
+    kind: MachineKind,
+    dialect: cadrs_core::cam::cadrs_cam::Dialect,
+) {
+    let listed = cadrs_core::cam::cadrs_cam::machine::catalog()
+        .iter()
+        .any(|m| m.title() == machine.title())
+        || machine.model == format!("{} — {}", machine.kind.label(), machine.dialect.label());
+    if listed && (kind, dialect) != (machine.kind, machine.dialect) {
+        machine.model = format!("{} — {}", kind.label(), dialect.label());
+    }
+}
+
 /// Takes a changed line of [`own_lines_fields`]; whether `key` was one.
 fn set_own_line(lines: &mut Option<Vec<String>>, prefix: &str, key: &str, v: &Value) -> bool {
     let (Some(lines), Some(i), Value::Text(t)) = (
@@ -482,11 +498,14 @@ pub fn set_controller(
     use cadrs_core::cam::cadrs_cam::post;
     match (key, v) {
         ("dialect", Value::Index(i)) => {
-            machine.change(machine.kind, Dialect::ALL[(*i).min(Dialect::ALL.len() - 1)]);
+            let d = Dialect::ALL[(*i).min(Dialect::ALL.len() - 1)];
+            rename_changed(machine, machine.kind, d);
+            machine.change(machine.kind, d);
             return;
         }
         ("kind", Value::Index(i)) => {
             let kind = MachineKind::ALL[(*i).min(MachineKind::ALL.len() - 1)];
+            rename_changed(machine, kind, machine.dialect);
             machine.change(kind, machine.dialect);
             return;
         }
