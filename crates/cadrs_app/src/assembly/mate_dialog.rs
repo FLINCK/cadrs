@@ -422,6 +422,9 @@ pub fn edit_mate(world: &mut World, id: MateId) {
             super::relation_dialog::edit(world, id);
         } else if matches!(f.kind, MateKind::Variable(_)) {
             crate::variables_ui::edit_asm_variable(world, id);
+        } else if let MateKind::Fix { instance, .. } = f.kind {
+            // (Nothing to set: the instance it holds is selected.)
+            super::insert::edit_instance(world, instance);
         } else {
             super::group_dialog::edit_group(world, id);
         }

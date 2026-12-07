@@ -415,6 +415,14 @@ pub enum MateKind {
     /// P3F.4 (A1.8): a variable, `#name = expression`, for the mates below it
     /// ([`super::vars`]).
     Variable(crate::variables::VariableFeature),
+    /// Holds an instance where it is: the solver's ground. [`Instance::fixed`](super::Instance)
+    /// follows it ([`super::placed::sync`]).
+    Fix {
+        instance: InstanceId,
+        /// The instance's `fixed` when the two were last in step.
+        #[serde(default)]
+        on: bool,
+    },
 }
 
 impl MateFeature {
@@ -437,6 +445,7 @@ impl MateFeature {
             MateKind::Replicate(_) => "Replicate",
             MateKind::Relation(r) => r.relation_type.label(),
             MateKind::Variable(_) => "Variable",
+            MateKind::Fix { .. } => "Fix",
         }
     }
 
@@ -446,7 +455,8 @@ impl MateFeature {
             MateKind::Group { .. }
             | MateKind::Replicate(_)
             | MateKind::Relation(_)
-            | MateKind::Variable(_) => None,
+            | MateKind::Variable(_)
+            | MateKind::Fix { .. } => None,
         }
     }
 
@@ -471,7 +481,8 @@ impl MateFeature {
             MateKind::Group { .. }
             | MateKind::Replicate(_)
             | MateKind::Relation(_)
-            | MateKind::Variable(_) => None,
+            | MateKind::Variable(_)
+            | MateKind::Fix { .. } => None,
         }
     }
 
@@ -492,6 +503,7 @@ impl MateFeature {
             MateKind::Replicate(r) => std::iter::once(r.seed)
                 .chain(r.instances.iter().copied())
                 .collect(),
+            MateKind::Fix { instance, .. } => vec![*instance],
             MateKind::Relation(_) | MateKind::Variable(_) => Vec::new(),
         }
     }

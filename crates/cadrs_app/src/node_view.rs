@@ -58,6 +58,7 @@ use crate::viewport::{Pick, PickRow, Selection, ViewportArea};
 
 mod studio_box;
 mod studio_nodes;
+pub(crate) use studio_nodes::mate_icon;
 
 pub struct NodeViewPlugin;
 

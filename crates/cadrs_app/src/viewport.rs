@@ -1845,10 +1845,9 @@ pub fn pick_filter(
         };
         return Some(match x.field {
             // Regions (a click through the translucent preview reaches the region under it) and
-            // planar faces.
+            // faces, flat or curved.
             ExtrudeField::Input => PickFilter {
                 faces: true,
-                planar_only: true,
                 regions: true,
                 ..none
             },

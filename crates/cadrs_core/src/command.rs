@@ -284,6 +284,7 @@ impl History {
         let before = Snapshot::take(doc, scope)?;
         // (Sketches on parts left for later, with the app's switch on.)
         let deferring = crate::parts::Deferring::enter();
+        let listed = crate::assembly::placed::listed(doc);
         if let Err(e) = cmd.apply(doc) {
             before.restore(doc);
             drop(deferring);
@@ -300,7 +301,7 @@ impl History {
         // Assembly instances' configured copies of their Part Studios.
         crate::configuration::refresh_copies(doc);
         // What a studio places has its entries in the feature list.
-        crate::assembly::placed::sync(doc);
+        crate::assembly::placed::sync_after(doc, &listed);
         drop(deferring);
         let after = Snapshot::take(doc, scope)?;
         if after == before {

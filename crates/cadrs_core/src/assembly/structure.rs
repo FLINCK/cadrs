@@ -709,6 +709,7 @@ pub fn map_instances(feature: &mut MateFeature, f: &dyn Fn(InstanceId) -> Instan
             }
         }
         MateKind::Relation(_) | MateKind::Variable(_) => {}
+        MateKind::Fix { instance, .. } => *instance = f(*instance),
         MateKind::Replicate(r) => {
             r.seed = f(r.seed);
             for i in r.instances.iter_mut() {
@@ -850,6 +851,7 @@ fn solver_model_at(doc: &Document, asm: &Assembly, depth: usize) -> Assembly {
                 && r.targets.iter().all(|c| ids.contains(&c.instance))
         }
         MateKind::Relation(_) | MateKind::Variable(_) => true,
+        MateKind::Fix { instance, .. } => ids.contains(instance),
     });
     // P3B.9: a relation holds while its mates do.
     let kept: Vec<MateId> = mates.iter().map(|f| f.id).collect();
@@ -1099,6 +1101,12 @@ fn move_into(
             }
             // P3B.9: a relation goes with its mates (below).
             MateKind::Relation(_) | MateKind::Variable(_) => keep.push(f),
+            // (A moved instance's Fix is made again where it lands, from its `fixed`.)
+            MateKind::Fix { instance, .. } => {
+                if !ids.contains(instance) {
+                    keep.push(f);
+                }
+            }
             MateKind::Group { instances } => {
                 let inside: Vec<InstanceId> = instances
                     .iter()
@@ -1270,6 +1278,11 @@ fn move_out(
                 stay.push(f);
             }
             MateKind::Relation(_) | MateKind::Variable(_) => stay.push(f),
+            MateKind::Fix { instance, .. } => {
+                if !ids.contains(instance) {
+                    stay.push(f);
+                }
+            }
             MateKind::Group { instances } => {
                 let leaving: Vec<InstanceId> = instances
                     .iter()
@@ -1491,6 +1504,7 @@ impl Command for DissolveSubassembly {
                 }
                 instances.len() >= 2
             }
+            MateKind::Fix { instance, .. } => *instance != sub,
             MateKind::Mate(_)
             | MateKind::Replicate(_)
             | MateKind::Relation(_)

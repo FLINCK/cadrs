@@ -134,13 +134,14 @@ pub(super) fn mate_slots(f: &MateFeature) -> Vec<OffsetSlot> {
     }
 }
 
-pub(super) fn mate_icon(f: &MateFeature) -> &'static str {
+pub(crate) fn mate_icon(f: &MateFeature) -> &'static str {
     match &f.kind {
         MateKind::Mate(m) => crate::assembly::mates_list::type_icon(Some(m.mate_type)),
         MateKind::Group { .. } => "group",
         MateKind::Relation(_) => "relations",
         MateKind::Replicate(_) => "replicate",
         MateKind::Variable(_) => "variables",
+        MateKind::Fix { .. } => "constraint-fix",
     }
 }
 

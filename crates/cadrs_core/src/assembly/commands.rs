@@ -271,6 +271,7 @@ impl Command for DeleteInstances {
                 instances.len() >= 2
             }
             MateKind::Relation(_) | MateKind::Variable(_) => true,
+            MateKind::Fix { instance, .. } => !gone.contains(instance),
             MateKind::Replicate(r) => {
                 if gone.contains(&r.seed) {
                     return false;
@@ -463,7 +464,9 @@ fn check_feature(doc: &Document, element: ElementId, f: &MateFeature) -> Result<
                 )));
             }
         }
-        MateKind::Group { .. } | MateKind::Replicate(_) => check_ids(asm, &f.instances())?,
+        MateKind::Group { .. } | MateKind::Replicate(_) | MateKind::Fix { .. } => {
+            check_ids(asm, &f.instances())?
+        }
         // P3B.9: a relation's mates must be there and fit its type.
         MateKind::Relation(r) => {
             if let Some(why) = super::relation::check(r, &asm.mates) {
@@ -716,6 +719,21 @@ impl Command for DeleteMateFeatures {
                 && (self.mates.contains(&f.id) || self.mates.contains(&r.seed_mate))
             {
                 copies.extend(r.instances.iter().copied());
+            }
+        }
+        // A Fix deleted lets its instance go.
+        let freed: Vec<InstanceId> = asm
+            .mates
+            .iter()
+            .filter(|m| self.mates.contains(&m.id))
+            .filter_map(|m| match &m.kind {
+                MateKind::Fix { instance, .. } => Some(*instance),
+                _ => None,
+            })
+            .collect();
+        for i in asm.instances.iter_mut() {
+            if freed.contains(&i.id) {
+                i.fixed = false;
             }
         }
         asm.retain_mates(|m| {

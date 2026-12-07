@@ -52,6 +52,7 @@ impl Plugin for PartsListPlugin {
                 Update,
                 (
                     rebuild_part_list,
+                    order_mate_chips,
                     sync_isolate_bar,
                     exit_isolate_on_escape,
                     mark_menu_row,
@@ -211,7 +212,7 @@ fn placed_tree(
         .unwrap_or_default();
     let mut out: Vec<PlacedKey> = asm
         .placed()
-        .filter(|i| !held.contains(&i.id))
+        .filter(|i| !held.contains(&i.id) && !i.suppressed)
         .map(|i| {
             (
                 i.id,
@@ -712,6 +713,33 @@ impl Rows<'_> {
 }
 
 /// A click on a placed part's mate selects the mate, and shows it in the view.
+/// Puts a row's mate mark before its eye, so every row's eye is in one column at the right.
+fn order_mate_chips(
+    q_new: Query<(Entity, &ChildOf), Added<MateChip>>,
+    q_children: Query<&Children>,
+    mut q_toggle: Query<&mut Node, (With<cadrs_ui::TreeRowToggle>, Without<MateChip>)>,
+    mut q_chip: Query<&mut Node, With<MateChip>>,
+    mut commands: Commands,
+) {
+    for (chip, parent) in &q_new {
+        let row = parent.parent();
+        let Ok(children) = q_children.get(row) else {
+            continue;
+        };
+        let Some(at) = children.iter().position(|c| q_toggle.contains(c)) else {
+            continue;
+        };
+        if let Ok(mut eye) = q_toggle.get_mut(children[at]) {
+            eye.margin.left = Val::ZERO;
+        }
+        if let Ok(mut node) = q_chip.get_mut(chip) {
+            node.margin.left = Val::Auto;
+            node.margin.right = Val::ZERO;
+        }
+        commands.entity(row).insert_children(at, &[chip]);
+    }
+}
+
 fn on_mate_chip(
     mut click: On<PointerClick>,
     q: Query<&MateChip>,

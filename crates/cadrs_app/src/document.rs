@@ -2176,8 +2176,13 @@ fn part_studio_toolbar(tb: &mut ChildSpawnerCommands, t: &Theme) {
                     "insert",
                     3,
                     &[
-                        ("import", "file-import", false, "shell-tool-import"),
-                        ("derived", "link", false, "shell-tool-derived"),
+                        // Insert: placed parts, derived ones and files, in one dialog.
+                        (
+                            "insert-open",
+                            "file-import",
+                            false,
+                            "shell-tool-insert-tooltip",
+                        ),
                     ],
                 ),
                 (
@@ -2586,17 +2591,11 @@ fn part_studio_toolbar(tb: &mut ChildSpawnerCommands, t: &Theme) {
                 ));
                 continue;
             }
-            if *name == "import" || *name == "derived" {
-                // Onshape import: Import and Derived.
-                let derived = *name == "derived";
+            if *name == "insert-open" {
                 tb.spawn((
                     ToolButton::new(*name, *icon_name).tooltip(tr(tip)).build(t),
                     observe(move |_: On<Activate>, mut commands: Commands| {
-                        if derived {
-                            commands.queue(crate::derived_ui::begin_derived);
-                        } else {
-                            commands.queue(crate::import_dialog::begin_import);
-                        }
+                        commands.queue(crate::assembly::insert::open_insert_dialog);
                     }),
                 ));
                 continue;
@@ -4430,13 +4429,11 @@ fn placed_icon(doc: &ActiveDocument, kind: &cadrs_core::FeatureKind) -> &'static
     match kind {
         cadrs_core::FeatureKind::Placed(p) => match p.target {
             Placed::Instance(_) => "part-derived",
-            Placed::Mate(m) => crate::assembly::mates_list::type_icon(
-                doc.active_element()
-                    .and_then(|e| e.studio_assembly())
-                    .and_then(|a| a.mate(m))
-                    .and_then(|f| f.mate())
-                    .map(|m| m.mate_type),
-            ),
+            Placed::Mate(m) => doc
+                .active_element()
+                .and_then(|e| e.studio_assembly())
+                .and_then(|a| a.mate(m))
+                .map_or("group", crate::node_view::mate_icon),
         },
         _ => "part",
     }
@@ -4846,6 +4843,20 @@ fn rebuild_feature_rows(
                     &[("miss", &format!("{miss:.2} mm"))],
                 )
             })
+        });
+        // (One on a suppressed instance has nothing to hold.)
+        let why = why.or_else(|| {
+            let asm = el.studio_assembly()?;
+            let mate = asm.mate(m).filter(|x| !x.suppressed)?;
+            let missing = mate
+                .instances()
+                .into_iter()
+                .find_map(|i| asm.instance(i).filter(|x| x.suppressed))?;
+            let part = cadrs_core::assembly::source_part_name(&doc.doc, &missing.source, None);
+            Some(tr_with(
+                "asm-constraint-instance-suppressed",
+                &[("name", &missing.name(&part))],
+            ))
         });
         if let Some(why) = why {
             row.2 = false;
@@ -5541,13 +5552,6 @@ fn on_feature_double_click(
     if let Ok(row) = q.get(ev.entity) {
         let id = row.0;
         commands.queue(move |world: &mut World| {
-            // (A placed entry's row is edited as its instance or mate.)
-            if world
-                .get_resource::<ActiveDocument>()
-                .is_some_and(|d| placed_target(d, id).is_some())
-            {
-                return;
-            }
             edit_feature(world, id);
             // A sketch opened this way is looked at square on, all of it in view.
             if world
@@ -5678,6 +5682,15 @@ pub fn edit_feature(world: &mut World, id: FeatureId) {
     if world.contains_resource::<crate::image_dialog::ImageSession>() {
         crate::image_dialog::finish(world);
     }
+    // An instance's or a mate's entry: its own dialog.
+    if let cadrs_core::FeatureKind::Placed(p) = &kind {
+        use cadrs_core::assembly::placed::Placed;
+        match p.target {
+            Placed::Mate(m) => crate::assembly::mate_dialog::edit_mate(world, m),
+            Placed::Instance(i) => crate::assembly::insert::edit_instance(world, i),
+        }
+        return;
+    }
     if matches!(kind, cadrs_core::FeatureKind::Image(_)) {
         // Issue #10.
         crate::image_dialog::edit_image(world, id);
@@ -5731,13 +5744,6 @@ fn on_feature_context_menu(
     let Ok(row) = q.get(ev.entity) else {
         return;
     };
-    // (A placed entry's row has its instance's or mate's menu.)
-    if doc
-        .as_deref()
-        .is_some_and(|d| placed_target(d, row.0).is_some())
-    {
-        return;
-    }
     // Features on the clipboard (`crate::tab_clipboard`): "Paste <features> from <document>".
     let paste = tabs
         .peek(clipboard.as_deref_mut())
@@ -6081,6 +6087,44 @@ fn on_feature_context_menu(
             .icon("remove-circle")
             .disabled(editing),
     );
+    // An instance's or a constraint's entry: what is about a feature's geometry goes, and an
+    // instance's gets Hide and Fix.
+    let placed = doc.as_deref().and_then(|d| {
+        let el = d.active_element()?;
+        let asm = el.studio_assembly()?;
+        match placed_target(d, row.0)? {
+            cadrs_core::assembly::placed::Placed::Instance(i) => {
+                let i = asm.instance(i)?;
+                Some(Some((i.hidden, i.fixed)))
+            }
+            cadrs_core::assembly::placed::Placed::Mate(_) => Some(None),
+        }
+    });
+    if let Some(instance) = placed {
+        menu = menu.without(&[
+            "feature-edit-healthy",
+            "feature-show-all-sketches",
+            "feature-section-view",
+            "feature-dynamic-suppression",
+            "feature-add-comment",
+            "feature-dependencies",
+            "feature-copy",
+            "feature-paste",
+        ]);
+        if let Some((hidden, fixed)) = instance {
+            let hide = if hidden {
+                MenuItem::new("placed-show", tr("common-show")).icon("visible")
+            } else {
+                MenuItem::new("placed-hide", tr("common-hide")).icon("hidden")
+            };
+            let fix = if fixed {
+                MenuItem::new("placed-unfix", tr("asm-menu-unfix"))
+            } else {
+                MenuItem::new("placed-fix", tr("asm-menu-fix"))
+            };
+            menu = menu.separator().item(hide).item(fix.icon("constraint-fix"));
+        }
+    }
     let anchor = open_context_menu(&mut commands, ev.position, menu.build(&theme));
     commands
         .entity(anchor)
@@ -6141,6 +6185,40 @@ fn on_feature_menu_action(
         "feature-show-all-sketches" => commands.queue(crate::feature_menu::show_all_sketches),
         "feature-zoom-to" => {
             commands.queue(move |world: &mut World| crate::feature_menu::zoom_to_feature(world, id))
+        }
+        "placed-hide" | "placed-show" | "placed-fix" | "placed-unfix" => {
+            let item = ev.item.clone();
+            commands.queue(move |world: &mut World| {
+                use cadrs_core::assembly::commands::{SetInstancesFixed, SetInstancesHidden};
+                let doc = world.resource::<ActiveDocument>();
+                let Some(element) = doc.active_element().map(|e| e.id) else {
+                    return;
+                };
+                let Some(cadrs_core::assembly::placed::Placed::Instance(i)) =
+                    placed_target(doc, id)
+                else {
+                    return;
+                };
+                let instances = vec![i];
+                match item.as_str() {
+                    "placed-hide" | "placed-show" => crate::assembly::run(
+                        world,
+                        &SetInstancesHidden {
+                            element,
+                            instances,
+                            hidden: item == "placed-hide",
+                        },
+                    ),
+                    _ => crate::assembly::run(
+                        world,
+                        &SetInstancesFixed {
+                            element,
+                            instances,
+                            fixed: item == "placed-fix",
+                        },
+                    ),
+                };
+            });
         }
         "feature-select-same-type" => {
             commands.queue(move |world: &mut World| crate::hide_key::select_same_type(world, id))

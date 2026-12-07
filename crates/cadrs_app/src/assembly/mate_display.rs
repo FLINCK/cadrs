@@ -331,7 +331,14 @@ fn draw_mates(
             crate::parts::SELECTED
         } else if hover.0 == Some(f.id) {
             crate::parts::HOVER
-        } else if errors.unsatisfied.contains_key(&f.id) {
+        } else if errors.unsatisfied.contains_key(&f.id)
+            || errors.lost.contains_key(&f.id)
+            // (One on a suppressed instance has nothing to hold.)
+            || f
+                .instances()
+                .iter()
+                .any(|i| model.instance(*i).is_some_and(|x| x.suppressed))
+        {
             MISS
         } else {
             crate::sketch_draw::corner_mark()

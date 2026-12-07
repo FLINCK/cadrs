@@ -288,13 +288,15 @@ fn preselected(world: &World) -> Option<Preselected> {
                 let Some(i) = p.solid.faces.iter().position(|f| f.name == face) else {
                     continue;
                 };
-                if p.solid.faces[i].plane.is_none() {
-                    continue;
-                }
-                let (Some(seed), Some(n)) = (p.solid.face_point(i), p.solid.face_normal(i)) else {
+                let Some(seed) = p.solid.face_point(i) else {
                     continue;
                 };
-                probes.push((v(seed), v(n).normalize_or_zero()));
+                // (A curved face has no one side to look beyond.)
+                if p.solid.faces[i].plane.is_some()
+                    && let Some(n) = p.solid.face_normal(i)
+                {
+                    probes.push((v(seed), v(n).normalize_or_zero()));
+                }
                 out.faces.push(FaceRef { part, face, seed });
             }
             Pick::Region(sketch, index) => {
@@ -832,7 +834,7 @@ fn take_pick_inner(world: &mut World, field: ExtrudeField, pick: Pick) -> Option
         (ExtrudeField::Input, Pick::Region(sketch, index)) => toggle_region(world, sketch, index),
         (ExtrudeField::Input, Pick::Feature(sketch)) => toggle_sketch(world, sketch),
         (ExtrudeField::Input, Pick::Face(_, face)) if !own(face.op) => {
-            let (r, true) = picked.face? else { return None };
+            let (r, _) = picked.face?;
             let mut e = params(world)?;
             let label = if let Some(i) = e.faces.iter().position(|f| f.face == face) {
                 e.faces.remove(i);

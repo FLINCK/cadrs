@@ -129,6 +129,8 @@ pub struct InsertSession {
     pub collapsed: std::collections::HashSet<ElementId>,
     /// The Standard content tab is chosen (P3B.5, A19.1).
     pub standard: bool,
+    /// The From file tab is chosen.
+    pub file: bool,
     /// Standard content and linked inserts made (each one step over the whole document).
     pub std_steps: usize,
     /// The undo depth when it opened.
@@ -174,6 +176,10 @@ struct InsertDialog;
 #[derive(Component)]
 struct InsertDocPanel;
 
+/// The From file tab's contents.
+#[derive(Component)]
+struct InsertFilePanel;
+
 /// The type filters row (hidden on the Assemblies tab).
 #[derive(Component)]
 struct InsertFilters;
@@ -203,7 +209,15 @@ pub(crate) struct Thumbnails(
     std::collections::HashMap<(ElementId, Option<PartId>), (usize, Handle<Image>)>,
 );
 
-/// Opens the dialog on the active assembly (Insert, I).
+/// An instance's entry of the feature list opened for editing: the instance selected, with
+/// the Insert dialog it came from.
+pub fn edit_instance(world: &mut World, instance: InstanceId) {
+    world.resource_mut::<crate::viewport::Selection>().0 =
+        vec![crate::viewport::Pick::Part(instance.part_id())];
+    open_insert_dialog(world);
+}
+
+/// Opens the dialog on the active studio (Insert, I).
 pub fn open_insert_dialog(world: &mut World) {
     if world.contains_resource::<InsertSession>() {
         return;
@@ -229,6 +243,7 @@ pub fn open_insert_dialog(world: &mut World) {
         rigid: false,
         collapsed: Default::default(),
         standard: false,
+        file: false,
         std_steps: 0,
         mark,
         other: false,
@@ -267,10 +282,43 @@ fn dialog(t: &Theme, doc_name: String) -> impl Bundle {
                         .tab(tr("asm-insert-tab-current-document"))
                         .tab(tr("asm-insert-tab-other-documents"))
                         .tab(tr("asm-insert-tab-standard-content"))
+                        .tab(tr("asm-insert-tab-from-file"))
                         .build(t),
                 )
                 .entry::<Node>()
                 .and_modify(|mut n| n.height = Val::Px(36.0));
+                // A file's parts come in as an Import feature of this studio.
+                b.spawn((
+                    Name::new("insert-file-panel"),
+                    InsertFilePanel,
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        display: Display::None,
+                        padding: UiRect::all(Val::Px(8.0)),
+                        row_gap: Val::Px(8.0),
+                        ..default()
+                    },
+                ))
+                .with_children(|f| {
+                    f.spawn((
+                        t.text(
+                            tr("asm-insert-file-hint"),
+                            11.5,
+                            FontWeight::NORMAL,
+                            t.muted_foreground,
+                        ),
+                        Node {
+                            max_width: Val::Px(246.0),
+                            ..default()
+                        },
+                    ));
+                    f.spawn(
+                        cadrs_ui::Button::new("insert-file-choose")
+                            .label(tr("asm-insert-file-choose"))
+                            .icon("file-import")
+                            .build(t),
+                    );
+                });
                 // P3B.5: the Standard content tab's panel (see [`super::standard`]).
                 b.spawn((
                     Name::new("std-panel"),
@@ -341,6 +389,8 @@ fn dialog(t: &Theme, doc_name: String) -> impl Bundle {
                         });
                     });
                     for (name, icon, tip) in [
+                        // The studio's parts as a Derived feature of this one, not an instance.
+                        ("insert-derive", "link", "asm-insert-derive-tooltip"),
                         // P3B.8 (A2.4): a Part Studio row inserts one rigid instance.
                         ("insert-rigid", "assembly-rigid", "asm-insert-rigid-tooltip"),
                         // P3G.1 (ER3.2, DV1.8): a version made on the fly, and the version graph.
@@ -1016,6 +1066,7 @@ fn on_kind_tab(
         Ok("insert-source") => {
             s.standard = ev.index == 2;
             s.other = ev.index == 1;
+            s.file = ev.index == 3;
             s.armed = None;
             s.pending = false;
             if s.standard {
@@ -1048,8 +1099,10 @@ fn sync_panels(
             Has<InsertFilters>,
             Has<super::insert_linked::InsertOtherPanel>,
             Has<super::insert_linked::InsertCurrentHeader>,
+            Has<InsertFilePanel>,
         ),
         Or<(
+            With<InsertFilePanel>,
             With<InsertDocPanel>,
             With<super::standard::StdPanelHost>,
             With<InsertFilters>,
@@ -1062,10 +1115,12 @@ fn sync_panels(
 ) {
     let Some(s) = session else { return };
     let show = |b: bool| if b { Display::Flex } else { Display::None };
-    let graph = !s.standard && s.graph_open();
-    for (mut n, doc_panel, std_panel, filters, other, header) in &mut q {
-        let want = if doc_panel {
-            !s.standard && !graph && (!s.other || s.linked_source().is_some())
+    let graph = !s.standard && !s.file && s.graph_open();
+    for (mut n, doc_panel, std_panel, filters, other, header, file) in &mut q {
+        let want = if file {
+            s.file
+        } else if doc_panel {
+            !s.standard && !s.file && !graph && (!s.other || s.linked_source().is_some())
         } else if std_panel {
             s.standard
         } else if filters {
@@ -1073,7 +1128,7 @@ fn sync_panels(
         } else if other {
             s.other && !s.standard
         } else if header {
-            !s.other && !s.standard
+            !s.other && !s.standard && !s.file
         } else {
             graph
         };
@@ -1591,6 +1646,15 @@ fn on_button(
 /// The footer's Undo and the type filters.
 fn on_dialog_button(world: &mut World, name: &str) {
     match name {
+        // What was inserted stays; the Import's or the Derived's dialog takes over.
+        "insert-file-choose" => {
+            accept(world);
+            crate::import_dialog::begin_import(world);
+        }
+        "insert-derive" => {
+            accept(world);
+            crate::derived_ui::begin_derived(world);
+        }
         "insert-undo" => {
             let Some(s) = world.get_resource::<InsertSession>().cloned() else {
                 return;

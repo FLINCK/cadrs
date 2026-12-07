@@ -1485,7 +1485,12 @@ struct MateMenu {
     mate: MateId,
 }
 
-fn on_row_menu(ev: On<ContextMenuRequested>, q: Query<&MateRow>, mut commands: Commands) {
+fn on_row_menu(
+    ev: On<ContextMenuRequested>,
+    // (A feature list's row has the feature menu.)
+    q: Query<&MateRow, Without<crate::document::FeatureRow>>,
+    mut commands: Commands,
+) {
     let Ok(row) = q.get(ev.entity) else { return };
     let (mate, at, e) = (row.0, ev.position, ev.entity);
     commands.queue(move |world: &mut World| {

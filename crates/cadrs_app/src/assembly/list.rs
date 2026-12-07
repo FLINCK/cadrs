@@ -1816,7 +1816,12 @@ fn scroll_to_revealed(
     }
 }
 
-fn on_row_menu(ev: On<ContextMenuRequested>, q: Query<&InstanceRow>, mut commands: Commands) {
+fn on_row_menu(
+    ev: On<ContextMenuRequested>,
+    // (A feature list's row has the feature menu.)
+    q: Query<&InstanceRow, Without<crate::document::FeatureRow>>,
+    mut commands: Commands,
+) {
     let Ok(row) = q.get(ev.entity) else { return };
     let (instance, at) = (row.0, ev.position);
     commands.queue(move |world: &mut World| {
