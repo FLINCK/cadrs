@@ -269,6 +269,9 @@ impl Cx<'_, '_> {
             Some("WorkPlane") => self.f3d_work_plane(f, name, sc),
             Some("Fillet") => self.f3d_fillet(f, name),
             Some("Chamfer") => self.f3d_chamfer(f, name),
+            Some("Component Insert") => Ok(Outcome::Partial(
+                "a component inserted: its bodies placed by its occurrences".into(),
+            )),
             Some("Shell") => self.f3d_shell(f, name, sc),
             Some("R-Pattern") => self.f3d_rect_pattern(f, name, sc),
             Some("C-Pattern") => self.f3d_circ_pattern(f, name, sc),

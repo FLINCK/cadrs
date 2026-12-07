@@ -18,7 +18,7 @@
 
 mod fcstd;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use cadrs_core::command::{Command, CommandError, History};
@@ -741,6 +741,81 @@ pub fn fmt_num(x: f64) -> String {
     if s == "-0" { "0".into() } else { s }
 }
 
+/// A rigid placement in CADIR's space: the rows of its rotation and its translation.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Rigid {
+    pub r: [[f64; 3]; 3],
+    pub t: Vec3,
+}
+
+impl Rigid {
+    pub const IDENTITY: Rigid = Rigid {
+        r: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        t: [0.0; 3],
+    };
+
+    /// A CADIR transform: three rows of rotation and translation.
+    pub fn read(t: &Value) -> Option<Rigid> {
+        let rows: Vec<Vec<f64>> = t
+            .as_array()?
+            .iter()
+            .map(|r| {
+                r.as_array()
+                    .map(|r| r.iter().filter_map(|x| x.as_f64()).collect())
+                    .unwrap_or_default()
+            })
+            .collect();
+        if rows.len() != 3 || rows.iter().any(|r| r.len() != 4) {
+            return None;
+        }
+        Some(Rigid {
+            r: std::array::from_fn(|i| std::array::from_fn(|j| rows[i][j])),
+            t: std::array::from_fn(|i| rows[i][3]),
+        })
+    }
+
+    /// `inner` applied first, then this.
+    pub fn then(&self, inner: &Rigid) -> Rigid {
+        let apply = |v: Vec3| -> Vec3 { std::array::from_fn(|i| dot(self.r[i], v)) };
+        Rigid {
+            r: std::array::from_fn(|i| {
+                std::array::from_fn(|j| (0..3).map(|k| self.r[i][k] * inner.r[k][j]).sum())
+            }),
+            t: add(apply(inner.t), self.t),
+        }
+    }
+
+    /// In cadrs's model space (`up`: CADIR's Y is up; `scale` mm per CADIR length): the turns
+    /// about X, then Y, then Z (degrees, counter-clockwise from each axis's tip) and the move
+    /// after them.
+    pub fn in_model(&self, up: bool, scale: f64) -> ([f64; 3], Vec3) {
+        // (CADIR's axes as the model's: x, -z, y)
+        let s: [[f64; 3]; 3] = if up {
+            [[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]]
+        } else {
+            Rigid::IDENTITY.r
+        };
+        let m: [[f64; 3]; 3] = std::array::from_fn(|i| {
+            std::array::from_fn(|j| {
+                (0..3)
+                    .flat_map(|a| (0..3).map(move |b| (a, b)))
+                    .map(|(a, b)| s[i][a] * self.r[a][b] * s[j][b])
+                    .sum()
+            })
+        });
+        let t: Vec3 = std::array::from_fn(|i| dot(s[i], self.t) * scale);
+        // m = Rz(c) Ry(b) Rx(a)
+        let b = (-m[2][0]).clamp(-1.0, 1.0).asin();
+        let (a, c) = if m[2][0].abs() < 1.0 - 1e-12 {
+            (m[2][1].atan2(m[2][2]), m[1][0].atan2(m[0][0]))
+        } else {
+            // (looking along Y: the turn about X taken up by the one about Z)
+            (0.0, (-m[0][1]).atan2(m[1][1]))
+        };
+        ([a.to_degrees(), b.to_degrees(), c.to_degrees()], t)
+    }
+}
+
 // The builder ------------------------------------------------------------------------------
 
 /// A sketch drawn in cadrs: its feature, plane, frame and each CADIR entity's curve.
@@ -787,8 +862,6 @@ pub struct Builder<'a> {
     pub saved_tris: Vec<[Vec3; 3]>,
     /// Each cadrs feature's component (CADIR's `component` of the feature it was built for).
     pub component_of: HashMap<FeatureId, String>,
-    /// The occurrences: their component and transform (3 rows of rotation and translation).
-    pub occurrences: Vec<(&'a str, &'a Value)>,
 }
 
 pub fn s<'v>(v: &'v Value, path: &[&str]) -> Option<&'v Value> {
@@ -936,10 +1009,6 @@ impl<'a> Builder<'a> {
             archive: &[],
             meshed: Vec::new(),
             component_of: HashMap::new(),
-            occurrences: arr(ir, &["model", "occurrences"])
-                .iter()
-                .filter_map(|o| Some((st(o, &["prototype"])?, o.get("transform")?)))
-                .collect(),
         }
     }
 
@@ -969,7 +1038,7 @@ impl<'a> Builder<'a> {
             .zip(now)
             .is_some_and(|(e, g)| e.matches(&g) || e.same_but_faces(&g));
         if in_place {
-            if !self.occurrences.is_empty() {
+            if !arr(self.ir, &["model", "occurrences"]).is_empty() {
                 report.notes.push(
                     "the components' occurrence placements left out: the saved body has their bodies in place"
                         .into(),
@@ -990,37 +1059,71 @@ impl<'a> Builder<'a> {
             .collect()
     }
 
-    /// A translation (mm, cadrs's axes) of `t`'s 3×4 transform, when it doesn't rotate.
-    pub fn translation(&self, t: &Value) -> Option<Vec3> {
-        let rows: Vec<Vec<f64>> = t
-            .as_array()?
+    /// Where each definition's bodies stand in the model: one placement for each way down the
+    /// tree of occurrences to it, each the product of the occurrences' transforms on the way.
+    /// (An occurrence no definition lists is the root's.)
+    fn placements(&self) -> Vec<(&'a str, Rigid)> {
+        let occurrences: HashMap<&str, (&str, Rigid)> = arr(self.ir, &["model", "occurrences"])
             .iter()
-            .map(|r| {
-                r.as_array()
-                    .map(|r| r.iter().filter_map(|x| x.as_f64()).collect())
-                    .unwrap_or_default()
+            .filter_map(|o| {
+                Some((
+                    st(o, &["id"])?,
+                    (st(o, &["prototype"])?, Rigid::read(o.get("transform")?)?),
+                ))
             })
             .collect();
-        if rows.len() != 3 || rows.iter().any(|r| r.len() != 4) {
-            return None;
+        let definitions = arr(self.ir, &["model", "product_definitions"]);
+        let listed = |d: &'a Value| {
+            arr(d, &["occurrences"])
+                .iter()
+                .filter_map(|o| o.as_str())
+                .collect::<Vec<&str>>()
+        };
+        let held: HashSet<&str> = definitions.iter().flat_map(listed).collect();
+        let children: HashMap<&str, Vec<&str>> = definitions
+            .iter()
+            .filter_map(|d| Some((st(d, &["id"])?, listed(d))))
+            .collect();
+        let mut out = Vec::new();
+        // (from the occurrences no definition holds, and those of definitions nothing places)
+        let placed: HashSet<&str> = occurrences.values().map(|(p, _)| *p).collect();
+        let mut stack: Vec<(&str, Rigid, usize)> = arr(self.ir, &["model", "occurrences"])
+            .iter()
+            .filter_map(|o| st(o, &["id"]))
+            .filter(|id| {
+                !held.contains(id)
+                    || children
+                        .iter()
+                        .any(|(d, os)| os.contains(id) && !placed.contains(d))
+            })
+            .map(|id| (id, Rigid::IDENTITY, 0))
+            .collect();
+        while let Some((id, above, depth)) = stack.pop() {
+            let Some((prototype, own)) = occurrences.get(id) else {
+                continue;
+            };
+            let world = above.then(own);
+            out.push((*prototype, world));
+            if depth < 32 {
+                for child in children.get(prototype).into_iter().flatten() {
+                    stack.push((child, world, depth + 1));
+                }
+            }
         }
-        let identity =
-            (0..3).all(|i| (0..3).all(|j| (rows[i][j] - f64::from(u8::from(i == j))).abs() < 1e-9));
-        if !identity {
-            return None;
-        }
-        self.point(&serde_json::json!({"x": rows[0][3], "y": rows[1][3], "z": rows[2][3]}))
+        out
     }
 
-    /// Each component's bodies placed as its occurrences place it: moved by the first one's
-    /// translation, copied for each further one (Fusion's components, made in their own space).
+    /// Each component's bodies placed as its occurrences place it: moved for the first one,
+    /// copied for each further one (Fusion's components, made in their own space). A placement
+    /// is a turn about the model's X, then Y, then Z, then a move.
     pub fn place_occurrences(&mut self, report: &mut Report) {
+        use cadrs_core::document::{AxisRef, OriginAxis};
         use cadrs_core::transform::{TransformFeature, TransformType};
-        let mut by_component: Vec<(&str, Vec<&Value>)> = Vec::new();
-        for (c, t) in &self.occurrences {
-            match by_component.iter_mut().find(|(x, _)| x == c) {
-                Some((_, v)) => v.push(*t),
-                None => by_component.push((*c, vec![*t])),
+        let mut by_component: Vec<(&str, Vec<Rigid>)> = Vec::new();
+        for (c, t) in self.placements() {
+            match by_component.iter_mut().find(|(x, _)| *x == c) {
+                Some((_, v)) => v.push(t),
+                None => by_component.push((c, vec![t])),
             }
         }
         for (c, ts) in by_component {
@@ -1028,61 +1131,82 @@ impl<'a> Builder<'a> {
             if parts.is_empty() {
                 continue;
             }
-            let Some(moves) = ts
-                .iter()
-                .map(|t| self.translation(t))
-                .collect::<Option<Vec<Vec3>>>()
-            else {
-                report.rows.push(Row {
-                    name: "(component placement)".into(),
-                    kind: "occurrence".into(),
-                    outcome: Outcome::Skipped("a rotated occurrence is not imported yet".into()),
-                });
-                continue;
-            };
-            let first = moves[0];
-            let step =
-                |d: Vec3, copy: bool, parts: Vec<cadrs_core::ids::PartId>| TransformFeature {
-                    transform_type: TransformType::TranslateXyz,
-                    parts,
-                    copy,
-                    dx: d[0],
-                    dx_expr: format!("{} mm", fmt_num(d[0])),
-                    dy: d[1],
-                    dy_expr: format!("{} mm", fmt_num(d[1])),
-                    dz: d[2],
-                    dz_expr: format!("{} mm", fmt_num(d[2])),
-                    ..TransformFeature::default()
-                };
-            let mut rows = Vec::new();
-            if first.iter().any(|v| v.abs() > 1e-9) {
-                rows.push(step(first, false, parts.clone()));
-            }
-            for m in &moves[1..] {
-                rows.push(step(sub(*m, first), true, parts.clone()));
-            }
-            for (k, t) in rows.into_iter().enumerate() {
-                let id = FeatureId::new();
-                let name = format!("Occurrence {}", k + 1);
-                if run(
-                    self.s,
-                    &AddFeature {
-                        element: self.el,
-                        feature: id,
-                        base_name: "Transform".into(),
-                        kind: FeatureKind::Transform(t),
-                    },
-                )
-                .is_ok()
-                {
-                    self.rename(id, &name);
-                    let outcome = self.outcome(id, None);
-                    report.rows.push(Row {
-                        name,
-                        kind: "occurrence".into(),
-                        outcome,
+            // (the copies first, of the bodies where their features made them)
+            let order: Vec<usize> = (1..ts.len()).chain([0]).collect();
+            for k in order {
+                let (angles, d) = ts[k].in_model(self.up, self.scale);
+                let mut steps: Vec<TransformFeature> =
+                    [OriginAxis::X, OriginAxis::Y, OriginAxis::Z]
+                        .into_iter()
+                        .zip(angles)
+                        .filter(|(_, a)| a.abs() > 1e-9)
+                        .map(|(axis, a)| TransformFeature {
+                            transform_type: TransformType::Rotate,
+                            axis: Some(AxisRef::Origin(axis)),
+                            angle: a,
+                            angle_expr: format!("{} deg", fmt_num(a)),
+                            ..TransformFeature::default()
+                        })
+                        .collect();
+                if d.iter().any(|v| v.abs() > 1e-9) {
+                    steps.push(TransformFeature {
+                        transform_type: TransformType::TranslateXyz,
+                        dx: d[0],
+                        dx_expr: format!("{} mm", fmt_num(d[0])),
+                        dy: d[1],
+                        dy_expr: format!("{} mm", fmt_num(d[1])),
+                        dz: d[2],
+                        dz_expr: format!("{} mm", fmt_num(d[2])),
+                        ..TransformFeature::default()
                     });
                 }
+                if steps.is_empty() && k > 0 {
+                    steps.push(TransformFeature {
+                        transform_type: TransformType::CopyInPlace,
+                        ..TransformFeature::default()
+                    });
+                }
+                let mut moving = parts.clone();
+                let mut outcome = Outcome::Built;
+                for (n, mut step) in steps.into_iter().enumerate() {
+                    // (a further occurrence: its first step copies, the rest move the copy)
+                    step.copy = k > 0 && n == 0;
+                    step.parts = moving.clone();
+                    let id = FeatureId::new();
+                    let name = format!("Occurrence {}", k + 1);
+                    let added = run(
+                        self.s,
+                        &AddFeature {
+                            element: self.el,
+                            feature: id,
+                            base_name: "Transform".into(),
+                            kind: FeatureKind::Transform(step),
+                        },
+                    );
+                    if let Err(e) = added {
+                        outcome = Outcome::Skipped(e);
+                        break;
+                    }
+                    self.rename(id, &name);
+                    if let Some(e) = self.error(id) {
+                        outcome = Outcome::Partial(format!("rebuild error: {e}"));
+                        break;
+                    }
+                    if k > 0 && n == 0 {
+                        moving = self
+                            .s
+                            .parts(self.el)
+                            .iter()
+                            .filter(|p| p.feature == id)
+                            .map(|p| p.id)
+                            .collect();
+                    }
+                }
+                report.rows.push(Row {
+                    name: format!("Occurrence {}", k + 1),
+                    kind: "occurrence".into(),
+                    outcome,
+                });
             }
         }
     }
@@ -1604,8 +1728,16 @@ impl<'a> Builder<'a> {
             self.built.insert(fid.to_string(), id);
         }
         self.order.push(id);
-        if let Some(c) = st(f, &["component"]) {
-            self.component_of.insert(id, c.to_string());
+        // (a feature of a referenced document is its product definition's)
+        let referenced = || {
+            let doc = st(f, &["id"])?.strip_prefix("f3d:")?.split_once("@")?.0;
+            Some(format!("f3d:xref:product-definition#{doc}"))
+        };
+        if let Some(c) = st(f, &["component"])
+            .map(str::to_string)
+            .or_else(referenced)
+        {
+            self.component_of.insert(id, c);
         }
         Ok(id)
     }
