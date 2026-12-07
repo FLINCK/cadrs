@@ -1,6 +1,7 @@
 //! The Drawing tab's scenario steps and queries (`cadrs_app::areas`): the flat pattern
 //! drawings' `flat-drawing …` steps ([`crate::flat_views::script`]), the section views'
-//! `section-…` and detail views' `detail-…` queries, `cut-list-rows` and `drawing-dimension`.
+//! `section-…` and detail views' `detail-…` queries, `cut-list-rows`, `drawing-dimension` and
+//! `title-block-shows`.
 
 use bevy::prelude::*;
 use cadrs_app::ActiveDocument;
@@ -50,6 +51,11 @@ pub fn probe(world: &mut World, what: &str, part: Option<&str>) -> Option<Result
                 .sum()
         }));
     }
+    // `title-block-shows DWG. NO.`: 1 when the shown sheet's title block says exactly that
+    // somewhere (a caption, a cell, a line of its note), else 0 (#555).
+    if what == "title-block-shows" {
+        return Some(title_block_shows(world, part.unwrap_or_default()));
+    }
     // `drawing-dimension 2`: what the drawing's second dimension measures (mm or degrees),
     // counting through its sheets' views in order.
     if what == "drawing-dimension" {
@@ -71,6 +77,20 @@ fn drawing(world: &World) -> Result<&cadrs_drawing::Drawing, String> {
         .active_element()
         .and_then(|e| e.drawing_data())
         .ok_or_else(|| "no Drawing is shown".into())
+}
+
+fn title_block_shows(world: &World, text: &str) -> Result<f64, String> {
+    let doc = world
+        .get_resource::<ActiveDocument>()
+        .ok_or("no document is open")?;
+    let (id, d) = crate::active_drawing(doc).ok_or("no Drawing is shown")?;
+    let index = world
+        .get_resource::<crate::DrawingUi>()
+        .map_or(0, |ui| ui.sheet_index(id, d));
+    let sheet = d.sheets.get(index).ok_or("the drawing has no sheet")?;
+    let reference = crate::reference_props(&doc.doc, sheet.reference);
+    let g = cadrs_drawing::graphics::sheet_graphics(d, index, &reference);
+    Ok(f64::from(g.strings().contains(&text)))
 }
 
 fn dimension(world: &World, part: Option<&str>) -> Result<f64, String> {
