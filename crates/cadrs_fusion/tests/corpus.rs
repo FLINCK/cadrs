@@ -84,6 +84,27 @@ fn fusion_files_import_with_their_history() {
                         i.report.text()
                     ));
                 }
+                // Its user parameters are variables, their expressions as Fusion has them.
+                if name == "1WireRGBWController.f3d" {
+                    let made = i
+                        .report
+                        .count(|o| matches!(o, cadrs_fusion::Outcome::Built));
+                    let params = i
+                        .report
+                        .rows
+                        .iter()
+                        .filter(|r| r.kind == "User parameter")
+                        .inspect(|r| {
+                            assert!(
+                                matches!(r.outcome, cadrs_fusion::Outcome::Built),
+                                "{}: {:?}",
+                                r.name,
+                                r.outcome
+                            )
+                        })
+                        .count();
+                    assert_eq!(params, 26, "{made} rows built");
+                }
                 reports.push(i.report);
             }
             Err(e) => failed.push(format!("{name}: {e}")),

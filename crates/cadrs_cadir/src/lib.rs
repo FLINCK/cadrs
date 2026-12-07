@@ -329,6 +329,10 @@ pub trait Native<'a> {
         None
     }
 
+    /// Before the features: what the whole history uses (Fusion's user parameters as
+    /// variables).
+    fn begin(&mut self, _b: &mut Builder<'a>, _report: &mut Report) {}
+
     /// The format's own name for feature `f`'s kind (Fusion's "Extrude", "C-Pattern"), for
     /// the report; `None` keeps CADIR's.
     fn kind(&self, _f: &Value) -> Option<String> {
@@ -1186,6 +1190,10 @@ impl<'a> Builder<'a> {
     }
 
     pub fn run_features(&mut self, report: &mut Report) {
+        if let Some(mut h) = self.format.take() {
+            h.begin(self, report);
+            self.format = Some(h);
+        }
         let features = self.features.clone();
         for f in features {
             let name = st(f, &["name"]).unwrap_or("").to_string();

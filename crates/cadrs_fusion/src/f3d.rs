@@ -75,10 +75,128 @@ pub fn scopes(ir: &Value) -> Scopes<'_> {
     }
 }
 
+/// The variables made of Fusion's user parameters: each parameter's CADIR id and its
+/// variable's name.
+#[derive(Default)]
+pub(crate) struct Vars {
+    by_param: HashMap<String, String>,
+}
+
+/// A parameter's expression in cadrs's grammar: its references as `#variable`s, Fusion's
+/// `3[mm]` as `3 mm`. `None` when it names a parameter that is no variable.
+fn expression(p: &Value, names: &HashMap<String, String>) -> Option<String> {
+    let name_of = |r: &Value| {
+        st(r, &["target", "value"])
+            .and_then(|id| names.get(id))
+            .map(|n| format!("#{n}"))
+    };
+    let d = s(p, &["definition", "value"])?;
+    let mut text = String::new();
+    match st(d, &["kind"])? {
+        "neutral" => {
+            text = st(d, &["value", "text"])?.to_string();
+            // (the highest first: `$1` is the start of `$10`)
+            for (i, r) in arr(d, &["value", "refs"]).iter().enumerate().rev() {
+                text = text.replace(&format!("${i}"), &name_of(r)?);
+            }
+        }
+        "source" => {
+            for tok in arr(d, &["value", "tokens"]) {
+                match st(tok, &["kind"])? {
+                    "reference" => text += &name_of(s(tok, &["value"])?)?,
+                    _ => text += st(tok, &["value"])?,
+                }
+            }
+        }
+        _ => return None,
+    }
+    Some(text.replace('[', " ").replace(']', ""))
+}
+
+/// Fusion's user parameters (those no feature owns) as Variable features, each after the ones
+/// it names; one whose expression cadrs reads to another value keeps its value alone.
+pub(crate) fn variables(b: &mut Builder<'_>, report: &mut cadrs_cadir::Report) -> Vars {
+    use cadrs_core::variables::{VariableFeature, VariableType};
+    let params: Vec<&Value> = arr(b.ir, &["design", "parameters"])
+        .iter()
+        .filter(|p| s(p, &["owner"]).is_none_or(Value::is_null))
+        .filter(|p| st(p, &["name"]).is_some_and(|n| !n.is_empty()))
+        .collect();
+    let mut vars = Vars::default();
+    let mut left = params;
+    while !left.is_empty() {
+        // (those whose references are all made; none such: the rest by their values)
+        let ready: Vec<bool> = left
+            .iter()
+            .map(|p| expression(p, &vars.by_param).is_some())
+            .collect();
+        let stuck = !ready.contains(&true);
+        let mut rest = Vec::new();
+        for (p, ready) in left.into_iter().zip(ready) {
+            if !ready && !stuck {
+                rest.push(p);
+                continue;
+            }
+            let (Some(id), Some(name), Some(v)) = (
+                st(p, &["id"]),
+                st(p, &["name"]),
+                num(p, &["value", "value"]),
+            ) else {
+                continue;
+            };
+            let quantity = |k: &str| num(p, &["kind", "value", k]) == Some(1.0);
+            let (ty, value, unit) = if quantity("length") {
+                (VariableType::Length, v * b.scale, " mm")
+            } else if quantity("angle") {
+                (VariableType::Angle, v.to_degrees(), " deg")
+            } else {
+                (VariableType::Number, v, "")
+            };
+            let literal = format!("{}{unit}", fmt_num(value));
+            let expr = expression(p, &vars.by_param).unwrap_or_else(|| literal.clone());
+            let kind = |expr: &str| {
+                let mut x = VariableFeature::typed(ty, name, expr);
+                x.description = "Fusion user parameter".into();
+                FeatureKind::Variable(x)
+            };
+            let Ok(f) = b.add(&Value::Null, name, "Variable", kind(&expr)) else {
+                report
+                    .notes
+                    .push(format!("the parameter {name} was not made a variable"));
+                continue;
+            };
+            let got =
+                b.s.doc
+                    .element(b.el)
+                    .and_then(|e| e.feature(f))
+                    .and_then(|x| match &x.kind {
+                        FeatureKind::Variable(x) => Some(x.value),
+                        _ => None,
+                    });
+            let same = got.is_some_and(|g| (g - value).abs() <= 1e-9 * value.abs().max(1.0));
+            let outcome = if b.error(f).is_some() || !same {
+                b.set_kind(f, kind(&literal));
+                Outcome::Partial(format!("its expression `{expr}` is not read: its value"))
+            } else {
+                Outcome::Built
+            };
+            report.rows.push(cadrs_cadir::Row {
+                name: name.to_string(),
+                kind: "User parameter".into(),
+                outcome,
+            });
+            vars.by_param.insert(id.to_string(), name.to_string());
+        }
+        left = rest;
+    }
+    vars
+}
+
 /// The builder with Fusion's scopes beside it: what every reading below works on.
 pub(crate) struct Cx<'b, 'a> {
     pub b: &'b mut Builder<'a>,
     pub f3d: &'b Scopes<'a>,
+    pub vars: &'b Vars,
 }
 
 impl<'a> std::ops::Deref for Cx<'_, 'a> {
@@ -282,6 +400,13 @@ impl Cx<'_, '_> {
         };
         x.sketches = vec![sketch];
         x.merge_faces = true;
+        // (a one-sided distance that is a user parameter: the depth as that variable)
+        if let Extent::OneSide { distance, .. } = extent
+            && distance > 0.0
+            && let Some(v) = st(f, &["id"]).and_then(|fid| self.owned_variable(fid, 0, distance))
+        {
+            x.depth_expr = v;
+        }
         // (a thin extrude: no fixed distances, and two wall thicknesses before them)
         let thin = from_params && fixed.is_null() && owned.len() == 4;
         if thin {
@@ -816,7 +941,7 @@ impl Cx<'_, '_> {
         let x = FilletFeature {
             entities,
             size: r,
-            size_expr: format!("{} mm", fmt_num(r)),
+            size_expr: self.length_expr(fid, 0, r),
             tangent_propagation: true,
             ..FilletFeature::default()
         };
@@ -839,7 +964,7 @@ impl Cx<'_, '_> {
         let x = ChamferFeature {
             entities,
             distance: d,
-            distance_expr: format!("{} mm", fmt_num(d)),
+            distance_expr: self.length_expr(fid, 0, d),
             tangent_propagation: true,
             ..ChamferFeature::default()
         };
@@ -857,7 +982,9 @@ impl Cx<'_, '_> {
         let x = ShellFeature {
             faces,
             thickness: t,
-            thickness_expr: format!("{} mm", fmt_num(t)),
+            thickness_expr: st(f, &["id"])
+                .map(|fid| self.length_expr(fid, 0, t))
+                .unwrap_or_else(|| format!("{} mm", fmt_num(t))),
             outward: s(o, &["outward"]).and_then(|b| b.as_bool()) == Some(true),
             ..ShellFeature::default()
         };
@@ -899,6 +1026,35 @@ impl Cx<'_, '_> {
             .collect();
         flat.sort_by(|a, b| b.0.total_cmp(&a.0));
         flat.into_iter().map(|(_, r)| r).collect()
+    }
+
+    /// The variable that the `k`th length parameter feature `fid` owns is (`#name`): one of
+    /// `value` mm whose whole expression is a user parameter.
+    fn owned_variable(&self, fid: &str, k: usize, value: f64) -> Option<String> {
+        let p = arr(self.ir, &["design", "parameters"])
+            .iter()
+            .filter(|p| st(p, &["owner", "value"]) == Some(fid))
+            .filter(|p| num(p, &["kind", "value", "length"]) == Some(1.0))
+            .nth(k)
+            // (the parameter that holds this length, not another of the feature's)
+            .filter(|p| {
+                num(p, &["value", "value"])
+                    .is_some_and(|v| (v * self.scale - value).abs() <= 1e-9 * value.abs().max(1.0))
+            })?;
+        let d = s(p, &["definition", "value", "value"])?;
+        let refs = arr(d, &["refs"]);
+        (st(d, &["text"]) == Some("$0") && refs.len() == 1)
+            .then(|| st(&refs[0], &["target", "value"]))
+            .flatten()
+            .and_then(|id| self.vars.by_param.get(id))
+            .map(|n| format!("#{n}"))
+    }
+
+    /// A length as typed: the variable that the `k`th length parameter of `fid` is, else
+    /// `value` in mm.
+    fn length_expr(&self, fid: &str, k: usize, value: f64) -> String {
+        self.owned_variable(fid, k, value)
+            .unwrap_or_else(|| format!("{} mm", fmt_num(value)))
     }
 
     /// The length parameters (mm) feature `fid` owns, in order.

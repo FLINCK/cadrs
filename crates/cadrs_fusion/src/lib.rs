@@ -22,6 +22,8 @@ use serde_json::Value;
 /// Fusion's reading of a CADIR document's native layer.
 struct Fusion<'a> {
     scopes: f3d::Scopes<'a>,
+    /// The variables made of the user parameters, by the parameter's CADIR id.
+    vars: f3d::Vars,
 }
 
 impl<'a> Native<'a> for Fusion<'a> {
@@ -29,6 +31,10 @@ impl<'a> Native<'a> for Fusion<'a> {
         let sc = self.scopes.by_id.get(st(f, &["native_ref"])?)?;
         (s(sc, &["tail_flags", "rolled_back"]).and_then(|b| b.as_bool()) == Some(true))
             .then(|| "rolled back (after the timeline marker)".into())
+    }
+
+    fn begin(&mut self, b: &mut Builder<'a>, report: &mut Report) {
+        self.vars = f3d::variables(b, report);
     }
 
     fn kind(&self, f: &Value) -> Option<String> {
@@ -53,6 +59,7 @@ impl<'a> Native<'a> for Fusion<'a> {
         let mut cx = f3d::Cx {
             b,
             f3d: &self.scopes,
+            vars: &self.vars,
         };
         match (kind, st(v, &["kind"])) {
             ("native", Some("f3d:NewComponent")) => Some(Ok(Outcome::Partial(
@@ -76,6 +83,7 @@ impl<'a> Native<'a> for Fusion<'a> {
 fn fusion<'a>(ir: &'a Value) -> Option<Box<dyn Native<'a> + 'a>> {
     Some(Box::new(Fusion {
         scopes: f3d::scopes(ir),
+        vars: f3d::Vars::default(),
     }))
 }
 
