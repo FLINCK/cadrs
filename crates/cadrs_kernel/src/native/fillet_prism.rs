@@ -1087,6 +1087,17 @@ pub(crate) fn rims(
         // corner), on the cylinder farther along it than r.
         let clear = |fi: usize, m: V3, q: P3| {
             let (rq, hq) = radial(q);
+            // How far clear a point is: into the plane face toward or away from the axis, up
+            // or down the cylinder.
+            let margin = |x: P3| {
+                let (rx, hx) = radial(x);
+                match (is_plane(fi), m.dot(&(oc - p)) > 0.0, m.dot(&axis) > 0.0) {
+                    (true, true, _) => rq - rx,
+                    (true, false, _) => rx - rq,
+                    (false, _, true) => hx - hq,
+                    (false, _, false) => hq - hx,
+                }
+            };
             b.faces[fi]
                 .loops
                 .iter()
@@ -1094,32 +1105,25 @@ pub(crate) fn rims(
                 .filter(|c| c.edge != e)
                 .all(|c| {
                     let oe = &b.edges[c.edge];
+                    let at = |s: f64| oe.point(oe.t[0] + (oe.t[1] - oe.t[0]) * s);
                     // (An edge from the rim's vertex, a seam cut back with it: its far end.)
-                    let from_rim = oe.v.contains(&ed.v[0]);
-                    (0..=8).filter(|&i| !from_rim || i == 0 || i == 8).all(|i| {
-                        let x = oe.point(oe.t[0] + (oe.t[1] - oe.t[0]) * i as f64 / 8.0);
-                        let (rx, hx) = radial(x);
-                        // (A point of the rim itself: a seam's end.)
-                        let (r0, h0) = radial(p);
-                        if (rx - r0).abs() + (hx - h0).abs() <= 1e-9 * (1.0 + big) {
-                            return true;
-                        }
-                        if is_plane(fi) {
-                            // Into the plane face toward or away from the axis.
-                            let inward = m.dot(&(oc - p)) > 0.0;
-                            if inward {
-                                rx < rq - tol::point()
-                            } else {
-                                rx > rq + tol::point()
-                            }
-                        } else {
-                            let up = m.dot(&axis) > 0.0;
-                            if up {
-                                hx > hq + tol::point()
-                            } else {
-                                hx < hq - tol::point()
-                            }
-                        }
+                    if oe.v.contains(&ed.v[0]) {
+                        return [0.0, 1.0].iter().all(|&s| {
+                            let ((rx, hx), (r0, h0)) = (radial(at(s)), radial(p));
+                            (rx - r0).abs() + (hx - h0).abs() <= 1e-9 * (1.0 + big)
+                                || margin(at(s)) > tol::point()
+                        });
+                    }
+                    // Where it comes nearest: between the samples beside the nearest of them (a
+                    // rim the round overhangs between two of them).
+                    let near = (0..=8)
+                        .map(|i| margin(at(i as f64 / 8.0)))
+                        .enumerate()
+                        .min_by(|x, y| x.1.total_cmp(&y.1));
+                    near.is_some_and(|(i, least)| {
+                        let (lo, hi) = (i.saturating_sub(1), (i + 1).min(8));
+                        let s = minimize(|s| margin(at(s)), lo as f64 / 8.0, hi as f64 / 8.0);
+                        least.min(margin(at(s))) > tol::point()
                     })
                 })
         };
