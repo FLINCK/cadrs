@@ -1307,6 +1307,7 @@ sketch-tool-bezier = Courbe de Bézier
 sketch-tool-point = Point
 sketch-tool-fillet = Congé d'esquisse
 sketch-tool-chamfer = Chanfrein d'esquisse
+sketch-tool-curvature-fillet = Congé à courbure continue
 sketch-tool-trim = Ajuster
 sketch-tool-extend = Prolonger
 sketch-tool-split = Scinder

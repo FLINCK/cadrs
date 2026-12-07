@@ -12,6 +12,10 @@
 //! - **Sketch chamfer** (Fillet ▾): the same picks; two equal distances (45°) by default, then
 //!   the first distance's box, Enter, the second's (S9.2). Dragging sizes it live.
 //!
+//! - **Curvature-continuous fillet** (Fillet ▾, #578): the same picks; the corner leaves both
+//!   lines at one distance from the sharp, with no jump in curvature. The distance's box opens
+//!   to type it. Dragging sizes it live.
+//!
 //! Every edit is an [`EditSketch`] command, one undo step per pick.
 
 use bevy::picking::hover::HoverMap;
@@ -19,7 +23,7 @@ use bevy::picking::pointer::{PointerAction, PointerButton, PointerId, PointerInp
 use bevy::prelude::*;
 use cadrs_core::commands::EditSketch;
 use cadrs_sketch::entity::{
-    chamfer_geometry, corner_lines, fillet_corner, fillet_geometry, max_fillet,
+    chamfer_geometry, corner_lines, curvature_corner, fillet_corner, fillet_geometry, max_fillet,
 };
 use cadrs_sketch::hit::hit_test;
 use cadrs_sketch::{
@@ -82,21 +86,51 @@ pub struct EntityTools {
     pub handle_drag: Option<HandleDrag>,
 }
 
+/// What a corner tool puts at a corner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CornerKind {
+    Fillet,
+    Chamfer,
+    /// A curvature-continuous corner (#578).
+    Curvature,
+}
+
+impl CornerKind {
+    fn of(tool: SketchTool) -> Option<Self> {
+        match tool {
+            SketchTool::Fillet => Some(Self::Fillet),
+            SketchTool::Chamfer => Some(Self::Chamfer),
+            SketchTool::CurvatureFillet => Some(Self::Curvature),
+            _ => None,
+        }
+    }
+
+    /// True for the kinds that take a corner of two lines only (a fillet takes arcs too).
+    fn lines_only(self) -> bool {
+        self != Self::Fillet
+    }
+}
+
 /// A fillet or chamfer sized live by a drag (S9.1, S9.2).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LiveCorner {
     pub corner: PointId,
-    /// The fillet radius, or the chamfer distance (mm).
+    /// The fillet radius, or the chamfer's or curvature-continuous corner's distance (mm).
     pub size: f64,
-    pub chamfer: bool,
+    pub kind: CornerKind,
 }
 
 impl LiveCorner {
     /// The preview: the new piece (the arc or the line) and its label, in sketch mm.
     pub fn preview(&self, s: &Sketch) -> Option<(Vec<SVec2>, String, SVec2)> {
-        if self.chamfer {
+        if self.kind.lines_only() {
             let (a, b) = chamfer_geometry(s, self.corner, self.size, self.size)?;
-            Some((vec![a, b], String::new(), a.midpoint(b)))
+            if self.kind == CornerKind::Chamfer {
+                return Some((vec![a, b], String::new(), a.midpoint(b)));
+            }
+            let pts = curvature_corner(s.pos(self.corner), a, b)?;
+            let mid = pts[pts.len() / 2];
+            Some((pts, String::new(), mid))
         } else {
             let (a, b, c) = fillet_geometry(s, self.corner, self.size)?;
             let g = ArcGeom::ccw(c, a, b);
@@ -131,7 +165,7 @@ fn draw_handle(
     ) else {
         return;
     };
-    if !matches!(tool.tool, SketchTool::Fillet | SketchTool::Chamfer) {
+    if CornerKind::of(tool.tool).is_none() {
         return;
     }
     let Some((b, d)) = h.arrow(sketch, &map) else {
@@ -281,14 +315,49 @@ fn make_slot(world: &mut World, source: CurveId) {
 /// Fillets or chamfers `corner`, at `size` if given (a drag), else the tool's size. Later
 /// ones in the same use reuse the first one's size and are linked to it (one "R" or one pair
 /// of distances drives them all).
-fn make_corner(world: &mut World, corner: PointId, chamfer: bool, size: Option<f64>) {
+fn make_corner(world: &mut World, corner: PointId, kind: CornerKind, size: Option<f64>) {
     let Some(sk) = world_sketch(world) else {
         return;
     };
-    if !corner_ok(sk, corner, chamfer) {
+    if !corner_ok(sk, corner, kind.lines_only()) {
         return;
     }
-    if chamfer {
+    if kind == CornerKind::Curvature {
+        let [(_, a), (_, b)] = corner_lines(sk, corner).unwrap_or_default();
+        let p = sk.pos(corner);
+        let len = p.distance(sk.pos(a)).min(p.distance(sk.pos(b)));
+        let t = world.resource::<EntityTools>();
+        // Further clicks reuse the first corner's distance as it is now.
+        let first = t
+            .chamfer_dims
+            .first()
+            .and_then(|d| sk.dimensions.get(*d))
+            .map(|d| d.value);
+        let d = size
+            .or(first)
+            .unwrap_or_else(|| nice(len * 0.2).min(len * 0.9));
+        let Some((_, dims)) = run(
+            world,
+            SketchOp::FilletCurvature {
+                corner,
+                d1: d.min(len * 0.95),
+                d2: None,
+            },
+        ) else {
+            return;
+        };
+        let mut t = world.resource_mut::<EntityTools>();
+        t.handle = Some(Handle::Chamfer {
+            corner,
+            dims: dims.clone(),
+        });
+        if first.is_none() {
+            t.chamfer_dims = dims.clone();
+            crate::sketch_dimension::edit_in_turn(world, &dims);
+        }
+        return;
+    }
+    if kind == CornerKind::Chamfer {
         let [(_, a), (_, b)] = corner_lines(sk, corner).unwrap_or_default();
         let p = sk.pos(corner);
         let len = p.distance(sk.pos(a)).min(p.distance(sk.pos(b)));
@@ -470,14 +539,19 @@ impl Handle {
             }
             Handle::Chamfer { corner, dims } => {
                 let p = s.pos(*corner);
-                let (k1, k2) = (*dims.first()?, *dims.get(1)?);
-                let (v1, v2) = (s.dimensions.get(k1)?.value, s.dimensions.get(k2)?.value);
+                let k1 = *dims.first()?;
+                let v1 = s.dimensions.get(k1)?.value;
                 let DimensionKind::Aligned { a, b } = s.dimensions.get(k1)?.kind else {
                     return None;
                 };
                 let end = if a == *corner { b } else { a };
                 let u = (s.pos(end) - p).normalize();
                 let d1 = (cursor - p).dot(u).max(0.01);
+                // A curvature-continuous corner has the one distance.
+                let Some(k2) = dims.get(1).copied() else {
+                    return Some(SketchOp::SetDimensionValue { id: k1, value: d1 });
+                };
+                let v2 = s.dimensions.get(k2)?.value;
                 Some(SketchOp::Batch(vec![
                     SketchOp::SetDimensionValue { id: k1, value: d1 },
                     SketchOp::SetDimensionValue {
@@ -586,10 +660,8 @@ fn entity_tools_pointer(
         inputs.clear();
         return;
     };
-    let active = matches!(
-        tool.tool,
-        SketchTool::Slot | SketchTool::Fillet | SketchTool::Chamfer
-    );
+    let kind = CornerKind::of(tool.tool);
+    let active = tool.tool == SketchTool::Slot || kind.is_some();
     // A new use of the tool: selected entities are used at once (selection first).
     if t.last_tool != tool.tool {
         t.last_tool = tool.tool;
@@ -618,7 +690,8 @@ fn entity_tools_pointer(
         })
         .map(|h| h.entity)
     };
-    let chamfer = tool.tool == SketchTool::Chamfer;
+    let kind = kind.unwrap_or(CornerKind::Fillet);
+    let chamfer = kind.lines_only();
     for input in inputs.read() {
         if input.pointer_id != PointerId::Mouse {
             continue;
@@ -656,7 +729,7 @@ fn entity_tools_pointer(
                     t.live = Some(LiveCorner {
                         corner: p,
                         size,
-                        chamfer,
+                        kind,
                     });
                 }
             }
@@ -675,7 +748,7 @@ fn entity_tools_pointer(
                 if let Some(live) = t.live.take() {
                     let (corner, size) = (live.corner, live.size);
                     commands.queue(move |world: &mut World| {
-                        make_corner(world, corner, chamfer, Some(size))
+                        make_corner(world, corner, kind, Some(size))
                     });
                     continue;
                 }
@@ -697,9 +770,8 @@ fn entity_tools_pointer(
                         let corner = corner_pick(sketch, &mut t, hit, chamfer);
                         selection.0 = t.first_line.map(SketchEntity::Curve).into_iter().collect();
                         if let Some(p) = corner {
-                            commands.queue(move |world: &mut World| {
-                                make_corner(world, p, chamfer, None)
-                            });
+                            commands
+                                .queue(move |world: &mut World| make_corner(world, p, kind, None));
                         }
                     }
                 }
@@ -748,8 +820,10 @@ fn use_selection(world: &mut World, tool: SketchTool, picks: &[SketchEntity]) {
     for e in picks {
         match (tool, *e) {
             (SketchTool::Slot, SketchEntity::Curve(c)) => make_slot(world, c),
-            (SketchTool::Fillet | SketchTool::Chamfer, SketchEntity::Point(p)) => {
-                make_corner(world, p, tool == SketchTool::Chamfer, None)
+            (_, SketchEntity::Point(p)) => {
+                if let Some(kind) = CornerKind::of(tool) {
+                    make_corner(world, p, kind, None)
+                }
             }
             _ => {}
         }

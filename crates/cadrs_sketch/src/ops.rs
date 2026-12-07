@@ -218,6 +218,15 @@ pub enum SketchOp {
         radius: f64,
         equal_to: Option<CurveId>,
     },
+    /// A curvature-continuous corner (issue #578, see [`crate::entity::fillet_curvature`]): it
+    /// leaves the corner's first line `d1` from the corner and the second `d2` from it.
+    /// Without a `d2` both are `d1`, and one dimension drives them.
+    FilletCurvature {
+        corner: PointId,
+        d1: f64,
+        #[serde(default)]
+        d2: Option<f64>,
+    },
     /// A sketch chamfer at a corner (S9.2, see [`crate::entity::chamfer`]).
     Chamfer {
         corner: PointId,
@@ -350,6 +359,7 @@ impl SketchOp {
             SketchOp::AddPolygon { .. } => "Add polygon".into(),
             SketchOp::Slot { .. } => "Slot".into(),
             SketchOp::Fillet { .. } => "Sketch fillet".into(),
+            SketchOp::FilletCurvature { .. } => "Sketch fillet".into(),
             SketchOp::Chamfer { .. } => "Sketch chamfer".into(),
             SketchOp::Trim { .. } => "Trim".into(),
             SketchOp::Extend { .. } => "Extend".into(),
@@ -1128,6 +1138,9 @@ impl SketchOp {
                 radius,
                 equal_to,
             } => crate::entity::fillet(s, *corner, *radius, *equal_to).map(|_| ()),
+            SketchOp::FilletCurvature { corner, d1, d2 } => {
+                crate::entity::fillet_curvature(s, *corner, *d1, *d2).map(|_| ())
+            }
             SketchOp::Chamfer {
                 corner,
                 d1,

@@ -930,10 +930,10 @@ impl Cadrs {
 
     #[tool(
         description = "Add a sketch on a default plane (Top, Front or Right) of a Part Studio, with rectangles, \
-        circles, polygons, lines and arcs in the plane's 2D coordinates (mm). Top: x = world X, y = world Y \
+        circles, polygons, lines, arcs and splines in the plane's 2D coordinates (mm). Top: x = world X, y = world Y \
         (normal +Z). Front: x = world X, y = world Z (normal -Y). Right: x = world Y, y = world Z (normal +X). \
-        Outlines are closed loops of lines and arcs (rounded corners, fillets); circles inside a loop are \
-        holes. Returns the sketch's name and its closed regions, each with a point inside it to pass to extrude."
+        Outlines are closed loops of lines, arcs (rounded corners, fillets), curvature-continuous corners \
+        and splines; circles inside a loop are holes. Returns the sketch's name and its closed regions, each with a point inside it to pass to extrude."
     )]
     async fn add_sketch(
         &self,

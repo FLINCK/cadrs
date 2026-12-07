@@ -63,6 +63,12 @@ pub fn icons() -> Vec<Def> {
         def("intersection", Sketch, "Intersection", intersection),
         def("sketch-fillet", Sketch, "Sketch fillet", sketch_fillet),
         def("sketch-chamfer", Sketch, "Sketch chamfer", sketch_chamfer),
+        def(
+            "sketch-curvature-fillet",
+            Sketch,
+            "Curvature-continuous fillet",
+            sketch_curvature_fillet,
+        ),
         def("trim", Sketch, "Trim", trim),
         def("extend", Sketch, "Extend", extend),
         def("sketch-split", Sketch, "Split", sketch_split),
@@ -459,6 +465,16 @@ fn sketch_chamfer() -> Vec<String> {
         line(5.0, 20.0, 5.0, 13.0, ""),
         line(13.0, 5.0, 20.0, 5.0, ""),
         line(5.0, 13.0, 13.0, 5.0, ACC),
+    ]
+}
+
+/// The fillet's corner, eased into its lines (it leaves them further out than the arc would).
+fn sketch_curvature_fillet() -> Vec<String> {
+    els![
+        polyline(&[(5.0, 15.0), (5.0, 5.0), (15.0, 5.0)], CON),
+        line(5.0, 20.0, 5.0, 15.0, ""),
+        line(15.0, 5.0, 20.0, 5.0, ""),
+        path("M5 15 C5 9.5 5 8.4 6.7 6.7 S9.5 5 15 5", "", ACC),
     ]
 }
 

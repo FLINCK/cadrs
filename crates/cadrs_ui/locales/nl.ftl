@@ -1307,6 +1307,7 @@ sketch-tool-bezier = Bézier-curve
 sketch-tool-point = Punt
 sketch-tool-fillet = Schetsafronding
 sketch-tool-chamfer = Schetsafschuining
+sketch-tool-curvature-fillet = Krommingscontinue afronding
 sketch-tool-trim = Trimmen
 sketch-tool-extend = Verlengen
 sketch-tool-split = Splitsen

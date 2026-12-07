@@ -1307,6 +1307,7 @@ sketch-tool-bezier = 베지어 곡선
 sketch-tool-point = 점
 sketch-tool-fillet = 스케치 필렛
 sketch-tool-chamfer = 스케치 모따기
+sketch-tool-curvature-fillet = 곡률 연속 필렛
 sketch-tool-trim = 자르기
 sketch-tool-extend = 연장
 sketch-tool-split = 분할
