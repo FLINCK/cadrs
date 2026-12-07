@@ -672,7 +672,7 @@ fn sync_update_button(
             continue;
         }
         let Some(normal) = normal.cloned() else {
-            commands.entity(e).insert(NormalVisuals(vis.clone()));
+            commands.entity(e).try_insert(NormalVisuals(vis.clone()));
             continue;
         };
         let n = ws.stale.len() + ws.stale_boms.len();
@@ -727,7 +727,9 @@ fn sync_update_button(
         };
         let want_tip = Tooltip::new(text);
         if !tip.is_some_and(|t| t.says_the_same(&want_tip)) {
-            commands.entity(e).insert(want_tip);
+            // A tab change remakes the toolbar in this frame, and the button is gone by then
+            // (#580).
+            commands.entity(e).try_insert(want_tip);
         }
     }
 }
