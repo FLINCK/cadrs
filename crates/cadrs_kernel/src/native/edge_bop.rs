@@ -177,19 +177,23 @@ fn argmin(a: f64, b: f64, f: impl Fn(f64) -> f64) -> f64 {
     super::math::minimize(f, a, b)
 }
 
-/// How much tighter than the tolerance a stretch where two edges run within it is measured
-/// again, to tell edges that coincide from edges that only touch tangentially.
+/// How much nearer their closest distance than the tolerance a stretch where two edges run
+/// within it is measured again, to tell edges that coincide from edges that only touch
+/// tangentially.
 pub(crate) const TIGHT: f64 = 1e-2;
 
 /// Whether the stretch [ra, rb] of `e` within `tol` of an edge (distance `df`) is only a
 /// tangential touch, and where it touches: two curves that coincide stay together at any
 /// tolerance, but two that touch tangentially (an arc ending on a line it is tangent to) part
-/// quadratically, so their stretch within the tolerance shrinks with its square root: at
-/// [`TIGHT`] times it, to a tenth. A stretch that shrinks to less than half is a touch.
+/// quadratically from their closest distance, so their stretch within the tolerance shrinks
+/// with the square root of the margin above it: at [`TIGHT`] times the margin, to a tenth. A
+/// stretch that shrinks to less than half is a touch. (Measured from the closest distance, not
+/// from zero, so edges a hair apart along their length still coincide.)
 fn tangent_touch(e: &Piece, ra: f64, rb: f64, tol: f64, df: impl Fn(f64) -> f64) -> Option<f64> {
     let tm = argmin(ra.min(rb), ra.max(rb), &df);
-    let tight = tol * TIGHT;
-    if df(tm) > tight {
+    let least = df(tm);
+    let tight = least + (tol - least) * TIGHT;
+    if least > tol {
         return Some(tm);
     }
     let on = |t: f64| df(t) <= tight;
@@ -520,8 +524,9 @@ pub fn edge_boolean(
     keep_shared: bool,
 ) -> Option<Vec<Piece>> {
     let size = size_of(edges, other);
-    // Edges this near each other coincide.
-    let tol = (size * 1e-10).max(tol::CONFUSION);
+    // Edges within the merge distance coincide, as faces do in a boolean of solids; a
+    // ten-billionth of the size above it only for parts over 10 km.
+    let tol = (size * 1e-10).max(tol::point());
     let mine = pieces(edges, other, size, tol);
     Some(match op {
         BoolOp::Intersect => mine
@@ -569,6 +574,30 @@ pub fn vertex_count(edges: &[(P3, P3)], tol: f64) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Edges closer than the merge distance coincide, as faces of solids do in a boolean: two
+    /// lines half a micron apart share the stretch where they overlap.
+    #[test]
+    fn edges_within_the_merge_distance_coincide() {
+        let line = |x0: f64, y: f64| Piece {
+            curve: Curve::Line {
+                o: P3::new(x0, y, 0.0),
+                d: V3::x(),
+            },
+            t0: 0.0,
+            t1: 10.0,
+        };
+        let (a, b) = (line(0.0, 0.0), line(5.0, 5e-7));
+        let r = edge_boolean(
+            BoolOp::Intersect,
+            std::slice::from_ref(&a),
+            &Other::Edges(std::slice::from_ref(&b)),
+            false,
+        )
+        .unwrap();
+        let len: f64 = r.iter().map(Piece::length).sum();
+        assert!((len - 5.0).abs() < 1e-6, "shared length {len}");
+    }
 
     /// An arc ending on a line it is tangent to stays within the tolerance of the line for a
     /// stretch beyond its end (√(2·r·tol)): a touch at the end, not an overlap, so neither edge
