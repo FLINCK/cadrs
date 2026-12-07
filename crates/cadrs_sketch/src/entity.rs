@@ -20,6 +20,8 @@
 //!   dimensions and constraints to it hold. The first fillet gets the radius dimension, the
 //!   others made in the same use are Equal to it (one "R" drives them all,
 //!   `entity_tools/sketchfilletvertexexample.png`).
+//! - **Curvature-continuous corner** ([`fillet_curvature`], issue #578): the fillet with no
+//!   break in curvature where it meets the lines: a spline, sized by its distance along each.
 //! - **Sketch chamfer** ([`chamfer`]): trims two lines and joins them with a line, with two
 //!   distances measured along the lines from the corner, which stays as a point with dash-dot
 //!   construction extensions to the chamfer's ends (`entity_tools/chamfer-creation-01.png`).
@@ -776,6 +778,134 @@ pub fn fillet(
     Ok(arc)
 }
 
+/// Where the two inner control points of a curvature-continuous corner's quintic sit along
+/// each edge, as parts of the way from the corner's end to the sharp: fitted to the corner of
+/// Apple's iPhone 16e drawing (issue #578), whose points the corner passes within 0.03 mm.
+const CURVATURE_CORNER_SHAPE: (f64, f64) = (0.55, 0.663);
+
+/// How many points a curvature-continuous corner's spline runs through: it is then within
+/// two parts in ten thousand of the corner's size of the quintic it samples.
+const CURVATURE_CORNER_POINTS: usize = 11;
+
+/// A curvature-continuous (G2) corner (issue #578): the points of the natural spline
+/// ([`crate::spline`], no end tangents) that leaves the straight edge at `from` heading for
+/// `sharp`, and arrives at `to` on the edge leaving `sharp`. Its curvature is zero at both
+/// ends, where it runs along the edges, and grows to its largest in the middle without
+/// changing sign, so nothing shows where edge meets corner. `None` if the three are in line or
+/// two of them are one point.
+///
+/// The points are samples of the quintic Bézier whose first three control points lie on the
+/// first edge and last three on the second ([`CURVATURE_CORNER_SHAPE`]). A natural spline has
+/// no curvature at its ends wherever its points are; the second point and the last but one
+/// are moved off the quintic, square to their edges and by under a thousandth of the corner's
+/// size, so that it also leaves along the edges.
+pub fn curvature_corner(sharp: Vec2, from: Vec2, to: Vec2) -> Option<Vec<Vec2>> {
+    let chord = from.distance(to);
+    let (la, lb) = (sharp.distance(from), sharp.distance(to));
+    if !(chord.is_finite() && chord > 1e-9 && la > 1e-9 && lb > 1e-9) {
+        return None;
+    }
+    let (u0, u1) = ((sharp - from) / la, (to - sharp) / lb);
+    if u0.cross(u1).abs() < 1e-6 {
+        return None;
+    }
+    let (k1, k2) = CURVATURE_CORNER_SHAPE;
+    let q = [
+        from,
+        from.lerp(sharp, k1),
+        from.lerp(sharp, k2),
+        to.lerp(sharp, k2),
+        to.lerp(sharp, k1),
+        to,
+    ];
+    let n = CURVATURE_CORNER_POINTS;
+    let mut base: Vec<Vec2> = (0..n)
+        .map(|i| {
+            // De Casteljau.
+            let t = i as f64 / (n - 1) as f64;
+            let mut c = q;
+            for k in (1..c.len()).rev() {
+                for j in 0..k {
+                    c[j] = c[j].lerp(c[j + 1], t);
+                }
+            }
+            c[0]
+        })
+        .collect();
+    base[0] = from;
+    base[n - 1] = to;
+    let (n0, n1) = (u0.perp(), u1.perp());
+    let at = |x: [f64; 2]| {
+        let mut p = base.clone();
+        p[1] += n0 * x[0];
+        p[n - 2] += n1 * x[1];
+        p
+    };
+    // How far each end's direction is from its edge's.
+    let miss = |p: &[Vec2]| {
+        let d = crate::spline::derivatives(p, false, None, None);
+        [u0.cross(d[0]) / chord, u1.cross(d[n - 1]) / chord]
+    };
+    // Newton's method on the two moves, its Jacobian by differences (two or three steps).
+    let mut x = [0.0; 2];
+    for _ in 0..8 {
+        let f = miss(&at(x));
+        if f[0].abs().max(f[1].abs()) < 1e-12 {
+            break;
+        }
+        let e = chord * 1e-6;
+        let (fa, fb) = (miss(&at([x[0] + e, x[1]])), miss(&at([x[0], x[1] + e])));
+        let j = [
+            [(fa[0] - f[0]) / e, (fb[0] - f[0]) / e],
+            [(fa[1] - f[1]) / e, (fb[1] - f[1]) / e],
+        ];
+        let det = j[0][0] * j[1][1] - j[0][1] * j[1][0];
+        if !(det.is_finite() && det.abs() > 1e-300) {
+            return None;
+        }
+        x = [
+            x[0] - (f[0] * j[1][1] - f[1] * j[0][1]) / det,
+            x[1] - (j[0][0] * f[1] - j[1][0] * f[0]) / det,
+        ];
+    }
+    let p = at(x);
+    p.iter()
+        .all(|v| v.x.is_finite() && v.y.is_finite())
+        .then_some(p)
+}
+
+/// Rounds the corner where two lines meet with a curvature-continuous corner (issue #578, see
+/// [`curvature_corner`]): it leaves the first line `d1` from the corner and the second `d2`
+/// from it (in [`corner_lines`] order). Returns the corner's spline. The old corner stays as a
+/// virtual sharp, as a fillet's does. The spline's points are free: no dimension drives its
+/// two distances yet.
+pub fn fillet_curvature(
+    s: &mut Sketch,
+    corner: PointId,
+    d1: f64,
+    d2: f64,
+) -> Result<CurveId, String> {
+    let [(l1, _), (l2, _)] = corner_lines(s, corner).ok_or("not a corner of two lines")?;
+    let (t1, t2) = chamfer_geometry(s, corner, d1, d2).ok_or("the corner does not fit")?;
+    let pts = curvature_corner(s.pos(corner), t1, t2).ok_or("the corner does not fit")?;
+    let construction = s.curves[l1].construction && s.curves[l2].construction;
+    let points: Vec<PointId> = pts.iter().map(|p| s.add_point(*p)).collect();
+    let (start, end) = (points[0], points[points.len() - 1]);
+    s.quiet.points.extend([start, end]);
+    move_end(s, l1, corner, start);
+    move_end(s, l2, corner, end);
+    let curve = s.curves.insert(Curve {
+        kind: CurveKind::Spline { start, end },
+        construction,
+    });
+    s.splines
+        .insert(curve, crate::spline::SplineData::open(points));
+    let pr = PointRef::Point;
+    s.add_quiet_constraint(ConstraintOf::PointOnCurve(pr(corner), CurveRef::Curve(l1)));
+    s.add_quiet_constraint(ConstraintOf::PointOnCurve(pr(corner), CurveRef::Curve(l2)));
+    Ok(curve)
+}
+
 /// Where a chamfer at `corner` meets its two lines, `d1` along the first and `d2` along the
 /// second (in [`corner_lines`] order); `None` if it does not fit.
 pub fn chamfer_geometry(s: &Sketch, corner: PointId, d1: f64, d2: f64) -> Option<(Vec2, Vec2)> {
@@ -1278,6 +1408,93 @@ mod tests {
         // Too big does not fit.
         let c3 = s.point_at(v(50.0, 0.0), 1e-9).unwrap();
         assert!(fillet(&mut s.clone(), c3, 40.0, None).is_err());
+    }
+
+    /// Issue #578: the corner of Apple's iPhone 16e drawing (Detail A), in from the side and down
+    /// from the top.
+    #[test]
+    fn curvature_corner_fits_the_iphone_16e_corner() {
+        use crate::spline::{bez_deriv, bez_second};
+        let pts = curvature_corner(v(0.0, 0.0), v(15.89, 0.0), v(0.0, 16.14)).unwrap();
+        let spans = crate::spline::spans(&pts, false, None, None);
+        let curve = crate::spline::tessellate(&spans, 200);
+        for p in [v(11.38, 0.07), v(6.97, 0.95), v(3.22, 3.40), v(0.06, 11.63)] {
+            let d = curve.iter().map(|q| q.distance(p)).fold(f64::MAX, f64::min);
+            assert!(d < 0.03, "{p:?} is {d} from the corner");
+        }
+        // The point the drawing gives one distance of: about 0.87 in, 7.20 down.
+        let q = curve
+            .iter()
+            .min_by(|a, b| (a.y - 7.2).abs().total_cmp(&(b.y - 7.2).abs()))
+            .unwrap();
+        assert!((q.x - 0.87).abs() < 0.03, "{q:?}");
+        // It leaves along the top edge and arrives along the side.
+        let (first, last) = (spans[0], spans[spans.len() - 1]);
+        assert!(bez_deriv(&first, 0.0).normalize().distance(v(-1.0, 0.0)) < 1e-9);
+        assert!(bez_deriv(&last, 1.0).normalize().distance(v(0.0, 1.0)) < 1e-9);
+        // No curvature at either end, one sign between, 10 mm at its tightest.
+        let curvature = |b: &crate::spline::Bez, t: f64| {
+            let d = bez_deriv(b, t);
+            d.cross(bez_second(b, t)) / d.length().powi(3)
+        };
+        assert!(curvature(&first, 0.0).abs() < 1e-9);
+        assert!(curvature(&last, 1.0).abs() < 1e-9);
+        let mut tightest = 0.0f64;
+        for b in &spans {
+            for k in 0..=20 {
+                let c = curvature(b, k as f64 / 20.0);
+                assert!(c < 1e-9, "the corner turns back: {c}");
+                tightest = tightest.max(-c);
+            }
+        }
+        assert!((1.0 / tightest - 10.15).abs() < 0.2, "{}", 1.0 / tightest);
+    }
+
+    #[test]
+    fn curvature_corner_needs_a_corner() {
+        // In line, and no length.
+        assert!(curvature_corner(v(5.0, 0.0), v(0.0, 0.0), v(10.0, 0.0)).is_none());
+        assert!(curvature_corner(v(0.0, 0.0), v(0.0, 0.0), v(10.0, 0.0)).is_none());
+        // Sharp and blunt corners, and unequal distances.
+        for (from, to) in [
+            (v(10.0, 0.0), v(3.0, 4.0)),
+            (v(10.0, 0.0), v(-8.0, 2.0)),
+            (v(0.0, -4.0), v(25.0, 0.0)),
+        ] {
+            let pts = curvature_corner(v(0.0, 0.0), from, to).unwrap();
+            let spans = crate::spline::spans(&pts, false, None, None);
+            let d0 = crate::spline::bez_deriv(&spans[0], 0.0).normalize();
+            let d1 = crate::spline::bez_deriv(&spans[spans.len() - 1], 1.0).normalize();
+            assert!(d0.distance((-from).normalize()) < 1e-9, "{from:?} {to:?}");
+            assert!(d1.distance(to.normalize()) < 1e-9, "{from:?} {to:?}");
+        }
+    }
+
+    #[test]
+    fn curvature_fillet_trims_the_lines_and_keeps_the_sharp() {
+        let mut s = Sketch::new();
+        rect(&mut s, 50.0, 30.0);
+        let corner = s.point_at(v(50.0, 30.0), 1e-9).unwrap();
+        SketchOp::FilletCurvature {
+            corner,
+            d1: 10.0,
+            d2: 10.0,
+        }
+        .apply(&mut s)
+        .unwrap();
+        assert_eq!(s.splines.len(), 1);
+        // The lines end where the corner starts.
+        assert!(s.point_at(v(40.0, 30.0), 1e-6).is_some());
+        assert!(s.point_at(v(50.0, 20.0), 1e-6).is_some());
+        assert!(s.hollow_point(corner));
+        // One region still: it lost less than a 10 mm fillet takes, more than nothing.
+        let r = region::regions(&s);
+        assert_eq!(r.len(), 1);
+        let cut = 1500.0 - r[0].area();
+        assert!(cut > 2.0 && cut < 100.0 * (1.0 - PI / 4.0), "{cut}");
+        // Longer than its line does not fit.
+        let c2 = s.point_at(v(0.0, 0.0), 1e-9).unwrap();
+        assert!(fillet_curvature(&mut s.clone(), c2, 40.0, 40.0).is_err());
     }
 
     #[test]
