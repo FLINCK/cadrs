@@ -1218,26 +1218,26 @@ pub fn merge_regions(regions: &[Region2]) -> Result<Vec<MergedFace>> {
         }
     }
     // Which face each region went into: a point just inside its outer loop.
+    let depth = |r: &Region2| (r.outer[0].length() * 1e-3).min(size * 1e-5).max(1e-7);
+    // (Polygons finer than the points are deep: a coarser one's chords pass inside them.)
+    let fine = regions.iter().map(depth).fold(f64::MAX, f64::min) * 0.25;
+    let polys: Vec<(Vec<P2>, Vec<Vec<P2>>)> = faces
+        .iter()
+        .map(|f| {
+            (
+                loop_polygon(&f.outer, fine),
+                f.holes.iter().map(|h| loop_polygon(h, fine)).collect(),
+            )
+        })
+        .collect();
     for r in regions {
         let p = &r.outer[0];
         let d = p.dir(0.5);
-        let len = p.length();
-        let q = p.at(0.5) + V2::new(-d.y, d.x) * (len * 1e-3).min(size * 1e-5).max(1e-7);
-        let mut found = None;
-        for (i, (_, poly, _)) in outers.iter().enumerate() {
-            if point_in_polygon(&q, poly) {
-                let in_hole = faces[i]
-                    .holes
-                    .iter()
-                    .any(|h| point_in_polygon(&q, &loop_polygon(h, size * 1e-4)));
-                if !in_hole {
-                    found = Some(i);
-                    break;
-                }
-            }
-        }
-        let i = found.unwrap_or(0);
-        faces[i].regions.push(r.source);
+        let q = p.at(0.5) + V2::new(-d.y, d.x) * depth(r);
+        let found = polys.iter().position(|(outer, holes)| {
+            point_in_polygon(&q, outer) && !holes.iter().any(|h| point_in_polygon(&q, h))
+        });
+        faces[found.unwrap_or(0)].regions.push(r.source);
     }
     Ok(faces)
 }
@@ -1545,4 +1545,69 @@ pub fn regions_overlap(regions: &[Region2]) -> bool {
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::f64::consts::PI;
+
+    fn arc(region: u64, c: [f64; 2], radius: f64, start_angle: f64, sweep: f64) -> Piece {
+        let curve = Curve2::Arc {
+            center: P2::new(c[0], c[1]),
+            radius,
+            start_angle,
+            sweep,
+            source: Some(region),
+        };
+        piece_of(&curve, Src::Curve { region, curve: 1 }).unwrap()
+    }
+
+    fn line(region: u64, a: [f64; 2], b: [f64; 2]) -> Piece {
+        let curve = Curve2::Line {
+            a: P2::new(a[0], a[1]),
+            b: P2::new(b[0], b[1]),
+            source: Some(region),
+        };
+        piece_of(&curve, Src::Curve { region, curve: 2 }).unwrap()
+    }
+
+    /// Two half discs that merge beside whole circles: each circle's face is its own region's
+    /// (a point just inside an arc lay outside the coarse polygon of its loop, and the region
+    /// went to the first face).
+    #[test]
+    fn merged_regions_keep_their_own_faces() {
+        let half = |region, start: f64| Region2 {
+            outer: vec![
+                arc(region, [0.0, 0.0], 4.0, start, PI),
+                line(
+                    region,
+                    [-4.0 * start.cos(), -4.0 * start.sin()],
+                    [4.0 * start.cos(), 4.0 * start.sin()],
+                ),
+            ],
+            holes: vec![],
+            source: region,
+        };
+        let mut regions = vec![half(1, 0.0), half(2, PI)];
+        for (i, (c, start)) in [
+            ([90.0, 0.0], 0.0),
+            ([0.0, 60.0], 0.3),
+            ([90.0, 60.0], 1.1),
+            ([45.0, 30.0], 2.0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            regions.push(Region2 {
+                outer: vec![arc(i as u64 + 3, c, 4.0, start, 2.0 * PI)],
+                holes: vec![],
+                source: i as u64 + 3,
+            });
+        }
+        let faces = merge_regions(&regions).unwrap();
+        let mut got: Vec<Vec<u64>> = faces.iter().map(|f| f.regions.clone()).collect();
+        got.sort();
+        assert_eq!(got, [vec![1, 2], vec![3], vec![4], vec![5], vec![6]]);
+    }
 }
