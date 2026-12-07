@@ -4077,3 +4077,200 @@ fn rod_joined_on_a_hair_off_the_axis_of_another() {
         assert!((volume - expected).abs() < 0.1, "{what}: {volume}");
     }
 }
+
+/// A 11.87 mm round along the foot of a lofted wall that ends on two slanted, curved side
+/// faces, the body running on behind them past the wall's ends. The round ends on the side
+/// faces: the tool, which runs on past the edge's ends over the wall's continuation, is cut
+/// flush with them (their surfaces continued under the wall), so it takes nothing off the
+/// body behind them. (Run on through the body, it cut two notches through the flange and the
+/// outer face there, 7636 mm³ in all.) Also turned off the axes, moved off the origin and at a
+/// tenth and ten times the size.
+#[test]
+fn fillet_foot_of_a_lofted_wall_ending_on_slanted_sides() {
+    let cases: [([f64; 3], f64, f64, [f64; 3]); 5] = [
+        ([0.0, 0.0, 1.0], 0.0, 1.0, [0.0, 0.0, 0.0]),
+        ([1.0, 2.0, 3.0], 0.7, 1.0, [13.0, -41.0, 77.0]),
+        ([-2.0, 1.0, 0.5], 2.4, 1.0, [-300.0, 5.0, 120.0]),
+        ([1.0, 2.0, 3.0], 0.7, 0.1, [1.3, -4.1, 7.7]),
+        ([-2.0, 1.0, 0.5], 2.4, 10.0, [130.0, -410.0, 770.0]),
+    ];
+    let r = 11.874143639115477;
+    for (axis, angle, scale, shift) in cases {
+        let mut k = NativeKernel::new();
+        let b = k.insert(
+            bodyio::read(include_bytes!(
+                "data/docs/fillet_wall_past_the_sides_bbox.body"
+            ))
+            .unwrap(),
+        );
+        let b = moved(&mut k, b, axis, angle, scale, shift);
+        let v0 = k.mass_properties(b).unwrap().volume;
+        let faces0 = k.faces(b).unwrap();
+        let box0 = k.bounding_box(b).unwrap();
+        // The edge's length, its two faces and the angle between their normals at its middle.
+        let (len, sides, phi) = {
+            let body = k.get(b).unwrap();
+            let e = &body.edges[0];
+            let m = e.point(e.mid_t());
+            let sides = body.edge_faces()[0].to_vec();
+            let n: Vec<_> = sides
+                .iter()
+                .map(|&f| {
+                    let f = &body.faces[f];
+                    let (u, v) = f.surf.project(&m, None);
+                    f.surf.normal(u, v) * if f.sense { 1.0 } else { -1.0 }
+                })
+                .collect();
+            (
+                (e.point(e.t[1]) - e.point(e.t[0])).norm(),
+                sides,
+                n[0].angle(&n[1]),
+            )
+        };
+        let out = k
+            .fillet(b, &[EdgeId(0)], r * scale)
+            .unwrap_or_else(|e| panic!("{axis:?} {angle} x{scale}: {e}"))
+            .bodies[0];
+        assert!(k.get(out).unwrap().check().is_empty(), "{axis:?} x{scale}");
+        let removed = (v0 - k.mass_properties(out).unwrap().volume) / scale.powi(3);
+        // Between flat faces at that angle the round's section is r²(tan(φ/2) − φ/2), 107 mm²
+        // (the faces are 57° apart), 4290 mm³ along the edge's 40 mm. The wall bends away from
+        // the ball above its foot and the sides lean in over the round, which takes a tenth off:
+        // 3846 mm³ summed over a 0.2 mm grid of the points under the wall, in front of the
+        // sides and outside the ball.
+        let wedge = r * r * ((phi / 2.0).tan() - phi / 2.0) * len / scale;
+        assert!(
+            (0.88 * wedge..0.91 * wedge).contains(&removed) && (removed - 3847.0).abs() < 4.0,
+            "x{scale}: {removed} of {wedge}"
+        );
+        // Nothing but the edge's two faces changes: every other face is still there, with
+        // its area and its place, and the body is no smaller.
+        let faces = k.faces(out).unwrap();
+        for f in faces0
+            .iter()
+            .filter(|f| !sides.contains(&(f.id.0 as usize)))
+        {
+            assert!(
+                faces.iter().any(|g| (g.area - f.area).abs() < 1e-6 * f.area
+                    && (g.center - f.center).norm() < 1e-6 * scale),
+                "x{scale}: face {} changed",
+                f.id.0
+            );
+        }
+        let box1 = k.bounding_box(out).unwrap();
+        assert!(
+            (box1.min - box0.min).norm() + (box1.max - box0.max).norm() < 1e-6 * scale,
+            "x{scale}: {box1:?}"
+        );
+    }
+}
+
+/// Blends of straight edges that end on side faces the body runs on behind: the floor and the
+/// wall of a slot in a block, a step's, a pocket's rim (flat side faces), and the top of a web
+/// between two bosses (curved ones). Each takes its section along the edge and no more: r²(1 −
+/// π/4) for a round, a third of the corner's triangle for a conic of ρ = ½, which the blend tool
+/// makes. The tool runs on past the edge's ends, and was cut flush with flat end faces only: the
+/// conic past the web's ends took a notch 2r + 1 deep out of each boss (6.60 mm³ for 3.46 at
+/// r = 1, 96.9 for 30.9 at r = 3). Also turned off the axes, moved and at a tenth of the size.
+#[test]
+fn blends_ending_on_side_faces_take_their_section_only() {
+    use nalgebra::{Point3, Vector3};
+    let block = |k: &mut NativeKernel, min: [f64; 3], max: [f64; 3]| {
+        k.primitive(&Primitive::Box {
+            min: min.into(),
+            max: max.into(),
+        })
+        .unwrap()
+        .bodies[0]
+    };
+    let less = |k: &mut NativeKernel, min: [f64; 3], max: [f64; 3]| {
+        let (slab, cut) = (block(k, [0.0; 3], [100.0, 40.0, 20.0]), block(k, min, max));
+        k.boolean(BoolOp::Subtract, slab, &[cut]).unwrap().bodies[0]
+    };
+    let slot = |k: &mut NativeKernel| less(k, [30.0, 30.0, 5.0], [70.0, 50.0, 30.0]);
+    let step = |k: &mut NativeKernel| less(k, [30.0, 20.0, 10.0], [110.0, 50.0, 30.0]);
+    let pocket = |k: &mut NativeKernel| less(k, [30.0, 10.0, 10.0], [70.0, 30.0, 30.0]);
+    let web = |k: &mut NativeKernel| {
+        let plate = block(k, [-30.0, -30.0, -5.0], [90.0, 30.0, 0.0]);
+        let mut boss = |x: f64| {
+            k.primitive(&Primitive::Cylinder {
+                base: Point3::new(x, 0.0, 0.0),
+                axis: Vector3::z_axis(),
+                radius: 20.0,
+                height: 30.0,
+            })
+            .unwrap()
+            .bodies[0]
+        };
+        let (b1, b2) = (boss(0.0), boss(60.0));
+        let web = block(k, [0.0, -4.0, 0.0], [60.0, 4.0, 15.0]);
+        k.boolean(BoolOp::Union, plate, &[b1, b2, web])
+            .unwrap()
+            .bodies[0]
+    };
+    // The web's edge between the bosses, y from its middle: the section spans 4 − r to 4.
+    let between = |y: f64| 60.0 - 2.0 * (400.0 - y * y).sqrt();
+    type Build<'a> = &'a dyn Fn(&mut NativeKernel) -> BodyId;
+    // (what, the body, a point of the edge, the edge's least and greatest length over a
+    // section of size r)
+    type Length<'a> = &'a dyn Fn(f64) -> (f64, f64);
+    let cases: [(&str, Build, [f64; 3], Length); 6] = [
+        ("slot floor", &slot, [50.0, 40.0, 5.0], &|_| (40.0, 40.0)),
+        ("slot wall", &slot, [50.0, 30.0, 20.0], &|_| (40.0, 40.0)),
+        ("step floor", &step, [60.0, 40.0, 10.0], &|_| (70.0, 70.0)),
+        ("step wall", &step, [60.0, 20.0, 20.0], &|_| (70.0, 70.0)),
+        ("pocket rim", &pocket, [50.0, 10.0, 20.0], &|_| (40.0, 40.0)),
+        ("web", &web, [30.0, 4.0, 15.0], &|r| {
+            (between(4.0 - r), between(4.0))
+        }),
+    ];
+    let poses: [([f64; 3], f64, f64, [f64; 3]); 2] = [
+        ([0.0, 0.0, 1.0], 0.0, 1.0, [0.0, 0.0, 0.0]),
+        ([1.0, 2.0, 3.0], 0.7, 0.1, [1.3, -4.1, 7.7]),
+    ];
+    for (what, build, at, length) in cases {
+        for (axis, angle, scale, shift) in poses {
+            for (conic, r) in [(false, 1.0), (false, 3.0), (true, 1.0), (true, 3.0)] {
+                let what = format!("{what}, r {r}, conic {conic}, x{scale}");
+                let mut k = NativeKernel::new();
+                let b = build(&mut k);
+                let b = moved(&mut k, b, axis, angle, scale, shift);
+                let turn = nalgebra::Rotation3::from_axis_angle(
+                    &nalgebra::Unit::new_normalize(Vector3::from(axis)),
+                    angle,
+                );
+                let at = Point3::from(turn * Vector3::from(at) * scale + Vector3::from(shift));
+                let edge = k.edge_at(b, at).unwrap();
+                let v0 = k.mass_properties(b).unwrap().volume;
+                let spec = FilletSpec {
+                    profile: if conic {
+                        FilletProfile::Conic { rho: 0.5 }
+                    } else {
+                        FilletProfile::Circular
+                    },
+                    ..FilletSpec::radius(r * scale)
+                };
+                let out = k
+                    .fillet_with(b, &[edge], &spec)
+                    .unwrap_or_else(|e| panic!("{what}: {e}"))
+                    .bodies[0];
+                assert!(k.get(out).unwrap().check().is_empty(), "{what}");
+                let removed = (v0 - k.mass_properties(out).unwrap().volume) / scale.powi(3);
+                let section = r
+                    * r
+                    * if conic {
+                        1.0 / 6.0
+                    } else {
+                        1.0 - std::f64::consts::FRAC_PI_4
+                    };
+                let (least, most) = length(r);
+                assert!(
+                    (section * least * 0.999..section * most * 1.001).contains(&removed),
+                    "{what}: {removed} for {} to {}",
+                    section * least,
+                    section * most
+                );
+            }
+        }
+    }
+}
