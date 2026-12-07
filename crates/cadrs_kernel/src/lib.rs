@@ -145,11 +145,28 @@ pub enum KernelError {
         /// The message in words.
         why: String,
     },
-    /// The geometry at the selection doesn't allow the operation: faces tangent along the edge
-    /// to blend, a section that degenerates, faces that no longer meet after a move. Another
-    /// selection (or other options) may work.
+    /// The geometry at the selection doesn't allow the operation: a section that degenerates,
+    /// faces that no longer meet after a move (faces tangent along an edge to blend are
+    /// [`KernelError::TangentFaces`]). Another selection (or other options) may work.
     InvalidGeometry {
         /// The operation (`"fillet"`, `"offset"`, `"loft"`, ...).
+        op: &'static str,
+        /// The message in words.
+        why: String,
+    },
+    /// The faces at an edge to blend meet tangentially (one continues the other, or the solid
+    /// thins to nothing between them where no blend can reach): there is no corner to round or
+    /// cut. Another edge may work.
+    TangentFaces {
+        /// The operation (`"blend"`, `"fillet"`, ...).
+        op: &'static str,
+        /// The message in words.
+        why: String,
+    },
+    /// A chamfer's angle (from its first face) is as wide as the angle its faces meet at, or
+    /// wider: it never reaches the other face. A smaller angle may work.
+    AngleTooWide {
+        /// The operation (`"chamfer"`).
         op: &'static str,
         /// The message in words.
         why: String,
@@ -191,6 +208,8 @@ impl KernelError {
             | Self::BudgetExhausted { why, .. }
             | Self::TooLarge { why, .. }
             | Self::InvalidGeometry { why, .. }
+            | Self::TangentFaces { why, .. }
+            | Self::AngleTooWide { why, .. }
             | Self::InvalidResult { why, .. } => why.clone(),
             Self::InvalidProfile(why)
             | Self::OperationFailed(why)
@@ -215,6 +234,8 @@ impl KernelError {
             | Self::BudgetExhausted { why, .. }
             | Self::TooLarge { why, .. }
             | Self::InvalidGeometry { why, .. }
+            | Self::TangentFaces { why, .. }
+            | Self::AngleTooWide { why, .. }
             | Self::InvalidResult { why, .. }
             | Self::InvalidProfile(why)
             | Self::OperationFailed(why)
@@ -264,8 +285,9 @@ impl fmt::Display for KernelError {
             | Self::BudgetExhausted { why, .. }
             | Self::TooLarge { why, .. }
             | Self::InvalidGeometry { why, .. }
+            | Self::TangentFaces { why, .. }
             | Self::InvalidResult { why, .. } => write!(f, "operation failed: {why}"),
-            Self::InvalidParameter(why) => write!(f, "{why}"),
+            Self::InvalidParameter(why) | Self::AngleTooWide { why, .. } => write!(f, "{why}"),
             Self::InvalidInput(why) => write!(f, "invalid input: {why}"),
             Self::Unsupported(op) => write!(f, "{op} is not supported by this kernel"),
             Self::UnknownBody(id) => write!(f, "unknown body {id:?}"),
@@ -985,8 +1007,10 @@ pub trait Kernel {
     /// Rounds `edges` (and the edges tangent to them) with a constant `radius`: the rolling-ball
     /// fillet, [`Kernel::fillet_with`] with [`FilletSpec::radius`].
     ///
-    /// `InvalidParameter` for a radius that isn't above zero; `TooLarge` for a radius the faces
-    /// can't hold (too large for the edge's neighbourhood); another failure
+    /// `InvalidParameter` for a radius that isn't above zero; `TangentFaces` for edges whose
+    /// faces meet tangentially (and `AngleTooWide` for a chamfer's angle as wide as its faces'
+    /// or wider); `TooLarge` for a radius the faces can't hold (too large for the edge's
+    /// neighbourhood); another failure
     /// ([`KernelError::is_failure`]) for a blend the kernel can't close. History: each fillet face is generated [`Origin::FromEdge`] of its edge, corner
     /// patches [`Origin::FromVertex`]; the trimmed faces are `modified`.
     ///
