@@ -3374,12 +3374,12 @@ fn concave_fillets_of_a_boss_and_a_drum_meet_in_a_mitre() {
 /// the wall cuts the strip lengthwise from there to the drum. The cut on the drum goes inside its
 /// face down to the wall's line, and the cut on the wall (the plane run up past the plate's
 /// edge) is a curve that turns back across the strip, not one the section's fractions run along.
-/// Radii past the 1.4 mm where the rail leaves the plate (up to 4: the cut at 5 meets the tube's
-/// wall first) gain about the 10.5 mm³ a mm² of the radius the smaller ones do, a little more as
-/// the pocket by the drum fills.
+/// Radii past the 1.4 mm where the rail leaves the plate (at 5 the cut runs over the tube's rail
+/// and back, the strip in two) gain about the 10.5 mm³ a mm² of the radius the smaller ones do,
+/// a little more as the pocket by the drum fills.
 #[test]
 fn a_fillet_that_runs_off_the_plate_s_side_is_cut_by_the_wall() {
-    for r in [2.0, 3.0, 4.0] {
+    for (r, strips) in [(2.0, 1), (3.0, 1), (4.0, 1), (5.0, 2)] {
         let mut k = NativeKernel::new();
         let (b, _, tube_foot) = boss_on_plate_by_a_drum(&mut k);
         let v0 = k.mass_properties(b).unwrap().volume;
@@ -3394,9 +3394,70 @@ fn a_fillet_that_runs_off_the_plate_s_side_is_cut_by_the_wall() {
             .bodies[0];
         let result = k.get(out).unwrap();
         assert!(result.check().is_empty(), "r {r}");
-        assert_eq!(result.faces.len(), faces + 1, "r {r}");
+        assert_eq!(result.faces.len(), faces + strips, "r {r}");
         let gain = k.mass_properties(out).unwrap().volume - v0;
         assert!((9.5 * r * r..13.0 * r * r).contains(&gain), "r {r}: {gain}");
+    }
+}
+
+/// A leaning tube's foot fillet by a drum, cut by the plate's side wall where its rail runs off
+/// the plate: wide enough, the wall cuts right across it, over the tube's own rail and back.
+#[test]
+fn a_fillet_cut_right_across_by_the_plate_s_side_is_in_two() {
+    use nalgebra::{Point3, Vector3};
+    let mut k = NativeKernel::new();
+    let mut solid = |p: Primitive| k.primitive(&p).unwrap().bodies[0];
+    let plate = solid(Primitive::block(
+        Point3::new(-30.0, -22.5, -8.0),
+        Point3::new(45.0, 22.5, 0.0),
+    ));
+    let drum = solid(Primitive::cylinder(
+        Point3::new(0.0, 0.0, -8.0),
+        Vector3::z(),
+        24.0,
+        45.0,
+    ));
+    // (From its top down: its seam is then away from the foot.)
+    let lean = Vector3::new(0.4, 0.3, 0.75_f64.sqrt());
+    let top = Point3::new(9.0, 10.0, 0.0) + lean * 38.0;
+    let tube = solid(Primitive::cylinder(top, -lean, 10.0, 40.0));
+    let body = k
+        .boolean(BoolOp::Union, plate, &[drum, tube])
+        .unwrap()
+        .bodies[0];
+    let foot = k
+        .edges(body)
+        .unwrap()
+        .iter()
+        .find(|e| e.curve == CurveKind::Ellipse && e.mid.z.abs() < 1e-9)
+        .unwrap()
+        .id;
+    // As built, and turned, moved and at half the size.
+    let turn = Transform::new(
+        Vector3::new(37.0, -12.5, 20.25),
+        Vector3::new(0.3, 0.6, -0.2),
+    );
+    let turned = k.transform(body, &turn).unwrap().bodies[0];
+    let half = k.scale(turned, Point3::origin(), 0.5).unwrap().bodies[0];
+    for (b, s) in [(body, 1.0), (half, 0.5)] {
+        let v0 = k.mass_properties(b).unwrap().volume;
+        let faces = k.get(b).unwrap().faces.len();
+        // (The tube's rail is past the wall for a stretch from 4.9.)
+        for r in [5.0, 8.0] {
+            let spec = FilletSpec {
+                propagate: false,
+                ..FilletSpec::radius(r * s)
+            };
+            let out = k
+                .fillet_with(b, &[foot], &spec)
+                .unwrap_or_else(|e| panic!("size {s}, r {r}: {e}"))
+                .bodies[0];
+            let result = k.get(out).unwrap();
+            assert!(result.check().is_empty(), "size {s}, r {r}");
+            assert_eq!(result.faces.len(), faces + 2, "size {s}, r {r}");
+            let gain = (k.mass_properties(out).unwrap().volume - v0) / (r * r * s.powi(3));
+            assert!((9.5..11.0).contains(&gain), "size {s}, r {r}: {gain}");
+        }
     }
 }
 
@@ -3551,25 +3612,6 @@ fn shell_web_between_bosses_opens_into_their_bores() {
             assert!((52700.0..52960.0).contains(&volume), "{what}: {volume}");
         }
     }
-}
-
-/// `b` turned about `axis` by `angle`, scaled by `scale` and moved by `shift`, so a case also
-/// runs off the axes, off the origin and at another size.
-fn moved(
-    k: &mut NativeKernel,
-    b: BodyId,
-    axis: [f64; 3],
-    angle: f64,
-    scale: f64,
-    shift: [f64; 3],
-) -> BodyId {
-    let turn = nalgebra::Rotation3::from_axis_angle(
-        &nalgebra::Unit::new_normalize(nalgebra::Vector3::from(axis)),
-        angle,
-    );
-    k.transform_affine(b, turn.matrix() * scale, nalgebra::Vector3::from(shift))
-        .unwrap()
-        .bodies[0]
 }
 
 /// A loft of a cubic arch bulging to -y over (-`nx`, 0) to (`nx`, 0), closed by a stem 40 mm
@@ -4036,25 +4078,6 @@ fn rod_joined_on_a_hair_off_the_axis_of_another() {
     }
 }
 
-/// `b` turned about `axis` by `angle`, scaled by `scale` and moved by `shift`, so a case also
-/// runs off the axes, off the origin and at another size.
-fn moved(
-    k: &mut NativeKernel,
-    b: BodyId,
-    axis: [f64; 3],
-    angle: f64,
-    scale: f64,
-    shift: [f64; 3],
-) -> BodyId {
-    let turn = nalgebra::Rotation3::from_axis_angle(
-        &nalgebra::Unit::new_normalize(nalgebra::Vector3::from(axis)),
-        angle,
-    );
-    k.transform_affine(b, turn.matrix() * scale, nalgebra::Vector3::from(shift))
-        .unwrap()
-        .bodies[0]
-}
-
 /// A 11.87 mm round along the foot of a lofted wall that ends on two slanted, curved side
 /// faces, the body running on behind them past the wall's ends. The round ends on the side
 /// faces: the tool, which runs on past the edge's ends over the wall's continuation, is cut
@@ -4248,67 +4271,6 @@ fn blends_ending_on_side_faces_take_their_section_only() {
                     section * most
                 );
             }
-        }
-    }
-}
-
-/// A leaning tube's foot fillet by a drum, cut by the plate's side wall where its rail runs off
-/// the plate: wide enough, the wall cuts right across it, over the tube's own rail and back.
-#[test]
-fn a_fillet_cut_right_across_by_the_plate_s_side_is_in_two() {
-    use nalgebra::{Point3, Vector3};
-    let mut k = NativeKernel::new();
-    let mut solid = |p: Primitive| k.primitive(&p).unwrap().bodies[0];
-    let plate = solid(Primitive::block(
-        Point3::new(-30.0, -22.5, -8.0),
-        Point3::new(45.0, 22.5, 0.0),
-    ));
-    let drum = solid(Primitive::cylinder(
-        Point3::new(0.0, 0.0, -8.0),
-        Vector3::z(),
-        24.0,
-        45.0,
-    ));
-    // (From its top down: its seam is then away from the foot.)
-    let lean = Vector3::new(0.4, 0.3, 0.75_f64.sqrt());
-    let top = Point3::new(9.0, 10.0, 0.0) + lean * 38.0;
-    let tube = solid(Primitive::cylinder(top, -lean, 10.0, 40.0));
-    let body = k
-        .boolean(BoolOp::Union, plate, &[drum, tube])
-        .unwrap()
-        .bodies[0];
-    let foot = k
-        .edges(body)
-        .unwrap()
-        .iter()
-        .find(|e| e.curve == CurveKind::Ellipse && e.mid.z.abs() < 1e-9)
-        .unwrap()
-        .id;
-    // As built, and turned, moved and at half the size.
-    let turn = Transform::new(
-        Vector3::new(37.0, -12.5, 20.25),
-        Vector3::new(0.3, 0.6, -0.2),
-    );
-    let turned = k.transform(body, &turn).unwrap().bodies[0];
-    let half = k.scale(turned, Point3::origin(), 0.5).unwrap().bodies[0];
-    for (b, s) in [(body, 1.0), (half, 0.5)] {
-        let v0 = k.mass_properties(b).unwrap().volume;
-        let faces = k.get(b).unwrap().faces.len();
-        // (The tube's rail is past the wall for a stretch from 4.9.)
-        for r in [5.0, 8.0] {
-            let spec = FilletSpec {
-                propagate: false,
-                ..FilletSpec::radius(r * s)
-            };
-            let out = k
-                .fillet_with(b, &[foot], &spec)
-                .unwrap_or_else(|e| panic!("size {s}, r {r}: {e}"))
-                .bodies[0];
-            let result = k.get(out).unwrap();
-            assert!(result.check().is_empty(), "size {s}, r {r}");
-            assert_eq!(result.faces.len(), faces + 2, "size {s}, r {r}");
-            let gain = (k.mass_properties(out).unwrap().volume - v0) / (r * r * s.powi(3));
-            assert!((9.5..11.0).contains(&gain), "size {s}, r {r}: {gain}");
         }
     }
 }
