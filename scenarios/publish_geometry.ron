@@ -54,7 +54,7 @@ Scenario(
         Wait(3),
         Screenshot("02-published"),
         Click(ui("insert-tab")),
-        Click(ui("create-part-studio")),
+        Click(ui("create-cad-studio")),
         Click(ui("derived")),
         WaitFor("derived-dialog"),
         Click(ui("derived-studio-part-studio-1")),

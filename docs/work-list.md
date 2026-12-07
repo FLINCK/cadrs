@@ -297,5 +297,11 @@ left its flat reading.
   error on the node. **S**
 - ☐ A shared session has no version check: an earlier cadrs in it drops the studio content it
   doesn't know. **S**
-- ☐ New documents still offer "Create Assembly"; it makes a studio without features. Decide
-  whether the menu keeps both names. **S**
+- ✔ One menu entry, **Create CAD Studio** (the "+" menu and a folder's New ▸), makes the studio,
+  named "CAD Studio N"; Create Part Studio and Create Assembly are gone. (A new document's first
+  tabs are still named "Part Studio 1" and "Assembly 1".)
+- ✔ The MCP's `add_mate` names a part the studio builds itself as a connector's instance: the
+  part becomes ground with the mate, in one undo step, and `get_assembly` names it.
+- ☐ New documents still start with a "Part Studio 1" and an "Assembly 1" tab; one "CAD Studio 1"
+  would match the menu. **S**
+- ☐ `list_faces` and `list_edges` name a part "Part 1" after it is renamed. **S**

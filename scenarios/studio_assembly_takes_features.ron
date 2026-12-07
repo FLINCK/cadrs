@@ -9,8 +9,8 @@ Scenario(
         WaitFor("document-shell"),
         Custom("bench"),
         Click(ui("insert-tab")),
-        WaitFor("create-assembly"),
-        Click(ui("create-assembly")),
+        WaitFor("create-cad-studio"),
+        Click(ui("create-cad-studio")),
         Wait(10),
         // (A sketch cancelled leaves no feature; Shift+S starts one as the button does.)
         Click(ui("sketch")),

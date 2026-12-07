@@ -35,7 +35,8 @@ shows how many degrees of freedom each instance has left.
 A Part Studio and an assembly are the same kind of tab. Any studio can hold features that build
 parts, instances of other studios' parts, and mates between them, so a bench can be modelled
 where its drawers are placed. The panel on the left lists all of it: the features (**Nodes**),
-then **Instances**, **Mate Features** and **Parts**.
+then **Instances**, **Mate Features** and **Parts**. The tab bar's **+** menu makes one with
+**Create CAD Studio**.
 
 - The toolbar's **Assembly** tab holds Insert, Mate and the other tools of this page; with icons
   only, they follow the modelling tools.

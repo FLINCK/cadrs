@@ -12,8 +12,8 @@ Scenario(
     steps: [
         Custom("fixture motor_mount_standin"),
         Click(ui("insert-tab")),
-        WaitFor("create-assembly"),
-        Click(ui("create-assembly")),
+        WaitFor("create-cad-studio"),
+        Click(ui("create-cad-studio")),
         Click(ui("insert")),
         WaitFor("insert-dialog"),
         Click(ui("insert-part-dc-motor-mount-stand-in")),

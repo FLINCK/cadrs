@@ -1184,10 +1184,9 @@ fn insert_menu(paste: Option<String>) -> Menu {
         )
         .separator()
         .item(
-            MenuItem::new("create-part-studio", tr("shell-doc-create-part-studio"))
+            MenuItem::new("create-cad-studio", tr("shell-doc-create-cad-studio"))
                 .icon("part-studio"),
         )
-        .item(MenuItem::new("create-assembly", tr("shell-doc-create-assembly")).icon("assembly"))
         .item(
             MenuItem::new(
                 "create-variable-studio",
@@ -4230,8 +4229,7 @@ fn on_insert_menu_action(
         return;
     };
     let kind = match ev.item.as_str() {
-        "create-part-studio" => NewElementKind::PartStudio,
-        "create-assembly" => NewElementKind::Assembly,
+        "create-cad-studio" => NewElementKind::PartStudio,
         "create-pcb-studio" => NewElementKind::PcbStudio,
         "create-cam-studio" => NewElementKind::CamStudio,
         "create-variable-studio" => NewElementKind::VariableStudio,
@@ -4261,11 +4259,13 @@ fn on_insert_menu_action(
     };
     let id = ElementId::new();
     let after = doc.active;
+    // The one studio the menu makes is a CAD Studio, whatever it comes to hold.
+    let name = (ev.item == "create-cad-studio").then(|| doc.doc.next_element_name("CAD Studio"));
     if doc
         .execute(&AddElement {
             id,
             kind,
-            name: None,
+            name,
             after,
         })
         .is_ok()
