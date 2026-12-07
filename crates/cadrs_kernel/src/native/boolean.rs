@@ -3829,6 +3829,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
         }
     }
     // 2b. Edge–edge intersections (A × B).
+    let first_new_vertex = pool.verts.len();
     // Pairs of edges that touch along a stretch from a vertex they share (each way round, with
     // the vertex): one contact, at the vertex.
     let mut one_contact: Vec<(usize, usize, usize)> = Vec::new();
@@ -4349,6 +4350,27 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
         }
         if !face_pts[fi].contains(&v) {
             face_pts[fi].push(v);
+        }
+    }
+    // The vertices 2b and 2c placed split every edge they lie on, as 2a's do: an edge running
+    // along one split where it meets another edge or a face (a hole's rim and the rim of the disc
+    // filling it, the disc's split where it touches the rim the hole is tangent to) then shares
+    // its pieces.
+    for v in first_new_vertex..pool.verts.len() {
+        let p = pool.verts[v];
+        for e in 0..ne {
+            let ed = &pool.edges[e];
+            let tol = run_tol.max(pool.vtols[v]).max(ed.tol);
+            if ed.degenerate
+                || ed.v.contains(&v)
+                || ed.splits.iter().any(|s| s.1 == v)
+                || !ebox[e].grow(tol).contains(&p)
+            {
+                continue;
+            }
+            if let Some(t) = on_curve(&ed.curve, ed.t[0], ed.t[1], &p, tol) {
+                pool.split(e, t, v);
+            }
         }
     }
     // Vertices on each face's boundary (with the split points).
@@ -6985,7 +7007,20 @@ fn join_twin_edges(b: &mut Body) {
             }
         }
     }
-    // The edges used once, by their (sorted) vertices.
+    // The edges used once, by their (sorted) vertices. A whole circle that is a loop by itself
+    // shares its vertex with no neighbour, so it goes by the first vertex where its own is: a
+    // hole's rim tangent to the body's outline has a vertex of its own beside the outline's, and
+    // the rim of the disc filling the hole met the other.
+    let lone_circle = |e: usize, u: &[(usize, usize, usize)]| {
+        let edge = &b.edges[e];
+        edge.v[0] == edge.v[1] && u.len() == 1 && b.faces[u[0].0].loops[u[0].1].len() == 1
+    };
+    let at = |v: usize| {
+        let tol = b.verts[v].tol.max(super::tol::point());
+        (0..=v)
+            .find(|&w| (b.verts[w].p - b.verts[v].p).norm() <= tol)
+            .unwrap_or(v)
+    };
     let mut by_ends: HashMap<[usize; 2], Vec<usize>> = HashMap::default();
     for (e, u) in uses.iter().enumerate() {
         let edge = &b.edges[e];
@@ -6993,6 +7028,9 @@ fn join_twin_edges(b: &mut Body) {
             let mut v = edge.v;
             v.sort_unstable();
             by_ends.entry(v).or_default().push(e);
+        } else if !edge.degenerate && lone_circle(e, u) {
+            let v = at(edge.v[0]);
+            by_ends.entry([v, v]).or_default().push(e);
         }
     }
     // The same points: `y` passes within tolerance of `x`'s points along it.
@@ -7018,8 +7056,15 @@ fn join_twin_edges(b: &mut Body) {
                     continue;
                 }
                 let (ea, ec) = (&b.edges[a], &b.edges[c]);
-                // Along `a`, which way the face using `c` runs.
-                let along = (ea.v == ec.v) == b.faces[fc].loops[lc][ic].fwd;
+                // Along `a`, which way the face using `c` runs (two circles: by their tangents).
+                let same_way = if ea.v[0] == ea.v[1] {
+                    let ta = ea.t[0] + 0.5 * (ea.t[1] - ea.t[0]);
+                    let tc = ec.curve.closest(&ea.point(ta), ec.t[0], ec.t[1]);
+                    ea.curve.tangent(ta).dot(&ec.curve.tangent(tc)) > 0.0
+                } else {
+                    ea.v == ec.v
+                };
+                let along = same_way == b.faces[fc].loops[lc][ic].fwd;
                 let a_fwd = b.faces[fa].loops[la][ia].fwd;
                 if along != a_fwd && same(ea, ec) {
                     taken[i] = true;
