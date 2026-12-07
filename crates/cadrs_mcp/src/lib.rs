@@ -443,7 +443,8 @@ impl Cadrs {
 
     #[tool(
         description = "Describe the open document: its tabs, and for the active Part Studio its features \
-        (with any rebuild errors) and parts (volume in mm³, bounding box in mm)."
+        (with any rebuild errors; `rolled_back` on those below the rollback bar, whose place is \
+        `rollback`) and parts (volume in mm³, bounding box in mm)."
     )]
     async fn get_document(&self) -> Result<CallToolResult, ErrorData> {
         self.call(Call::GetDocument).await

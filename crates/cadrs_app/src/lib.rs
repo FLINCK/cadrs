@@ -550,6 +550,8 @@ impl ActiveDocument {
         cadrs_core::variable_studio::propagate(&mut doc, None);
         cadrs_core::derived::resolve_document(&mut doc);
         cadrs_core::configuration::refresh_copies(&mut doc);
+        // An earlier file's instances and mates get their entries in the feature list.
+        cadrs_core::assembly::placed::sync(&mut doc);
         Self {
             saved: std::sync::Arc::new(doc.clone()),
             opened: doc.clone(),

@@ -24,6 +24,7 @@ impl Plugin for PlaneDisplayPlugin {
         app.add_systems(
             Update,
             (
+                sync_hidden_planes,
                 sync_plane_quads,
                 draw_plane_feature_edges,
                 draw_curve_features,
@@ -38,6 +39,28 @@ impl Plugin for PlaneDisplayPlugin {
                 .before(bevy::ui::UiSystems::Layout)
                 .run_if(in_state(AppState::Document)),
         );
+    }
+}
+
+/// Tells the picking which Plane features are hidden ([`PartCache::hidden_planes`]).
+fn sync_hidden_planes(doc: Option<Res<ActiveDocument>>, mut cache: ResMut<PartCache>) {
+    if !doc.as_ref().is_some_and(|d| d.is_changed()) && !cache.is_changed() {
+        return;
+    }
+    let want: std::collections::HashSet<FeatureId> = doc
+        .as_deref()
+        .and_then(|d| d.active_element())
+        .map(|el| {
+            el.features()
+                .iter()
+                .filter(|f| matches!(f.kind, cadrs_core::FeatureKind::Plane(_)))
+                .filter(|f| el.sketch_visibility(f.id) == Some(false))
+                .map(|f| f.id)
+                .collect()
+        })
+        .unwrap_or_default();
+    if cache.hidden_planes != want {
+        cache.hidden_planes = want;
     }
 }
 

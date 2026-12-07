@@ -115,7 +115,8 @@ See [Keeping up to date](linking.md#keeping-up-to-date).
 
 ## New folder
 
-New folder, at the head of a Part Studio's feature list and of an assembly's **Instances** list,
+New folder, at the head of a studio's feature list and beside **Filter by name** under it for
+its instances,
 puts the selected rows in a folder. A closed folder is one row, which shortens a long list.
 
 - In a Part Studio, select the features first, then click the button or press
@@ -157,12 +158,11 @@ configuration shown.
 Drag the panel's top edge to make it taller or shorter. Nodes stay where you drag them; that is
 kept with the Part Studio and can be undone.
 
-## List view
+## Filter by name
 
-List view is how an assembly's instances and mates are shown: as lists, **Instances** above
-**Mate Features**. It is the only view of them for now, so the button stays pressed.
+A studio's instances and mates are rows of its feature list, after the features.
 
-- **Filter by name** beside it narrows both lists to the rows whose names match.
+- **Filter by name**, under the list, narrows them to the rows whose names match.
 - **New folder** puts the selected instances in a folder.
 
 ## Section view

@@ -1062,7 +1062,8 @@ fn spawn_instance_row(c: &mut ChildSpawnerCommands, t: &Theme, spec: &InstanceRo
                 None if studio.is_some() => "part-studio",
                 None if standard => "standard-content",
                 None if composite => "composite-part",
-                None => "part",
+                // A part placed from another studio reads as the Derived that brings it in.
+                None => "file-import",
             },
             16.0,
         )
@@ -1778,7 +1779,7 @@ fn scroll_to_revealed(
         .find(|(r, n, _)| r.0 == reveal.id && n.size().y > 0.0);
     let Some((_, list, list_at, mut pos)) = q_scroll
         .iter_mut()
-        .find(|(n, ..)| n.as_str() == "instances-pane")
+        .find(|(n, ..)| n.as_str() == "feature-scroll")
     else {
         return;
     };

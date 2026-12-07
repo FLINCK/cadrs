@@ -2070,8 +2070,8 @@ fn assembly_keys(
                         .toggle_all(&model);
                 });
             }
-            // A14.4: show mates mode.
-            KeyCode::KeyH if !shift => {
+            // A14.4: show mates mode (a studio with parts of its own hides with H instead).
+            KeyCode::KeyH if !shift && instances_only(&doc) => {
                 commands.queue(|world: &mut World| {
                     let mut d = world.resource_mut::<mate_display::MateDisplay>();
                     d.mode = !d.mode;

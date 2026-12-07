@@ -1354,6 +1354,31 @@ pub fn pointer_over_viewport(hover: &HoverMap, q_area: &Query<Entity, With<Viewp
     q_area.iter().any(|e| hits.contains_key(&e))
 }
 
+/// What a rotate drag starting at the screen offset `at` turns about: the part under it, else
+/// (a drag started on the background) the part at the middle of the view or nearest to it,
+/// `half` being half the viewport's size. A view zoomed in on a detail turns about the detail,
+/// not about a focus far behind it.
+pub(crate) fn orbit_point(
+    parts: &crate::parts::PartCache,
+    view: &ViewState,
+    at: Vec2,
+    half: Vec2,
+) -> Option<Vec3> {
+    part_point(parts, view, at).or_else(|| {
+        let ring = |r: f32| {
+            (0..8).map(move |k| {
+                let a = k as f32 * std::f32::consts::FRAC_PI_4;
+                Vec2::new(a.cos() * half.x, a.sin() * half.y) * r
+            })
+        };
+        std::iter::once(Vec2::ZERO)
+            .chain(ring(0.2))
+            .chain(ring(0.45))
+            .chain(ring(0.75))
+            .find_map(|o| part_point(parts, view, o))
+    })
+}
+
 /// The point on a part under the screen offset `at` (from the viewport's centre), if any: what
 /// a rotate drag starting there turns about.
 pub(crate) fn part_point(
@@ -1481,7 +1506,7 @@ fn viewport_pointer(
                             prefs
                                 .0
                                 .orbit_about_pointer
-                                .then(|| part_point(&parts, &view.view, at))
+                                .then(|| orbit_point(&parts, &view.view, at, rect.0.size() / 2.0))
                                 .flatten(),
                         );
                     }

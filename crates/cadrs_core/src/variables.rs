@@ -700,6 +700,7 @@ pub fn slots(kind: &mut FeatureKind, f: &mut dyn FnMut(Slot<'_>)) {
             }
         }
         FeatureKind::TagForm(_)
+        | FeatureKind::Placed(_)
         | FeatureKind::Variable(_)
         | FeatureKind::Fill(_)
         | FeatureKind::Enclose(_)

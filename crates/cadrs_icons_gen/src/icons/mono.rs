@@ -481,6 +481,15 @@ pub fn part() -> Vec<String> {
     cube(12.0, 12.0, 9.3)
 }
 
+pub fn part_derived() -> Vec<String> {
+    let mut out = cube(13.6, 10.2, 7.6);
+    out.extend(els![
+        line(1.6, 20.6, 8.6, 16.0, ""),
+        path("M4.6 14.9 L8.6 16 L7.2 19.9", "", ""),
+    ]);
+    out
+}
+
 pub fn sketch() -> Vec<String> {
     // A pencil, and the line it draws.
     els![

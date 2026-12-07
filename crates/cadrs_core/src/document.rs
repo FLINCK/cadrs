@@ -958,9 +958,13 @@ impl Feature {
         }
     }
 
-    /// True for features that make or change parts (everything but sketches and variables).
+    /// True for features that make or change parts (everything but sketches, variables and
+    /// what the studio places).
     pub fn is_part_feature(&self) -> bool {
-        !matches!(self.kind, FeatureKind::Sketch(_) | FeatureKind::Variable(_))
+        !matches!(
+            self.kind,
+            FeatureKind::Sketch(_) | FeatureKind::Variable(_) | FeatureKind::Placed(_)
+        )
     }
 
     /// A feature is valid when it can regenerate; an invalid one shows red in the feature
@@ -1007,6 +1011,7 @@ impl Feature {
             FeatureKind::FrameTrim(x) => x.problem().is_none(),
             FeatureKind::CutList(x) => x.problem().is_none(),
             FeatureKind::Variable(x) => x.problem().is_none(),
+            FeatureKind::Placed(_) => true,
             FeatureKind::SheetMetalModel(x) => x.problem().is_none(),
             FeatureKind::ModifyJoint(x) => x.problem().is_none(),
             FeatureKind::SheetMetalLoft(x) => x.problem().is_none(),
@@ -1061,6 +1066,7 @@ impl Feature {
             FeatureKind::FrameTrim(x) => x.problem(),
             FeatureKind::CutList(x) => x.problem(),
             FeatureKind::Variable(x) => x.problem(),
+            FeatureKind::Placed(_) => None,
             FeatureKind::SheetMetalModel(x) => x.problem(),
             FeatureKind::ModifyJoint(x) => x.problem(),
             FeatureKind::SheetMetalLoft(x) => x.problem(),
@@ -1288,6 +1294,7 @@ impl Feature {
             | FeatureKind::Draft(_)
             | FeatureKind::Transform(_)
             | FeatureKind::Import(_)
+            | FeatureKind::Placed(_)
             | FeatureKind::Variable(_) => {}
             FeatureKind::Image(x) => x.parents().into_iter().for_each(&mut add),
             FeatureKind::Derived(x) => x.parents().into_iter().for_each(&mut add),
@@ -1511,6 +1518,8 @@ pub enum FeatureKind {
     CutList(crate::frame::CutListFeature),
     /// A variable, `#name = expression` (P3F.4, P5.2; [`crate::variables`]).
     Variable(crate::variables::VariableFeature),
+    /// An instance or a mate the studio places ([`crate::assembly::placed`]).
+    Placed(crate::assembly::placed::PlacedFeature),
     /// A sheet metal model: Convert, Extrude or Thicken (P3I.2, SM2; [`crate::sheetmetal`]).
     SheetMetalModel(crate::sheetmetal::SheetMetalModelFeature),
     /// A sheet metal joint made a bend, a rip or a tangent joint (P3I.3, SM6.4;

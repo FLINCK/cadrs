@@ -1540,10 +1540,17 @@ fn draw_silhouettes(
     mut outlines: Local<HashMap<usize, (std::sync::Arc<Solid>, Outline)>>,
 ) {
     let Some(doc) = doc else { return };
-    if super::active_assembly(&doc).is_none() {
+    // (Any studio: a part it builds is outlined when selected as an instance is.)
+    if !doc.active_element().is_some_and(|e| e.is_studio()) {
         return;
     }
-    let mut ids: Vec<InstanceId> = selection.0.iter().filter_map(super::instance_of).collect();
+    // (A picked face, edge or vertex shows as itself, not as its part.)
+    let mut ids: Vec<InstanceId> = selection
+        .0
+        .iter()
+        .filter(|p| matches!(p, Pick::Part(_)))
+        .filter_map(super::instance_of)
+        .collect();
     if let Some(f) = triad.frame.filter(|_| !triad.hidden) {
         ids.push(f.instance);
     }

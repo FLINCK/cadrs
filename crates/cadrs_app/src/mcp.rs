@@ -1605,8 +1605,23 @@ pub(crate) fn describe_with(
     let config = e
         .configuration()
         .and_then(|_| crate::mcp_config::describe(world, e.id).ok());
+    let bar = e.rollback_index().min(features.len());
     after_build(world, e.active_features(), move |b| {
         out["part_studio"] = studio_state(&name, &features, &props, b);
+        // Where the rollback bar is, and which features it holds back.
+        out["part_studio"]["rollback"] = json!({
+            "index": bar,
+            "features": features.len(),
+            "last_built": bar.checked_sub(1).and_then(|i| features.get(i)).map(|f| f.name.clone()),
+            "next": features.get(bar).map(|f| f.name.clone()),
+        });
+        if let Some(rows) = out["part_studio"]["features"].as_array_mut()
+            && rows.len() == features.len()
+        {
+            for row in rows.iter_mut().skip(bar) {
+                row["rolled_back"] = json!(true);
+            }
+        }
         if let Some(c) = config {
             out["part_studio"]["configuration"] = c;
         }

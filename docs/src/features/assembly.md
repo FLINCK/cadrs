@@ -25,18 +25,27 @@ Mates aren't solved continuously while their dialog is open: picking, flipping a
 offset place the moving instance for that mate only. **Solve** in the mate dialog solves every
 mate, and ✓ solves everything and adds the mate as one undo step.
 
-Mates, groups and relations are listed under **Mate Features** in the panel on the left.
+Mates, groups and relations are rows of the feature list in the panel on the left, after the
+instances they hold.
 Double-click one to edit it, or right-click it for **Edit…**, **Reset** (back to where the mate
-was made), **Apply limit position**, **Suppress**, **Animate…** and more. The Instances list
-shows how many degrees of freedom each instance has left.
+was made), **Apply limit position**, **Suppress**, **Animate…** and more. An instance's row shows how
+many degrees of freedom it has left.
+
+Every mate is drawn in the view where it holds its parts, as a green mark of its type: a
+crossed box for Fastened, a ring about its axis for Revolute, a block on an arrow for Slider, a
+ring on an arrow for Cylindrical, a pin in a slot for Pin slot, a plate with two arrows for
+Planar, three rings for Ball, two lines for Parallel, a circle on a line for Tangent and a
+centre line between two walls for Width. A mate that doesn't hold is drawn red. An assembly of
+more than 400 mates draws them for the mates that are shown only.
 
 ## Parts and instances in one studio
 
 A Part Studio and an assembly are the same kind of tab. Any studio can hold features that build
 parts, instances of other studios' parts, and mates between them, so a bench can be modelled
-where its drawers are placed. The panel on the left lists all of it: the features (**Nodes**),
-then **Instances**, **Mate Features** and **Parts**. The tab bar's **+** menu makes one with
-**Create CAD Studio**.
+where its drawers are placed. The panel on the left lists all of it in one list, everything
+the view shows: the features, then each part placed from another studio (a row with the
+Derived icon), then the mates. **Parts** under it lists the parts the studio builds itself. The
+tab bar's **+** menu makes one with **Create CAD Studio**.
 
 - The toolbar's **Assembly** tab holds Insert, Mate and the other tools of this page; with icons
   only, they follow the modelling tools.
@@ -173,7 +182,7 @@ The dialog's choices:
 - **Owner entity:** the instance the connector belongs to and moves with.
 - **Flip primary axis** and **Reorient secondary axis (90°)** at the bottom.
 
-A mate's own connectors can be adjusted the same way: expand the mate in Mate Features,
+A mate's own connectors can be adjusted the same way: expand the mate in the feature list,
 right-click a connector and choose **Edit**. The mate's instance follows the change.
 
 ## Relation
@@ -188,7 +197,7 @@ A relation ties the motion of one mate to another's. Choose it from the toolbar,
 | **Screw** | One Cylindrical mate: its turn drives its slide. | **Pitch:** the travel per turn. |
 | **Linear** | Two sliding mates (Slider, Cylindrical or Pin slot). | **Ratio:** how far the second slides for each mm the first does. |
 
-Fill the **Mates** field by clicking mates in the Mate Features list or their glyphs in the
+Fill the **Mates** field by clicking mates in the feature list or their glyphs in the
 view. A mate of the wrong type is refused with a message saying why. **Reverse direction** turns
 the relation the other way (for Screw, a left-hand thread).
 
@@ -224,7 +233,7 @@ A place matches a hole's rim when it is a circular edge of the same size, on a p
 at the same height along it. It matches a cylinder when it is a cylinder of the same radius on a
 parallel axis. An instance with no mate to another instance can't be replicated.
 
-"Replicate 1" is listed under Mate Features, and its copies under a row of their own in the
+"Replicate 1" is listed with the mates, and its copies under a row of their own in the
 Instances list. To change it, right-click it and choose **Edit…**: click a copy to take it out
 (it is drawn as a ghost), click the ghost to bring it back, or pick more holes.
 
@@ -240,7 +249,7 @@ To put an instance in each of a ring of holes, use **Replicate**.
 
 ## Animate
 
-Animate plays a mate's motion. Right-click a mate that can move in Mate Features and choose
+Animate plays a mate's motion. Right-click a mate that can move in the feature list and choose
 **Animate…**. (The ▶ button in the mate dialog plays the mate's first motion once, through its
 range and back.)
 
@@ -424,7 +433,7 @@ instance keeps its exact geometry, and mates, measurements and exports use it.
   drawn as, so more than a million parts in view are more than that). **Preferences › Interface › Display quality** sets
   one quality for every part instead (Draft, Low, Medium or Full), whatever it costs. An
   exported image is always drawn in full.
-- The **Mate Features** list builds the rows near what it shows, as the Instances list does.
+- The mates' rows are built near what the list shows, as the instances' are.
 - Building a big assembly from **subassemblies** keeps the document small: a module placed a
   hundred times is stored once.
 - A document with more than 5,000 instances is stored with each instance on a line of its

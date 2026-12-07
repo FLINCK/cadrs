@@ -28,6 +28,7 @@ pub mod items;
 pub mod machine;
 pub mod managed_context;
 pub mod mate;
+pub mod placed;
 pub mod positions;
 pub mod relation;
 pub mod replace;

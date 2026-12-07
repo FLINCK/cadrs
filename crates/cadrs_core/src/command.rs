@@ -299,6 +299,8 @@ impl History {
         crate::derived::refresh(doc);
         // Assembly instances' configured copies of their Part Studios.
         crate::configuration::refresh_copies(doc);
+        // What a studio places has its entries in the feature list.
+        crate::assembly::placed::sync(doc);
         drop(deferring);
         let after = Snapshot::take(doc, scope)?;
         if after == before {

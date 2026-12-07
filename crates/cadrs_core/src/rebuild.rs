@@ -3087,7 +3087,9 @@ impl Rebuilder {
             return r.unwrap_or_else(fail);
         }
         match &f.kind {
-            FeatureKind::Sketch(_) | FeatureKind::Variable(_) => fail(String::new()),
+            FeatureKind::Sketch(_) | FeatureKind::Variable(_) | FeatureKind::Placed(_) => {
+                fail(String::new())
+            }
             FeatureKind::DeletePart(d) => {
                 let mut next = (**state).clone();
                 let missing = d.parts.iter().filter(|p| state.part(**p).is_none()).count();

@@ -2996,7 +2996,7 @@ fn remember_feature_split(
     }
 }
 
-/// The mates of a studio, under its features (shown while it has some).
+/// The mates of a studio, in its feature list (shown while it has some).
 #[derive(Component)]
 pub struct MatesSection;
 
@@ -3004,10 +3004,21 @@ pub struct MatesSection;
 #[derive(Component)]
 pub struct OwnPartsSection;
 
-/// The instances of a studio, their items and loads, in the lower pane (shown while it has
-/// some).
+/// The instances of a studio, in its feature list (shown while it has some).
 #[derive(Component)]
 pub struct InstancesSection;
+
+/// The row of the whole assembly, shown in a studio that only places parts.
+#[derive(Component)]
+pub struct PlacedOnly;
+
+/// A studio's items and loads, shown while it has some or only places parts.
+#[derive(Component)]
+pub struct PlacedExtras;
+
+/// The feature list's pane, which fills the panel of a studio with no parts of its own.
+#[derive(Component)]
+pub struct FeaturesPane;
 
 /// A studio's panel: its nodes in order (the features, then the mates) over its parts and
 /// instances.
@@ -3023,6 +3034,7 @@ fn studio_panel(
     let features = p
         .spawn((
             Name::new("features-pane"),
+            FeaturesPane,
             Node {
                 height: height.map_or(Val::Percent(65.0), Val::Px),
                 flex_shrink: 0.0,
@@ -3192,41 +3204,7 @@ fn studio_panel(
                                     },
                                 ));
                                 // The rollback bar is one of the feature rows (P3.9: it can be dragged between them).
-                                // P3B.2: the mates and groups (`crate::assembly::mates_list`).
-                                tree.spawn((
-                                    Name::new("mates-section"),
-                                    MatesSection,
-                                    Node {
-                                        display: Display::None,
-                                        flex_direction: FlexDirection::Column,
-                                        flex_shrink: 0.0,
-                                        ..default()
-                                    },
-                                ))
-                                .with_children(|pane| {
-                                    pane.spawn((
-                                        TreeItem::new(
-                                            "mate-features",
-                                            tr_with("asm-mate-features-count", &[("count", "0")]),
-                                        )
-                                        .disclosure(Some(true))
-                                        .left(2.0)
-                                        .build(t),
-                                        crate::assembly::mates_list::MateFeaturesHeader,
-                                    ));
-                                    pane.spawn((
-                                        Name::new("mate-rows"),
-                                        crate::assembly::mates_list::MateRows,
-                                        // (A long list builds the rows near what it shows.)
-                                        cadrs_ui::virtual_rows::VirtualRows::new(
-                                            crate::assembly::mates_list::MATE_ROW_PITCH,
-                                        ),
-                                        Node {
-                                            flex_direction: FlexDirection::Column,
-                                            ..default()
-                                        },
-                                    ));
-                                });
+                                placed_rows(tree, t);
                             });
                     })
                     .id();
@@ -3245,6 +3223,7 @@ fn studio_panel(
     // Lower pane: parts, scrolling on its own.
     p.spawn((
         Name::new("parts-pane"),
+        OwnPartsSection,
         Node {
             flex_grow: 1.0,
             min_height: Val::Px(0.0),
@@ -3256,7 +3235,6 @@ fn studio_panel(
     .with_children(|pane| {
         let own = &mut pane.spawn((
             Name::new("own-parts"),
-            OwnPartsSection,
             Node {
                 flex_grow: 1.0,
                 flex_basis: Val::Px(0.0),
@@ -3288,41 +3266,23 @@ fn studio_panel(
                 list,
             ));
         });
-        instance_list(pane, t, name);
     });
 }
 
-/// Shows the sections of a studio's panel that it has something for: its mates, its own
-/// parts, its instances. An Assembly of an earlier document, which builds no parts, has the
-/// instances' section from the start.
+/// Shows the sections of a studio's panel that it has something for: its instances and mates
+/// in the feature list, its own parts under it.
 #[allow(clippy::type_complexity)]
 fn sync_studio_sections(
     doc: Option<Res<ActiveDocument>>,
     ghosts: Res<crate::assembly::AssemblyParts>,
-    mut q_mates: Query<
+    mut q: Query<(
         &mut Node,
-        (
-            With<MatesSection>,
-            Without<OwnPartsSection>,
-            Without<InstancesSection>,
-        ),
-    >,
-    mut q_own: Query<
-        &mut Node,
-        (
-            With<OwnPartsSection>,
-            Without<MatesSection>,
-            Without<InstancesSection>,
-        ),
-    >,
-    mut q_instances: Query<
-        &mut Node,
-        (
-            With<InstancesSection>,
-            Without<MatesSection>,
-            Without<OwnPartsSection>,
-        ),
-    >,
+        Has<OwnPartsSection>,
+        Has<PlacedOnly>,
+        Has<PlacedExtras>,
+        Has<FeaturesPane>,
+        Has<FeatureSplitter>,
+    )>,
 ) {
     let Some(el) = doc.as_deref().and_then(|d| d.active_element()) else {
         return;
@@ -3332,34 +3292,27 @@ fn sync_studio_sections(
     };
     let legacy = matches!(el.kind, cadrs_core::ElementKind::Assembly);
     let instances = legacy || asm.instances.iter().any(|i| !i.own) || !ghosts.ghosts.is_empty();
-    let mates = legacy || !asm.mates.is_empty();
     let own = el.has_own_parts() || !instances;
-    let show = |on: bool| if on { Display::Flex } else { Display::None };
-    for mut n in &mut q_mates {
-        if n.display != show(mates) {
-            n.display = show(mates);
+    let placed_only = instances && !el.has_own_parts();
+    let extras = placed_only || !asm.items.is_empty();
+    for (mut n, is_own, is_root, is_extras, pane, splitter) in &mut q {
+        if pane {
+            // (With no parts under it the list takes the panel.)
+            let grow = if own { 0.0 } else { 1.0 };
+            if n.flex_grow != grow {
+                n.flex_grow = grow;
+            }
+            continue;
         }
-    }
-    // Beside instances the studio's own parts take the rows they need, so the pane reads as one
-    // list: the parts, then what is placed among them.
-    let (grow, basis, most) = if instances {
-        (0.0, Val::Auto, Val::Percent(45.0))
-    } else {
-        (1.0, Val::Px(0.0), Val::Auto)
-    };
-    for mut n in &mut q_own {
-        if n.display != show(own) {
-            n.display = show(own);
-        }
-        if n.flex_grow != grow {
-            n.flex_grow = grow;
-            n.flex_basis = basis;
-            n.max_height = most;
-        }
-    }
-    for mut n in &mut q_instances {
-        if n.display != show(instances) {
-            n.display = show(instances);
+        let on = match () {
+            _ if is_own || splitter => own,
+            _ if is_root => placed_only,
+            _ if is_extras => extras,
+            _ => continue,
+        };
+        let display = if on { Display::Flex } else { Display::None };
+        if n.display != display {
+            n.display = display;
         }
     }
 }
@@ -3384,225 +3337,90 @@ fn tree_guide_tick(t: &Theme) -> impl Bundle {
     )
 }
 
-fn instance_list(p: &mut ChildSpawnerCommands, t: &Theme, assembly_name: &str) {
-    // Final regression judge (ex3_structure 24, bom 01): a long list showed no scrollbar and its
-    // last row was cut at the tab strip. It scrolls like the feature list now, with the slim
-    // scrollbar at its right edge while it overflows.
-    p.spawn((
-        Name::new("instances-scroll-frame"),
-        InstancesSection,
+/// A studio's items and loads, in its feature list under the features.
+fn placed_rows(tree: &mut ChildSpawnerCommands, t: &Theme) {
+    tree.spawn((
+        Name::new("placed-extras"),
+        PlacedExtras,
         Node {
             display: Display::None,
-            flex_grow: 1.0,
-            flex_basis: Val::Px(0.0),
-            min_height: Val::Px(0.0),
             flex_direction: FlexDirection::Column,
+            flex_shrink: 0.0,
             ..default()
         },
     ))
-    .with_children(|frame| {
-        // The filter stays put above the scrolling lists, clear of their scrollbar.
-        frame
-            .spawn(Node {
-                height: Val::Px(34.0),
-                flex_shrink: 0.0,
-                padding: UiRect::new(Val::Px(7.0), Val::Px(7.0), Val::Px(4.0), Val::ZERO),
-                align_items: AlignItems::Center,
-                column_gap: Val::Px(6.0),
+    .with_children(|pane| {
+        // P3B.8 (A1.7): the Items group, with its + and rows (`crate::assembly::items`).
+        pane.spawn((
+            TreeItem::new(
+                "assembly-items",
+                tr_with("asm-items-count", &[("count", "0")]),
+            )
+            .disclosure(Some(true))
+            .left(2.0)
+            .build(t),
+            crate::assembly::items::ItemsHeader,
+            ContextMenuTarget,
+        ))
+        .with_children(|h| {
+            h.spawn(Node {
+                flex_grow: 1.0,
                 ..default()
-            })
-            .with_children(|r| {
-                r.spawn((icon("filter", 18.0, t.tool_foreground), Pickable::IGNORE));
-                r.spawn(
-                    TextInput::new("instance-filter")
-                        .placeholder(tr("shell-doc-filter-by-name"))
-                        .height(28.0)
-                        .width(Val::Px(118.0))
-                        .build(t),
-                );
-                r.spawn(
-                    ToolButton::new("instance-list-view", "list")
-                        .icon_size(18.0)
-                        .selected(true)
-                        .tooltip(tr("shell-doc-list-view"))
-                        .build(t),
-                );
             });
-        // The lists and their scrollbar, under the filter.
-        frame
-            .spawn((
-                Name::new("instances-lists"),
-                Node {
-                    flex_grow: 1.0,
-                    min_height: Val::Px(0.0),
-                    flex_direction: FlexDirection::Column,
-                    ..default()
-                },
-            ))
-            .with_children(|frame| {
-                let list = frame
-                    .spawn((
-                        Name::new("instances-pane"),
-                        bevy::ui_widgets::ScrollArea,
-                        cadrs_ui::scrollbar::ScrollGutter(6.0),
-                        Node {
-                            flex_grow: 1.0,
-                            flex_direction: FlexDirection::Column,
-                            // A long assembly's lists scroll (Ex2 has 17 instances and 14 mates).
-                            min_height: Val::Px(0.0),
-                            overflow: Overflow::scroll_y(),
-                            ..default()
-                        },
-                    ))
-                    .with_children(|pane| {
-                        pane.spawn((
-                            Name::new("instances-header"),
-                            Node {
-                                height: Val::Px(28.0),
-                                flex_shrink: 0.0,
-                                padding: UiRect::new(
-                                    Val::Px(4.0),
-                                    Val::Px(12.0),
-                                    Val::ZERO,
-                                    Val::ZERO,
-                                ),
-                                align_items: AlignItems::Center,
-                                ..default()
-                            },
-                        ))
-                        .with_children(|h| {
-                            h.spawn((
-                                t.text(
-                                    tr_with("asm-instances-count", &[("count", "0")]),
-                                    t.font_base,
-                                    FontWeight::BOLD,
-                                    t.foreground,
-                                ),
-                                Node {
-                                    flex_grow: 1.0,
-                                    ..default()
-                                },
-                                crate::assembly::list::InstanceCount,
-                            ));
-                            header_button(
-                                h,
-                                "instance-new-folder",
-                                "folder-new",
-                                &tr("common-new-folder"),
-                                t,
-                                0.0,
-                            );
-                        });
-                        // P3B.1: the root row selects the whole assembly (Mass properties measures it).
-                        pane.spawn((
-                            TreeItem::new("instance-root", assembly_name)
-                                .icon("assembly", 16.0)
-                                .icon_color(t.tool_foreground)
-                                .left(4.0)
-                                .build(t),
-                            PickRow(Pick::Assembly),
-                            crate::assembly::list::RootRow,
-                        ));
-                        pane.spawn((
-                            TreeItem::new("instance-origin", tr("shell-doc-origin"))
-                                .icon("origin", 12.0)
-                                .muted(true)
-                                .left(22.0)
-                                .build(t),
-                            PickRow(Pick::Origin),
-                        ));
-                        // The instances' rows (P3B.1, `crate::assembly::list`).
-                        pane.spawn((
-                            Name::new("instance-rows"),
-                            crate::assembly::list::InstanceRows,
-                            cadrs_ui::virtual_rows::VirtualRows::new(
-                                crate::assembly::list::INSTANCE_ROW_PITCH,
-                            ),
-                            Node {
-                                flex_direction: FlexDirection::Column,
-                                ..default()
-                            },
-                        ));
-                        // P3B.8 (A1.7): the Items group, with its + and rows (`crate::assembly::items`).
-                        pane.spawn((
-                            TreeItem::new(
-                                "assembly-items",
-                                tr_with("asm-items-count", &[("count", "0")]),
-                            )
-                            .disclosure(Some(true))
-                            .left(2.0)
-                            .build(t),
-                            crate::assembly::items::ItemsHeader,
-                            ContextMenuTarget,
-                        ))
-                        .with_children(|h| {
-                            h.spawn(Node {
-                                flex_grow: 1.0,
-                                ..default()
-                            });
-                            h.spawn(
-                                IconButton::new("assembly-items-add", "plus")
-                                    .tooltip(tr("shell-doc-add-item"))
-                                    .build(t),
-                            )
-                            .entry::<Node>()
-                            .and_modify(|mut n| {
-                                n.width = Val::Px(18.0);
-                                n.height = Val::Px(18.0);
-                                n.margin.right = Val::Px(8.0);
-                            });
-                        });
-                        pane.spawn((
-                            Name::new("item-rows"),
-                            crate::assembly::items::ItemRows,
-                            Node {
-                                flex_direction: FlexDirection::Column,
-                                ..default()
-                            },
-                        ));
-                        // P3F.5 (A1.7): the simulation's loads (`crate::simulation_area`).
-                        pane.spawn((
-                            TreeItem::new(
-                                "assembly-loads",
-                                tr_with("model-sim-loads-count", &[("count", "0")]),
-                            )
-                            .disclosure(Some(true))
-                            .left(2.0)
-                            .build(t),
-                            crate::simulation_area::LoadsHeader,
-                        ));
-                        pane.spawn((
-                            Name::new("load-rows"),
-                            crate::simulation_area::LoadRows,
-                            Node {
-                                flex_direction: FlexDirection::Column,
-                                ..default()
-                            },
-                        ));
-                        pane.spawn((
-                            crate::assembly::list::EmptyHint,
-                            Name::new("assembly-empty-hint"),
-                            t.text(
-                                tr("shell-doc-insert-to-start"),
-                                t.font_base,
-                                FontWeight::NORMAL,
-                                t.subtle_foreground,
-                            ),
-                            Translated("shell-doc-insert-to-start"),
-                            Node {
-                                margin: UiRect::new(
-                                    Val::Px(8.0),
-                                    Val::ZERO,
-                                    Val::Px(10.0),
-                                    Val::ZERO,
-                                ),
-                                ..default()
-                            },
-                        ));
-                    })
-                    .id();
-                frame.spawn(cadrs_ui::vertical_scrollbar(t, "instances-scrollbar", list));
+            h.spawn(
+                IconButton::new("assembly-items-add", "plus")
+                    .tooltip(tr("shell-doc-add-item"))
+                    .build(t),
+            )
+            .entry::<Node>()
+            .and_modify(|mut n| {
+                n.width = Val::Px(18.0);
+                n.height = Val::Px(18.0);
+                n.margin.right = Val::Px(8.0);
             });
+        });
+        pane.spawn((
+            Name::new("item-rows"),
+            crate::assembly::items::ItemRows,
+            Node {
+                flex_direction: FlexDirection::Column,
+                ..default()
+            },
+        ));
+        // P3F.5 (A1.7): the simulation's loads (`crate::simulation_area`).
+        pane.spawn((
+            TreeItem::new(
+                "assembly-loads",
+                tr_with("model-sim-loads-count", &[("count", "0")]),
+            )
+            .disclosure(Some(true))
+            .left(2.0)
+            .build(t),
+            crate::simulation_area::LoadsHeader,
+        ));
+        pane.spawn((
+            Name::new("load-rows"),
+            crate::simulation_area::LoadRows,
+            Node {
+                flex_direction: FlexDirection::Column,
+                ..default()
+            },
+        ));
+        pane.spawn((
+            crate::assembly::list::EmptyHint,
+            Name::new("assembly-empty-hint"),
+            t.text(
+                tr("shell-doc-insert-to-start"),
+                t.font_base,
+                FontWeight::NORMAL,
+                t.subtle_foreground,
+            ),
+            Translated("shell-doc-insert-to-start"),
+            Node {
+                margin: UiRect::new(Val::Px(8.0), Val::ZERO, Val::Px(10.0), Val::ZERO),
+                ..default()
+            },
+        ));
     });
 }
 
@@ -4596,6 +4414,8 @@ enum RowKind {
     ModifyJoint,
     /// P3I.9: a Sheet metal loft, Form or Tag (its icon).
     Sm9(&'static str),
+    /// An instance or a mate the studio places, with its icon.
+    Placed(&'static str),
     /// P3I.4: Flange, Hem, Make joint (their icon).
     SheetMetal(&'static str),
     /// P3I.5: a sheet metal feature after it (its icon).
@@ -4604,6 +4424,39 @@ enum RowKind {
 
 /// How a feature's row looks by its kind alone (a sketch's: [`RowKind::Sketch`], which the list
 /// shows consumed or referenced as the rebuild found it).
+/// The icon of a placed entry's row: the derived part's, or the mate's by its type.
+fn placed_icon(doc: &ActiveDocument, kind: &cadrs_core::FeatureKind) -> &'static str {
+    use cadrs_core::assembly::placed::Placed;
+    match kind {
+        cadrs_core::FeatureKind::Placed(p) => match p.target {
+            Placed::Instance(_) => "part-derived",
+            Placed::Mate(m) => crate::assembly::mates_list::type_icon(
+                doc.active_element()
+                    .and_then(|e| e.studio_assembly())
+                    .and_then(|a| a.mate(m))
+                    .and_then(|f| f.mate())
+                    .map(|m| m.mate_type),
+            ),
+        },
+        _ => "part",
+    }
+}
+
+/// What a placed entry's row stands for: its instance or its mate.
+fn placed_target(
+    doc: &ActiveDocument,
+    id: FeatureId,
+) -> Option<cadrs_core::assembly::placed::Placed> {
+    doc.active_element()?
+        .features()
+        .iter()
+        .find(|f| f.id == id)
+        .and_then(|f| match &f.kind {
+            cadrs_core::FeatureKind::Placed(p) => Some(p.target),
+            _ => None,
+        })
+}
+
 fn row_kind(kind: &cadrs_core::FeatureKind) -> RowKind {
     match kind {
         cadrs_core::FeatureKind::Extrude(_) => RowKind::Extrude,
@@ -4651,6 +4504,7 @@ fn row_kind(kind: &cadrs_core::FeatureKind) -> RowKind {
         cadrs_core::FeatureKind::Fill(_) => RowKind::Fill,
         cadrs_core::FeatureKind::Enclose(_) => RowKind::Enclose,
         cadrs_core::FeatureKind::Variable(_) => RowKind::Variable,
+        cadrs_core::FeatureKind::Placed(_) => RowKind::Placed("part-derived"),
         cadrs_core::FeatureKind::SheetMetalModel(_) => RowKind::SheetMetalModel,
         cadrs_core::FeatureKind::ModifyJoint(_) => RowKind::ModifyJoint,
         k @ (cadrs_core::FeatureKind::SheetMetalLoft(_)
@@ -4723,7 +4577,7 @@ impl RowKind {
             RowKind::Variable => "variables",
             RowKind::SheetMetalModel => "sheet-metal-model",
             RowKind::ModifyJoint => "sheet-metal-modify-joint",
-            RowKind::Sm9(icon) => icon,
+            RowKind::Sm9(icon) | RowKind::Placed(icon) => icon,
             RowKind::SheetMetal(icon) => icon,
             RowKind::SheetMetalTool(icon) => icon,
             RowKind::DirectEdit(icon) => icon,
@@ -4765,9 +4619,10 @@ fn rebuild_feature_rows(
         Option<Res<crate::applied::AppliedSession>>,
         Res<crate::WorkspaceUnits>,
     ),
-    (deps, over): (
+    (deps, over, mate_errors): (
         Res<crate::feature_list::ShowDependencies>,
         Res<crate::parts::PartOverride>,
+        Res<crate::assembly::mates_list::MateErrors>,
     ),
     (derived_open, link_status, derived_session, components_open, folders_closed): (
         Res<crate::derived_ui::DerivedOpen>,
@@ -4812,6 +4667,7 @@ fn rebuild_feature_rows(
         || units.is_changed()
         || deps.is_changed()
         || over.is_changed()
+        || mate_errors.is_changed()
         || derived_open.is_changed()
         || link_status.is_changed()
         || derived_session.as_ref().is_some_and(|r| r.is_changed())
@@ -4857,6 +4713,8 @@ fn rebuild_feature_rows(
                 RowKind::Sketch if cache.preview_sketches.contains(&f.id) => {
                     RowKind::ReferencedSketch
                 }
+                // A mate has its type's icon.
+                RowKind::Placed(_) => RowKind::Placed(placed_icon(&doc, &f.kind)),
                 k => k,
             };
             // A feature the rebuild failed (P3.1): red, with the reason as its tooltip. A
@@ -4973,6 +4831,27 @@ fn rebuild_feature_rows(
             Some((f.id, open, children, icon, summary))
         })
         .collect();
+    // A mate that doesn't hold, or lost what it was on, is red as a failed feature is.
+    let mut features = features;
+    for (row, f) in features.iter_mut().zip(all.iter()) {
+        use cadrs_core::assembly::placed::Placed;
+        let cadrs_core::FeatureKind::Placed(p) = &f.kind else {
+            continue;
+        };
+        let Placed::Mate(m) = p.target else { continue };
+        let why = mate_errors.lost.get(&m).cloned().or_else(|| {
+            mate_errors.unsatisfied.get(&m).map(|miss| {
+                tr_with(
+                    "asm-mates-doesnt-hold",
+                    &[("miss", &format!("{miss:.2} mm"))],
+                )
+            })
+        });
+        if let Some(why) = why {
+            row.2 = false;
+            row.5 = Some(why);
+        }
+    }
     let key = (
         features,
         editing,
@@ -5234,6 +5113,23 @@ fn rebuild_feature_rows(
                     cadrs_ui::Tooltip::error(failed.clone().unwrap_or_default()),
                     || failed.is_some(),
                 );
+                // A placed entry's row is its instance's or its mate's too: their menus, their
+                // selection and the view's highlight.
+                if matches!(*kind, RowKind::Placed(_)) {
+                    use cadrs_core::assembly::placed::Placed;
+                    match placed_target(&doc, *id) {
+                        Some(Placed::Instance(i)) => {
+                            row.insert((
+                                crate::assembly::list::InstanceRow(i),
+                                PickRow(Pick::Part(crate::assembly::occurrence_part(i))),
+                            ));
+                        }
+                        Some(Placed::Mate(m)) => {
+                            row.insert(crate::assembly::mates_list::MateRow(m));
+                        }
+                        None => {}
+                    }
+                }
                 // A sketch's status beside its row while it is hovered, as Onshape shows it ("Sketch 4
                 // (Hidden) is not fully defined"); the viewport draws its curves in the hover orange.
                 if kind.is_sketch() && failed.is_none() && warning.is_none() {
@@ -5645,6 +5541,13 @@ fn on_feature_double_click(
     if let Ok(row) = q.get(ev.entity) {
         let id = row.0;
         commands.queue(move |world: &mut World| {
+            // (A placed entry's row is edited as its instance or mate.)
+            if world
+                .get_resource::<ActiveDocument>()
+                .is_some_and(|d| placed_target(d, id).is_some())
+            {
+                return;
+            }
             edit_feature(world, id);
             // A sketch opened this way is looked at square on, all of it in view.
             if world
@@ -5828,6 +5731,13 @@ fn on_feature_context_menu(
     let Ok(row) = q.get(ev.entity) else {
         return;
     };
+    // (A placed entry's row has its instance's or mate's menu.)
+    if doc
+        .as_deref()
+        .is_some_and(|d| placed_target(d, row.0).is_some())
+    {
+        return;
+    }
     // Features on the clipboard (`crate::tab_clipboard`): "Paste <features> from <document>".
     let paste = tabs
         .peek(clipboard.as_deref_mut())
