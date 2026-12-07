@@ -1677,3 +1677,40 @@ fn a_cylinder_healed_to_a_b_spline_has_its_rim_rounded_by_a_torus() {
         },
     );
 }
+
+/// A disc (r 10) with a hole (r 4) touching its rim from inside at one point, exactly or a hair
+/// short of it (as a sketch's Tangent constraint solves it), extruded, and the cylinder that
+/// fills the hole: the hole's wall touches the disc's along a line. United, in either order,
+/// they are the whole cylinder.
+#[test]
+fn a_cylinder_filling_a_hole_tangent_to_the_rim_unites_into_the_cylinder() {
+    let (r, q, h) = (10.0_f64, 4.0_f64, 5.0_f64);
+    let want = PI * r * r * h;
+    for gap in [0.0_f64, 1e-9, 1e-7, 1e-6] {
+        for at in [0.0_f64, 1.1, 2.5, -2.0] {
+            for disc_first in [false, true] {
+                let mut k = NativeKernel::new();
+                let (x, y) = ((r - q - gap) * at.cos(), (r - q - gap) * at.sin());
+                let ring = extrude(&mut k, circle(0.0, 0.0, r), vec![circle(x, y, q)], h);
+                let disc = extrude(&mut k, circle(x, y, q), vec![], h);
+                let (a, b) = if disc_first {
+                    (disc, ring)
+                } else {
+                    (ring, disc)
+                };
+                let what = format!("gap {gap}, at {at}, disc first {disc_first}");
+                let u = k
+                    .boolean(BoolOp::Union, a, &[b])
+                    .unwrap_or_else(|e| panic!("{what}: {e}"))
+                    .bodies[0];
+                let issues = k.get(u).unwrap().check_with(CheckLevel::Full);
+                assert!(issues.is_empty(), "{what}: {issues:?}");
+                let v = k.mass_properties(u).unwrap().volume;
+                assert!(
+                    (v - want).abs() <= REL * want,
+                    "{what}: volume {v}, want {want}"
+                );
+            }
+        }
+    }
+}
