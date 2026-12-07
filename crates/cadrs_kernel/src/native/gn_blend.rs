@@ -18,12 +18,13 @@
 
 use super::math::*;
 use super::nurbs::{H, NurbsCurve};
+use super::tol;
 use crate::{KernelError, Result};
 
 /// The top of a thumbweight's bracket: just under 1, where the section degenerates to its legs.
-const W_TOP: f64 = 1.0 - 1e-9;
+const W_TOP: f64 = 1.0 - tol::ROUNDOFF;
 /// A bisection of `w` stops when its bracket is this share of `1 − w` (rounding).
-const BISECT_STOP: f64 = 1e-15;
+const BISECT_STOP: f64 = tol::STALL;
 
 /// A polynomial in the power basis, lowest coefficient first.
 type Poly = Vec<f64>;

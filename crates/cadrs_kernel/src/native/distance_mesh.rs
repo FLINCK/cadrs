@@ -10,6 +10,7 @@ use std::cmp::{Ordering, Reverse};
 use std::collections::BinaryHeap;
 
 use super::math::*;
+use super::tol;
 
 /// A piece of a mesh with where it lies on its entity: a triangle's corners and their (u, v),
 /// a segment's ends and their curve parameters, or a point.
@@ -189,8 +190,8 @@ fn crossing(p: &P3, q: &P3, t: &[P3; 3]) -> Option<P3> {
     let (sb, sc) = (t[1] - t[0], t[2] - t[0]);
     let normal = sb.cross(&sc);
     let approach = d.dot(&normal);
-    let flat = 1e-12 * d.norm() * sb.norm() * sc.norm();
-    if approach.abs() <= flat || approach.abs() < 1e-300 {
+    let flat = tol::ANGULAR_FINE * d.norm() * sb.norm() * sc.norm();
+    if approach.abs() <= flat || approach.abs() < tol::TINY {
         return None;
     }
     let s = (t[0] - p).dot(&normal) / approach;

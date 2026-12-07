@@ -174,6 +174,7 @@ impl Screw {
     fn rail(&self, p: &P3) -> Option<Curve> {
         let w = p - self.o;
         let off = (w - self.z * w.dot(&self.z)).norm();
+        // A point a thousandth of the merge distance off the axis turns on it: no rail.
         if off <= tol::point() * 1e-3 && self.lift.abs() <= tol::TINY && self.rise.is_none() {
             return None;
         }

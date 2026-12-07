@@ -1331,7 +1331,7 @@ impl<'a> Scan<'a> {
             }
         }
         // A face of no extent in v.
-        if !vb.0.is_finite() || vb.1 - vb.0 < 1e-14 {
+        if !vb.0.is_finite() || vb.1 - vb.0 < tol::EXACT {
             return None;
         }
         let (su, sv) = (
@@ -4616,7 +4616,9 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
         };
         let near_edges = |f: usize, p: &P3| {
             // (The floor for a run at a merge distance far below the default.)
-            let tol = (run_tol * 100.0).max(faces[f].tol * 10.0).max(1e-6);
+            let tol = (run_tol * 100.0)
+                .max(faces[f].tol * 10.0)
+                .max(tol::POINT_DEFAULT);
             face_edges[f].iter().any(|&e| {
                 let ed = &pool.edges[e];
                 on_curve(
@@ -5121,8 +5123,8 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                                     let t2 = ic.c.closest(&ed.curve.point(s), a0, a1);
                                     let s2 = ed.curve.closest(&ic.c.point(t2), lo2, hi2);
                                     // Converged to the double's resolution.
-                                    let done = (t2 - tc).abs() < 1e-15 * (1.0 + tc.abs())
-                                        && (s2 - s).abs() < 1e-15 * (1.0 + s.abs());
+                                    let done = (t2 - tc).abs() < tol::STALL * (1.0 + tc.abs())
+                                        && (s2 - s).abs() < tol::STALL * (1.0 + s.abs());
                                     tc = t2;
                                     s = s2;
                                     if done {
@@ -5243,7 +5245,8 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                     }
                     let (sa, sb) = (&faces[fa].surf, &faces[fb].surf);
                     let ((ua, va_), (ub, vb_)) = (sa.project(&p, None), sb.project(&p, None));
-                    let tangent = sa.normal(ua, va_).cross(&sb.normal(ub, vb_)).norm() < 1e-3;
+                    let tangent =
+                        sa.normal(ua, va_).cross(&sb.normal(ub, vb_)).norm() < tol::TANGENT;
                     let on_an_edge = || {
                         [(fa, fb), (fb, fa)].iter().any(|&(own, other)| {
                             face_edges[own].iter().any(|&e| {

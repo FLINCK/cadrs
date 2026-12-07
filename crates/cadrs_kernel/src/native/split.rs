@@ -488,11 +488,10 @@ pub fn split_face(surf: &Surface, flip: bool, boundary: &[Vec<Arc>], cuts: &[Arc
         let d = node_scale * frac;
         let s1 = if d.is_finite() && d > ntol {
             at_dist(a, s > 0.5, d)
-        } else if s < 0.5 {
-            // (Too short to measure along: a fixed fraction of the arc.)
-            1e-4
         } else {
-            1.0 - 1e-4
+            // (Too short to measure along: a fixed fraction of the arc.)
+            let f = 1e-4;
+            if s < 0.5 { f } else { 1.0 - f }
         };
         let p1 = o(a.uv_at(s1));
         let d = p1 - p0;
@@ -664,7 +663,7 @@ pub fn split_face(surf: &Surface, flip: bool, boundary: &[Vec<Arc>], cuts: &[Arc
         // loop is a slit in the face it lies in, a hole of no area.
         let pts = poly(&lp);
         let a = loop_area(&lp, &pts);
-        if a.abs() < size * size * 1e-14 {
+        if a.abs() < size * size * tol::EXACT {
             if slits && lp.iter().all(|&k| arcs[k].cut) {
                 holes.push((lp, pts));
             }

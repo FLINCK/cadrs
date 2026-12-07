@@ -36,7 +36,7 @@ const TANGENT_SIN: f64 = 1e-7;
 /// The sine of the angle above which a point found by a closest-point solve is a crossing
 /// (marched from) rather than a touching point (such a solve stops within the tolerance, so a
 /// point of a tangent curve has its normals a little apart).
-pub(super) const TRANSVERSAL_SIN: f64 = 1e-3;
+pub(super) const TRANSVERSAL_SIN: f64 = tol::TANGENT;
 /// The angle (radians) by which two normal cones must clear each other to count as separated.
 const CONE_MARGIN: f64 = 1e-3;
 /// The size of a cell (a fraction of the region's) below which a pair isn't cut further.
@@ -726,7 +726,7 @@ fn edge_seeds(
                 // here): each step projects onto the other surface, and narrowing the bracket
                 // down to the tolerance took a fifth of a blend tool's boolean.)
                 // (Or the bracket narrowed to a double's resolution of the parameter.)
-                if gm.abs() < 100.0 * ctx.tol || (b - a).abs() < 1e-14 * (1.0 + a.abs()) {
+                if gm.abs() < 100.0 * ctx.tol || (b - a).abs() < tol::EXACT * (1.0 + a.abs()) {
                     a = m;
                     b = m;
                     break;
@@ -1278,14 +1278,14 @@ fn branch_on_side(ctx: &Ctx, from: &Pt, at: &Pt, coord: usize) -> Option<Pt> {
         return None;
     }
     // Newton on the difference, its slope by a central difference, until its step is rounding.
-    let h = 1e-6 * (1.0 + t0.abs());
+    let h = tol::DIFF_STEP * (1.0 + t0.abs());
     let mut t = t0;
     let mut step = f64::INFINITY;
     for _ in 0..30 {
         let (g, _, _) = gap(t)?;
         let slope = (gap(t + h)?.0 - gap(t - h)?.0) / (2.0 * h);
         // (A flat difference has no root to speak of.)
-        if slope.abs() < 1e-6 * most {
+        if slope.abs() < tol::REL_POINT * most {
             return None;
         }
         step = (g / slope).abs();
@@ -1293,7 +1293,7 @@ fn branch_on_side(ctx: &Ctx, from: &Pt, at: &Pt, coord: usize) -> Option<Pt> {
             return None;
         }
         t -= g / slope;
-        if step < 1e-14 * (1.0 + t.abs()) {
+        if step < tol::EXACT * (1.0 + t.abs()) {
             break;
         }
     }
@@ -2115,7 +2115,7 @@ fn singular_point(ctx: &Ctx, mut p: Pt) -> Option<Pt> {
             x[k] += dx[k];
         }
         // The step is at a double's resolution of the unknowns.
-        if dx.norm() < 1e-14 * (1.0 + x.iter().fold(0.0f64, |a, v| a.max(v.abs()))) {
+        if dx.norm() < tol::EXACT * (1.0 + x.iter().fold(0.0f64, |a, v| a.max(v.abs()))) {
             break;
         }
     }

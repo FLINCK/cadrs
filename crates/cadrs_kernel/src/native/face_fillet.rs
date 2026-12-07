@@ -94,7 +94,7 @@ pub fn fillet_faces(
     let u1 = (-nb + na * na.dot(&nb)).normalize();
     let u2 = (-na + nb * nb.dot(&na)).normalize();
     // A boundary point this fraction of the body's size behind the line still lies on its side.
-    let tol = 1e-7 * (1.0 + b.bbox().diagonal());
+    let tol = tol::CONFUSION * (1.0 + b.bbox().diagonal());
     let (pa, pb) = (boundary(&b, ia), boundary(&b, ib));
     let reach = |pts: &[P3], u: &V3| {
         pts.iter()

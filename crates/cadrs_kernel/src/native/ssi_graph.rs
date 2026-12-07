@@ -91,7 +91,7 @@ fn trig_roots(alpha: f64, beta: f64, gamma: f64, r: f64) -> Option<Vec<f64>> {
     let m = beta.hypot(gamma);
     let scale = alpha.abs().max(m);
     // (No cosine term left above α's round-off: a constant.)
-    if m <= 1e-14 * scale || scale == 0.0 {
+    if m <= tol::EXACT * scale || scale == 0.0 {
         return Some(Vec::new());
     }
     let x = -alpha / m;

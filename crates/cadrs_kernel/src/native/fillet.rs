@@ -61,13 +61,15 @@ fn meet_smoothly(a: &V3, b: &V3) -> bool {
     a.dot(b) > 0.0 && a.cross(b).norm() < tol::TANGENT
 }
 /// A step in the mitre's (t1, u1) plane this short is none.
-const NO_STEP: f64 = 1e-15;
+const NO_STEP: f64 = tol::STALL;
 
 /// A hair, a fraction of the radius (plus one): how near a crossing found again to the strip's
 /// own start, or an edge's end, still counts as there. Well past a point's tolerance (a
 /// crossing found again a hair off moves its contact 1e-5 of the radius or so), well short of
 /// any piece of strip worth building.
 const HAIR: f64 = 1e-4;
+/// The fraction of an arc from its end at which its direction there is taken.
+const ARC_DIR: f64 = 1e-4;
 
 /// A traced strip's steps along its spine, as a fraction of the radius: a contact moves about as
 /// far as the spine does (more round a tight turn), so a quarter radius a step misses no face a
@@ -513,7 +515,7 @@ impl EdgeFillet {
     /// ball the roll from the middle can't reach is taken as it is.)
     fn on_the_rail(&self, b: &Body, t: f64, ball: &Ball, k: usize) -> bool {
         self.ball_from(b, &self.mid, self.tm, t)
-            .is_none_or(|r| (r.q[k].p - ball.q[k].p).norm() <= 1e-4 * (1.0 + self.r()))
+            .is_none_or(|r| (r.q[k].p - ball.q[k].p).norm() <= HAIR * (1.0 + self.r()))
     }
 
     /// Bisected between balls `a` (spine parameter, ball) where `keep` holds and `z` where it
@@ -3906,7 +3908,7 @@ fn mitre_marching(
     let mut side = 0i32;
     for _ in 0..60 {
         // The bracket at double precision of the parameters.
-        if (t_bad - t_good).abs() <= 1e-15 * (1.0 + t_good.abs() + (t1e - t1s).abs()) {
+        if (t_bad - t_good).abs() <= tol::STALL * (1.0 + t_good.abs() + (t1e - t1s).abs()) {
             break;
         }
         let tm = match f_bad {
@@ -3939,7 +3941,7 @@ fn mitre_marching(
             side = -1;
         }
         // On the rail but for round-off.
-        if good_end.0.max(good_end.2) - 1.0 > -1e-14 {
+        if good_end.0.max(good_end.2) - 1.0 > -tol::EXACT {
             break;
         }
     }
@@ -7630,6 +7632,7 @@ fn trace_cut(
         }
         // The curve's tangent in the plane: across the gradient of the distance there.
         let grad = |t: f64, w: f64, ball: &Ball| -> Option<(f64, f64, f64)> {
+            // (Difference steps a hundred-thousandth of the radius, and of w's range.)
             let (et, ew) = (1e-5 * r / lt(t), 1e-5);
             let (g0, _) = at(t, w, ball, t)?;
             let (gt, _) = at(t + et, w, ball, t)?;
@@ -7653,6 +7656,7 @@ fn trace_cut(
         }
         // A step, corrected back on to the curve (Newton along the gradient).
         let mut done = None;
+        // (No step under a thousandth of the radius.)
         'shrink: while h >= 1e-3 * r {
             let (mut tn, mut wn) = (t + h * tau.0 / lt(t), w + h * tau.1 / lw);
             let mut bn = ball;
@@ -7663,8 +7667,8 @@ fn trace_cut(
                     continue 'shrink;
                 };
                 (bn, tf) = (bl, tn);
-                if g.abs() < 1e-10 * sc {
-                    if !(-1e-9..=1.0 + 1e-9).contains(&wn)
+                if g.abs() < SOLVED * sc {
+                    if !(-tol::REL..=1.0 + tol::REL).contains(&wn)
                         || (tn - t).abs() * lt(t) > 2.0 * h
                         || (wn - w).abs() * lw > 2.0 * h
                     {
@@ -8374,13 +8378,12 @@ fn one_chart_loop(arcs: &mut [Arc], periods: [Option<f64>; 2]) {
         // at the vertex, a seam's own other coedge only when nothing else starts there, and of
         // two starting at the same point (a vertex the loop passes twice) the one turning most
         // to the left (the face's material is on the left).
-        // Directions taken this fraction of the arc from its end.
-        let din = end - arcs[cur].uv_at(1.0 - 1e-4);
+        let din = end - arcs[cur].uv_at(1.0 - ARC_DIR);
         let key = |k: usize| {
             let s = arcs[k].uv_at(0.0);
             let (du, dv) = (end.x - s.x, end.y - s.y);
             let d = (du - shift(du, periods[0])).hypot(dv - shift(dv, periods[1]));
-            let dep = arcs[k].uv_at(1e-4) - s;
+            let dep = arcs[k].uv_at(ARC_DIR) - s;
             (
                 arcs[k].edge == arcs[cur].edge,
                 (d / tol::REL_POINT).round(),
@@ -9526,8 +9529,8 @@ fn trace_to(
             // Going on the way it came.
             None if let Some(hd) = head => ((pp - pm) * tan.0 + (pwp - pwm) * tan.1).dot(&hd) < 0.0,
             // From a rail the curve goes onto the strip (unless it runs along the rail).
-            None if a.w <= tol::ROUNDOFF && tan.1.abs() > 1e-3 => tan.1 < 0.0,
-            None if a.w >= 1.0 - tol::ROUNDOFF && tan.1.abs() > 1e-3 => tan.1 > 0.0,
+            None if a.w <= tol::ROUNDOFF && tan.1.abs() > tol::TANGENT => tan.1 < 0.0,
+            None if a.w >= 1.0 - tol::ROUNDOFF && tan.1.abs() > tol::TANGENT => tan.1 > 0.0,
             None => tan.0 * to_end.0 + tan.1 * to_end.1 < 0.0,
         };
         if flip {
@@ -15838,7 +15841,7 @@ fn ribbon_triangle(
         for s in [0.0, 0.5, 1.0] {
             let (d, t) = (dci(s), across(i, s));
             // Under this sine of the angle a way out runs along its side.
-            if d.cross(&t).norm() <= 1e-3 * d.norm() * t.norm() {
+            if d.cross(&t).norm() <= tol::TANGENT * d.norm() * t.norm() {
                 return None;
             }
         }

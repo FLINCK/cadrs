@@ -130,7 +130,7 @@ pub fn face_blend(k: &mut NativeKernel, spec: &FaceBlendSpec) -> Result<OpResult
         let side = [n1.dot(&d2).signum(), n2.dot(&d1).signum()];
         let alpha = d1.dot(&d2).clamp(-1.0, 1.0).acos();
         // Faces within a thousandth of a radian of flat or folded back hold no ball.
-        if alpha < 1e-3 || alpha > PI - 1e-3 {
+        if alpha < tol::TANGENT || alpha > PI - tol::TANGENT {
             continue;
         }
         let r_of_width = |w: f64| w / (2.0 * (alpha / 2.0).cos());

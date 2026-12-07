@@ -337,7 +337,7 @@ fn setback_g2(
             matches!(ce.curve, Curve::Line { .. })
                 && (0.0..=1.0).contains(&t)
                 // On the line to a ten-millionth of its length.
-                && (a + d * t - q).norm() < 1e-7 * (1.0 + len)
+                && (a + d * t - q).norm() < tol::CONFUSION * (1.0 + len)
         });
         let Some(e) = found else {
             return Err(KernelError::InvalidGeometry {

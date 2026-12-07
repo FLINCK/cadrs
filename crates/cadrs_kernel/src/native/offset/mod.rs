@@ -442,7 +442,7 @@ fn by_shells(b: &crate::native::topo::Body, d: f64) -> Option<crate::native::top
     for i in (0..b.shells.len()).filter(|&i| i != outer) {
         let cavity = offset_one(&shell_solid(i, true), -d)?;
         let cb = cavity.bbox();
-        let margin = 1e-6 * ob.diagonal();
+        let margin = tol::REL_POINT * ob.diagonal();
         if (0..3).any(|k| cb.min[k] <= ob.min[k] + margin || cb.max[k] >= ob.max[k] - margin) {
             return None;
         }
@@ -495,7 +495,7 @@ fn grown_prism(
             return None;
         };
         let n = pf.x.cross(&pf.y).normalize() * if f.sense { 1.0 } else { -1.0 };
-        if n.cross(&e).norm() > 1e-12 {
+        if n.cross(&e).norm() > tol::ANGULAR_FINE {
             return None;
         }
         caps.push((fi, pf.o.coords.dot(&e)));
@@ -608,7 +608,7 @@ fn grown_prism(
             };
             let q = f.surf.eval(fu0 + (fu1 - fu0) * a, fv0 + (fv1 - fv0) * bb);
             let (su, sv) = sf.surf.project(&q, None);
-            (sf.surf.eval(su, sv) - q).norm() <= 1e-6 * (1.0 + d)
+            (sf.surf.eval(su, sv) - q).norm() <= tol::REL_POINT * (1.0 + d)
         })
     };
     let inner = band.faces.iter().position(on_side)?;
@@ -678,5 +678,5 @@ fn grown_prism(
         + 4.0 * pi * d.powi(3) / 3.0;
     let got = crate::native::mass::body_volume(&out);
     // (The band's faces are fitted by the sweep: within a millionth.)
-    ((got - want).abs() <= 1e-6 * want).then_some(out)
+    ((got - want).abs() <= tol::REL_POINT * want).then_some(out)
 }

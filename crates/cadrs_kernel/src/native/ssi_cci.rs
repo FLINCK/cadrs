@@ -162,7 +162,7 @@ fn nearest(
         s = ns;
         t = nt;
         // Newton has converged to a double's resolution of the parameters.
-        if step < 1e-15 * (1.0 + s.abs() + t.abs()) {
+        if step < tol::STALL * (1.0 + s.abs() + t.abs()) {
             break;
         }
     }

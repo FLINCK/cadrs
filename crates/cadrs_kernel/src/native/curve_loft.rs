@@ -40,6 +40,8 @@ fn invalid(why: &str) -> KernelError {
 const GUIDE_MEETS: f64 = 1e-2;
 /// Profile ends this close (mm) are one point (the profiles meet there).
 const SAME_POINT: f64 = 1e-5;
+/// A guide meeting a profile this near either end of its parameter meets it at that end.
+const AT_END: f64 = 1e-3;
 /// The fewest spans of the u space (the end derivative fields are fitted in it).
 const MIN_SPANS: usize = 12;
 
@@ -174,7 +176,7 @@ fn build(k: &NativeKernel, spec: &CurveLoftSpec) -> Result<(Body, Vec<Vec<u64>>)
             for i in 0..us.len() {
                 for j in i + 1..us.len() {
                     let (a, b) = (f[j] - f[i], us[j] - us[i]);
-                    if a.abs() > 1e-9 && b.abs() > 1e-9 {
+                    if a.abs() > tol::REL && b.abs() > tol::REL {
                         if (a > 0.0) == (b > 0.0) {
                             same += 1;
                         } else {
@@ -191,7 +193,7 @@ fn build(k: &NativeKernel, spec: &CurveLoftSpec) -> Result<(Body, Vec<Vec<u64>>)
             } else {
                 let kept: f64 = f.iter().zip(&us).map(|(a, b)| (a - b).abs()).sum();
                 let turned: f64 = f.iter().zip(&us).map(|(a, b)| (a - (1.0 - b)).abs()).sum();
-                if (kept - turned).abs() > 1e-6 {
+                if (kept - turned).abs() > tol::REL_POINT {
                     turned < kept
                 } else {
                     prev.as_ref().is_some_and(|p| {
@@ -291,9 +293,9 @@ fn build(k: &NativeKernel, spec: &CurveLoftSpec) -> Result<(Body, Vec<Vec<u64>>)
             let Sec::Curve(c) = &secs[i] else { continue };
             let p = c.point(*x);
             let end = 5.0 * GUIDE_MEETS;
-            if *x < 1e-3 || (p - c.point(0.0)).norm() < end {
+            if *x < AT_END || (p - c.point(0.0)).norm() < end {
                 *x = 0.0;
-            } else if *x > 1.0 - 1e-3 || (p - c.point(1.0)).norm() < end {
+            } else if *x > 1.0 - AT_END || (p - c.point(1.0)).norm() < end {
                 *x = 1.0;
             }
         }
@@ -301,9 +303,9 @@ fn build(k: &NativeKernel, spec: &CurveLoftSpec) -> Result<(Body, Vec<Vec<u64>>)
     let mut station_u: Vec<f64> = Vec::new();
     for s in &sigma {
         let at: Vec<f64> = s.iter().copied().filter(|x| x.is_finite()).collect();
-        let u = if at.iter().all(|x| *x < 1e-6) {
+        let u = if at.iter().all(|x| *x < tol::REL_POINT) {
             0.0
-        } else if at.iter().all(|x| *x > 1.0 - 1e-6) {
+        } else if at.iter().all(|x| *x > 1.0 - tol::REL_POINT) {
             1.0
         } else {
             at.iter().sum::<f64>() / at.len() as f64
@@ -318,8 +320,8 @@ fn build(k: &NativeKernel, spec: &CurveLoftSpec) -> Result<(Body, Vec<Vec<u64>>)
         let mut to = vec![0.0];
         for &g in &order {
             let (s, u) = (sigma[g][i], station_u[g]);
-            if u > 1e-9 && u < 1.0 - 1e-9 {
-                if s <= *from.last().unwrap() + 1e-9 || s >= 1.0 - 1e-9 {
+            if u > tol::REL && u < 1.0 - tol::REL {
+                if s <= *from.last().unwrap() + tol::REL || s >= 1.0 - tol::REL {
                     return Err(invalid("The loft guides must cross the profiles in order"));
                 }
                 from.push(s);
@@ -358,7 +360,10 @@ fn build(k: &NativeKernel, spec: &CurveLoftSpec) -> Result<(Body, Vec<Vec<u64>>)
     }
     let mut stations: Vec<(f64, Station)> = Vec::new();
     for end in [0.0, 1.0] {
-        if let Some(&g) = order.iter().find(|&&g| (station_u[g] - end).abs() < 1e-9) {
+        if let Some(&g) = order
+            .iter()
+            .find(|&&g| (station_u[g] - end).abs() < tol::REL)
+        {
             stations.push((end, Station::Guide(g)));
             continue;
         }
@@ -377,13 +382,13 @@ fn build(k: &NativeKernel, spec: &CurveLoftSpec) -> Result<(Body, Vec<Vec<u64>>)
     }
     for &g in &order {
         let u = station_u[g];
-        if u > 1e-9 && u < 1.0 - 1e-9 {
+        if u > tol::REL && u < 1.0 - tol::REL {
             stations.push((u, Station::Guide(g)));
         }
     }
     stations.sort_by(|a, b| a.0.total_cmp(&b.0));
     let st: Vec<f64> = stations.iter().map(|s| s.0).collect();
-    if st.windows(2).any(|w| w[1] - w[0] < 1e-6) {
+    if st.windows(2).any(|w| w[1] - w[0] < tol::REL_POINT) {
         return Err(invalid(
             "Two loft guides cross the profiles at the same place",
         ));
@@ -414,6 +419,7 @@ fn build(k: &NativeKernel, spec: &CurveLoftSpec) -> Result<(Body, Vec<Vec<u64>>)
     // The guides' derivatives across at the profiles (one-sided at the ends).
     let gd = |g: usize, i: usize| -> V3 {
         let c = &guides[g];
+        // The nudge off a station in the guide's parameter, to the side of a joint read.
         let h = 1e-7;
         let vi = v[i];
         let d = |t: f64| c.ders(t.clamp(0.0, 1.0), 1)[1];
@@ -590,7 +596,7 @@ fn build(k: &NativeKernel, spec: &CurveLoftSpec) -> Result<(Body, Vec<Vec<u64>>)
             worst = worst.max((surf.point(u, w) - surface_at(u, w)).norm());
         }
     }
-    if !(worst < 1e-6 * size) {
+    if !(worst < tol::REL_POINT * size) {
         return Err(KernelError::InvalidResult {
             op: "loft",
             why: format!("the curve loft's surface strays {worst:.2e} mm from its construction"),
@@ -609,10 +615,10 @@ fn build(k: &NativeKernel, spec: &CurveLoftSpec) -> Result<(Body, Vec<Vec<u64>>)
             matches!(s, Station::Guide(_))
                 && [&joints[0], &joints[n - 1]]
                     .iter()
-                    .any(|js| js.iter().any(|j| (j - u).abs() < 1e-6))
+                    .any(|js| js.iter().any(|j| (j - u).abs() < tol::REL_POINT))
         })
         .map(|(u, _)| *u)
-        .filter(|u| *u > 1e-9 && *u < 1.0 - 1e-9)
+        .filter(|u| *u > tol::REL && *u < 1.0 - tol::REL)
         .collect();
     let body = sheet(surf, sides, [&joints[0], &joints[n - 1]], &splits)?;
     // The sketch curves each face was made from: the profiles' curves over its stretch, and
@@ -792,8 +798,8 @@ pub(crate) fn chain_curve(k: &NativeKernel, pcs: &[PathCurve]) -> Result<(NurbsC
         let (a, z) = (s.start(), s.end());
         ends.iter()
             .find(|(p, q, _)| {
-                ((a - p).norm() < 1e-6 && (z - q).norm() < 1e-6)
-                    || ((a - q).norm() < 1e-6 && (z - p).norm() < 1e-6)
+                ((a - p).norm() < tol::point() && (z - q).norm() < tol::point())
+                    || ((a - q).norm() < tol::point() && (z - p).norm() < tol::point())
             })
             .and_then(|x| x.2)
     };
@@ -928,7 +934,7 @@ fn requirements(c: &NurbsCurve, p: usize) -> Vec<(f64, usize)> {
     let mut out: Vec<(f64, usize)> = Vec::new();
     for &k in inner {
         match out.last_mut() {
-            Some((x, m)) if (k - *x).abs() < 1e-12 => *m += 1,
+            Some((x, m)) if (k - *x).abs() < tol::ROUNDOFF_FINE => *m += 1,
             _ => out.push((k, 1)),
         }
     }
@@ -953,13 +959,13 @@ impl Basis {
         let mut req: Vec<(f64, usize)> = req
             .iter()
             .copied()
-            .filter(|(k, _)| *k > 1e-9 && *k < 1.0 - 1e-9)
+            .filter(|(k, _)| *k > tol::REL && *k < 1.0 - tol::REL)
             .collect();
         req.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut merged: Vec<(f64, usize)> = Vec::new();
         for (k, m) in req {
             match merged.last_mut() {
-                Some((x, mm)) if (k - *x).abs() < 1e-9 => *mm = (*mm).max(m),
+                Some((x, mm)) if (k - *x).abs() < tol::REL => *mm = (*mm).max(m),
                 _ => merged.push((k, m.min(p))),
             }
         }
@@ -1174,7 +1180,7 @@ fn plane_normal(pts: &[P3]) -> Option<V3> {
     let n = best.try_normalize(tol::DEGENERATE)?;
     let size = pts.iter().map(|p| (p - c).norm()).fold(0.0, f64::max);
     pts.iter()
-        .all(|p| (p - c).dot(&n).abs() < 1e-6 * (1.0 + size))
+        .all(|p| (p - c).dot(&n).abs() < tol::REL_POINT * (1.0 + size))
         .then_some(n)
 }
 
@@ -1243,7 +1249,7 @@ pub(crate) fn sheet(
     let iso = |along_u: bool, at_end: bool| -> Curve {
         Curve::Nurbs(Arc::new(super::loft_build::iso(&surf, along_u, at_end)))
     };
-    let inner = |u: f64| u > 1e-9 && u < 1.0 - 1e-9;
+    let inner = |u: f64| u > tol::REL && u < 1.0 - tol::REL;
     let mut bounds = vec![0.0];
     bounds.extend(splits.iter().copied().filter(|u| inner(*u)));
     bounds.push(1.0);
@@ -1259,7 +1265,7 @@ pub(crate) fn sheet(
                 .filter(|u| inner(*u)),
         );
         at.sort_by(f64::total_cmp);
-        at.dedup_by(|a, z| (*a - *z).abs() < 1e-9);
+        at.dedup_by(|a, z| (*a - *z).abs() < tol::REL);
         let vs: Vec<usize> = at.iter().map(|&u| vertex(b, surf.point(u, w))).collect();
         (0..at.len() - 1)
             .map(|k| {
@@ -1314,7 +1320,7 @@ pub(crate) fn sheet(
     let mut faces = Vec::new();
     for k in 0..bounds.len() - 1 {
         let (ua, ub) = (bounds[k], bounds[k + 1]);
-        let within = |(a, z, _): &&(f64, f64, usize)| *a >= ua - 1e-9 && *z <= ub + 1e-9;
+        let within = |(a, z, _): &&(f64, f64, usize)| *a >= ua - tol::REL && *z <= ub + tol::REL;
         let mut lp = Vec::new();
         if bottom.is_empty() {
             let e = degenerate_edge(&mut b, ua, 0.0);

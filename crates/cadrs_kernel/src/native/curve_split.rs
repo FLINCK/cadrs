@@ -509,7 +509,8 @@ fn split_in(
             let near = c.closest(&ed.point(s), (t - window).max(t0), (t + window).min(t1));
             let s2 = ed.curve.closest(&c.point(near), lo, hi);
             // Converged to the double's resolution.
-            let done = (near - t).abs() < 1e-14 * (1.0 + t.abs()) && (s2 - s).abs() < 1e-14;
+            let done =
+                (near - t).abs() < tol::EXACT * (1.0 + t.abs()) && (s2 - s).abs() < tol::EXACT;
             t = near;
             s = s2;
             if done {

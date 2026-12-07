@@ -71,10 +71,10 @@ const ARC_STEPS: f64 = 64.0;
 
 /// A root search stops when its bracket or value is this fraction of the root: a double's
 /// resolution.
-const CONVERGED: f64 = 1e-15;
+const CONVERGED: f64 = tol::STALL;
 
 /// Roots of a ray's equation nearer than this fraction of their size are one root.
-const DISTINCT_ROOT: f64 = 1e-14;
+const DISTINCT_ROOT: f64 = tol::EXACT;
 
 /// How many straight steps [`loop_polygon`] takes a coedge's p-curve in over [a, b]: one for a
 /// line, else by its parameter's span. (The polygon then runs up to a circle's sagitta inside
@@ -806,7 +806,7 @@ fn ray_ruled(ns: &super::nurbs::NurbsSurface, o: &P3, d: &V3) -> Option<Vec<(f64
         .cps
         .iter()
         // Equal weights to rounding.
-        .any(|r| (r[0].w - r[1].w).abs() > 1e-14 * r[0].w.abs() || !(r[0].w > 0.0))
+        .any(|r| (r[0].w - r[1].w).abs() > tol::EXACT * r[0].w.abs() || !(r[0].w > 0.0))
     {
         return None;
     }
@@ -1491,7 +1491,7 @@ fn ray_parametric(s: &Surface, g: &RayGrid, o: &P3, d: &V3) -> Vec<(f64, f64, f6
                     v += dx.y;
                     tt += dx.z;
                     // The Newton step converged.
-                    if dx.norm() < 1e-14 {
+                    if dx.norm() < tol::EXACT {
                         ok = (s.eval(u, v) - (o + d * tt)).norm() < tol::ROUNDOFF;
                         break;
                     }

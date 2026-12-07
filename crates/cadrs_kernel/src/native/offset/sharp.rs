@@ -175,6 +175,7 @@ pub fn offset_surface(s: &Surface, sense: bool, d: f64) -> Option<Surface> {
                     .collect();
                 let mean = ns.iter().fold(V3::zeros(), |m, n| m + n).normalize();
                 ns.iter()
+                    // Normals within a ten-thousandth of their mean: a smooth pole.
                     .all(|n| (n - mean).norm() < 1e-4)
                     .then(|| sides[k][0] + mean * d)
             };
@@ -684,7 +685,8 @@ fn positive_region(raw: &[P2], tol: f64) -> Vec<Vec<P2>> {
             let (p, q) = seg(j);
             let e = q - p;
             let den = d.perp(&e);
-            if den.abs() > 1e-15 * len2.sqrt() * e.norm().max(1e-300) {
+            // Parallel segments, to a double's resolution, never cross.
+            if den.abs() > 1e-15 * len2.sqrt() * e.norm().max(tol::TINY) {
                 let t = (p - a).perp(&e) / den;
                 let s = (p - a).perp(&d) / den;
                 if t > 0.0
@@ -965,11 +967,12 @@ fn prism_offset(b: &Body, dist: &[f64]) -> Option<Result<Body>> {
 /// joints: the knots inside `(a, b)` repeated `deg` times or more, with `lo` and `hi`.
 fn c0_cuts(knots: &[f64], deg: usize, (a, b): (f64, f64), (lo, hi): (f64, f64)) -> Vec<f64> {
     let mut cuts = vec![lo];
-    let room = 1e-6 * (b - a);
+    let room = tol::REL_POINT * (b - a);
     let mut i = 0;
     while i < knots.len() {
         let mut j = i;
-        while j + 1 < knots.len() && knots[j + 1] - knots[i] <= 1e-14 * (1.0 + knots[i].abs()) {
+        while j + 1 < knots.len() && knots[j + 1] - knots[i] <= tol::EXACT * (1.0 + knots[i].abs())
+        {
             j += 1;
         }
         if j + 1 - i >= deg && knots[i] > a + room && knots[i] < b - room {

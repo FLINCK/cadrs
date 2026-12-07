@@ -161,7 +161,7 @@ fn samples(e: &Piece, size: f64) -> Vec<f64> {
         ts.sort_by(|x, y| x.total_cmp(y));
     }
     // Repeats to rounding.
-    ts.dedup_by(|x, y| (*x - *y).abs() < 1e-14 * (1.0 + x.abs()));
+    ts.dedup_by(|x, y| (*x - *y).abs() < tol::EXACT * (1.0 + x.abs()));
     ts
 }
 

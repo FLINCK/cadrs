@@ -334,7 +334,7 @@ pub fn crossing_sides(
             }
             work += 2 * 64;
             for (c, r) in side_runs(s, fix_u, val, range, o, obx, tol) {
-                // Crossing: the normals apart at the run's middle (by more than 1e-3 of their sine).
+                // Crossing: the normals apart at the run's middle, not tangent.
                 let p = at(0.5 * (r.0 + r.1));
                 let (su, sv) = if fix_u {
                     (val, 0.5 * (r.0 + r.1))
@@ -342,7 +342,7 @@ pub fn crossing_sides(
                     (0.5 * (r.0 + r.1), val)
                 };
                 let (_, ouv) = foot(o, &p, None);
-                if s.normal(su, sv).cross(&o.normal(ouv.0, ouv.1)).norm() <= 1e-3 {
+                if s.normal(su, sv).cross(&o.normal(ouv.0, ouv.1)).norm() <= tol::TANGENT {
                     continue;
                 }
                 // (A side shared by both boxes, found from each: once.)

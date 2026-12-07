@@ -113,7 +113,7 @@ impl Chain<'_> {
             };
             let d = x - q;
             // A shorter step (mm) has no direction worth taking.
-            if d.norm() > 1e-15 {
+            if d.norm() > tol::STALL {
                 dir = d.normalize();
             }
             q = x;

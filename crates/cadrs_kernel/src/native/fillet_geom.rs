@@ -150,7 +150,7 @@ fn offset(f: &Face, k: f64, uv: P2, plane: Option<&V3>) -> Option<Offset> {
     let nn = d[1].cross(&d[2]);
     let l = nn.norm();
     // A normal this much shorter than its partials' product is round-off, not a direction.
-    if !(l > 1e-14 * (1.0 + d[1].norm() * d[2].norm())) {
+    if !(l > tol::EXACT * (1.0 + d[1].norm() * d[2].norm())) {
         return None;
     }
     let sg = if f.sense { 1.0 } else { -1.0 };
@@ -748,7 +748,7 @@ impl Spine {
             let dt = -gt / dg;
             t += dt;
             // Steps below double precision of t: Newton has settled.
-            if dt.abs() < 1e-14 * (1.0 + t.abs()) {
+            if dt.abs() < tol::EXACT * (1.0 + t.abs()) {
                 break;
             }
         }

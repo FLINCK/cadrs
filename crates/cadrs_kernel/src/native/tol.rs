@@ -45,6 +45,12 @@
 //!   vector with no direction, `try_normalize(DEGENERATE)`; a span or a denominator of nothing):
 //!   values that cancel leave round-off of this order, far above [`TINY`].
 //!
+//! At a double's own resolution, for values computed in closed form and iterations run to the end:
+//! - [`EXACT`] (1e-14): values equal but for round-off (knots, weights, parameters, an exact
+//!   determinant), relative or for values of order one;
+//! - [`STALL`] (1e-15): an iteration's step or bracket this small has gone as far as a double
+//!   resolves.
+//!
 //! At the merge level (1e-6, [`POINT_DEFAULT`]'s), for what an operation takes as the same:
 //! - [`point`]: absolute distances (mm);
 //! - [`REL_POINT`]: a fraction of the size, span or parameter range it multiplies;
@@ -112,6 +118,13 @@ pub const ROUNDOFF_FINE: f64 = 1e-12;
 /// A computed length, norm or denominator below this is zero: no direction, nothing to divide
 /// by. See the module docs.
 pub const DEGENERATE: f64 = 1e-12;
+
+/// Values that differ by less than this (relative, or absolute for values of order one) are
+/// equal but for round-off. See the module docs.
+pub const EXACT: f64 = 1e-14;
+/// An iteration whose step or bracket is under this (relative, or absolute for values of order
+/// one) has converged as far as a double goes. See the module docs.
+pub const STALL: f64 = 1e-15;
 
 /// [`POINT_DEFAULT`] as a fraction of a size, span or range. See the module docs.
 pub const REL_POINT: f64 = 1e-6;
@@ -308,6 +321,7 @@ mod tests {
             [REL_FINE, ANGULAR_FINE, ROUNDOFF_FINE, DEGENERATE],
             [1e-12; 4]
         );
+        assert_eq!([EXACT, STALL], [1e-14, 1e-15]);
         assert_eq!(
             [POINT_DEFAULT, REL_POINT, ANGULAR_POINT, DIFF_STEP],
             [1e-6; 4]

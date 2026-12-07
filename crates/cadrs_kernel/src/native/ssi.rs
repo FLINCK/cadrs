@@ -10,12 +10,10 @@ use super::nurbs::NurbsCurve;
 use super::surface::Surface;
 use super::tol;
 
-/// A Newton or bisection step below this fraction of `1 + |x|` is at a double's resolution.
-const STALL: f64 = 1e-15;
 /// A central difference's step relative to `1 + |t|`, near the cube root of a double's precision.
 const CENTRAL_STEP: f64 = 1e-7;
 /// Rational weights within this fraction of one another are one weight.
-const SAME_WEIGHT: f64 = 1e-14;
+const SAME_WEIGHT: f64 = tol::EXACT;
 /// A fit's tolerance as a fraction of the curve's size, where a tenth of [`tol::point`] would
 /// take too many points.
 const FIT_REL: f64 = 1e-10;
@@ -38,9 +36,12 @@ const ALONG: f64 = 1e-8;
 /// A coefficient below this fraction of the distance's natural scale is zero.
 const NIL_COEF: f64 = 1e-11;
 /// Lines whose Gram determinant is below this fraction of `|a|²|b|²` are parallel.
-const PARALLEL: f64 = 1e-14;
+const PARALLEL: f64 = tol::EXACT;
 /// A discriminant within this fraction of the tolerance's is a tangency: one point.
 const TOUCH: f64 = 1e-3;
+/// A residual or coefficient below this fraction of its scale (or mm, for a distance) is zero but
+/// for round-off.
+const AT_ROUNDOFF: f64 = 1e-13;
 
 /// A piece of an intersection curve.
 #[derive(Debug, Clone)]
@@ -513,7 +514,7 @@ fn screw_screw(a: &Surface, b: &Surface, bb: &Bbox) -> Option<Vec<IntCurve>> {
                 for _ in 0..30 {
                     let (f0, f1) = f(s, t);
                     // (Converged: the residual at round-off of the region's size.)
-                    if f0.hypot(f1) < 1e-13 * size {
+                    if f0.hypot(f1) < AT_ROUNDOFF * size {
                         ok = true;
                         break;
                     }
@@ -968,7 +969,7 @@ fn extrusion_along(
                 }
                 let step = f / df;
                 t = (t - step).clamp(lo, hi);
-                if step.abs() < STALL * (1.0 + t.abs()) {
+                if step.abs() < tol::STALL * (1.0 + t.abs()) {
                     break;
                 }
             }
@@ -998,7 +999,9 @@ fn extrusion_along(
                 let dw = (ax * -fy - (-fx) * ay) / det;
                 t = (t + dt).clamp(lo, hi);
                 w = (w + dw).clamp(s0, s1);
-                if dt.abs() < STALL * (1.0 + t.abs()) && dw.abs() < STALL * (1.0 + w.abs()) {
+                if dt.abs() < tol::STALL * (1.0 + t.abs())
+                    && dw.abs() < tol::STALL * (1.0 + w.abs())
+                {
                     break;
                 }
             }
@@ -1119,7 +1122,7 @@ fn plane_cone(fp: &Frame, fc: &Frame, r: f64, ang: f64, bb: &Bbox) -> Option<Vec
         let g = nl.x * u.cos() + nl.y * u.sin();
         let d = s * g + q;
         // (The plane along the ruling at u: no point.)
-        if d.abs() < 1e-14 {
+        if d.abs() < tol::EXACT {
             return None;
         }
         let v = (c - r * g) / d;
@@ -1336,7 +1339,7 @@ fn bound_line(o: P3, d: V3, bb: &Bbox) -> Option<IntCurve> {
     for k in 0..3 {
         let (lo, hi) = (bb.min[k], bb.max[k]);
         // (Parallel to the slab: inside it or not at all.)
-        if d[k].abs() < 1e-14 {
+        if d[k].abs() < tol::EXACT {
             if o[k] < lo - tol::ROUNDOFF || o[k] > hi + tol::ROUNDOFF {
                 return None;
             }
@@ -1613,8 +1616,8 @@ fn cylinder_bilinear(fc: &Frame, r: f64, n: &super::nurbs::NurbsSurface) -> Opti
         let (k2, k1, k0) = (cross(f, g), cross(f, e) - cross(h, g), -cross(h, e));
         let scale = k2.abs() + k1.abs() + k0.abs();
         // (A coefficient at round-off of the others is zero.)
-        let ts: Vec<f64> = if k2.abs() <= 1e-13 * scale {
-            if k1.abs() <= 1e-13 * scale {
+        let ts: Vec<f64> = if k2.abs() <= AT_ROUNDOFF * scale {
+            if k1.abs() <= AT_ROUNDOFF * scale {
                 return None;
             }
             vec![-k0 / k1]
@@ -2445,7 +2448,7 @@ fn meridian_points(a: Meridian, b: Meridian, tol: f64) -> Vec<(f64, f64)> {
         (Meridian::Line { p: p1, d: d1 }, Meridian::Line { p: p2, d: d2 }) => {
             let den = d1.0 * d2.1 - d1.1 * d2.0;
             // (Parallel lines.)
-            if den.abs() < 1e-14 {
+            if den.abs() < tol::EXACT {
                 return out;
             }
             let (wx, wy) = (p2.0 - p1.0, p2.1 - p1.1);
@@ -2477,7 +2480,7 @@ fn meridian_points(a: Meridian, b: Meridian, tol: f64) -> Vec<(f64, f64)> {
             let (dx, dy) = (c2.0 - c1.0, c2.1 - c1.1);
             let d = (dx * dx + dy * dy).sqrt();
             // (Concentric circles.)
-            if d < 1e-14 {
+            if d < tol::EXACT {
                 return out;
             }
             if d > r1 + r2 + tol || d < (r1 - r2).abs() - tol {
@@ -2813,8 +2816,7 @@ fn numeric(
         let (sides, w) = super::ssi_coincident::crossing_sides(a, ta, b, tb, tc);
         work += w;
         if !sides.is_empty() {
-            // (At least a ten-millionth of the region, for a run tolerance near zero.)
-            let near = (10.0 * tc).max(1e-7 * bb.diagonal());
+            let near = on_within(10.0 * tc, bb.diagonal());
             polys = off_sides(polys, &sides, a, b, near, &mut side_ends);
             side_curves = sides.into_iter().map(|s| s.curve).collect();
         }
@@ -3108,7 +3110,7 @@ pub fn refine_point_uv(a: &Surface, b: &Surface, uv: P2) -> (P3, P2) {
         let p = a.eval(u, v);
         let g0 = sdist_hint(b, &p, &mut hint);
         // (Converged: the distance at round-off.)
-        if g0.abs() < 1e-13 {
+        if g0.abs() < AT_ROUNDOFF {
             break;
         }
         let (_, su, sv) = a.d1(u, v);
@@ -3637,7 +3639,7 @@ fn closed_profile_distance(c: &Curve, d: &V3) -> Option<impl Fn(&P3) -> f64 + Sy
     let n = n.try_normalize(tol::TINY)?;
     let o = pts[0];
     let nd = n.dot(d);
-    if nd.abs() <= 1e-9 * d.norm()
+    if nd.abs() <= tol::ANGULAR * d.norm()
         || nc
             .cps
             .iter()
@@ -3677,7 +3679,7 @@ pub fn curve_surface(c: &Curve, t0: f64, t1: f64, s: &Surface) -> Vec<f64> {
         };
         let (a, b, k) = (n.dot(&ax), n.dot(&ay), n.dot(&(cc - f.o)));
         let r = (a * a + b * b).sqrt();
-        if r < 1e-14 {
+        if r < tol::EXACT {
             return vec![]; // in a plane parallel to it
         }
         let phi = b.atan2(a);
@@ -4256,7 +4258,7 @@ fn touching_root(c: &Curve, s: &Surface, t: f64) -> f64 {
         s.signed_distance_gradient(&p).map_or(0.0, |n| n.dot(&d1))
     };
     // (A crossing, not a touch: the curve leaves the surface at more than 1e-3 of its speed.)
-    if slope(t).abs() > 1e-3 * speed {
+    if slope(t).abs() > tol::TANGENT * speed {
         return t;
     }
     let mut x = t;
@@ -4268,7 +4270,7 @@ fn touching_root(c: &Curve, s: &Surface, t: f64) -> f64 {
         }
         let dx = -g / g2;
         x += dx;
-        if dx.abs() < STALL * (1.0 + x.abs()) {
+        if dx.abs() < tol::STALL * (1.0 + x.abs()) {
             break;
         }
     }
@@ -4640,7 +4642,7 @@ fn line_extrusion(c: &Curve, t0: f64, t1: f64, s: &Surface) -> Option<Vec<f64>> 
             } else {
                 b = mid;
             }
-            if b - a <= STALL * (1.0 + b.abs()) {
+            if b - a <= tol::STALL * (1.0 + b.abs()) {
                 break;
             }
         }

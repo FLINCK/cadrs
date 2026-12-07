@@ -14,6 +14,9 @@ use super::tol;
 use super::topo::{Body, Coedge};
 use crate::*;
 
+/// A periodic parameter turning less than this (radians) along an edge is constant on it.
+const ISO_TURN: f64 = 1e-7;
+
 /// The faces around each vertex (distinct).
 fn vertex_faces(b: &Body) -> Vec<Vec<usize>> {
     let mut out = vec![Vec::new(); b.verts.len()];
@@ -64,10 +67,10 @@ fn meet(surfs: &[&Surface], p: P3) -> Option<P3> {
         // (Surfaces tangent at the point have gradients that are nearly parallel: a singular
         // value that small is none, and its direction is no one the point can be moved along
         // by as far as dividing by it would send it.)
-        let dx = svd.solve(&r, 1e-9 * svd.singular_values.amax()).ok()?;
+        let dx = svd.solve(&r, tol::REL * svd.singular_values.amax()).ok()?;
         let step = V3::new(dx[0], dx[1], dx[2]);
         x += step;
-        if step.norm() < 1e-14 * (1.0 + x.coords.norm()) {
+        if step.norm() < tol::EXACT * (1.0 + x.coords.norm()) {
             break;
         }
     }
@@ -126,7 +129,7 @@ fn tangent_lines(b: &Body, surfs: &[Surface], ef: &super::topo::EdgeFaces) -> Ve
                 }
                 let ds = f / g;
                 s -= ds;
-                if ds.abs() < 1e-15 * (1.0 + len) {
+                if ds.abs() < tol::STALL * (1.0 + len) {
                     break;
                 }
             }
@@ -261,7 +264,7 @@ fn tangent_curve(
             }
             let ds = f / g;
             s -= ds;
-            if ds.abs() < 1e-15 * (1.0 + size) {
+            if ds.abs() < tol::STALL * (1.0 + size) {
                 break;
             }
         }
@@ -307,7 +310,7 @@ fn tangent_curve(
             && normal(&surfs[fs[0]], true, &p)
                 .cross(&normal(&surfs[fs[1]], true, &p))
                 .norm()
-                < 1e-6f64.max(slack)
+                < tol::ANGULAR_POINT.max(slack)
     });
     if !ok && crate::native::env_flag!("CADRS_DRAFT_DEBUG") {
         let worst = ts
@@ -364,7 +367,7 @@ fn rail_end(
             }
             let ds = f / g;
             s -= ds;
-            if ds.abs() < 1e-15 * size {
+            if ds.abs() < tol::STALL * size {
                 break;
             }
         }
@@ -438,7 +441,7 @@ fn curves_meet(a: &Curve, b: &Curve, p: P3) -> Option<P3> {
         let on_b = nearest(b, &on_a);
         let step = (on_b - q).norm();
         q = on_b;
-        if (on_a - on_b).norm() < 1e-14 * (1.0 + q.coords.norm()) || step < tol::DEGENERATE {
+        if (on_a - on_b).norm() < tol::EXACT * (1.0 + q.coords.norm()) || step < tol::DEGENERATE {
             break;
         }
     }
@@ -470,12 +473,13 @@ fn line_meet(c: &Curve, surfs: &[&Surface], p: P3) -> Option<P3> {
                 num += d * g;
                 den += g * g;
             }
+            // The curve runs along every surface: no step.
             if den < 1e-24 {
                 return None;
             }
             let dt = num / den;
             t -= dt;
-            if dt.abs() < 1e-15 * (1.0 + t.abs()) {
+            if dt.abs() < tol::STALL * (1.0 + t.abs()) {
                 break;
             }
         }
@@ -629,9 +633,11 @@ fn swept_line(surfs: &[Surface], fs: &[usize], old: &Curve, p0: &P3, p1: &P3) ->
     let w = p1 - p0;
     let size = 1.0 + w.norm() + p0.coords.norm();
     let on = (w - d * w.dot(&d)).norm() < tol::REL * size
-        && fs
-            .iter()
-            .all(|&f| [p0, p1].iter().all(|p| surfs[f].distance(p) < 1e-7 * size));
+        && fs.iter().all(|&f| {
+            [p0, p1]
+                .iter()
+                .all(|p| surfs[f].distance(p) < tol::CONFUSION * size)
+        });
     on.then_some(line)
 }
 
@@ -662,7 +668,7 @@ fn reseat_seam(out: &mut Body, fi: usize) {
         us.iter()
             .all(|u| {
                 let d = wrap(u - us[0]);
-                d.min(TAU - d) < 1e-7
+                d.min(TAU - d) < ISO_TURN
             })
             .then_some(us[0])
     };
@@ -854,7 +860,7 @@ fn slide_seam_ends(
         let flat = |x: &dyn Fn(&(f64, f64)) -> f64| {
             uv.iter().all(|q| {
                 let d = (x(q) - x(&uv[0])).rem_euclid(TAU);
-                d.min(TAU - d) <= 1e-7
+                d.min(TAU - d) <= ISO_TURN
             })
         };
         let along_u = surf.u_periodic() && flat(&|q| q.0);
@@ -884,8 +890,9 @@ fn slide_seam_ends(
             })
         };
         let iso_dist = |p: &P3| iso_at(x0).map_or(0.0, |c| (near_on(&c, p) - p).norm());
-        let off =
-            (0..2).find(|&k| se.v[0] != se.v[1] && iso_dist(&out.verts[se.v[k]].p) > 1e-7 * size);
+        let off = (0..2).find(|&k| {
+            se.v[0] != se.v[1] && iso_dist(&out.verts[se.v[k]].p) > tol::CONFUSION * size
+        });
         if let Some(k) = off {
             let (v, o) = (se.v[k], se.v[1 - k]);
             let x_new = coord(&out.verts[v].p);
@@ -906,7 +913,7 @@ fn slide_seam_ends(
                 let q = rims.iter().fold(near_on(&iso, &out.verts[o].p), |q, &e| {
                     near_on(&b.edges[e].curve, &q)
                 });
-                if (near_on(&iso, &q) - q).norm() < 1e-7 * size {
+                if (near_on(&iso, &q) - q).norm() < tol::CONFUSION * size {
                     out.verts[o].p = q;
                     seams.push(s);
                 }
@@ -1027,7 +1034,7 @@ fn swallow_pole(out: &mut Body, fi: usize, li: usize) -> Option<(usize, usize)> 
     let n = outer.len();
     let kd = outer.iter().position(|c| {
         out.edges[c.edge].degenerate
-            && (out.verts[out.edges[c.edge].v[0]].p - pole).norm() < 1e-7 * size
+            && (out.verts[out.edges[c.edge].v[0]].p - pole).norm() < tol::CONFUSION * size
     })?;
     let pv = out.edges[outer[kd].edge].v[0];
     let s = outer[(kd + n - 1) % n].edge;
@@ -1055,7 +1062,7 @@ fn swallow_pole(out: &mut Body, fi: usize, li: usize) -> Option<(usize, usize)> 
         ),
         _ => se.curve.closest(&q, -1e12, 1e12),
     };
-    if (se.curve.point(tq) - q).norm() > 1e-7 * size || th <= he.t[0] || th >= he.t[1] {
+    if (se.curve.point(tq) - q).norm() > tol::CONFUSION * size || th <= he.t[0] || th >= he.t[1] {
         return None;
     }
     // The new vertex, the hole's edge cut there.
@@ -1147,7 +1154,7 @@ fn patch_corner(fs: &[&Surface], old: P3) -> Option<P3> {
             let p = n.point(u, v);
             let size = 1.0 + p.coords.norm();
             let on = fs.iter().enumerate().all(|(j, o)| {
-                j == i || matches!(o, Surface::Plane { .. }) && o.distance(&p) < 1e-9 * size
+                j == i || matches!(o, Surface::Plane { .. }) && o.distance(&p) < tol::REL * size
             });
             let d = (p - old).norm();
             if on && best.as_ref().is_none_or(|(bd, _)| d < *bd) {
@@ -1174,7 +1181,7 @@ fn patch_boundary_in_plane(a: &Surface, b: &Surface, p0: &P3, p1: &P3) -> Option
     for (t, along_v) in [(u0, true), (u1, true), (v0, false), (v1, false)] {
         let iso = nurbs_iso(n, t, along_v);
         let flat = iso.cps.iter().all(|h| {
-            h.w > 0.0 && (super::nurbs::dehom(h) - plane.o).dot(&plane.z).abs() < 1e-9 * size
+            h.w > 0.0 && (super::nurbs::dehom(h) - plane.o).dot(&plane.z).abs() < tol::REL * size
         });
         if !flat {
             continue;
@@ -2961,7 +2968,7 @@ fn trace_between(
         )));
         let on = ts.windows(2).all(|w| {
             let m = c.point(0.5 * (w[0] + w[1]));
-            sa.distance(&m) < 1e-7 * size && sb.distance(&m) < 1e-7 * size
+            sa.distance(&m) < tol::CONFUSION * size && sb.distance(&m) < tol::CONFUSION * size
         });
         if on {
             return Some(c);
@@ -3070,7 +3077,7 @@ fn crossing_arc(
 fn slide_range(ed: &super::topo::Edge, p0: &P3, p1: &P3) -> Option<[f64; 2]> {
     let c = &ed.curve;
     let size = 1.0 + p0.coords.norm().max(p1.coords.norm());
-    let on = |t: f64, p: &P3| (c.point(t) - p).norm() < 1e-7 * size;
+    let on = |t: f64, p: &P3| (c.point(t) - p).norm() < tol::CONFUSION * size;
     match c {
         Curve::Line { .. } => {
             let (a, z) = (c.closest(p0, -1e12, 1e12), c.closest(p1, -1e12, 1e12));
@@ -3147,7 +3154,7 @@ fn param_range(c: &Curve, p0: &P3, p1: &P3, closed: bool, quarter: &P3, dir0: &V
                 // farther than its radius has its old quarter point nowhere near the new circle,
                 // and the point's projection says nothing of the way round).
                 let tan = c.tangent(t0);
-                let along = tan.dot(dir0) / tan.norm().max(1e-300);
+                let along = tan.dot(dir0) / tan.norm().max(tol::TINY);
                 if along.abs() > 0.5 {
                     return if along > 0.0 {
                         (t0, t0 + TAU)
@@ -3165,7 +3172,7 @@ fn param_range(c: &Curve, p0: &P3, p1: &P3, closed: bool, quarter: &P3, dir0: &V
             } else {
                 let t1 = conic_closest(c, p1, t0 - PI, t0 + PI);
                 let tan = c.tangent(t0);
-                let along = tan.dot(dir0) / tan.norm().max(1e-300);
+                let along = tan.dot(dir0) / tan.norm().max(tol::TINY);
                 if along.abs() > 0.5 {
                     return if along > 0.0 {
                         (t0, t0 + (t1 - t0).rem_euclid(TAU))

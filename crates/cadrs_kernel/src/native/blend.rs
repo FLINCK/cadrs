@@ -602,6 +602,7 @@ pub(crate) fn sides_convex(
     let ed = &b.edges[e];
     let (p, tan) = (ed.point(t), ed.curve.tangent(t).normalize());
     let diag = (b.bbox().max - b.bbox().min).norm();
+    // A thousandth of the body's size into the second face.
     let q = along_face(&b.faces[s2.0], &p, &tan, &w2, diag * 1e-3);
     out_dist(&b.faces[s1.0], &q).0 < 0.0
 }
@@ -5339,7 +5340,7 @@ pub(crate) fn along_face(f: &Face, p: &P3, t: &V3, w: &V3, dist: f64) -> P3 {
         }
         let step = x - q;
         // A shorter step (mm) has no direction worth taking.
-        if step.norm() > 1e-15 {
+        if step.norm() > tol::STALL {
             dir = step.normalize();
         }
         q = x;

@@ -13,6 +13,7 @@ use super::curve::Curve;
 use super::math::*;
 use super::pcurve;
 use super::surface::Surface;
+use super::tol;
 use super::topo::{Body, Coedge, Face, Shell, Solid};
 
 /// The turn by `angle` about the axis through `o` along the unit `z`.
@@ -106,6 +107,7 @@ impl UvMap {
 /// `at`, checked at `check`. None where no affine map does.
 fn uv_map(from: &Surface, to: &Surface, at: P2, check: &[P2], tol: f64) -> Option<UvMap> {
     let periods = pcurve::closed_periods(to);
+    // The steps in u and v the map is read over.
     let h = 1e-3;
     let pts = [at, P2::new(at.x + h, at.y), P2::new(at.x, at.y + h)];
     let mut img = [P2::origin(); 3];
@@ -176,7 +178,7 @@ fn joined(
             return None;
         };
         let nrm = fr.x.cross(&fr.y).normalize();
-        (nrm.dot(&z).abs() < 1e-9 && (fr.o - o).dot(&nrm).abs() <= tol).then_some(nrm)
+        (nrm.dot(&z).abs() < tol::ANGULAR && (fr.o - o).dot(&nrm).abs() <= tol).then_some(nrm)
     };
     // The cut faces: trailing (1: the pitch's turn takes its plane onto another's) and leading
     // (2).
@@ -188,7 +190,7 @@ fn joined(
         let leads = normals
             .iter()
             .flatten()
-            .any(|nj| turned.cross(nj).norm() < 1e-9);
+            .any(|nj| turned.cross(nj).norm() < tol::ANGULAR);
         side[i] = if leads { 1 } else { 2 };
     }
     if !side.contains(&1) || !side.contains(&2) {
@@ -253,7 +255,7 @@ fn joined(
             .ok_or_else(|| format!("trailing edge {ea} matches no leading one"))?;
         let (a, b) = (&sector.edges[ea], &sector.edges[eb]);
         let same = !back
-            && (0..2).all(|i| (a.t[i] - b.t[i]).abs() <= 1e-12 * (1.0 + a.t[i].abs()))
+            && (0..2).all(|i| (a.t[i] - b.t[i]).abs() <= tol::REL_FINE * (1.0 + a.t[i].abs()))
             && (0..=4).all(|k| {
                 let t = a.t[0] + (a.t[1] - a.t[0]) * k as f64 / 4.0;
                 near(&apply(&r1, &a.curve.point(t)), &b.curve.point(t))

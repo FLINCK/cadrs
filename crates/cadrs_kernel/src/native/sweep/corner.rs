@@ -29,6 +29,8 @@ use crate::{BoolOp, KernelError, Loop, Origin, Plane, Profile, Region, Result};
 /// The largest corner (radians) a sweep joins: past it the mitre plane runs almost along the
 /// path.
 const MAX_CORNER: f64 = 179.0 * PI / 180.0;
+/// The clearance past a piece that extending or cutting pieces add, as a fraction of the reach.
+const PAD: f64 = 1e-3;
 
 /// A corner of a path: its point, the path's direction into it and out of it, and the profile's
 /// placement as it arrives (`end`) and as it leaves, turned (`start`); and the centres of the
@@ -90,7 +92,7 @@ pub(crate) fn join(
         }
         Join::Mitre => {
             let m = (c.d1 + c.d2).normalize();
-            let ext = reach * (theta * 0.5).tan() * 1.05 + reach * 1e-3 + tol::point();
+            let ext = reach * (theta * 0.5).tan() * 1.05 + reach * PAD + tol::point();
             let size = 4.0 * reach + 2.0 * ext;
             // The piece before: extended along d1, cut at the mitre plane.
             let ea = Tagged::from_built(sweep_full(
@@ -128,7 +130,7 @@ pub(crate) fn join(
                     }
                 }
             }
-            let pad = |h: f64| h * 1.05 + reach * 1e-3 + tol::point();
+            let pad = |h: f64| h * 1.05 + reach * PAD + tol::point();
             let a = tagged_bool(
                 &a,
                 &local_box_sized(
@@ -234,7 +236,7 @@ fn crossing(c: &Corner, z: &V3, o: f64, reach: f64) -> Option<(P3, f64, f64)> {
             Some(k) if ahead == (s < 0.0) => {
                 let r = q - k;
                 let big = r.norm();
-                if big < 1e-9 * (1.0 + reach) {
+                if big < tol::REL * (1.0 + reach) {
                     return None;
                 }
                 let theta = s / big * d.dot(&z.cross(&r)).signum();
@@ -248,12 +250,12 @@ fn crossing(c: &Corner, z: &V3, o: f64, reach: f64) -> Option<(P3, f64, f64)> {
     let a = |s: f64| track(&c.d1, c.before, s, true);
     let b = |t: f64| track(&c.d2, c.after, t, false);
     let w = z.cross(&c.d1);
-    let h = 1e-6 * (1.0 + reach);
+    let h = tol::DIFF_STEP * (1.0 + reach);
     let (mut s, mut t) = (0.0f64, 0.0f64);
     for _ in 0..60 {
         let f = a(s)? - b(t)?;
         let (f1, f2) = (f.dot(&c.d1), f.dot(&w));
-        if f1.hypot(f2) < 1e-12 * (1.0 + reach) {
+        if f1.hypot(f2) < tol::REL_FINE * (1.0 + reach) {
             return (s.abs() < 20.0 * reach + 1.0 && t.abs() < 20.0 * reach + 1.0)
                 .then(|| (a(s), s, -t))
                 .and_then(|(p, s, t)| Some((p?, s, t)));
@@ -264,7 +266,7 @@ fn crossing(c: &Corner, z: &V3, o: f64, reach: f64) -> Option<(P3, f64, f64)> {
         let (a11, a21) = (da.dot(&c.d1), da.dot(&w));
         let (a12, a22) = (-db.dot(&c.d1), -db.dot(&w));
         let det = a11 * a22 - a12 * a21;
-        if det.abs() < 1e-14 {
+        if det.abs() < tol::EXACT {
             return None;
         }
         s += (-f1 * a22 + a12 * f2) / det;
@@ -309,7 +311,7 @@ fn mitre_curved(
     if lo > hi {
         return Err(none("no end cap"));
     }
-    let margin = 0.05 * (hi - lo) + reach * 1e-3 + 10.0 * tol::point();
+    let margin = 0.05 * (hi - lo) + reach * PAD + 10.0 * tol::point();
     let (in_lo, in_hi) = (lo, hi);
     let (lo, hi) = (lo - margin, hi + margin);
     const N: usize = 24;
@@ -350,7 +352,7 @@ fn mitre_curved(
     // (No extension where every point's tracks cross within the pieces, the profile wholly
     // inside the turn: then each piece's own end lies past the cut and goes whole, and no
     // joint is left on the corner, where a profile curve touching the path would graze it.)
-    let ext = |x: f64| (x > tol::point()).then(|| x * 1.05 + reach * 1e-3 + tol::point());
+    let ext = |x: f64| (x > tol::point()).then(|| x * 1.05 + reach * PAD + tol::point());
     let (ext_a, ext_b) = (ext(past), ext(short));
     // The curve in the turn's plane (x along d1, y along w), and the cutting prism on it: the
     // curve closed `deep` along `side`, carried `hz` (padded) either way along the axis.
@@ -370,7 +372,7 @@ fn mitre_curved(
         .map(|h| nalgebra::Point2::new(h[0] / h[3], h[1] / h[3]))
         .collect();
     let (first, last) = (to2(&curve[0].1), to2(&curve[curve.len() - 1].1));
-    let pad_z = hz * 1.05 + reach * 1e-3 + tol::point();
+    let pad_z = hz * 1.05 + reach * PAD + tol::point();
     let cutter = |side: &V3, deep: f64, tag: Origin| -> Result<Tagged> {
         let d2 = nalgebra::Vector2::new(side.dot(&c.d1), side.dot(&w)) * deep;
         let l = |a, b| crate::Curve2::Line { a, b, source: None };
@@ -444,7 +446,7 @@ fn mitre_curved(
         &a,
         &cutter(
             &m,
-            2.0 * deep + reach * 1e-3 + tol::point(),
+            2.0 * deep + reach * PAD + tol::point(),
             Origin::EndCap { region },
         )?,
         BoolOp::Subtract,
