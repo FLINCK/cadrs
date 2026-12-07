@@ -294,3 +294,110 @@ fn a_spline_is_a_sweep_path() {
     let want = std::f64::consts::PI * len;
     assert!((v - want).abs() / want < 1e-2, "{v} vs {want}");
 }
+
+/// A closed outline of lines joined by curvature-continuous corners (`sharp`, then the corner's
+/// end), from `start`.
+fn outline_with_corners(start: Vec2, steps: &[(Option<Vec2>, Vec2)]) -> Vec<SketchOp> {
+    let mut from = start;
+    let mut ops = Vec::new();
+    for (sharp, to) in steps {
+        ops.push(match sharp {
+            Some(sharp) => spline(
+                &cadrs_sketch::entity::curvature_corner(*sharp, from, *to).expect("a corner"),
+                false,
+            ),
+            None => SketchOp::AddPolyline {
+                points: vec![from, *to],
+                closed: false,
+                construction: false,
+                label: "Add line",
+            },
+        });
+        from = *to;
+    }
+    ops
+}
+
+/// Issue #578: a phone's band with curvature-continuous corners, and its edge profile (such a
+/// corner too) swept round it and cut away: one face a corner, not one a span.
+#[test]
+#[ignore = "slow (over 5 s): run with cargo test -r -- --ignored"]
+fn a_rim_swept_round_curvature_continuous_corners_cuts_the_band() {
+    use cadrs_core::document::BooleanOp;
+    let v = Vec2::new;
+    let (hw, hl) = (35.76, 73.355);
+    let (a, b) = (15.89, 16.14);
+    let mut st = Studio::new();
+    let outline = st.sketch(
+        PlaneRef::Top,
+        outline_with_corners(
+            v(0.0, hl),
+            &[
+                (None, v(-hw + a, hl)),
+                (Some(v(-hw, hl)), v(-hw, hl - b)),
+                (None, v(-hw, -hl + b)),
+                (Some(v(-hw, -hl)), v(-hw + a, -hl)),
+                (None, v(hw - a, -hl)),
+                (Some(v(hw, -hl)), v(hw, -hl + b)),
+                (None, v(hw, hl - b)),
+                (Some(v(hw, hl)), v(hw - a, hl)),
+                (None, v(0.0, hl)),
+            ],
+        ),
+    );
+    let g = st.g(outline);
+    let regions = cadrs_sketch::region::regions(&g);
+    assert_eq!(regions.len(), 1);
+    st.extrude(ExtrudeFeature {
+        regions: vec![RegionRef::new(outline, &regions[0])],
+        depth: 7.64,
+        depth_expr: "7.64 mm".into(),
+        symmetric: true,
+        ..ExtrudeFeature::default()
+    });
+    let band = st.parts();
+    assert_eq!(band.len(), 1);
+    // Top, bottom, four sides and four corners.
+    assert_eq!(band[0].solid.faces.len(), 10);
+    let band_volume = volume(&band[0]);
+
+    // The waste between the square edge and the profile, above and below, where the outline
+    // starts (the Right plane: x along the phone's length, y its thickness).
+    let rim = |sign: f64| {
+        let p = |d: f64, z: f64| v(hl - d, sign * z);
+        outline_with_corners(
+            p(0.0, 2.71),
+            &[
+                (Some(p(0.0, 3.82)), p(0.91, 3.82)),
+                (None, p(0.91, 4.3)),
+                (None, p(-0.4, 4.3)),
+                (None, p(-0.4, 2.71)),
+                (None, p(0.0, 2.71)),
+            ],
+        )
+    };
+    let profile = st.sketch(PlaneRef::Right, [rim(1.0), rim(-1.0)].concat());
+    let g = st.g(profile);
+    let regions = cadrs_sketch::region::regions(&g);
+    assert_eq!(regions.len(), 2);
+    let f = FeatureId::new();
+    st.h.execute(
+        &mut st.d,
+        &AddFeature {
+            element: st.el,
+            feature: f,
+            base_name: "Sweep".into(),
+            kind: FeatureKind::Sweep(SweepFeature {
+                regions: regions.iter().map(|r| RegionRef::new(profile, r)).collect(),
+                path: vec![PathRef::Sketch(outline)],
+                op: BooleanOp::Remove,
+                ..Default::default()
+            }),
+        },
+    )
+    .unwrap();
+    let parts = st.parts();
+    assert_eq!(parts.len(), 1);
+    let cut = band_volume - volume(&parts[0]);
+    assert!(cut > 80.0 && cut < 110.0, "the rim took {cut} mm³");
+}
