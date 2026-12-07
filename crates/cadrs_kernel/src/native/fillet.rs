@@ -6822,7 +6822,7 @@ fn plan(
                 let ef = &efs[i];
                 // An edge running on smoothly into one left as it is, or into one between the
                 // same two faces (past a kink, where tangent propagation stops): the faces run on
-                // past the vertex, and the strip stops square.
+                // past the vertex, and the strip stops square. (A seam of its faces is no edge.)
                 let out = leaving(b, ef.e, v);
                 let faces_of = |e: usize| {
                     sides(b, e)
@@ -6832,6 +6832,7 @@ fn plan(
                 let own = faces_of(ef.e);
                 if all.iter().any(|&o| {
                     o != ef.e
+                        && !ef.faces.iter().any(|&f| is_seam(b, f, o))
                         && (leaving(b, o, v).dot(&-out) > 1.0 - tol::ANGULAR
                             || (own.is_some() && faces_of(o) == own))
                 }) {
@@ -10057,6 +10058,10 @@ fn split_across_seam(
         )
     })?;
     let (ed, vz) = (nb.edges[ce].clone(), nb.edges[ce].v[1]);
+    // (An end on the seam's line is no crossing.)
+    if ed.v.contains(&cv) {
+        return Ok(None);
+    }
     nb.edges[ce].t = [ed.t[0], tc];
     nb.edges[ce].v[1] = cv;
     let ce2 = nb.add_edge(ed.curve, tc, ed.t[1], cv, vz);
