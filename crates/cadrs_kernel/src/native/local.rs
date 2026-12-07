@@ -61,7 +61,10 @@ fn meet(surfs: &[&Surface], p: P3) -> Option<P3> {
         }
         // Minimum-norm least-squares step.
         let svd = jt.clone().svd(true, true);
-        let dx = svd.solve(&r, tol::ROUNDOFF_FINE).ok()?;
+        // (Surfaces tangent at the point have gradients that are nearly parallel: a singular
+        // value that small is none, and its direction is no one the point can be moved along
+        // by as far as dividing by it would send it.)
+        let dx = svd.solve(&r, 1e-9 * svd.singular_values.amax()).ok()?;
         let step = V3::new(dx[0], dx[1], dx[2]);
         x += step;
         if step.norm() < 1e-14 * (1.0 + x.coords.norm()) {
@@ -2986,7 +2989,11 @@ fn closed_arc(
     if (s - e).norm() > tol::REL * (1.0 + s.coords.norm()) {
         return None;
     }
-    let t0 = nurbs_passes(c, p0)
+    let passes = nurbs_passes(c, p0);
+    if !closed_edge && let Some(arc) = crossing_arc(n, &passes, p1, dir0) {
+        return Some(arc);
+    }
+    let t0 = passes
         .into_iter()
         .next()
         .unwrap_or_else(|| c.closest(p0, a, b));
@@ -2999,6 +3006,58 @@ fn closed_arc(
     }
     let t1 = rc.closest(p1, a, b);
     Some(if forward { (rc, a, t1) } else { (rc, b, t1) })
+}
+
+/// On a closed B-spline through the edge's start, the shortest arc to `p1` that leaves along
+/// `dir0`, from each pass of the start and either way round. The loop's ends needn't meet
+/// smoothly: two tangent surfaces meeting at a saddle point cut each other in an X (a loop of
+/// the figure of eight through it), where the arms both leaving that way are the loop's two
+/// ends, and only the shorter reaches `p1` the way the old edge did. `None` where no arm
+/// leaves along `dir0`.
+fn crossing_arc(
+    n: &super::nurbs::NurbsCurve,
+    passes: &[f64],
+    p1: &P3,
+    dir0: &V3,
+) -> Option<(Curve, f64, f64)> {
+    let (a, b) = n.range();
+    // (The loop's start and end are one place.)
+    let mut places: Vec<f64> = Vec::new();
+    for &t in passes {
+        let t = if t >= b - tol::REL * (b - a) { a } else { t };
+        if !places.iter().any(|x| (x - t).abs() < tol::REL * (b - a)) {
+            places.push(t);
+        }
+    }
+    let length = |c: &Curve, t0: f64, t1: f64| {
+        let pts: Vec<P3> = (0..=64)
+            .map(|i| c.point(t0 + (t1 - t0) * i as f64 / 64.0))
+            .collect();
+        pts.windows(2).map(|w| (w[1] - w[0]).norm()).sum::<f64>()
+    };
+    let mut best: Option<(f64, (Curve, f64, f64))> = None;
+    for t0 in places {
+        let Ok(r) = n.restarted(t0) else { continue };
+        let (ra, rb) = r.range();
+        let rc = Curve::Nurbs(std::sync::Arc::new(r));
+        let t1 = rc.closest(p1, ra, rb);
+        for forward in [true, false] {
+            let leaves = if forward {
+                rc.tangent(ra)
+            } else {
+                -rc.tangent(rb)
+            };
+            if leaves.dot(dir0) <= 0.0 {
+                continue;
+            }
+            let (from, to) = if forward { (ra, t1) } else { (rb, t1) };
+            let len = length(&rc, from.min(to), from.max(to));
+            if best.as_ref().is_none_or(|(l, _)| len < *l) {
+                best = Some((len, (rc.clone(), from, to)));
+            }
+        }
+    }
+    best.map(|(_, arc)| arc)
 }
 
 /// The range of a kept edge (its curve unchanged) whose ends slid along the curve to `p0`
