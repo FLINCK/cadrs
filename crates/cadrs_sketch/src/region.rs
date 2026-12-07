@@ -694,19 +694,35 @@ impl Carrier {
                     return vec![];
                 }
                 let u = (c1 - c0) / d;
-                if (d - (r0 + r1)).abs() < tol {
-                    return vec![c0 + u * r0];
+                // Apart or one inside the other: touching when within `tol` of it.
+                if d > r0 + r1 {
+                    return if d - (r0 + r1) < tol {
+                        vec![c0 + u * r0]
+                    } else {
+                        vec![]
+                    };
                 }
-                if (d - (r0 - r1).abs()).abs() < tol {
+                if d < (r0 - r1).abs() {
                     let sign = if r0 >= r1 { 1.0 } else { -1.0 };
-                    return vec![c0 + u * (r0 * sign)];
-                }
-                if d > r0 + r1 || d < (r0 - r1).abs() {
-                    return vec![];
+                    return if (r0 - r1).abs() - d < tol {
+                        vec![c0 + u * (r0 * sign)]
+                    } else {
+                        vec![]
+                    };
                 }
                 let a = (r0 * r0 - r1 * r1 + d * d) / (2.0 * d);
                 let h = (r0 * r0 - a * a).max(0.0).sqrt();
                 let m = c0 + u * a;
+                // One point when the two are within `tol` of each other, by how far apart they
+                // are and not by how deep the circles overlap: circles 0.00002 deep in each
+                // other cross at two points 0.03 apart.
+                // (Nor two where they overlap by a solver's rounding, a millionth of a mm: an
+                // arc drawn tangent to a circle crossed it twice a thousandth apart, and the
+                // pieces between made faces a boolean could not join.)
+                let deep = (r0 + r1 - d).min(d - (r0 - r1).abs());
+                if h < tol || deep < 1e-6 {
+                    return vec![m];
+                }
                 vec![m + u.perp() * h, m - u.perp() * h]
             }
         }
@@ -2249,6 +2265,23 @@ mod tests {
         a.sort_by(f64::total_cmp);
         assert_eq!(a.len(), 2, "{a:?}");
         assert!((a[0] - 5.6e-5).abs() < 1e-6, "{a:?}");
+    }
+
+    #[test]
+    fn circles_a_hair_deep_in_each_other_cross_twice() {
+        // (design 118360 of the Fusion gallery: 0.00002 deep, the crossings 0.03 apart; the
+        // sliver between them is too thin to be a region, so the two share that stretch)
+        let mut s = Sketch::default();
+        circle(&mut s, 0.0, 0.0, 25.4);
+        circle(&mut s, 31.75, -0.018, 6.35002);
+        let mut a: Vec<f64> = regions(&s).iter().map(Region::area).collect();
+        a.sort_by(f64::total_cmp);
+        assert_eq!(a.len(), 2, "{a:?}");
+        assert!((a[0] - PI * 6.35002_f64.powi(2)).abs() < 1e-3, "{a:?}");
+        assert!((a[1] - PI * 25.4_f64.powi(2)).abs() < 1e-3, "{a:?}");
+        // (each split at the two crossings, not touching at one point)
+        let r = regions(&s);
+        assert!(r.iter().all(|r| r.outer_pieces.len() == 2));
     }
 
     #[test]

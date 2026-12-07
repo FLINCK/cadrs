@@ -191,6 +191,14 @@ fn boolean(op: &str, target: &str, tool: &str) -> ExitCode {
         let faces = k.faces(b).map(|f| f.len()).unwrap_or(0);
         let volume = k.mass_properties(b).map(|m| m.volume).unwrap_or(f64::NAN);
         println!("{path}: {faces} faces, {volume:.6} mm³");
+        if std::env::var_os("CADRS_FUSION_DEBUG").is_some()
+            && let Ok(body) = k.get(b)
+        {
+            for (i, f) in body.faces().iter().enumerate() {
+                let s = format!("{:?}", f.surf);
+                println!("  face {i} sense {}: {}", f.sense, &s[..s.len().min(260)]);
+            }
+        }
         Ok::<_, String>(b)
     };
     let bodies = read(target).and_then(|a| Ok((a, read(tool)?)));

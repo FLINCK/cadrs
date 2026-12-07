@@ -557,7 +557,8 @@ pub fn regions(profile: &Profile) -> Result<Vec<Region2>> {
                     },
                 )?);
             }
-            closed_loop(pieces, snap)
+            closed_loop(pieces.clone(), snap)
+                .or_else(|e| closed_loop(pieces, WIDER * snap).map_err(|_| e))
         };
         let mut outer = lp(&r.outer, 0)?;
         let a = loop_area(&outer);
@@ -636,6 +637,11 @@ pub const SNAP: f64 = 1e-3;
 /// The sketch's own point-merging distance as a fraction of its size (cadrs_sketch's regions).
 pub const SKETCH_REL: f64 = 1e-5;
 
+/// A loop still open at the profile's own snap is closed within this many times it: the
+/// sketch merged its points by its whole size, and a profile can be a small part of it (a
+/// 60 mm profile in a 550 mm sketch came with gaps of 0.005 mm).
+const WIDER: f64 = 10.0;
+
 /// A gap is closed only when it is under this fraction of the length of each curve it moves,
 /// so snapping never turns or swallows a curve.
 const SNAP_SHARE: f64 = 0.25;
@@ -697,8 +703,8 @@ pub fn close_gaps(l: &mut [Piece], snap: f64) -> Result<()> {
             l[j] = b;
             continue;
         }
-        // Move a line before a curve, else the shorter piece.
         let (ea, sb) = (l[i].end(), l[j].start());
+        // Move a line before a curve, else the shorter piece.
         let line_first = |p: &Piece| (!matches!(p.c, Curve::Line { .. }), p.length());
         let mut order = [(i, false, sb), (j, true, ea)];
         order.sort_by(|x, y| {
@@ -883,7 +889,16 @@ pub fn closed_gap(profile: &Profile) -> f64 {
                     )
                 })
                 .collect();
-            let Ok(chain) = pieces.and_then(|p| chain_loop_within(p, snap)) else {
+            let Ok(pieces) = pieces else {
+                continue;
+            };
+            // (as [`regions`] closes it: within `snap`, else within the wider one)
+            let snap = if closed_loop(pieces.clone(), snap).is_ok() {
+                snap
+            } else {
+                WIDER * snap
+            };
+            let Ok(chain) = chain_loop_within(pieces, snap) else {
                 continue;
             };
             for (k, a) in chain.iter().enumerate() {
