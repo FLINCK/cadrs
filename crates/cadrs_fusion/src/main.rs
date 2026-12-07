@@ -19,6 +19,12 @@ cadrs-fusion boolean <union|subtract|intersect> <target.body> <tool.body>
 cadrs-fusion summary <results.jsonl>   a sweep's or a replay's results again";
 
 fn main() -> ExitCode {
+    use cadrs_kernel::native::tol::{KernelRules, use_rules};
+    match std::env::var("CADRS_RULES").as_deref() {
+        Ok("parasolid") => use_rules(KernelRules::Parasolid),
+        Ok("fusion") => use_rules(KernelRules::Fusion),
+        _ => {}
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.split_first() {
         Some((c, rest)) if c == "import" => import(rest),
