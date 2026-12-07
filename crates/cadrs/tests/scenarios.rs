@@ -746,6 +746,12 @@ fn scenario_course_s9_chamfer() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_issue_578_curvature_fillet() {
+    run_scenario("issue_578_curvature_fillet");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_s10_point() {
     run_scenario("course_s10_point");
 }

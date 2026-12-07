@@ -167,6 +167,9 @@ pub enum SketchTool {
     Text,
     Fillet,
     Chamfer,
+    /// The curvature-continuous fillet (Fillet ▾, #578): a corner with no jump in curvature
+    /// where it leaves its lines.
+    CurvatureFillet,
     Trim,
     /// Extend (X, Trim ▾): a line's or arc's end grows to the next curve (S17.3).
     Extend,
@@ -216,6 +219,7 @@ impl SketchTool {
             SketchTool::Text => "common-text",
             SketchTool::Fillet => "sketch-tool-fillet",
             SketchTool::Chamfer => "sketch-tool-chamfer",
+            SketchTool::CurvatureFillet => "sketch-tool-curvature-fillet",
             SketchTool::Trim => "sketch-tool-trim",
             SketchTool::Extend => "sketch-tool-extend",
             SketchTool::Split => "sketch-tool-split",
@@ -276,7 +280,7 @@ impl SketchTool {
             SketchTool::TangentArc | SketchTool::CenterArc => SketchTool::Arc,
             SketchTool::CircumscribedPolygon => SketchTool::Polygon,
             SketchTool::Bezier => SketchTool::Spline,
-            SketchTool::Chamfer => SketchTool::Fillet,
+            SketchTool::Chamfer | SketchTool::CurvatureFillet => SketchTool::Fillet,
             SketchTool::Slot => SketchTool::Offset,
             SketchTool::Extend | SketchTool::Split => SketchTool::Trim,
             SketchTool::CircularPattern => SketchTool::Pattern,
@@ -1425,6 +1429,13 @@ fn tool_variants(family: SketchTool) -> &'static [Variant] {
                 Some(SketchTool::Chamfer),
                 "sketch-tool-chamfer",
                 "sketch-chamfer",
+                "",
+            ),
+            (
+                "sketch-variant-curvature-fillet",
+                Some(SketchTool::CurvatureFillet),
+                "sketch-tool-curvature-fillet",
+                "sketch-curvature-fillet",
                 "",
             ),
         ],
@@ -3349,6 +3360,7 @@ mod toolbar_tests {
             T::Point,
             T::Fillet,
             T::Chamfer,
+            T::CurvatureFillet,
             // T4.
             T::Trim,
             T::Extend,

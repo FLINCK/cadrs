@@ -1818,6 +1818,7 @@ pub(crate) fn sketch_pointer(
                         | SketchTool::Slot
                         | SketchTool::Fillet
                         | SketchTool::Chamfer
+                        | SketchTool::CurvatureFillet
                 )
             {
                 None

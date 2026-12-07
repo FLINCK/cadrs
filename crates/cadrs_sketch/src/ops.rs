@@ -220,7 +220,13 @@ pub enum SketchOp {
     },
     /// A curvature-continuous corner (issue #578, see [`crate::entity::fillet_curvature`]): it
     /// leaves the corner's first line `d1` from the corner and the second `d2` from it.
-    FilletCurvature { corner: PointId, d1: f64, d2: f64 },
+    /// Without a `d2` both are `d1`, and one dimension drives them.
+    FilletCurvature {
+        corner: PointId,
+        d1: f64,
+        #[serde(default)]
+        d2: Option<f64>,
+    },
     /// A sketch chamfer at a corner (S9.2, see [`crate::entity::chamfer`]).
     Chamfer {
         corner: PointId,

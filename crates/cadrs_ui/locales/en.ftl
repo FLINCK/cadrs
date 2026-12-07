@@ -1997,6 +1997,7 @@ sketch-tool-bezier = Bézier curve
 sketch-tool-point = Point
 sketch-tool-fillet = Sketch fillet
 sketch-tool-chamfer = Sketch chamfer
+sketch-tool-curvature-fillet = Curvature-continuous fillet
 sketch-tool-trim = Trim
 sketch-tool-extend = Extend
 # Splits a curve in two at a point.

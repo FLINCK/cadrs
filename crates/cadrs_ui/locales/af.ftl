@@ -1307,6 +1307,7 @@ sketch-tool-bezier = Bézier-kromme
 sketch-tool-point = Punt
 sketch-tool-fillet = Sketsafronding
 sketch-tool-chamfer = Sketsafskuinsing
+sketch-tool-curvature-fillet = Krommingskontinue afronding
 sketch-tool-trim = Snoei
 sketch-tool-extend = Verleng
 sketch-tool-split = Verdeel

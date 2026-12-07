@@ -190,7 +190,8 @@ pub fn polygon_parts(s: &Sketch, circle: CurveId, inscribed: bool) -> Option<Pol
     })
 }
 
-/// The touch points of inscribed polygons that are not drawn: Onshape shows one hollow point,
+/// The points that are not drawn: a curvature-continuous corner's between its ends, and the
+/// touch points of inscribed polygons but one: Onshape shows one hollow point,
 /// on the side the "Nx" label's leader points at (`entity_tools/polygon-inscribed-circumscribed.png`).
 pub fn hidden_touch_points(s: &Sketch) -> Vec<PointId> {
     let mut out = Vec::new();
@@ -218,6 +219,15 @@ pub fn hidden_touch_points(s: &Sketch) -> Vec<PointId> {
                 .total_cmp(&(s.pos(*b) - c).normalize().dot(u))
         });
         out.extend(parts.touch.iter().copied().filter(|p| Some(*p) != shown));
+    }
+    // A curvature-continuous corner's points between its ends (#578): the corner places them.
+    for c in s.constraints.values() {
+        if let ConstraintOf::Corner(CurveRef::Curve(k), _) = *c
+            && let Some(d) = s.splines.get(k)
+            && d.points.len() > 2
+        {
+            out.extend(&d.points[1..d.points.len() - 1]);
+        }
     }
     out
 }
@@ -874,20 +884,31 @@ pub fn curvature_corner(sharp: Vec2, from: Vec2, to: Vec2) -> Option<Vec<Vec2>> 
         .then_some(p)
 }
 
+/// A corner [`fillet_curvature`] made: its spline and its distance dimensions (one when both
+/// distances are the same).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CornerParts {
+    pub curve: CurveId,
+    pub dims: Vec<crate::DimensionId>,
+}
+
 /// Rounds the corner where two lines meet with a curvature-continuous corner (issue #578, see
 /// [`curvature_corner`]): it leaves the first line `d1` from the corner and the second `d2`
-/// from it (in [`corner_lines`] order). Returns the corner's spline. The old corner stays as a
-/// virtual sharp, as a fillet's does. The spline's points are free: no dimension drives its
-/// two distances yet.
+/// from it (in [`corner_lines`] order), or `d1` from it too without a `d2`. The old corner
+/// stays as a virtual sharp, as a fillet's does. The spline's points are held where the
+/// corner puts them ([`ConstraintOf::Corner`]), and its distances are dimensions from the
+/// sharp: one, with the two held equal, or one for each.
 pub fn fillet_curvature(
     s: &mut Sketch,
     corner: PointId,
     d1: f64,
-    d2: f64,
-) -> Result<CurveId, String> {
+    d2: Option<f64>,
+) -> Result<CornerParts, String> {
     let [(l1, _), (l2, _)] = corner_lines(s, corner).ok_or("not a corner of two lines")?;
-    let (t1, t2) = chamfer_geometry(s, corner, d1, d2).ok_or("the corner does not fit")?;
-    let pts = curvature_corner(s.pos(corner), t1, t2).ok_or("the corner does not fit")?;
+    let (e1, e2) = (d1, d2.unwrap_or(d1));
+    let (t1, t2) = chamfer_geometry(s, corner, e1, e2).ok_or("the corner does not fit")?;
+    let c = s.pos(corner);
+    let pts = curvature_corner(c, t1, t2).ok_or("the corner does not fit")?;
     let construction = s.curves[l1].construction && s.curves[l2].construction;
     let points: Vec<PointId> = pts.iter().map(|p| s.add_point(*p)).collect();
     let (start, end) = (points[0], points[points.len() - 1]);
@@ -903,7 +924,24 @@ pub fn fillet_curvature(
     let pr = PointRef::Point;
     s.add_quiet_constraint(ConstraintOf::PointOnCurve(pr(corner), CurveRef::Curve(l1)));
     s.add_quiet_constraint(ConstraintOf::PointOnCurve(pr(corner), CurveRef::Curve(l2)));
-    Ok(curve)
+    s.add_quiet_constraint(ConstraintOf::Corner(CurveRef::Curve(curve), pr(corner)));
+    // The distances, outside the corner as a chamfer's are.
+    let inside = (t1 + t2) * 0.5 - c;
+    let dim = |s: &mut Sketch, p: PointId, t: Vec2, v: f64| {
+        let n = -(t - c).normalize().perp();
+        let side = if n.dot(inside) > 0.0 { -1.0 } else { 1.0 };
+        let mut d = Dimension::new(DimensionKind::Aligned { a: corner, b: p }, v, 0.0);
+        d.offset = side * ((e1 + e2) * 0.2 + 3.0);
+        s.dimensions.insert(d)
+    };
+    let mut dims = vec![dim(s, start, t1, e1)];
+    match d2 {
+        Some(_) => dims.push(dim(s, end, t2, e2)),
+        None => {
+            s.add_quiet_constraint(ConstraintOf::EqualDistance(pr(corner), pr(start), pr(end)));
+        }
+    }
+    Ok(CornerParts { curve, dims })
 }
 
 /// Where a chamfer at `corner` meets its two lines, `d1` along the first and `d2` along the
@@ -1478,11 +1516,13 @@ mod tests {
         SketchOp::FilletCurvature {
             corner,
             d1: 10.0,
-            d2: 10.0,
+            d2: None,
         }
         .apply(&mut s)
         .unwrap();
         assert_eq!(s.splines.len(), 1);
+        // One distance drives both sides.
+        assert_eq!(s.dimensions.len(), 1);
         // The lines end where the corner starts.
         assert!(s.point_at(v(40.0, 30.0), 1e-6).is_some());
         assert!(s.point_at(v(50.0, 20.0), 1e-6).is_some());
@@ -1494,7 +1534,92 @@ mod tests {
         assert!(cut > 2.0 && cut < 100.0 * (1.0 - PI / 4.0), "{cut}");
         // Longer than its line does not fit.
         let c2 = s.point_at(v(0.0, 0.0), 1e-9).unwrap();
-        assert!(fillet_curvature(&mut s.clone(), c2, 40.0, 40.0).is_err());
+        assert!(fillet_curvature(&mut s.clone(), c2, 40.0, None).is_err());
+    }
+
+    /// The spline's inner points along its ends' edges, and the directions it ends in.
+    fn corner_ends(s: &Sketch, curve: CurveId) -> (Vec2, Vec2, Vec2, Vec2) {
+        let spans = s.splines[curve].spans(s);
+        let (first, last) = (spans[0], spans[spans.len() - 1]);
+        (
+            first[0],
+            crate::spline::bez_deriv(&first, 0.0).normalize(),
+            last[3],
+            crate::spline::bez_deriv(&last, 1.0).normalize(),
+        )
+    }
+
+    #[test]
+    fn curvature_fillet_keeps_a_fully_defined_rectangle_defined_and_follows_its_distances() {
+        let mut s = Sketch::new();
+        rect(&mut s, 50.0, 30.0);
+        let o = s.point_at(v(0.0, 0.0), 1e-9).unwrap();
+        let a = s.point_at(v(50.0, 0.0), 1e-9).unwrap();
+        let b = s.point_at(v(50.0, 30.0), 1e-9).unwrap();
+        s.add_constraint(ConstraintOf::Coincident(
+            PointRef::Point(o),
+            PointRef::Origin,
+        ));
+        s.dimensions.insert(Dimension::new(
+            DimensionKind::Horizontal { a: o, b: a },
+            50.0,
+            -5.0,
+        ));
+        s.dimensions
+            .insert(Dimension::new(DimensionKind::Vertical { a, b }, 30.0, 5.0));
+        assert_eq!(solve::analyze(&s).dof, 0);
+        let before: Vec<_> = s.dimensions.keys().collect();
+        SketchOp::FilletCurvature {
+            corner: b,
+            d1: 8.0,
+            d2: Some(12.0),
+        }
+        .apply(&mut s)
+        .unwrap();
+        let an = solve::analyze(&s);
+        assert_eq!(an.dof, 0);
+        assert!(an.conflicting.is_empty() && an.conflicting_dimensions.is_empty());
+        assert!(an.curves.values().all(|st| *st == Status::Full));
+        let (curve, _) = s.splines.iter().next().unwrap();
+        // Its two distances are dimensions; each moves its own end, and the corner follows.
+        let dims: Vec<_> = s
+            .dimensions
+            .keys()
+            .filter(|k| !before.contains(k))
+            .collect();
+        assert_eq!(dims.len(), 2);
+        for id in dims {
+            let was = s.dimensions[id].value;
+            SketchOp::SetDimensionValue {
+                id,
+                value: was + 5.0,
+            }
+            .apply(&mut s)
+            .unwrap();
+        }
+        let (p0, d0, p1, d1) = corner_ends(&s, curve);
+        let sharp = v(50.0, 30.0);
+        let (from, to) = (p0, p1);
+        let mut far = [from.distance(sharp), to.distance(sharp)];
+        far.sort_by(f64::total_cmp);
+        assert!(
+            (far[0] - 13.0).abs() < 1e-6 && (far[1] - 17.0).abs() < 1e-6,
+            "{far:?}"
+        );
+        for p in [from, to] {
+            assert!(
+                (p.x - 50.0).abs() < 1e-6 || (p.y - 30.0).abs() < 1e-6,
+                "{p:?}"
+            );
+        }
+        // Still along its lines at both ends, and the corner those ends make.
+        assert!(d0.distance((sharp - from).normalize()) < 1e-9, "{d0:?}");
+        assert!(d1.distance((to - sharp).normalize()) < 1e-9, "{d1:?}");
+        let want = curvature_corner(sharp, from, to).unwrap();
+        for (k, q) in s.splines[curve].points.iter().zip(want) {
+            assert!(s.pos(*k).distance(q) < 1e-6);
+        }
+        assert_eq!(solve::analyze(&s).dof, 0);
     }
 
     #[test]

@@ -1307,6 +1307,7 @@ sketch-tool-bezier = 贝塞尔曲线
 sketch-tool-point = 点
 sketch-tool-fillet = 草图圆角
 sketch-tool-chamfer = 草图倒角
+sketch-tool-curvature-fillet = 曲率连续圆角
 sketch-tool-trim = 裁剪
 sketch-tool-extend = 延伸
 sketch-tool-split = 分割

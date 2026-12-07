@@ -1307,6 +1307,7 @@ sketch-tool-bezier = ベジェ曲線
 sketch-tool-point = 点
 sketch-tool-fillet = スケッチフィレット
 sketch-tool-chamfer = スケッチ面取り
+sketch-tool-curvature-fillet = 曲率連続フィレット
 sketch-tool-trim = トリム
 sketch-tool-extend = 延長
 sketch-tool-split = 分割

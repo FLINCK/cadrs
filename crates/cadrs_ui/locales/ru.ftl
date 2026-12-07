@@ -1307,6 +1307,7 @@ sketch-tool-bezier = Кривая Безье
 sketch-tool-point = Точка
 sketch-tool-fillet = Скругление эскиза
 sketch-tool-chamfer = Фаска эскиза
+sketch-tool-curvature-fillet = Скругление с непрерывной кривизной
 sketch-tool-trim = Обрезать
 sketch-tool-extend = Удлинить
 sketch-tool-split = Разбить

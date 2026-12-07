@@ -478,7 +478,7 @@ pub struct EditSketch {
     /// width, equal_to?, construction}; text: add_text {origin, dir, height, style}, edit_text {id,
     /// style} (style: {text, font, bold, italic, mirror_h, mirror_v}).
     ///
-    /// Editing: fillet {corner (a point id), radius, equal_to?}; fillet_curvature {corner, d1, d2}
+    /// Editing: fillet {corner (a point id), radius, equal_to?}; fillet_curvature {corner, d1, d2?}
     /// (a curvature-continuous corner leaving its two lines d1 and d2 from the corner); chamfer
     /// {corner, d1, d2, equal_to?};
     /// trim {picks: [[curve, pos]], points}; extend {curve, end (a point id), to, by?}; split {curve,
