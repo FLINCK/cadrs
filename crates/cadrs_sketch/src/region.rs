@@ -145,7 +145,12 @@ impl Piece {
     /// there (positive turning left): pieces leaving along the same tangent sort by how they
     /// turn (one turning left comes counter-clockwise after one going straight), see
     /// [`sort_leaving`].
-    fn leave_key(&self) -> (f64, f64) {
+    ///
+    /// The direction is the one it has `reach` along (the distance within which two points are
+    /// one vertex), not at the start itself: an arc drawn from a hair before the point it
+    /// touches a line at leaves a millionth of a radian to the line's other side, and is back
+    /// on its own side well within a vertex's size.
+    fn leave_key(&self, reach: f64) -> (f64, f64) {
         let (t, k) = match *self {
             Piece::Line(a, b) => ((b - a).normalize(), 0.0),
             Piece::Arc(g) => {
@@ -171,7 +176,8 @@ impl Piece {
                 (d.normalize(), g.curvature_at(0.0))
             }
         };
-        (norm_angle(t.angle()), k)
+        let turned = (k * reach.min(self.length() / 2.0)).clamp(-0.5, 0.5);
+        (norm_angle(t.angle() + turned), k)
     }
 }
 
@@ -1227,7 +1233,7 @@ pub fn regions(s: &Sketch) -> Vec<Region> {
         outgoing
             .entry(half_from(h))
             .or_default()
-            .push((half_piece(h).leave_key(), h));
+            .push((half_piece(h).leave_key(tol), h));
     }
     for list in outgoing.values_mut() {
         sort_leaving(list);
@@ -1626,9 +1632,9 @@ mod tests {
                 t0: d,
                 sweep: 1.0,
             };
-            assert!(arc.leave_key().1 > 0.0);
+            assert!(arc.leave_key(0.0).1 > 0.0);
             for first in [0, 1] {
-                let mut list = vec![(line.leave_key(), 0), (arc.leave_key(), 1)];
+                let mut list = vec![(line.leave_key(0.0), 0), (arc.leave_key(0.0), 1)];
                 list.rotate_left(first);
                 sort_leaving(&mut list);
                 assert_eq!(
@@ -1645,7 +1651,7 @@ mod tests {
             t0: 0.0,
             sweep: 1.0,
         };
-        let mut list = vec![(up.leave_key(), 1), (east.leave_key(), 0)];
+        let mut list = vec![(up.leave_key(0.0), 1), (east.leave_key(0.0), 0)];
         sort_leaving(&mut list);
         assert_eq!(
             list.iter().map(|x| x.1).collect::<Vec<_>>(),
@@ -1908,6 +1914,68 @@ mod tests {
             r.iter()
                 .any(|r| close(r.area(), 10000.0 - ellipse) && r.holes.len() == 1)
         );
+    }
+
+    /// An arc rounding a corner that is still drawn (Fusion 360 Gallery
+    /// 102931_f0404cf4_0000): each arc touches its two lines tangentially and cuts the corner
+    /// off as a region of its own.
+    #[test]
+    fn arcs_tangent_to_the_sides_cut_the_corners_off() {
+        for mirror in [1.0, -1.0] {
+            let mut s = Sketch::default();
+            let m = |x: f64, y: f64| Vec2::new(x, y * mirror);
+            for (a, b) in [
+                ((0.0, 0.0), (0.0, -8.5)),
+                ((0.0, -8.5), (44.0, -8.5)),
+                ((44.0, 0.0), (44.0, -8.5)),
+                ((0.0, 0.0), (44.0, 0.0)),
+            ] {
+                SketchOp::AddPolyline {
+                    points: vec![m(a.0, a.1), m(b.0, b.1)],
+                    closed: false,
+                    construction: false,
+                    label: "Add line",
+                }
+                .apply(&mut s)
+                .unwrap();
+            }
+            // (counter-clockwise from start to end, so the mirrored ones swap their ends)
+            for (c, a, b) in [
+                // (its start a few millionths of a mm past the point it touches the side at)
+                (
+                    (41.340308105102324, -2.6596918948976795),
+                    (44.0, -2.659696008956324),
+                    (41.340308105102324, 0.0),
+                ),
+                (
+                    (41.340308105102324, -5.840308105102313),
+                    (41.340308105102324, -8.5),
+                    (44.0, -5.840308105102313),
+                ),
+            ] {
+                let (start, end) = if mirror > 0.0 { (a, b) } else { (b, a) };
+                SketchOp::AddArc {
+                    center: m(c.0, c.1),
+                    start: m(start.0, start.1),
+                    end: m(end.0, end.1),
+                    construction: false,
+                }
+                .apply(&mut s)
+                .unwrap();
+            }
+            let r = regions(&s);
+            let mut areas: Vec<f64> = r.iter().map(Region::area).collect();
+            areas.sort_by(f64::total_cmp);
+            let corner = 2.659691894897679_f64.powi(2) * (1.0 - PI / 4.0);
+            assert_eq!(areas.len(), 3, "mirror {mirror}: {areas:?}");
+            // (to the arc's own inexactness)
+            let near = |a: f64, b: f64| (a - b).abs() < 2e-4;
+            assert!(
+                near(areas[0], corner) && near(areas[1], corner),
+                "{areas:?}"
+            );
+            assert!(near(areas[2], 44.0 * 8.5 - 2.0 * corner), "{areas:?}");
+        }
     }
 
     #[test]

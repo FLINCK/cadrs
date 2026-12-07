@@ -505,7 +505,8 @@ fn nurbs_point(deg: usize, knots: &[f64], pts: &[Vec2], weights: &[f64], u: f64)
 
 /// Points along a B-spline of any degree, rational or not ([`nurbs_point`]'s arguments), for a
 /// sketch spline through them: `per_span` to each stretch between two knots (fewer for a curve
-/// of many stretches), its ends included. cadrs has no sketch curve for a spline over degree 3
+/// of many stretches), its ends included, none closer to the one before than a thousandth of
+/// the curve's length. cadrs has no sketch curve for a spline over degree 3
 /// or with weights, and one spline through close points is one curve where the exact Bézier
 /// pieces ([`bezier_pieces`]) are one curve each. `None` for a spline that is not well formed.
 pub fn nurbs_samples(
@@ -545,7 +546,25 @@ pub fn nurbs_samples(
         }
     }
     out.push(nurbs_point(deg, knots, pts, weights, b));
-    Some(out)
+    // Stretches between knots a hair apart (an offset curve's) give points closer than a
+    // sketch tells apart: one of each such cluster, the ends kept.
+    let length: f64 = out.windows(2).map(|w| w[0].distance(w[1])).sum();
+    let gap = 1e-3 * length;
+    let last = out.len() - 1;
+    let mut kept: Vec<Vec2> = Vec::with_capacity(out.len());
+    for (i, p) in out.iter().enumerate() {
+        let far = kept.last().is_none_or(|q| q.distance(*p) >= gap);
+        if i == last {
+            // (the end stands in for a point just before it)
+            if !far && kept.len() > 1 {
+                kept.pop();
+            }
+            kept.push(*p);
+        } else if far {
+            kept.push(*p);
+        }
+    }
+    Some(kept)
 }
 
 /// A polynomial B-spline (degree 1 to 3, `knots` of length `pts.len() + deg + 1`, clamped or

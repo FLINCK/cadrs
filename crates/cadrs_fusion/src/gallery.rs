@@ -370,6 +370,27 @@ impl<'a> Replay<'a, '_> {
             .map(|g| cadrs_sketch::region::regions(&g))
             .unwrap_or_default();
         let debug = std::env::var_os("CADRS_FUSION_DEBUG").is_some();
+        if debug && let Some(g) = self.b.geometry(feature) {
+            // Curve ends no other curve ends at: where a loop is open.
+            let ends: Vec<Vec2> = g
+                .curves
+                .iter()
+                .filter(|(_, c)| !c.construction)
+                .filter_map(|(id, _)| g.curve_ends(id))
+                .flat_map(|(a, b)| [g.pos(a), g.pos(b)])
+                .collect();
+            for (i, p) in ends.iter().enumerate() {
+                let near = ends
+                    .iter()
+                    .enumerate()
+                    .filter(|(j, _)| *j != i)
+                    .map(|(_, q)| q.distance(*p))
+                    .fold(f64::MAX, f64::min);
+                if near > 1e-9 {
+                    eprintln!("  open end ({:.6}, {:.6}), nearest {near:.3e}", p.x, p.y);
+                }
+            }
+        }
         if debug {
             eprintln!("{name}: {} regions", regions.len());
             for r in &regions {
