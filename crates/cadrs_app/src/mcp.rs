@@ -667,9 +667,10 @@ fn insert_instance(world: &mut World, p: &tools::InsertInstance) -> Result<Value
             .ok_or_else(|| format!("no tab named {:?}", p.part_studio))?;
         match e.kind {
             // A studio that places instances goes in whole, unless a part of it is named.
-            ElementKind::PartStudio { .. } => {
-                (e.id, e.assembly_model().is_some() && p.part.is_none())
-            }
+            ElementKind::PartStudio { .. } => (
+                e.id,
+                e.assembly_model().is_some() && (p.part.is_none() || !e.has_own_parts()),
+            ),
             ElementKind::Assembly => (e.id, true),
             _ => {
                 return Err(format!(

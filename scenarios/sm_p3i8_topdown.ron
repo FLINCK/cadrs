@@ -32,7 +32,7 @@ Scenario(
         Click(ui("tab-part-studio-1")),
         Click(ui("insert-open")),
         WaitFor("insert-dialog"),
-        Click(ui("insert-derive")),
+        Click(ui("insert-mode-1")),
         WaitFor("derived-dialog"),
         Click(ui("derived-studio-space-envelope")),
         Custom("view 35 30 100 0 60 0.3"),

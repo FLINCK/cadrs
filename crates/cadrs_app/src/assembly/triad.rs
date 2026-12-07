@@ -750,7 +750,7 @@ fn hit(sc: &Screen, p: Vec2) -> Option<TriadHandle> {
     if sc.origin.distance(p) <= ORIGIN_R + 3.0 {
         return Some(TriadHandle::Origin);
     }
-    if let Some((distance, i)) = (0..3)
+    let ring = (0..3)
         .map(|i| {
             let distance = sc.arcs[i]
                 .windows(2)
@@ -759,14 +759,17 @@ fn hit(sc: &Screen, p: Vec2) -> Option<TriadHandle> {
             (distance, i)
         })
         .min_by(|a, b| a.0.total_cmp(&b.0))
-        && distance <= GRAB
-    {
-        return Some(TriadHandle::Ring(i));
-    }
-    for i in 0..3 {
-        if segment_distance(p, sc.bases[i], sc.tips[i]) <= GRAB {
-            return Some(TriadHandle::Arrow(i));
-        }
+        .filter(|(distance, _)| *distance <= GRAB);
+    let arrow = (0..3)
+        .map(|i| (segment_distance(p, sc.bases[i], sc.tips[i]), i))
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .filter(|(distance, _)| *distance <= GRAB);
+    // A ring seen edge-on lies along an arrow: the arrow is the one meant there.
+    match (ring, arrow) {
+        (Some((r, _)), Some((a, i))) if a <= r => return Some(TriadHandle::Arrow(i)),
+        (Some((_, i)), _) => return Some(TriadHandle::Ring(i)),
+        (None, Some((_, i))) => return Some(TriadHandle::Arrow(i)),
+        (None, None) => {}
     }
     (0..3)
         .find(|k| inside(p, &sc.squares[*k]))

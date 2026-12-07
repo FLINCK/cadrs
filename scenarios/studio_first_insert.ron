@@ -30,7 +30,7 @@ Scenario(
         ExpectValue("dialogs-open", 0.0),
         ExpectValue("instances", 1.0),
         ExpectValue("parts", 2.0),
-        ExpectText("instances-pane", "Part 1 <1>"),
+        ExpectText("feature-rows", "Part 1 <1>"),
         Screenshot("02-inserted"),
         Key("Ctrl+Z"),
         Wait(10),

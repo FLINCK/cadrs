@@ -79,6 +79,11 @@ const BOOKS: &[(&str, &[Page])] = &[(
 /// anchor). A button that holds several tools shows the first's; one whose tooltip is a
 /// sentence, the section about what it does.
 const BUTTONS: &[(&str, &str)] = &[
+    ("insert", "features/assembly#insert-parts-and-assemblies"),
+    (
+        "insert-open",
+        "features/assembly#insert-parts-and-assemblies",
+    ),
     ("pattern", "features/part-studio#linear-pattern"),
     ("sheet-metal-menu-finish", "features/sheet-metal#finish"),
     ("variable", "features/variable-studio#variable"),

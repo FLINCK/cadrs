@@ -18,7 +18,7 @@ Scenario(
         Wait(10),
         ExpectValue("display-levels", 6.0),
         // The long list of mates builds the rows near what it shows.
-        WaitFor("mate-rows-below"),
+        WaitFor("feature-rows-below"),
         // A link of a chain, by a solid spot on its top face (the last bar with nothing over
         // it: `tools/benchmark/bench.py`'s `aim`), dragged aside.
         Drag(xyz(606.75, 240, 816), xyz(640, 262, 816)),

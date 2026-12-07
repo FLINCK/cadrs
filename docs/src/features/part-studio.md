@@ -428,7 +428,7 @@ such as Revolve, Hole and Transform can use as a point, an axis or a plane.
 Import brings the parts of a STEP, IGES, BREP, STL or GLB file into the Part Studio as an Import
 feature, which the features after it can build on. The file is stored with the document.
 
-- Click **Insert**, its **From file** tab and **Choose file…**; other CAD programs' files are
+- Click **Insert**, then **From file** at the top of its panel, and choose the file; other CAD programs' files are
   converted to STEP first.
 - It comes in as "Import 1" and its dialog opens, with the file's name and the number of parts.
 - **Choose file** replaces the file with another.

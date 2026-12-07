@@ -546,8 +546,15 @@ fn place_badges(
         .map(|model| {
             ids.into_iter()
                 .filter_map(|id| {
-                    let k = model.mates.iter().position(|f| f.id == id)?;
-                    let f = &model.mates[k];
+                    let f = model.mate(id)?;
+                    // (Its place among the constraints with a glyph: a Fix has none.)
+                    let k = model
+                        .mates
+                        .iter()
+                        .filter(|f| {
+                            !matches!(f.kind, cadrs_core::assembly::mate::MateKind::Fix { .. })
+                        })
+                        .position(|f| f.id == id)?;
                     let frame = mate_frame(&flat, &asm.preview, f)?;
                     let at = rect.to_screen(view.view.project(super::connectors::v3(frame.origin)))
                         - rect.0.min

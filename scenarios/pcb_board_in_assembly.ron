@@ -58,7 +58,7 @@ Scenario(
         Wait(30),
         Hover(world(68.4, -10.5)),
         Screenshot("02-inserted"),
-        ExpectText("instances-pane", "AC sensor <1>"),
+        ExpectText("feature-rows", "AC sensor <1>"),
         // J4's wire end fastened onto the Live pin's top: the board moves there (as one).
         Click(ui("mate-fastened")),
         WaitFor("mate-dialog"),
@@ -74,7 +74,7 @@ Scenario(
         Wait(30),
         Hover(world(64.3, -3.7)),
         Screenshot("03-mated"),
-        ExpectText("mates-section", "Fastened 1"),
+        ExpectText("feature-rows", "Fastened 1"),
         Click(ui("panel-bom")),
         Wait(10),
         DoubleClick(ui("bom-cell-6-0")),

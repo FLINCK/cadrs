@@ -72,10 +72,11 @@ features build. To cut a part where it sits among others, use
 
 ## Insert parts and assemblies
 
-Insert (<kbd>I</kbd>) is the one way in for parts made elsewhere. Its **From file** tab brings a
-STEP, IGES, BREP, STL or GLB file in as an [Import](part-studio.md#import) feature, and the link
-button beside the document's name starts a [Derived](more-part-studio.md#derived) feature
-instead of an instance. Double-click an instance's row of the feature list to open it again, and
+Insert (<kbd>I</kbd>) is the one way in for parts made elsewhere, and the strip at the top of
+its panel says how they come in: **Place** adds instances, **Derive** starts a
+[Derived](more-part-studio.md#derived) feature, and **From file** brings a STEP, IGES, BREP, STL
+or GLB file in as an [Import](part-studio.md#import) feature. Changing the mode keeps what the
+one before did. Double-click an instance's row of the feature list to open it again, and
 right-click the row, the instance's row of the parts list or the part in the view for **Go to
 part**, which opens the tab (or the linked document) the part comes from.
 

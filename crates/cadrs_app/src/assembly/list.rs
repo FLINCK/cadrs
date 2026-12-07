@@ -174,9 +174,55 @@ struct RowLock {
     flexible: bool,
 }
 
+/// The lock of a subassembly's row, `right` px from its end: rigid (locked) or flexible (A16.2).
+pub(crate) fn spawn_lock(
+    r: &mut ChildSpawnerCommands,
+    t: &Theme,
+    name: String,
+    row: Entity,
+    instance: InstanceId,
+    flexible: bool,
+    right: f32,
+) {
+    r.spawn((
+        Name::new(name),
+        RowLock {
+            row,
+            instance,
+            flexible,
+        },
+        Node {
+            width: Val::Px(18.0),
+            height: Val::Px(20.0),
+            position_type: PositionType::Absolute,
+            right: Val::Px(right),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            border_radius: BorderRadius::all(Val::Px(3.0)),
+            ..default()
+        },
+        // Over the row's own icons while hovered: on the hover colour.
+        BackgroundColor(t.list_hover),
+        Visibility::Hidden,
+        Tooltip::new(tr(if flexible {
+            "asm-list-flexible-tooltip"
+        } else {
+            "asm-list-rigid-tooltip"
+        })),
+        children![(
+            cadrs_ui::icon::icon(
+                if flexible { "lock-open" } else { "lock-filled" },
+                14.0,
+                Color::srgb_u8(0x55, 0x55, 0x55)
+            ),
+            Pickable::IGNORE,
+        )],
+    ));
+}
+
 /// What a row shows.
 #[derive(Debug, Clone, PartialEq)]
-enum RowSpec {
+pub(crate) enum RowSpec {
     /// An instance's row outside the rows a long list builds: its place in the list alone
     /// (what it would show isn't worked out until it is scrolled to).
     Unbuilt { id: InstanceId },
@@ -250,6 +296,84 @@ enum RowSpec {
         hidden: bool,
         instances: Vec<InstanceId>,
     },
+}
+
+/// For each instance that opens in the feature list: whether it is open, and the rows under
+/// it (a subassembly's instances, a studio's parts, a part's connectors).
+pub(crate) fn rows_under(
+    doc: &ActiveDocument,
+    cache: &PartCache,
+    dofs: &super::mates_list::InstanceDofs,
+    ui: &ListUi,
+    status: &crate::linked::LinkStatus,
+) -> std::collections::HashMap<InstanceId, (bool, Vec<RowSpec>)> {
+    let mut out: std::collections::HashMap<InstanceId, (bool, Vec<RowSpec>)> =
+        std::collections::HashMap::new();
+    let mut top = None;
+    for spec in rows(doc, cache, dofs, ui, None, status, &|_| true).unwrap_or_default() {
+        match &spec {
+            RowSpec::Instance {
+                id,
+                sub,
+                studio,
+                connectors,
+                ..
+            } => {
+                top = sub.map(|s| s.0).or(*studio).or(*connectors).map(|open| {
+                    out.insert(*id, (open, Vec::new()));
+                    *id
+                });
+            }
+            RowSpec::StudioPart { .. }
+            | RowSpec::Connector { .. }
+            | RowSpec::Child { .. }
+            | RowSpec::SubGroup { .. } => {
+                if let Some(rows) = top.and_then(|t| out.get_mut(&t)) {
+                    rows.1.push(spec);
+                }
+            }
+            _ => top = None,
+        }
+    }
+    out
+}
+
+/// A row under an open instance ([`rows_under`]).
+pub(crate) fn spawn_under(c: &mut ChildSpawnerCommands, t: &Theme, spec: &RowSpec) {
+    match spec {
+        RowSpec::StudioPart {
+            top,
+            part,
+            name,
+            out,
+        } => spawn_studio_part_row(c, t, *top, *part, name, *out),
+        RowSpec::Connector {
+            instance,
+            feature,
+            name,
+        } => spawn_connector_row(c, t, *instance, *feature, name),
+        RowSpec::Child {
+            sub,
+            id,
+            name,
+            fixed,
+            sub_child,
+        } => spawn_child_row(c, t, *sub, *id, name, *fixed, *sub_child),
+        RowSpec::SubGroup { sub, slug, label } => {
+            c.spawn((
+                TreeItem::new(
+                    format!("instance-sub-{slug}-{}", sub.0.as_u128() as u32),
+                    label.clone(),
+                )
+                .disclosure(Some(false))
+                .left(20.0)
+                .build(t),
+                Tooltip::new(tr("asm-list-open-subassembly-tooltip")),
+            ))
+            .insert(row_visuals(t, t.foreground));
+        }
+        _ => {}
+    }
 }
 
 /// What the rows were built from.
@@ -1189,41 +1313,15 @@ fn spawn_instance_row(c: &mut ChildSpawnerCommands, t: &Theme, spec: &InstanceRo
         }
         // A16.2: the lock of a subassembly: rigid (locked) or flexible.
         if let Some((_, flexible)) = sub {
-            r.spawn((
-                Name::new(format!("{row_name}-lock")),
-                RowLock {
-                    row: row_e,
-                    instance: id,
-                    flexible,
-                },
-                Node {
-                    width: Val::Px(18.0),
-                    height: Val::Px(20.0),
-                    position_type: PositionType::Absolute,
-                    // Left of a linked subassembly's version icon (P3G.2), else over the icons.
-                    right: Val::Px(if linked.is_some() { 38.0 } else { 22.0 }),
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    border_radius: BorderRadius::all(Val::Px(3.0)),
-                    ..default()
-                },
-                // Over the row's own icons while hovered: on the hover colour.
-                BackgroundColor(t.list_hover),
-                Visibility::Hidden,
-                Tooltip::new(tr(if flexible {
-                    "asm-list-flexible-tooltip"
-                } else {
-                    "asm-list-rigid-tooltip"
-                })),
-                children![(
-                    cadrs_ui::icon::icon(
-                        if flexible { "lock-open" } else { "lock-filled" },
-                        14.0,
-                        Color::srgb_u8(0x55, 0x55, 0x55)
-                    ),
-                    Pickable::IGNORE,
-                )],
-            ));
+            spawn_lock(
+                r,
+                t,
+                format!("{row_name}-lock"),
+                row_e,
+                id,
+                flexible,
+                if linked.is_some() { 38.0 } else { 22.0 },
+            );
         }
         r.spawn(eye_bundle(
             format!("{row_name}-eye"),

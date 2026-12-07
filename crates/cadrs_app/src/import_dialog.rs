@@ -563,6 +563,7 @@ fn sync_import_dialog(
                     .width(340.0)
                     .valid(valid)
                     .body(move |b| {
+                        b.spawn(crate::insert_modes::strip(&t, crate::insert_modes::FILE));
                         b.spawn(Node {
                             flex_direction: FlexDirection::Column,
                             row_gap: Val::Px(4.0),

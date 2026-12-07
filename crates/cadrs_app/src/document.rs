@@ -142,6 +142,7 @@ impl Plugin for DocumentPlugin {
             .add_observer(on_feature_context_menu)
             .add_observer(on_error_icon_click)
             .add_observer(on_feature_menu_action)
+            .add_systems(Update, sync_root_row.run_if(in_state(AppState::Document)))
             .add_observer(on_origin_eye)
             .add_observer(on_plane_eye)
             .add_observer(on_sketch_eye)
@@ -297,7 +298,7 @@ pub(crate) struct FeaturesHeader;
 
 /// The context menu anchor of a feature row's menu.
 #[derive(Component, Clone, Copy)]
-struct FeatureMenuFor(FeatureId);
+pub(crate) struct FeatureMenuFor(pub(crate) FeatureId);
 
 // ---------------------------------------------------------------------------------------------
 // Layout
@@ -1374,6 +1375,8 @@ fn rebuild_tabs(
         &new.tabs
             .iter()
             .map(|e| match e {
+                // (A studio of instances alone is an assembly to whoever names its tab.)
+                StripEntry::Tab(id, n, _) if places_only(&doc, *id) => (n.as_str(), "assembly"),
                 StripEntry::Tab(_, n, k) => (n.as_str(), k.slug()),
                 StripEntry::Folder(_, n, _) => (n.as_str(), "folder"),
             })
@@ -1417,6 +1420,49 @@ fn rebuild_tabs(
             }
         }
     });
+}
+
+/// The assembly's row shows for a studio of instances alone, the hint for an empty assembly.
+fn sync_root_row(
+    doc: Option<Res<ActiveDocument>>,
+    mut q: Query<
+        &mut Node,
+        (
+            With<crate::assembly::list::RootRow>,
+            Without<crate::assembly::list::EmptyHint>,
+        ),
+    >,
+    mut q_hint: Query<&mut Node, With<crate::assembly::list::EmptyHint>>,
+) {
+    let Some(doc) = doc else { return };
+    let want = match doc.active_element() {
+        Some(e) if places_only(&doc, e.id) => Display::Flex,
+        _ => Display::None,
+    };
+    for mut n in &mut q {
+        if n.display != want {
+            n.display = want;
+        }
+    }
+    // "Insert parts to start" while an assembly is empty.
+    let empty = doc.active_element().is_some_and(|e| {
+        matches!(e.kind, cadrs_core::ElementKind::Assembly) && !e.assembly.places_anything()
+    });
+    let want = if empty { Display::Flex } else { Display::None };
+    for mut n in &mut q_hint {
+        if n.display != want {
+            n.display = want;
+        }
+    }
+}
+
+/// Whether the tab is a studio that places instances and builds no part of its own.
+fn places_only(doc: &ActiveDocument, id: ElementId) -> bool {
+    doc.doc.element(id).is_some_and(|e| {
+        !e.has_own_parts()
+            && e.studio_assembly()
+                .is_some_and(|a| a.placed().next().is_some())
+    })
 }
 
 /// Each tab's `Name`, unique (P3F.5 judge): [`tab_node_name`], and for a later tab whose name
@@ -3134,6 +3180,17 @@ fn studio_panel(
                                 },
                             ))
                             .with_children(|tree| {
+                                // The whole assembly, for a studio of instances alone (Mass
+                                // properties measures it).
+                                tree.spawn((
+                                    TreeItem::new("instance-root", name.to_string())
+                                        .icon("assembly", 16.0)
+                                        .icon_color(t.tool_foreground)
+                                        .left(4.0)
+                                        .build(t),
+                                    PickRow(Pick::Assembly),
+                                    crate::assembly::list::RootRow,
+                                ));
                                 tree.spawn((
                                     TreeItem::new(
                                         "feature-default-geometry",
@@ -4314,6 +4371,33 @@ type FeatureRowsKey = (
     Vec<cadrs_core::document::FeatureFolder>,
     crate::feature_list::ListState,
     Vec<DerivedRowKey>,
+    Vec<PlacedRowKey>,
+    Vec<ConstraintRowKey>,
+    Vec<(
+        cadrs_core::assembly::connector::LocalConnectorId,
+        String,
+        String,
+    )>,
+);
+
+/// A constraint's entry: its place among the constraints listed, and what is under it.
+type ConstraintRowKey = (
+    FeatureId,
+    cadrs_core::assembly::mate::MateId,
+    usize,
+    crate::assembly::mates_list::Under,
+);
+
+/// An instance's entry: its place among the instances, whether it is hidden, and its link's
+/// icon with the tooltip.
+type PlacedRowKey = (
+    FeatureId,
+    cadrs_core::assembly::InstanceId,
+    usize,
+    bool,
+    Option<(String, crate::linked::LinkIcon)>,
+    Option<(bool, Vec<crate::assembly::list::RowSpec>)>,
+    Option<bool>,
 );
 
 /// P3G.4 (DV3.5, ER X2): a Derived row's chevron (open or not), its children (with whether each
@@ -4628,6 +4712,12 @@ fn rebuild_feature_rows(
         Res<crate::derived_ui::ComponentsOpen>,
         Res<crate::derived_ui::DerivedFoldersClosed>,
     ),
+    (instance_dofs, instances_open, mate_display, mates_open): (
+        Res<crate::assembly::mates_list::InstanceDofs>,
+        Res<crate::assembly::folders::ListUi>,
+        Res<crate::assembly::mate_display::MateDisplay>,
+        Res<crate::assembly::mates_list::MatesExpanded>,
+    ),
     mut row_slots: ResMut<FeatureRowSlots>,
     mut was_present: Local<[bool; 4]>,
     mut commands: Commands,
@@ -4670,6 +4760,10 @@ fn rebuild_feature_rows(
         || derived_session.as_ref().is_some_and(|r| r.is_changed())
         || components_open.is_changed()
         || folders_closed.is_changed()
+        || instance_dofs.is_changed()
+        || instances_open.is_changed()
+        || mate_display.is_changed()
+        || mates_open.is_changed()
         || *was_present != present
         // The interface's language (the count's label).
         || *language != cadrs_ui::i18n::language();
@@ -4701,6 +4795,11 @@ fn rebuild_feature_rows(
         } => sketch_visibility.iter().copied().collect(),
         _ => Default::default(),
     };
+    let instance_names = el
+        .studio_assembly()
+        .filter(|a| a.placed().next().is_some())
+        .map(|a| crate::assembly::instance_names(&doc.doc, a, &cache))
+        .unwrap_or_default();
     let features: Vec<FeatureRowKey> = all
         .iter()
         // A sketch with conflicting constraints shows as an error too (`screens/15`).
@@ -4734,7 +4833,18 @@ fn rebuild_feature_rows(
                 });
             (
                 f.id,
-                f.name.clone(),
+                // (An instance is named as its part is in the view: the entry's own name is
+                // the source's as the document has it.)
+                match &f.kind {
+                    cadrs_core::FeatureKind::Placed(p) => match p.target {
+                        cadrs_core::assembly::placed::Placed::Instance(i) => {
+                            instance_names.get(&i).cloned()
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                }
+                .unwrap_or_else(|| f.name.clone()),
                 pending || (f.is_valid() && !errors.0.contains(&f.id) && failed.is_none()),
                 under.0.contains(&f.id),
                 kind,
@@ -4863,12 +4973,119 @@ fn rebuild_feature_rows(
             row.5 = Some(why);
         }
     }
+    let mut under = if instance_names.is_empty() {
+        Default::default()
+    } else {
+        crate::assembly::list::rows_under(
+            &doc,
+            &cache,
+            &instance_dofs,
+            &instances_open,
+            &link_status,
+        )
+    };
+    let entry_of: std::collections::HashMap<cadrs_core::assembly::placed::Placed, FeatureId> = all
+        .iter()
+        .filter_map(|f| match &f.kind {
+            cadrs_core::FeatureKind::Placed(p) => Some((p.target, f.id)),
+            _ => None,
+        })
+        .collect();
+    let shown_entry = |t: cadrs_core::assembly::placed::Placed| {
+        entry_of
+            .get(&t)
+            .is_some_and(|f| !el.folder_of(*f).is_some_and(|x| !x.open))
+    };
+    let instance_place: std::collections::HashMap<cadrs_core::assembly::InstanceId, usize> = el
+        .studio_assembly()
+        .map(|a| {
+            a.placed()
+                .map(|i| i.id)
+                .filter(|i| shown_entry(cadrs_core::assembly::placed::Placed::Instance(*i)))
+                .enumerate()
+                .map(|(k, i)| (i, k))
+                .collect()
+        })
+        .unwrap_or_default();
+    let mate_place: std::collections::HashMap<cadrs_core::assembly::mate::MateId, usize> = el
+        .studio_assembly()
+        .map(|a| {
+            a.mates
+                .iter()
+                .filter(|m| !matches!(m.kind, cadrs_core::assembly::mate::MateKind::Fix { .. }))
+                .map(|m| m.id)
+                .filter(|m| shown_entry(cadrs_core::assembly::placed::Placed::Mate(*m)))
+                .enumerate()
+                .map(|(k, m)| (m, k + 1))
+                .collect()
+        })
+        .unwrap_or_default();
+    let placed_rows: Vec<PlacedRowKey> = el
+        .studio_assembly()
+        .map(|a| {
+            all.iter()
+                .filter_map(|f| {
+                    let cadrs_core::FeatureKind::Placed(p) = &f.kind else {
+                        return None;
+                    };
+                    let cadrs_core::assembly::placed::Placed::Instance(i) = p.target else {
+                        return None;
+                    };
+                    let inst = a.instance(i)?;
+                    // (Its place among the instances listed, in the assembly's order: those
+                    // of a closed folder aren't.)
+                    let k = *instance_place.get(&i)?;
+                    let badge = inst.link.map(|r| {
+                        crate::linked::instance_badge(&doc.doc, &link_status, &r, el.id, inst)
+                    });
+                    // (A subassembly's lock: flexible or rigid.)
+                    let flexible = inst.source.is_assembly().then_some(inst.flexible);
+                    Some((
+                        f.id,
+                        i,
+                        k + 1,
+                        inst.hidden,
+                        badge,
+                        under.remove(&i),
+                        flexible,
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    // The constraints' entries, numbered as they are listed (a Fix aside).
+    let mut mates_under = if instance_names.is_empty() {
+        Default::default()
+    } else {
+        crate::assembly::mates_list::rows_under(&doc, &cache, &mate_display, &mates_open)
+    };
+    let constraint_rows: Vec<ConstraintRowKey> = all
+        .iter()
+        .filter_map(|f| {
+            let cadrs_core::FeatureKind::Placed(p) = &f.kind else {
+                return None;
+            };
+            let cadrs_core::assembly::placed::Placed::Mate(m) = p.target else {
+                return None;
+            };
+            let under = mates_under.remove(&m)?;
+            Some((f.id, m, mate_place.get(&m).copied().unwrap_or(0), under))
+        })
+        .collect();
+    let local_connectors = if instance_names.is_empty() {
+        Vec::new()
+    } else {
+        crate::assembly::mates_list::local_connectors(&doc, &cache)
+    };
     let key = (
         features,
         editing,
         el.folders().to_vec(),
         state,
         derived_rows,
+        placed_rows,
+        constraint_rows,
+        local_connectors,
     );
     // Rebuilt when what the rows show changes, a long list scrolled to rows not built, or the
     // interface's language changed.
@@ -5051,6 +5268,36 @@ fn rebuild_feature_rows(
                 // P3G.4 (DV3.5): the chevron opens what it brought in.
                 item = item.disclosure(Some(*open));
             }
+            // An instance's eye hides it in the view.
+            let placed_row = key.5.iter().find(|x| x.0 == *id);
+            if let Some((_, _, k, hidden, _, opens, _)) = placed_row {
+                // The chevron opens what is under it (a subassembly's instances, its parts,
+                // its connectors).
+                if let Some((open, _)) = opens {
+                    item = item.disclosure(Some(*open));
+                }
+                item = item.toggle(
+                    format!("instance-row-{k}-eye"),
+                    "visible",
+                    "hidden",
+                    !*hidden,
+                );
+            }
+            // A constraint's eye shows its glyph in the view, its chevron what is under it.
+            let constraint_row = key.6.iter().find(|x| x.0 == *id);
+            if let Some((_, _, k, under)) = constraint_row {
+                if let Some(open) = under.open {
+                    item = item.disclosure(Some(open));
+                }
+                if *k > 0 {
+                    item = item.toggle(
+                        format!("mate-row-{k}-eye"),
+                        "visible",
+                        "hidden",
+                        under.shown,
+                    );
+                }
+            }
             // P3I.9 (SM20, `form-10.png`): a Form's eye shows or hides its sketch on the flat view,
             // and a Plane's the plane (#66).
             if kind.is_sketch()
@@ -5134,9 +5381,42 @@ fn rebuild_feature_rows(
                                 crate::assembly::list::InstanceRow(i),
                                 PickRow(Pick::Part(crate::assembly::occurrence_part(i))),
                             ));
+                            // Its place among the instances, as scenarios name it, and its
+                            // link's version icon (a click opens the Reference manager).
+                            if let Some((_, _, k, _, badge, _, flexible)) = placed_row {
+                                row.insert(cadrs_ui::NameAlias(format!("instance-row-{k}")));
+                                if let Some(flexible) = flexible {
+                                    let row_e = row.id();
+                                    row.with_children(|r| {
+                                        crate::assembly::list::spawn_lock(
+                                            r,
+                                            &t,
+                                            format!("instance-row-{k}-lock"),
+                                            row_e,
+                                            i,
+                                            *flexible,
+                                            if badge.is_some() { 38.0 } else { 22.0 },
+                                        )
+                                    });
+                                }
+                                if let Some((tip, icon)) = badge {
+                                    row.with_children(|r| {
+                                        crate::linked::spawn_link_icon(
+                                            r,
+                                            format!("instance-row-{k}-linked"),
+                                            *icon,
+                                            tip,
+                                            crate::linked::LinkTarget::Instance(i),
+                                        )
+                                    });
+                                }
+                            }
                         }
                         Some(Placed::Mate(m)) => {
                             row.insert(crate::assembly::mates_list::MateRow(m));
+                            if let Some((_, _, k, _)) = constraint_row.filter(|x| x.2 > 0) {
+                                row.insert(cadrs_ui::NameAlias(format!("mate-row-{k}")));
+                            }
                         }
                         None => {}
                     }
@@ -5369,6 +5649,29 @@ fn rebuild_feature_rows(
                     n.padding = UiRect::left(Val::Px(if in_folder { 18.0 } else { 2.0 }));
                 });
             }
+            // An open constraint's rows.
+            if let Some((_, m, k, under)) = constraint_row.filter(|x| x.3.open == Some(true)) {
+                for j in 0..under.rows.len() {
+                    if slots.take(FEATURE_ROW_PITCH) {
+                        crate::assembly::mates_list::spawn_under(
+                            c,
+                            &t,
+                            &format!("mate-row-{k}"),
+                            *m,
+                            j,
+                            under,
+                        );
+                    }
+                }
+            }
+            // An open instance's rows.
+            if let Some((_, _, _, _, _, Some((true, rows)), _)) = placed_row {
+                for spec in rows {
+                    if slots.take(FEATURE_ROW_PITCH) {
+                        crate::assembly::list::spawn_under(c, &t, spec);
+                    }
+                }
+            }
             // P3G.4 (DV3.5): an open Derived row's children, with their eyes.
             if let Some((_, true, kids, _, _)) = derived {
                 use crate::derived_ui::DerivedChild as D;
@@ -5471,6 +5774,12 @@ fn rebuild_feature_rows(
                             UiRect::new(Val::Px(2.0), Val::Px(7.0), Val::Px(1.0), Val::Px(1.0));
                     });
                 }
+            }
+        }
+        // The assembly's own connectors, after the features.
+        for (id, name, owner) in &key.7 {
+            if slots.take(FEATURE_ROW_PITCH) {
+                crate::assembly::mates_list::spawn_local_connector(c, &t, *id, name, owner);
             }
         }
         if !bar_placed && slots.take(ROLLBACK_BAR_END_PITCH) {
@@ -5729,11 +6038,13 @@ fn on_feature_context_menu(
     doc: Option<Res<ActiveDocument>>,
     session: Option<Res<SketchSession>>,
     extrude: Option<Res<crate::extrude::ExtrudeSession>>,
-    (cache, shown_dims, log, units): (
+    (cache, shown_dims, log, units, mate_display, mates_open): (
         Res<crate::parts::PartCache>,
         Res<crate::feature_menu::ShownDimensions>,
         Res<crate::history_panel::DocLog>,
         Res<crate::WorkspaceUnits>,
+        Res<crate::assembly::mate_display::MateDisplay>,
+        Res<crate::assembly::mates_list::MatesExpanded>,
     ),
     (mut tabs, mut clipboard): (
         ResMut<crate::tab_clipboard::TabClipboard>,
@@ -5745,6 +6056,28 @@ fn on_feature_context_menu(
     let Ok(row) = q.get(ev.entity) else {
         return;
     };
+    // An instance's entry: the entries every row has, then its instance's own.
+    if let Some(cadrs_core::assembly::placed::Placed::Instance(i)) =
+        doc.as_deref().and_then(|d| placed_target(d, row.0))
+    {
+        let (at, id) = (ev.position, row.0);
+        commands.queue(move |world: &mut World| {
+            let pick = Pick::Part(i.part_id());
+            if !crate::assembly::selected_instances(world.resource::<crate::viewport::Selection>())
+                .contains(&i)
+            {
+                world.resource_mut::<crate::viewport::Selection>().0 = vec![pick];
+            }
+            crate::assembly::menu::open_instance_menu_for(
+                world,
+                at,
+                i,
+                crate::assembly::triad::TriadHandle::None,
+                Some(id),
+            );
+        });
+        return;
+    }
     // Features on the clipboard (`crate::tab_clipboard`): "Paste <features> from <document>".
     let paste = tabs
         .peek(clipboard.as_deref_mut())
@@ -6083,34 +6416,11 @@ fn on_feature_context_menu(
                 .disabled(editing || in_dialog),
         );
     }
-    // An instance's or a constraint's entry: what is about a feature's geometry goes, and an
-    // instance's gets Hide and Fix.
-    let placed = doc.as_deref().and_then(|d| {
-        let el = d.active_element()?;
-        let asm = el.studio_assembly()?;
-        match placed_target(d, row.0)? {
-            cadrs_core::assembly::placed::Placed::Instance(i) => {
-                let i = asm.instance(i)?;
-                Some(Some((i.hidden, i.fixed)))
-            }
-            cadrs_core::assembly::placed::Placed::Mate(_) => Some(None),
-        }
-    });
-    // A constraint's own: its limits, Reset and Animate.
-    let constraint = doc.as_deref().and_then(|d| match placed_target(d, row.0)? {
-        cadrs_core::assembly::placed::Placed::Mate(m) => {
-            crate::assembly::mates_list::constraint_items(d, &units.0, m)
-        }
-        _ => None,
-    });
-    let constraint = constraint.map(|(items, of)| {
-        menu = std::mem::replace(&mut menu, Menu::new("feature-context-menu")).separator();
-        for item in items {
-            menu = std::mem::replace(&mut menu, Menu::new("feature-context-menu")).item(item);
-        }
-        of
-    });
-    if let Some(instance) = placed {
+    // A constraint's entry: what is about a feature's geometry goes.
+    if doc
+        .as_deref()
+        .is_some_and(|d| placed_target(d, row.0).is_some())
+    {
         menu = menu.without(&[
             "feature-edit-healthy",
             "feature-show-all-sketches",
@@ -6121,24 +6431,27 @@ fn on_feature_context_menu(
             "feature-copy",
             "feature-paste",
         ]);
-        if let Some((hidden, fixed)) = instance {
-            let hide = if hidden {
-                MenuItem::new("placed-show", tr("common-show")).icon("visible")
-            } else {
-                MenuItem::new("placed-hide", tr("common-hide")).icon("hidden")
-            };
-            let fix = if fixed {
-                MenuItem::new("placed-unfix", tr("asm-menu-unfix"))
-            } else {
-                MenuItem::new("placed-fix", tr("asm-menu-fix"))
-            };
-            menu = menu
-                .separator()
-                .item(MenuItem::new("placed-go-to", tr("asm-go-to-part")))
-                .item(hide)
-                .item(fix.icon("constraint-fix"));
-        }
     }
+    // A constraint's own: its limits, Reset and Animate.
+    let constraint = doc.as_deref().and_then(|d| match placed_target(d, row.0)? {
+        cadrs_core::assembly::placed::Placed::Mate(m) => {
+            crate::assembly::mates_list::constraint_items(
+                d,
+                &units.0,
+                &mate_display,
+                &mates_open,
+                m,
+            )
+        }
+        _ => None,
+    });
+    let constraint = constraint.map(|(items, of)| {
+        menu = std::mem::replace(&mut menu, Menu::new("feature-context-menu")).separator();
+        for item in items {
+            menu = std::mem::replace(&mut menu, Menu::new("feature-context-menu")).item(item);
+        }
+        of
+    });
     menu = menu.separator().item(
         MenuItem::new("feature-delete", tr("common-delete"))
             .icon("remove-circle")
@@ -6207,50 +6520,6 @@ fn on_feature_menu_action(
         "feature-show-all-sketches" => commands.queue(crate::feature_menu::show_all_sketches),
         "feature-zoom-to" => {
             commands.queue(move |world: &mut World| crate::feature_menu::zoom_to_feature(world, id))
-        }
-        "placed-go-to" => commands.queue(move |world: &mut World| {
-            if let Some(cadrs_core::assembly::placed::Placed::Instance(i)) =
-                placed_target(world.resource::<ActiveDocument>(), id)
-            {
-                crate::assembly::menu::go_to_part(world, i);
-            }
-        }),
-        "placed-hide" | "placed-show" | "placed-fix" | "placed-unfix" => {
-            let item = ev.item.clone();
-            commands.queue(move |world: &mut World| {
-                use cadrs_core::assembly::commands::{SetInstancesFixed, SetInstancesHidden};
-                let doc = world.resource::<ActiveDocument>();
-                let Some(element) = doc.active_element().map(|e| e.id) else {
-                    return;
-                };
-                let Some(cadrs_core::assembly::placed::Placed::Instance(i)) =
-                    placed_target(doc, id)
-                else {
-                    return;
-                };
-                let instances = vec![i];
-                match item.as_str() {
-                    "placed-hide" | "placed-show" => crate::assembly::run(
-                        world,
-                        &SetInstancesHidden {
-                            element,
-                            instances,
-                            hidden: item == "placed-hide",
-                        },
-                    ),
-                    _ => crate::assembly::run(
-                        world,
-                        &SetInstancesFixed {
-                            element,
-                            instances,
-                            fixed: item == "placed-fix",
-                        },
-                    ),
-                };
-            });
-        }
-        "feature-select-same-type" => {
-            commands.queue(move |world: &mut World| crate::hide_key::select_same_type(world, id))
         }
         // P3E.3a (IR5.5): a section by the feature's plane (a plane feature, a sketch).
         "feature-section-view" => commands
@@ -6425,6 +6694,36 @@ fn on_sketch_eye(ev: On<cadrs_ui::TreeRowToggled>, q: Query<&FeatureRow>, mut co
     };
     let sketch = row.0;
     commands.queue(move |world: &mut World| {
+        // An instance's entry: its eye hides the instance.
+        let instance =
+            world
+                .get_resource::<ActiveDocument>()
+                .and_then(|d| match placed_target(d, sketch)? {
+                    cadrs_core::assembly::placed::Placed::Instance(i) => {
+                        let e = d.active_element()?;
+                        Some((e.id, i, e.studio_assembly()?.instance(i)?.hidden))
+                    }
+                    _ => None,
+                });
+        // (A constraint's eye is its glyph's: `mates_list` shows and hides it.)
+        if world
+            .get_resource::<ActiveDocument>()
+            .is_some_and(|d| placed_target(d, sketch).is_some())
+            && instance.is_none()
+        {
+            return;
+        }
+        if let Some((element, i, hidden)) = instance {
+            crate::assembly::run(
+                world,
+                &cadrs_core::assembly::commands::SetInstancesHidden {
+                    element,
+                    instances: vec![i],
+                    hidden: !hidden,
+                },
+            );
+            return;
+        }
         let shown = crate::feature_menu::sketch_shown(world, sketch);
         let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() else {
             return;

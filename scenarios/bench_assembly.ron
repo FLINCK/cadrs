@@ -17,7 +17,7 @@ Scenario(
         ExpectValue("batched", 3000.0),
         ExpectValue("placements-made", 0.0),
         // The list is long: the first rows, then the rest as a spacer.
-        WaitFor("instance-rows-below"),
+        WaitFor("feature-rows-below"),
         Key("F"),
         Wait(10),
         // The six parts have their coarser meshes by now (the kernel made them), and what the
@@ -63,7 +63,7 @@ Scenario(
         ExpectValue("selected", 500.0),
         ExpectValue("batch-outlined-hovered", 500.0),
         ExpectValue("batch-outlined-selected", 0.0),
-        Hover(ui("instances-header")),
+        Hover(ui("features-header")),
         Wait(5),
         ExpectValue("batch-outlined-hovered", 0.0),
         ExpectValue("batch-outlined-selected", 500.0),

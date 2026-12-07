@@ -638,6 +638,13 @@ mod tests {
     /// A mate is listed with its connectors and limits, renamed, moved, suppressed and deleted.
     #[test]
     fn a_mate_is_listed_changed_and_deleted() {
+        // (The fixed plate's Fix is listed too.)
+        fn the_mate(asm: &serde_json::Value) -> &serde_json::Value {
+            asm["mates"]
+                .as_array()
+                .and_then(|m| m.iter().find(|m| m["a"]["instance"].is_string()))
+                .unwrap_or(&serde_json::Value::Null)
+        }
         let mut w = two_parts();
         let asm = call(
             &mut w,
@@ -649,7 +656,7 @@ mod tests {
             }))),
         )
         .unwrap();
-        let m = &asm["mates"][0];
+        let m = the_mate(&asm);
         assert_eq!(m["a"]["instance"], "Part 1 <1>");
         assert_eq!(m["a"]["origin"], json!([0.0, 0.0, 5.0]));
         assert_eq!(m["b"]["instance"], "Pedal <1>");
@@ -674,7 +681,7 @@ mod tests {
         .unwrap();
         assert_eq!(undo_len(&w), n + 1);
         assert_eq!(asm["solved"], true);
-        let m = &asm["mates"][0];
+        let m = the_mate(&asm);
         assert_eq!(m["name"], "Rail");
         assert_eq!(m["a"]["origin"], json!([0.0, 10.0, 5.0]));
         assert!(m.get("limits").is_none(), "{m}");
@@ -688,7 +695,7 @@ mod tests {
             &p(json!({ "assembly": "Assembly 1", "mate": "Rail", "suppressed": true })),
         )
         .unwrap();
-        assert_eq!(asm["mates"][0]["suppressed"], true);
+        assert_eq!(the_mate(&asm)["suppressed"], true);
         // What it refuses: both connectors on one instance, a name that isn't there, nothing.
         let e = set_mate(
             &mut w,
@@ -718,7 +725,7 @@ mod tests {
             &p(json!({ "assembly": "Assembly 1", "mates": ["Rail"] })),
         )
         .unwrap();
-        assert!(asm["mates"].as_array().unwrap().is_empty());
+        assert!(the_mate(&asm).is_null(), "{asm}");
         assert_eq!(asm["instances"].as_array().unwrap().len(), 2);
     }
 }

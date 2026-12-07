@@ -162,7 +162,7 @@ Scenario(
         Custom("derived plate-derives-host"),
         Click(ui("insert-open")),
         WaitFor("insert-dialog"),
-        Click(ui("insert-derive")),
+        Click(ui("insert-mode-1")),
         WaitFor("derived-dialog"),
         Click(ui("derived-studio-plate")),
         Hover(ui_at("viewport-area", 0.873, 0.8)),

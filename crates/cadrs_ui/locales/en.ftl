@@ -3504,12 +3504,11 @@ asm-context-primary-of = Primary instance of { $contexts } ({ $studio })
 
 ## crates/cadrs_app/src/assembly/insert.rs
 asm-insert-title = Insert
+insert-mode-place = Place
+insert-mode-derive = Derive
+insert-mode-file = From file
 asm-go-to-part = Go to part
 asm-constraint-instance-suppressed = { $name } is suppressed: the constraint has nothing to hold
-asm-insert-tab-from-file = From\nfile
-asm-insert-file-hint = A STEP, IGES, BREP, STL or GLB file, or another CAD program's: its parts come in as an Import feature of this studio.
-asm-insert-file-choose = Choose file…
-asm-insert-derive-tooltip = Derive: bring a studio's parts in as a feature of this one, not as an instance
 # A tab of the Insert dialog, on two short lines (\n is a line break).
 asm-insert-tab-current-document = Current\ndocument
 # A tab of the Insert dialog, on two short lines (\n is a line break).

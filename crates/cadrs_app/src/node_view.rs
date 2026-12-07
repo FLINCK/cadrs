@@ -803,6 +803,8 @@ fn layout(el: &Element, measured: &HashMap<FeatureId, f32>) -> Layout {
     }
     let roots: Vec<usize> = (0..features.len())
         .filter(|i| primary[*i].is_none())
+        // (No room kept for the entries of what the studio places: they have no node here.)
+        .filter(|i| !matches!(features[*i].kind, cadrs_core::FeatureKind::Placed(_)))
         .collect();
     // The trees go in bands side by side (as shelves fill a page), each band about as tall as
     // makes the whole about half again as wide as it is tall, the shape of the panel.
@@ -1131,6 +1133,10 @@ fn sync_nodes(
     let mut keep: HashMap<FeatureId, Entity> = HashMap::new();
     let mut changed = false;
     for (i, f) in el.features().iter().enumerate() {
+        // (What the studio places has its instance's or its constraint's node.)
+        if matches!(f.kind, cadrs_core::FeatureKind::Placed(_)) {
+            continue;
+        }
         let live = edited == Some(f.id);
         // A node being edited depends on less: its live dialog shows the parameters and the
         // errors, and rebuilding the node would take the dialog's focus.

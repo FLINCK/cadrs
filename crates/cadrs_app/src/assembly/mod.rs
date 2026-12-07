@@ -156,6 +156,7 @@ impl Plugin for AssemblyPlugin {
                 folders::AssemblyFoldersPlugin,
                 menu::AssemblyMenuPlugin,
                 insert::InsertPlugin,
+                crate::insert_modes::InsertModesPlugin,
                 triad::TriadPlugin,
                 mate_dialog::MateDialogPlugin,
                 group_dialog::GroupDialogPlugin,
@@ -2114,7 +2115,21 @@ pub fn view_parts(cache: &PartCache, instances: &[InstanceId]) -> Vec<PartId> {
     for i in instances {
         let own = i.part_id();
         at.extend(cache.place_of(own));
-        for k in 1..=cache.last_part_index(own.feature) {
+        let last = cache.last_part_index(own.feature);
+        // A derived part's index is no count (a hash of what it came from): the view's parts
+        // are walked instead.
+        if last as usize > cache.parts.len() {
+            at.extend(
+                cache
+                    .parts
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, p)| p.id.feature == own.feature && p.id.index > 0)
+                    .map(|(k, _)| k),
+            );
+            continue;
+        }
+        for k in 1..=last {
             at.extend(cache.place_of(PartId::new(own.feature, k)));
         }
     }

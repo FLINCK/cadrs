@@ -123,12 +123,6 @@ const RETIRED: &[&str] = &[
     "asm-unsuppress",
     "asm-folder",
     "asm-hide-all",
-    "asm-show-mates",
-    "asm-hide-mates",
-    "asm-select-all-instances",
-    "asm-select-same-config",
-    "asm-select-same-part",
-    "asm-find",
     "asm-clear-selection",
     "asm-zoom-fit",
     "asm-isometric",
@@ -139,6 +133,18 @@ const RETIRED: &[&str] = &[
 ];
 
 pub fn open_instance_menu(world: &mut World, at: Vec2, instance: InstanceId, handle: TriadHandle) {
+    open_instance_menu_for(world, at, instance, handle, None);
+}
+
+/// [`open_instance_menu`]; for the instance's row of the feature list (`row`) the entries
+/// every feature's row has come first.
+pub fn open_instance_menu_for(
+    world: &mut World,
+    at: Vec2,
+    instance: InstanceId,
+    handle: TriadHandle,
+    row: Option<cadrs_core::FeatureId>,
+) {
     let Some(element) = world
         .get_resource::<ActiveDocument>()
         .and_then(super::active_assembly)
@@ -443,6 +449,25 @@ pub fn open_instance_menu(world: &mut World, at: Vec2, instance: InstanceId, han
     let mut menu = Menu::new("assembly-context-menu")
         .min_width(210.0)
         .item_height(20.0);
+    if row.is_some() {
+        let suppress = if inst.suppressed {
+            MenuItem::new("feature-unsuppress", tr("common-unsuppress"))
+        } else {
+            MenuItem::new("feature-suppress", tr("common-suppress"))
+        };
+        menu = menu
+            .item(MenuItem::new("feature-edit", tr("common-edit-ellipsis")))
+            .item(MenuItem::new(
+                "feature-add-to-folder",
+                tr("shell-doc-add-to-folder"),
+            ))
+            .item(suppress)
+            .item(MenuItem::new(
+                "feature-roll-here",
+                tr("shell-doc-roll-here"),
+            ))
+            .separator();
+    }
     match handle {
         TriadHandle::Origin => {
             menu = menu.item(MenuItem::new(
@@ -816,6 +841,11 @@ pub fn open_instance_menu(world: &mut World, at: Vec2, instance: InstanceId, han
         MenuHandle(handle),
         DespawnOnExit(AppState::Document),
     ));
+    if let Some(row) = row {
+        commands
+            .entity(anchor)
+            .insert(crate::document::FeatureMenuFor(row));
+    }
     world.flush();
 }
 
@@ -1368,8 +1398,22 @@ fn act(world: &mut World, menu: &AsmMenu, handle: TriadHandle, item: &str) {
             }
         }
         "asm-find" => {
-            if let Some(i) = menu.instance {
-                super::list::reveal_instance(world, i);
+            // Its entry of the feature list, scrolled to and selected.
+            let entry = menu.instance.and_then(|i| {
+                world
+                    .resource::<ActiveDocument>()
+                    .active_element()?
+                    .features()
+                    .iter()
+                    .find(|f| {
+                        matches!(&f.kind, cadrs_core::FeatureKind::Placed(p)
+                            if p.target == cadrs_core::assembly::placed::Placed::Instance(i))
+                    })
+                    .map(|f| f.id)
+            });
+            if let (Some(i), Some(f)) = (menu.instance, entry) {
+                world.resource_mut::<Selection>().0 = vec![Pick::Part(i.part_id())];
+                crate::document::reveal_feature(world, f);
             }
         }
         "asm-clear-selection" => world.resource_mut::<Selection>().0.clear(),

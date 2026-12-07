@@ -69,6 +69,7 @@ pub mod identity;
 pub mod image_dialog;
 pub mod import_dialog;
 pub mod import_file;
+pub mod insert_modes;
 pub mod landing;
 pub mod linked;
 pub mod linked_exercises;

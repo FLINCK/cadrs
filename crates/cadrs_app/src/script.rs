@@ -557,7 +557,13 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
         return world
             .get_resource::<ActiveDocument>()
             .and_then(|d| d.active_element())
-            .map(|e| e.features().len() as f64)
+            // (Its own: not the entries of what it places.)
+            .map(|e| {
+                e.features()
+                    .iter()
+                    .filter(|f| !matches!(f.kind, cadrs_core::FeatureKind::Placed(_)))
+                    .count() as f64
+            })
             .ok_or_else(|| "no Part Studio is shown".into());
     }
     // `scroll-y pref-page`, `scroll-x toolbar`: how far the UI node with that name, or what it

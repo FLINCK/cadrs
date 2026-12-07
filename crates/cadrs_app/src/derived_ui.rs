@@ -1422,6 +1422,7 @@ fn sync_dialog(
                 return;
             };
             let tf = theme.clone();
+            let tm = theme.clone();
             let e = world
                 .spawn((
                     DerivedDialog,
@@ -1431,7 +1432,8 @@ fn sync_dialog(
                         .valid(valid)
                         .width(300.0)
                         .body_padding(UiRect::ZERO)
-                        .body(|p| {
+                        .body(move |p| {
+                            p.spawn(crate::insert_modes::strip(&tm, crate::insert_modes::DERIVE));
                             p.spawn((
                                 DerivedBody,
                                 Name::new("derived-body"),

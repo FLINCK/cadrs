@@ -385,3 +385,8 @@ impl Plugin for CadrsUiPlugin {
             .add_systems(Update, i18n::retranslate);
     }
 }
+
+/// Another name a node answers to in scenario steps, beside its `Name`: a row's place in its
+/// list, which steps written before the row had a name of its own still use.
+#[derive(bevy::prelude::Component, Debug, Clone, PartialEq, Eq)]
+pub struct NameAlias(pub String);

@@ -35,7 +35,7 @@ Scenario(
         Screenshot("01-enclosure"),
         Click(ui("insert-open")),
         WaitFor("insert-dialog"),
-        Click(ui("insert-derive")),
+        Click(ui("insert-mode-1")),
         WaitFor("derived-dialog"),
         Hover(world(152.6, -14)),
         Wait(3),

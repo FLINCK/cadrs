@@ -965,15 +965,19 @@ fn resolve(world: &mut World, target: &Target) -> Result<Vec2, String> {
         Target::UiAt(name, fx, fy) => {
             let mut q = world.query::<(
                 &Name,
+                Option<&cadrs_ui::NameAlias>,
                 &ComputedNode,
                 &UiGlobalTransform,
                 &InheritedVisibility,
             )>();
             q.iter(world)
-                .find(|(n, node, _, vis)| {
-                    n.as_str() == name && vis.get() && node.size().x > 0.0 && node.size().y > 0.0
+                .find(|(n, alias, node, _, vis)| {
+                    called(n, *alias, name)
+                        && vis.get()
+                        && node.size().x > 0.0
+                        && node.size().y > 0.0
                 })
-                .map(|(_, node, t, _)| {
+                .map(|(_, _, node, t, _)| {
                     let scale = node.inverse_scale_factor();
                     let size = node.size() * scale;
                     (t.translation * scale + Vec2::new(fx - 0.5, fy - 0.5) * size).round()
@@ -984,16 +988,20 @@ fn resolve(world: &mut World, target: &Target) -> Result<Vec2, String> {
             let mut q = world.query::<(
                 Entity,
                 &Name,
+                Option<&cadrs_ui::NameAlias>,
                 &ComputedNode,
                 &UiGlobalTransform,
                 &InheritedVisibility,
             )>();
             let found: Vec<(Entity, Vec2)> = q
                 .iter(world)
-                .filter(|(_, n, node, _, vis)| {
-                    n.as_str() == name && vis.get() && node.size().x > 0.0 && node.size().y > 0.0
+                .filter(|(_, n, alias, node, _, vis)| {
+                    called(n, *alias, name)
+                        && vis.get()
+                        && node.size().x > 0.0
+                        && node.size().y > 0.0
                 })
-                .map(|(e, _, node, t, _)| (e, t.translation * node.inverse_scale_factor()))
+                .map(|(e, _, _, node, t, _)| (e, t.translation * node.inverse_scale_factor()))
                 .collect();
             if found.len() > 1 {
                 warn!(
@@ -1079,11 +1087,21 @@ fn scroll_into_view(world: &mut World, e: Entity, pos: Vec2) -> bool {
 
 /// The text of each visible UI node with this name: its own and its descendants' `Text`,
 /// `TextSpan` and text field values, joined with spaces.
+/// Whether a node is the one a step calls `name`: by its `Name`, or its alias.
+fn called(n: &Name, alias: Option<&cadrs_ui::NameAlias>, name: &str) -> bool {
+    n.as_str() == name || alias.is_some_and(|a| a.0 == name)
+}
+
 fn node_text(world: &mut World, name: &str) -> Vec<String> {
-    let mut q = world.query::<(Entity, &Name, &InheritedVisibility)>();
+    let mut q = world.query::<(
+        Entity,
+        &Name,
+        Option<&cadrs_ui::NameAlias>,
+        &InheritedVisibility,
+    )>();
     let roots: Vec<Entity> = q
         .iter(world)
-        .filter(|(_, n, vis)| n.as_str() == name && vis.get())
+        .filter(|(_, n, alias, vis)| called(n, *alias, name) && vis.get())
         .map(|(e, ..)| e)
         .collect();
     roots

@@ -161,8 +161,8 @@ Scenario(
         Screenshot("11-assembly-with-board"),
         // Step 8: edit Group 1, add the three new instances.
         RightClick(ui("mate-row-1")),
-        WaitFor("mate-edit"),
-        Click(ui("mate-edit")),
+        WaitFor("feature-edit"),
+        Click(ui("feature-edit")),
         WaitFor("group-dialog"),
         Click(ui("instance-row-4")),
         Click(ui("instance-row-5")),
