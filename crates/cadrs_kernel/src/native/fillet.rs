@@ -7718,9 +7718,19 @@ fn build_strip(
             let x = match known.get(&t.to_bits()) {
                 Some(&(x, _)) => x,
                 None => {
-                    let x = ef.ball_from(b, &bl[i], w[i], t).ok_or_else(|| {
-                        failed("rolling ball", "the fillet's ball is lost along the edge")
-                    })?;
+                    let Some(x) = ef.ball_from(b, &bl[i], w[i], t) else {
+                        // Between two stations a hair apart: the crease of a face the ball
+                        // crosses (its contact jumps over from one side to the other, and no
+                        // ball touches it in between). Nothing to check there, the sections
+                        // either side are the stations.
+                        if ef.spine_len(w[0], w[1]) <= 1e-2 * ef.r() {
+                            continue;
+                        }
+                        return Err(failed(
+                            "rolling ball",
+                            "the fillet's ball is lost along the edge",
+                        ));
+                    };
                     known.insert(t.to_bits(), (x, x));
                     x
                 }

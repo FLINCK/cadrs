@@ -3399,3 +3399,152 @@ fn a_fillet_that_runs_off_the_plate_s_side_is_cut_by_the_wall() {
         assert!((9.5 * r * r..13.0 * r * r).contains(&gain), "r {r}: {gain}");
     }
 }
+
+/// `b` turned about `axis` by `angle`, scaled by `scale` and moved by `shift`, so a case also
+/// runs off the axes, off the origin and at another size.
+fn moved(
+    k: &mut NativeKernel,
+    b: BodyId,
+    axis: [f64; 3],
+    angle: f64,
+    scale: f64,
+    shift: [f64; 3],
+) -> BodyId {
+    let turn = nalgebra::Rotation3::from_axis_angle(
+        &nalgebra::Unit::new_normalize(nalgebra::Vector3::from(axis)),
+        angle,
+    );
+    k.transform_affine(b, turn.matrix() * scale, nalgebra::Vector3::from(shift))
+        .unwrap()
+        .bodies[0]
+}
+
+/// A loft of a cubic arch bulging to -y over (-`nx`, 0) to (`nx`, 0), closed by a stem 40 mm
+/// long and `2 * nx` wide (so the arch's wall ends on the stem's two side walls), from z 0 to
+/// z 100 with its top section scaled by `top`. The arch is one B-spline wall whose two halves
+/// meet at a crease where its tangent turns by `kink` radians. Its two rims (the wall's edges
+/// with the flat ends) are chamfered by `d` along the wall at 45 degrees, the body also turned
+/// off the axes, moved off the origin and at a tenth and ten times the size; the chamfer is
+/// valid and takes the same volume at every size.
+fn chamfer_lofted_wall_rims(kink: f64, (w, dep, nx): (f64, f64, f64), top: f64, d: f64) {
+    let cases: [([f64; 3], f64, f64, [f64; 3]); 3] = [
+        ([0.0, 0.0, 1.0], 0.0, 1.0, [0.0, 0.0, 0.0]),
+        ([1.0, 2.0, 3.0], 0.7, 0.1, [1.3, -4.1, 7.7]),
+        ([-2.0, 1.0, 0.5], 2.4, 10.0, [130.0, -410.0, 770.0]),
+    ];
+    let mut removed_at_unit = None;
+    for (axis, angle, scale, shift) in cases {
+        let mut k = NativeKernel::new();
+        let section = |z: f64, s: f64| {
+            let p = |(x, y): (f64, f64)| nalgebra::Point2::new(x * s, y * s);
+            let mid = |a: (f64, f64), b: (f64, f64)| ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+            // The arch split in two at its middle (de Casteljau), the tangent poles there
+            // turned apart by `kink`.
+            let (p0, p1, p2, p3) = ((-nx, 0.0), (-w, -dep), (w, -dep), (nx, 0.0));
+            let (a, b, c) = (mid(p0, p1), mid(p1, p2), mid(p2, p3));
+            let (ab, bc) = (mid(a, b), mid(b, c));
+            let m = mid(ab, bc);
+            let turn = |q: (f64, f64), t: f64| {
+                let (x, y) = (q.0 - m.0, q.1 - m.1);
+                (
+                    m.0 + x * t.cos() - y * t.sin(),
+                    m.1 + x * t.sin() + y * t.cos(),
+                )
+            };
+            let line = |a, b| Curve2::Line {
+                a: p(a),
+                b: p(b),
+                source: None,
+            };
+            let curves = vec![
+                Curve2::Spline {
+                    degree: 3,
+                    knots: vec![0., 0., 0., 0., 1., 1., 1., 2., 2., 2., 2.],
+                    poles: [p0, a, turn(ab, kink / 2.0), m, turn(bc, -kink / 2.0), c, p3]
+                        .map(p)
+                        .to_vec(),
+                    weights: vec![],
+                    source: None,
+                },
+                line((nx, 0.0), (nx, 40.0)),
+                line((nx, 40.0), (-nx, 40.0)),
+                line((-nx, 40.0), (-nx, 0.0)),
+            ];
+            Profile::new(
+                Plane {
+                    origin: nalgebra::Point3::new(0.0, 0.0, z),
+                    ..Plane::top()
+                },
+                vec![Region {
+                    outer: Loop { curves },
+                    holes: vec![],
+                    source: None,
+                }],
+            )
+        };
+        let b = k
+            .loft_with(&LoftSpec {
+                body: BodyKind::Solid,
+                sections: vec![
+                    LoftSection::Profile(section(0.0, 1.0)),
+                    LoftSection::Profile(section(100.0, top)),
+                ],
+                start: LoftEnd::default(),
+                end: LoftEnd::default(),
+                source: 0,
+            })
+            .unwrap()
+            .bodies[0];
+        let b = moved(&mut k, b, axis, angle, scale, shift);
+        let wall = k
+            .faces(b)
+            .unwrap()
+            .into_iter()
+            .find(|f| f.plane.is_none())
+            .unwrap()
+            .id;
+        let rims: Vec<EdgeId> = k
+            .edges(b)
+            .unwrap()
+            .into_iter()
+            .filter(|e| e.curve == CurveKind::Other && e.faces.contains(&Some(wall)))
+            .map(|e| e.id)
+            .collect();
+        assert_eq!(rims.len(), 2, "x{scale}");
+        let v0 = k.mass_properties(b).unwrap().volume;
+        let mut opts = ChamferOpts::new(ChamferSpec::DistanceAngle {
+            distance: d * scale,
+            angle: std::f64::consts::FRAC_PI_4,
+        });
+        opts.first_on = vec![wall, wall];
+        let out = k
+            .chamfer_with(b, &rims, &opts)
+            .unwrap_or_else(|e| panic!("{axis:?} {angle} x{scale}: {e}"))
+            .bodies[0];
+        assert!(k.get(out).unwrap().check().is_empty(), "{axis:?} x{scale}");
+        let removed = (v0 - k.mass_properties(out).unwrap().volume) / scale.powi(3);
+        let first = *removed_at_unit.get_or_insert(removed);
+        assert!(
+            (removed - first).abs() < 1e-2 * first,
+            "x{scale}: {removed} against {first}"
+        );
+    }
+}
+
+/// A 9 mm chamfer along the two rims of a lofted wall that ends on the two side walls of a stem.
+/// The wall's surface stops at its range and leans against the rims' section planes, so a march
+/// from a rim's end into the section plane leaves that range; the contacts collapsed (the
+/// boolean left an open shell).
+#[test]
+fn chamfer_two_rims_of_a_lofted_wall_ending_on_a_stem() {
+    chamfer_lofted_wall_rims(0.0, (110.0, 70.0, 40.0), 0.8, 9.0);
+}
+
+/// A half mm chamfer along the two rims of a lofted wall whose surface has a crease (its
+/// tangent turns by four degrees where two of its spans meet). The rolling ball's contact jumps
+/// over the crease from one side to the other, with no ball in between to check the strip
+/// against between two stations a hair apart (the result was empty).
+#[test]
+fn chamfer_two_rims_of_a_lofted_wall_over_a_crease() {
+    chamfer_lofted_wall_rims(0.0698, (150.0, 100.0, 20.0), 0.5, 0.5);
+}
