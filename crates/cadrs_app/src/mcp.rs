@@ -1822,12 +1822,60 @@ fn sketch_ops(entities: &[SketchEntity]) -> Result<Vec<SketchOp>, String> {
                 });
             }
             SketchEntity::Point { x, y } => ops.push(SketchOp::AddPoint { pos: v(x, y) }),
+            SketchEntity::Spline {
+                ref points,
+                closed,
+                start_tangent,
+                end_tangent,
+            } => {
+                let pts: Vec<SVec2> = points.iter().map(|p| v(p[0], p[1])).collect();
+                ops.push(spline_op(&pts, closed, start_tangent, end_tangent)?);
+            }
         }
     }
     Ok(ops)
 }
 
-/// An outline's segments as sketch lines and arcs. Each line and arc is its own curve; the sketch
+/// A spline through `pts`. A tangent is given as a direction: its length is the end's own in
+/// the spline without tangents, so the direction alone changes.
+fn spline_op(
+    pts: &[SVec2],
+    closed: bool,
+    start: Option<[f64; 2]>,
+    end: Option<[f64; 2]>,
+) -> Result<SketchOp, String> {
+    if pts.len() < if closed { 3 } else { 2 } {
+        return Err(if closed {
+            "a closed spline needs at least 3 points".into()
+        } else {
+            "a spline needs at least 2 points".into()
+        });
+    }
+    if pts.windows(2).any(|w| w[0].distance(w[1]) < 1e-9) {
+        return Err("two of a spline's points in a row are the same".into());
+    }
+    if closed && (start.is_some() || end.is_some()) {
+        return Err("a closed spline has no end tangents".into());
+    }
+    let natural = cadrs_sketch::spline::derivatives(pts, false, None, None);
+    let tangent = |dir: Option<[f64; 2]>, k: usize| -> Result<Option<SVec2>, String> {
+        let Some(d) = dir else { return Ok(None) };
+        let d = SVec2::new(d[0], d[1]);
+        if !(d.length().is_finite() && d.length() > 1e-9) {
+            return Err("a spline's tangent needs a direction".into());
+        }
+        Ok(Some(d.normalize() * natural[k].length()))
+    };
+    Ok(SketchOp::AddSpline {
+        points: pts.to_vec(),
+        periodic: closed,
+        start_tangent: tangent(start, 0)?,
+        end_tangent: tangent(end, pts.len() - 1)?,
+        construction: false,
+    })
+}
+
+/// An outline's segments as sketch lines, arcs and splines. Each is its own curve; the sketch
 /// merges their ends where they meet, so the segments close into one loop.
 fn outline_ops(start: [f64; 2], segments: &[tools::PathSegment]) -> Result<Vec<SketchOp>, String> {
     let v = |p: [f64; 2]| SVec2::new(p[0], p[1]);
@@ -1849,6 +1897,39 @@ fn outline_ops(start: [f64; 2], segments: &[tools::PathSegment]) -> Result<Vec<S
                     construction: false,
                     label: "Add line",
                 });
+                from = *to;
+            }
+            tools::PathSegment::Corner { sharp, to } => {
+                let pts = cadrs_sketch::entity::curvature_corner(v(*sharp), v(from), v(*to))
+                    .ok_or_else(|| {
+                        format!(
+                            "outline segment {n}: a corner needs its sharp point off the line from its start to its end"
+                        )
+                    })?;
+                ops.push(SketchOp::AddSpline {
+                    points: pts,
+                    periodic: false,
+                    start_tangent: None,
+                    end_tangent: None,
+                    construction: false,
+                });
+                from = *to;
+            }
+            tools::PathSegment::Spline {
+                through,
+                to,
+                start_tangent,
+                end_tangent,
+            } => {
+                let pts: Vec<SVec2> = std::iter::once(from)
+                    .chain(through.iter().copied())
+                    .chain(std::iter::once(*to))
+                    .map(v)
+                    .collect();
+                ops.push(
+                    spline_op(&pts, false, *start_tangent, *end_tangent)
+                        .map_err(|e| format!("outline segment {n}: {e}"))?,
+                );
                 from = *to;
             }
             tools::PathSegment::Arc { to, center, ccw } => {
@@ -3736,6 +3817,67 @@ mod tests {
         assert!(outline_ops([0.0, 0.0], &open).is_err());
     }
 
+    /// Issue #578: a plate with curvature-continuous corners, as it is drawn.
+    #[test]
+    fn an_outline_with_curvature_continuous_corners_is_one_region() {
+        let corner = |sharp: [f64; 2], to: [f64; 2]| tools::PathSegment::Corner { sharp, to };
+        // 70 × 150, each corner leaving its edges 16 mm from the sharp.
+        let plate = SketchEntity::Outline {
+            start: [16.0, 0.0],
+            segments: vec![
+                line(54.0, 0.0),
+                corner([70.0, 0.0], [70.0, 16.0]),
+                line(70.0, 134.0),
+                corner([70.0, 150.0], [54.0, 150.0]),
+                line(16.0, 150.0),
+                corner([0.0, 150.0], [0.0, 134.0]),
+                line(0.0, 16.0),
+                corner([0.0, 0.0], [16.0, 0.0]),
+            ],
+        };
+        let mut s = Sketch::new();
+        for op in &sketch_ops(&[plate]).unwrap() {
+            op.apply(&mut s).unwrap();
+        }
+        assert_eq!(s.splines.len(), 4);
+        let regions = cadrs_sketch::region::regions(&s);
+        assert_eq!(regions.len(), 1);
+        // Less than the sharp rectangle, more than with R16 arcs at the corners.
+        let area = regions[0].area();
+        let arcs = 70.0 * 150.0 - 4.0 * 256.0 * (1.0 - std::f64::consts::FRAC_PI_4);
+        assert!(area < 70.0 * 150.0 - 1.0 && area > arcs, "area {area}");
+        // A corner's sharp point on the line between its ends is no corner.
+        let flat = [line(10.0, 0.0), corner([15.0, 0.0], [20.0, 0.0])];
+        assert!(outline_ops([0.0, 0.0], &flat).is_err());
+    }
+
+    #[test]
+    fn a_spline_takes_points_and_end_directions() {
+        let spline = |start_tangent, end_tangent| SketchEntity::Spline {
+            points: vec![[0.0, 0.0], [10.0, 5.0], [20.0, 0.0]],
+            closed: false,
+            start_tangent,
+            end_tangent,
+        };
+        let mut s = Sketch::new();
+        for op in &sketch_ops(&[spline(Some([0.0, 2.0]), None)]).unwrap() {
+            op.apply(&mut s).unwrap();
+        }
+        let (_, data) = s.splines.iter().next().expect("a spline");
+        let spans = data.spans(&s);
+        // It leaves straight up, whatever the direction's length.
+        let d = cadrs_sketch::spline::bez_deriv(&spans[0], 0.0).normalize();
+        assert!(d.distance(SVec2::new(0.0, 1.0)) < 1e-9, "{d:?}");
+        assert!(sketch_ops(&[spline(Some([0.0, 0.0]), None)]).is_err());
+        let one = SketchEntity::Spline {
+            points: vec![[0.0, 0.0]],
+            closed: false,
+            start_tangent: None,
+            end_tangent: None,
+        };
+        assert!(sketch_ops(&[one]).is_err());
+    }
+
     /// A sketch feature on `plane` with `entities`, and its id.
     fn sketch(
         features: &mut Vec<Feature>,
@@ -4789,6 +4931,7 @@ mod tests {
             json!({ "type": "add_polygon", "center": p, "radius": 10.0, "angle": 0.0, "sides": 6, "inscribed": false, "construction": false }),
             json!({ "type": "slot", "source": id, "width": 4.0, "equal_to": null, "construction": false }),
             json!({ "type": "fillet", "corner": id, "radius": 3.0, "equal_to": null }),
+            json!({ "type": "fillet_curvature", "corner": id, "d1": 3.0, "d2": 3.0 }),
             json!({ "type": "chamfer", "corner": id, "d1": 1.0, "d2": 1.0, "equal_to": null }),
             json!({ "type": "trim", "picks": [[id, p]], "points": [] }),
             json!({ "type": "extend", "curve": id, "end": id, "to": p, "by": null }),

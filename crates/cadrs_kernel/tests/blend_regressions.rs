@@ -3196,3 +3196,1189 @@ fn a_drums_rim_chamfered_in_closed_form() {
     let out = k.chamfer_with(b, &[rim], &opts).unwrap().first().unwrap();
     check(&k, out, whole - ring(1.0, 3f64.sqrt()));
 }
+
+/// A knife edge: a plane tangent to a cylinder cut into the solid (a user's document, Fillet 2),
+/// where the material between them thins to nothing. The faces' tangent lines never part there,
+/// so the ball's contacts come from the exact surfaces: the ball (6.82 mm) rolls where the sliver
+/// is as thick as it is wide, 2·√(R·r) along the plane, and rounds the tip off. Either of the
+/// two knife edges (on the cylinder's two sides) gives one round and one face more. The area the
+/// round takes off, between the plane, the cylinder and the ball's arc, is worked out apart
+/// (95.186 mm² along the 35.61 mm prism); a chamfer of such an edge builds too.
+#[test]
+fn knife_edge_fillet_rounds_the_tip_off() {
+    for edge in [3, 11] {
+        let mut k = NativeKernel::new();
+        let b = k.insert(bodyio::read(include_bytes!("data/docs/knife_edge_prism.body")).unwrap());
+        let v0 = k.mass_properties(b).unwrap().volume;
+        let faces = k.get(b).unwrap().faces.len();
+        let out = k
+            .fillet_with(b, &[EdgeId(edge)], &FilletSpec::radius(6.82))
+            .unwrap()
+            .bodies[0];
+        assert!(k.get(out).unwrap().check().is_empty());
+        assert_eq!(k.get(out).unwrap().faces.len(), faces + 1, "edge {edge}");
+        let removed = v0 - k.mass_properties(out).unwrap().volume;
+        assert!(
+            (removed - 95.186 * 35.61).abs() < 1.0,
+            "edge {edge}: {removed}"
+        );
+
+        let chamfered = k
+            .chamfer(b, &[EdgeId(edge)], ChamferSpec::EqualDistance(5.0))
+            .unwrap()
+            .bodies[0];
+        assert!(k.get(chamfered).unwrap().check().is_empty());
+        assert_eq!(
+            k.get(chamfered).unwrap().faces.len(),
+            faces + 1,
+            "edge {edge}"
+        );
+        let cut = v0 - k.mass_properties(chamfered).unwrap().volume;
+        assert!((10.0..30.0).contains(&cut), "edge {edge}: {cut}");
+    }
+}
+
+/// A bowl (a shell between two spheres) with four slots cut through its wall, from a Document's
+/// Fillet. Each slot's floor is a thin cone and meets its two walls in concave edges across the
+/// wall's thickness, from the inner sphere to the outer one at a slant: a fillet there fills the
+/// corner (r²(1 − π/4) = 9.58 mm² of section along the 11.8 mm edge, a little less here where
+/// the slanted spheres end it) and ends on both spheres. Two things went wrong. The rail found
+/// where it leaves its wall was one of two balls of the wall's plane and the cone's that touch
+/// both, on the cone's other branch, so the strip was thought to leave and come back and the
+/// local fillet gave up; the blend tool then cut its tool square to the edge at its ends, and the
+/// result, valid, held a fin past the outer sphere and a gap by the inner one (121 mm³ more than
+/// the wall holds). And where the slot's wall lies in a plane through the bowl's axis (the
+/// sphere's seam), the end on the inner sphere is round the seam's vertex: the face grown over
+/// the corner lost the seam's detour.
+#[test]
+fn concave_fillet_across_a_bowls_wall_ends_on_its_spheres() {
+    // The slot floor's edges: each slot's two.
+    let edges = [42, 43, 48, 50, 53, 54, 57, 39];
+    let mut gains = Vec::new();
+    for edge in edges {
+        let mut k = NativeKernel::new();
+        let b =
+            k.insert(bodyio::read(include_bytes!("data/docs/bowl_slot_floor_edge.body")).unwrap());
+        let v0 = k.mass_properties(b).unwrap().volume;
+        let faces = k.get(b).unwrap().faces.len();
+        let out = k
+            .fillet_with(b, &[EdgeId(edge)], &FilletSpec::radius(6.68))
+            .unwrap_or_else(|e| panic!("edge {edge}: {e}"))
+            .bodies[0];
+        let result = k.get(out).unwrap();
+        assert!(result.check().is_empty(), "edge {edge}");
+        assert_eq!(result.faces.len(), faces + 1, "edge {edge}");
+        let gain = k.mass_properties(out).unwrap().volume - v0;
+        // The corner's section along the edge, at most (the slanted ends take some of it).
+        let section = 6.68_f64.powi(2) * (1.0 - std::f64::consts::FRAC_PI_4);
+        assert!(
+            (0.9 * section * 11.811..section * 11.811).contains(&gain),
+            "edge {edge}: {gain}"
+        );
+        gains.push(gain);
+    }
+    // The slots are alike: so are their fillets.
+    assert!(
+        gains.iter().all(|g| (g - gains[0]).abs() < 1e-3 * gains[0]),
+        "{gains:?}"
+    );
+}
+
+/// A plate 8 mm thick with a drum r 23.5 standing on it (half of one, cut at x = 0) and a tube
+/// r 10.5 leaning against the drum at about 25°, fused: the drum's foot on the plate and the
+/// tube's, both concave, meet at the vertex where the valley between tube and drum reaches the
+/// plate, and the tube's foot ends 1.9 mm from the plate's side. The body and the two feet.
+fn boss_on_plate_by_a_drum(k: &mut NativeKernel) -> (BodyId, EdgeId, EdgeId) {
+    use nalgebra::{Point3, Unit, Vector3};
+    let mut add = |p: Primitive| k.primitive(&p).unwrap().bodies[0];
+    let block = |min: [f64; 3], max: [f64; 3]| Primitive::Box {
+        min: Point3::from(min),
+        max: Point3::from(max),
+    };
+    let plate = add(block([0.0, 0.0, -22.5], [42.0, 8.0, 22.5]));
+    let drum = add(Primitive::Cylinder {
+        base: Point3::origin(),
+        axis: Vector3::y_axis(),
+        radius: 23.5,
+        height: 45.0,
+    });
+    let axis = Unit::new_normalize(Vector3::new(0.4226, 0.8619, 0.2801));
+    let tube = add(Primitive::Cylinder {
+        base: Point3::new(9.591, 9.476, 10.096) - 30.0 * axis.into_inner(),
+        axis,
+        radius: 10.5,
+        height: 70.0,
+    });
+    let back = add(block([-60.0, -60.0, -60.0], [0.0, 80.0, 60.0]));
+    let below = add(block([-60.0, -60.0, -60.0], [80.0, 0.0, 60.0]));
+    let all = k
+        .boolean(BoolOp::Union, plate, &[drum, tube])
+        .unwrap()
+        .bodies[0];
+    let b = k
+        .boolean(BoolOp::Subtract, all, &[back, below])
+        .unwrap()
+        .bodies[0];
+    let feet = edges_near(k, b, &[[21.77, 8.0, -8.85], [17.85, 8.0, 17.77]]);
+    (b, feet[0], feet[1])
+}
+
+/// A boss (a tilted tube) standing on a plate against a drum rising from it (as in a user's
+/// part): the drum's foot and the tube's meet at an angle at the vertex where the valley
+/// between them reaches the plate, and both are concave.
+/// The two fillets' rails on the plate cross past the vertex on the tube's strip run on, and the
+/// mitre goes on the same way, up to the valley within a radius or so of the vertex. It was
+/// followed back along the tube's strip instead, where the two strips stay almost parallel
+/// (the tube hugs the drum for 15 mm), to a far end by the next corner, off the face beyond:
+/// "a mitre's end outside the face beyond", or a set-back corner patch where that failed
+/// differently. Each fillet alone adds one face (and about r²(1 − π/4) a millimetre of edge,
+/// more along the tube's slant); together, the corner mitred adds no face of its own.
+#[test]
+fn concave_fillets_of_a_boss_and_a_drum_meet_in_a_mitre() {
+    let mut k = NativeKernel::new();
+    let (b, drum_foot, tube_foot) = boss_on_plate_by_a_drum(&mut k);
+    let v0 = k.mass_properties(b).unwrap().volume;
+    let faces = k.get(b).unwrap().faces.len();
+    let mut fillet = |edges: &[EdgeId], r: f64| {
+        let spec = FilletSpec {
+            propagate: false,
+            ..FilletSpec::radius(r)
+        };
+        let out = k
+            .fillet_with(b, edges, &spec)
+            .unwrap_or_else(|e| panic!("edges {edges:?}, r {r}: {e}"))
+            .bodies[0];
+        let result = k.get(out).unwrap();
+        assert!(result.check().is_empty(), "edges {edges:?}, r {r}");
+        (
+            result.faces.len() as isize - faces as isize,
+            k.mass_properties(out).unwrap().volume - v0,
+        )
+    };
+    for r in [0.5, 1.0, 2.0, 3.0, 3.5, 4.0] {
+        let (_, drum) = fillet(&[drum_foot], r);
+        let (added_tube, tube) = fillet(&[tube_foot], r);
+        assert_eq!(added_tube, 1, "r {r}");
+        let (added, gain) = fillet(&[tube_foot, drum_foot], r);
+        assert_eq!(added, 2, "r {r}");
+        // The strips overlap a little round the corner: the mitre takes the sum less that.
+        assert!(
+            (0.9 * (drum + tube)..drum + tube).contains(&gain),
+            "r {r}: {gain} of {drum} + {tube}"
+        );
+    }
+}
+
+/// The same tube's fillet alone runs off the plate's side wall (the plate is 1.9 mm wide beside
+/// the tube's end by the drum): its plate rail leaves across the plate's edge, and the plane of
+/// the wall cuts the strip lengthwise from there to the drum. The cut on the drum goes inside its
+/// face down to the wall's line, and the cut on the wall (the plane run up past the plate's
+/// edge) is a curve that turns back across the strip, not one the section's fractions run along.
+/// Radii past the 1.4 mm where the rail leaves the plate (at 5 the cut runs over the tube's rail
+/// and back, the strip in two) gain about the 10.5 mm³ a mm² of the radius the smaller ones do,
+/// a little more as the pocket by the drum fills.
+#[test]
+fn a_fillet_that_runs_off_the_plate_s_side_is_cut_by_the_wall() {
+    for (r, strips) in [(2.0, 1), (3.0, 1), (4.0, 1), (5.0, 2)] {
+        let mut k = NativeKernel::new();
+        let (b, _, tube_foot) = boss_on_plate_by_a_drum(&mut k);
+        let v0 = k.mass_properties(b).unwrap().volume;
+        let faces = k.get(b).unwrap().faces.len();
+        let spec = FilletSpec {
+            propagate: false,
+            ..FilletSpec::radius(r)
+        };
+        let out = k
+            .fillet_with(b, &[tube_foot], &spec)
+            .unwrap_or_else(|e| panic!("r {r}: {e}"))
+            .bodies[0];
+        let result = k.get(out).unwrap();
+        assert!(result.check().is_empty(), "r {r}");
+        assert_eq!(result.faces.len(), faces + strips, "r {r}");
+        let gain = k.mass_properties(out).unwrap().volume - v0;
+        assert!((9.5 * r * r..13.0 * r * r).contains(&gain), "r {r}: {gain}");
+    }
+}
+
+/// `b` turned about `axis` by `angle`, scaled by `scale` and moved by `shift`, so a case also
+/// runs off the axes, off the origin and at another size.
+fn moved(
+    k: &mut NativeKernel,
+    b: BodyId,
+    axis: [f64; 3],
+    angle: f64,
+    scale: f64,
+    shift: [f64; 3],
+) -> BodyId {
+    let turn = nalgebra::Rotation3::from_axis_angle(
+        &nalgebra::Unit::new_normalize(nalgebra::Vector3::from(axis)),
+        angle,
+    );
+    k.transform_affine(b, turn.matrix() * scale, nalgebra::Vector3::from(shift))
+        .unwrap()
+        .bodies[0]
+}
+
+/// Two bosses (radii 30 and 15, 48.58 high) on a plate, joined by a web 14.1 high whose side
+/// walls run tangent to both cylinders, the web's top filleted (3.5) where it meets each boss,
+/// shelled inward 3 mm with the bottom open. The shelled web's cavity opens straight into the
+/// bosses' bores: the offset fillet torus (tube 6.5) runs on to meet each bore tangentially.
+/// The moved wall and the torus touch at a saddle point (the wall is tangent to the bore, and
+/// the torus' inner circle touches it): their intersection is a loop through that point whose
+/// two ends leave it the same way, and the edge took the long way round the loop to its other
+/// end; and the corner where the wall, the torus and the moved web top meet is found from
+/// near-tangent faces (their gradients almost parallel), where a step divided by a singular
+/// value of 1e-11 could land on the wall's other crossing of the circle and turn the edge
+/// round. The cavity's walls then
+/// didn't close and the cavity was built slab by slab, leaving a partition of the bosses'
+/// outer cylinders between the cavities. Also turned about a skewed axis and moved, with the
+/// cylinders' seams elsewhere, at a tenth and ten times the size, sharp and rounded.
+#[test]
+fn shell_web_between_bosses_opens_into_their_bores() {
+    use nalgebra::{Point2, Point3, Vector3};
+    // Turned about a skew axis and moved, at a tenth of the size, and turned about Z (the
+    // cylinders' seams elsewhere) at ten times.
+    let cases: [([f64; 3], f64, f64, [f64; 3]); 4] = [
+        ([0.0, 0.0, 1.0], 0.0, 1.0, [0.0, 0.0, 0.0]),
+        ([-2.0, 1.0, 0.5], 2.4, 1.0, [-300.0, 5.0, 120.0]),
+        ([1.0, 2.0, 3.0], 0.7, 0.1, [1.3, -4.1, 7.7]),
+        (
+            [0.0, 0.0, 1.0],
+            137f64.to_radians(),
+            10.0,
+            [130.0, -410.0, 770.0],
+        ),
+    ];
+    for (axis, angle, scale, shift) in cases {
+        for sharp in [true, false] {
+            let what = format!("{axis:?} {angle} x{scale} sharp {sharp}");
+            let mut k = NativeKernel::new();
+            let cylinder = |k: &mut NativeKernel, y: f64, radius: f64| {
+                k.primitive(&Primitive::Cylinder {
+                    base: Point3::new(0.0, y, 0.0),
+                    axis: Vector3::z_axis(),
+                    radius,
+                    height: 48.58,
+                })
+                .unwrap()
+                .bodies[0]
+            };
+            let boss = cylinder(&mut k, 0.0, 30.0);
+            let small = cylinder(&mut k, 80.0, 15.0);
+            // The web's sides, tangent to both bosses.
+            let phi = (15.0f64 / 80.0).asin();
+            let (c, s) = (phi.cos(), phi.sin());
+            let p = |x: f64, y: f64| Point2::new(x, y);
+            let pts = [
+                p(30.0 * c, 30.0 * s),
+                p(15.0 * c, 80.0 + 15.0 * s),
+                p(-15.0 * c, 80.0 + 15.0 * s),
+                p(-30.0 * c, 30.0 * s),
+            ];
+            let curves = (0..4)
+                .map(|i| Curve2::Line {
+                    a: pts[i],
+                    b: pts[(i + 1) % 4],
+                    source: None,
+                })
+                .collect();
+            let xy = Plane {
+                origin: Point3::origin(),
+                x_dir: Vector3::x_axis(),
+                normal: Vector3::z_axis(),
+            };
+            let profile = Profile::new(
+                xy,
+                vec![Region {
+                    outer: Loop { curves },
+                    holes: vec![],
+                    source: None,
+                }],
+            );
+            let web = k.extrude(&profile, Extent::Blind(14.1)).unwrap().bodies[0];
+            let b = k
+                .boolean(BoolOp::Union, boss, &[web, small])
+                .unwrap()
+                .bodies[0];
+            // The concave edges where the web's top meets the bosses.
+            let rims: Vec<EdgeId> = k
+                .edges(b)
+                .unwrap()
+                .iter()
+                .filter(|e| (e.mid.z - 14.1).abs() < 1e-6 && matches!(e.curve, CurveKind::Circle))
+                .map(|e| e.id)
+                .collect();
+            assert_eq!(rims.len(), 3, "{what}");
+            let b = k.fillet(b, &rims, 3.5).unwrap().bodies[0];
+            let bottom = k
+                .faces(b)
+                .unwrap()
+                .iter()
+                .find(|f| f.kind == SurfaceKind::Plane && f.center.z.abs() < 1e-9)
+                .map(|f| f.id)
+                .unwrap();
+            let b = moved(&mut k, b, axis, angle, scale, shift);
+            let spec = ShellSpec {
+                remove: vec![bottom],
+                thickness: 3.0 * scale,
+                outward: false,
+                hollow: false,
+                sharp,
+                nothing_hollowed: NothingHollowed::Refuse,
+            };
+            let out = k
+                .shell_with(b, &spec)
+                .unwrap_or_else(|e| panic!("{what}: {e}"))
+                .bodies[0];
+            let body = k.get(out).unwrap();
+            assert!(body.check().is_empty(), "{what}: {:?}", body.check());
+            // Only the bosses' own outer walls lie on their outer cylinders: no partition
+            // between the web's cavity and a boss's.
+            for radius in [30.0, 15.0] {
+                let on = body
+                    .faces
+                    .iter()
+                    .filter(|f| {
+                        matches!(&f.surf, Surface::Cylinder { r, .. }
+                            if (r - radius * scale).abs() < 1e-6 * scale)
+                    })
+                    .count();
+                assert_eq!(on, 1, "{what}: faces on the r {radius} cylinder");
+            }
+            // The 198746 mm³ body less its cavity: 52832 with the cavity open into the bores,
+            // 56827 with the partitions left.
+            let volume = k.mass_properties(out).unwrap().volume / scale.powi(3);
+            assert!((52700.0..52960.0).contains(&volume), "{what}: {volume}");
+        }
+    }
+}
+
+/// A leaning tube's foot fillet by a drum, cut by the plate's side wall where its rail runs off
+/// the plate: wide enough, the wall cuts right across it, over the tube's own rail and back.
+#[test]
+fn a_fillet_cut_right_across_by_the_plate_s_side_is_in_two() {
+    use nalgebra::{Point3, Vector3};
+    let mut k = NativeKernel::new();
+    let mut solid = |p: Primitive| k.primitive(&p).unwrap().bodies[0];
+    let plate = solid(Primitive::block(
+        Point3::new(-30.0, -22.5, -8.0),
+        Point3::new(45.0, 22.5, 0.0),
+    ));
+    let drum = solid(Primitive::cylinder(
+        Point3::new(0.0, 0.0, -8.0),
+        Vector3::z(),
+        24.0,
+        45.0,
+    ));
+    // (From its top down: its seam is then away from the foot.)
+    let lean = Vector3::new(0.4, 0.3, 0.75_f64.sqrt());
+    let top = Point3::new(9.0, 10.0, 0.0) + lean * 38.0;
+    let tube = solid(Primitive::cylinder(top, -lean, 10.0, 40.0));
+    let body = k
+        .boolean(BoolOp::Union, plate, &[drum, tube])
+        .unwrap()
+        .bodies[0];
+    let foot = k
+        .edges(body)
+        .unwrap()
+        .iter()
+        .find(|e| e.curve == CurveKind::Ellipse && e.mid.z.abs() < 1e-9)
+        .unwrap()
+        .id;
+    // As built, and turned, moved and at half the size.
+    let turn = Transform::new(
+        Vector3::new(37.0, -12.5, 20.25),
+        Vector3::new(0.3, 0.6, -0.2),
+    );
+    let turned = k.transform(body, &turn).unwrap().bodies[0];
+    let half = k.scale(turned, Point3::origin(), 0.5).unwrap().bodies[0];
+    for (b, s) in [(body, 1.0), (half, 0.5)] {
+        let v0 = k.mass_properties(b).unwrap().volume;
+        let faces = k.get(b).unwrap().faces.len();
+        // (The tube's rail is past the wall for a stretch from 4.9.)
+        for r in [5.0, 8.0] {
+            let spec = FilletSpec {
+                propagate: false,
+                ..FilletSpec::radius(r * s)
+            };
+            let out = k
+                .fillet_with(b, &[foot], &spec)
+                .unwrap_or_else(|e| panic!("size {s}, r {r}: {e}"))
+                .bodies[0];
+            let result = k.get(out).unwrap();
+            assert!(result.check().is_empty(), "size {s}, r {r}");
+            assert_eq!(result.faces.len(), faces + 2, "size {s}, r {r}");
+            let gain = (k.mass_properties(out).unwrap().volume - v0) / (r * r * s.powi(3));
+            assert!((9.5..11.0).contains(&gain), "size {s}, r {r}: {gain}");
+        }
+    }
+}
+
+/// A loft of a cubic arch bulging to -y over (-`nx`, 0) to (`nx`, 0), closed by a stem 40 mm
+/// long and `2 * nx` wide (so the arch's wall ends on the stem's two side walls), from z 0 to
+/// z 100 with its top section scaled by `top`. The arch is one B-spline wall whose two halves
+/// meet at a crease where its tangent turns by `kink` radians. Its two rims (the wall's edges
+/// with the flat ends) are chamfered by `d` along the wall at 45 degrees, the body also turned
+/// off the axes, moved off the origin and at a tenth and ten times the size; the chamfer is
+/// valid and takes the same volume at every size.
+fn chamfer_lofted_wall_rims(kink: f64, (w, dep, nx): (f64, f64, f64), top: f64, d: f64) {
+    let cases: [([f64; 3], f64, f64, [f64; 3]); 3] = [
+        ([0.0, 0.0, 1.0], 0.0, 1.0, [0.0, 0.0, 0.0]),
+        ([1.0, 2.0, 3.0], 0.7, 0.1, [1.3, -4.1, 7.7]),
+        ([-2.0, 1.0, 0.5], 2.4, 10.0, [130.0, -410.0, 770.0]),
+    ];
+    let mut removed_at_unit = None;
+    for (axis, angle, scale, shift) in cases {
+        let mut k = NativeKernel::new();
+        let section = |z: f64, s: f64| {
+            let p = |(x, y): (f64, f64)| nalgebra::Point2::new(x * s, y * s);
+            let mid = |a: (f64, f64), b: (f64, f64)| ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+            // The arch split in two at its middle (de Casteljau), the tangent poles there
+            // turned apart by `kink`.
+            let (p0, p1, p2, p3) = ((-nx, 0.0), (-w, -dep), (w, -dep), (nx, 0.0));
+            let (a, b, c) = (mid(p0, p1), mid(p1, p2), mid(p2, p3));
+            let (ab, bc) = (mid(a, b), mid(b, c));
+            let m = mid(ab, bc);
+            let turn = |q: (f64, f64), t: f64| {
+                let (x, y) = (q.0 - m.0, q.1 - m.1);
+                (
+                    m.0 + x * t.cos() - y * t.sin(),
+                    m.1 + x * t.sin() + y * t.cos(),
+                )
+            };
+            let line = |a, b| Curve2::Line {
+                a: p(a),
+                b: p(b),
+                source: None,
+            };
+            let curves = vec![
+                Curve2::Spline {
+                    degree: 3,
+                    knots: vec![0., 0., 0., 0., 1., 1., 1., 2., 2., 2., 2.],
+                    poles: [p0, a, turn(ab, kink / 2.0), m, turn(bc, -kink / 2.0), c, p3]
+                        .map(p)
+                        .to_vec(),
+                    weights: vec![],
+                    source: None,
+                },
+                line((nx, 0.0), (nx, 40.0)),
+                line((nx, 40.0), (-nx, 40.0)),
+                line((-nx, 40.0), (-nx, 0.0)),
+            ];
+            Profile::new(
+                Plane {
+                    origin: nalgebra::Point3::new(0.0, 0.0, z),
+                    ..Plane::top()
+                },
+                vec![Region {
+                    outer: Loop { curves },
+                    holes: vec![],
+                    source: None,
+                }],
+            )
+        };
+        let b = k
+            .loft_with(&LoftSpec {
+                body: BodyKind::Solid,
+                sections: vec![
+                    LoftSection::Profile(section(0.0, 1.0)),
+                    LoftSection::Profile(section(100.0, top)),
+                ],
+                start: LoftEnd::default(),
+                end: LoftEnd::default(),
+                source: 0,
+            })
+            .unwrap()
+            .bodies[0];
+        let b = moved(&mut k, b, axis, angle, scale, shift);
+        let wall = k
+            .faces(b)
+            .unwrap()
+            .into_iter()
+            .find(|f| f.plane.is_none())
+            .unwrap()
+            .id;
+        let rims: Vec<EdgeId> = k
+            .edges(b)
+            .unwrap()
+            .into_iter()
+            .filter(|e| e.curve == CurveKind::Other && e.faces.contains(&Some(wall)))
+            .map(|e| e.id)
+            .collect();
+        assert_eq!(rims.len(), 2, "x{scale}");
+        let v0 = k.mass_properties(b).unwrap().volume;
+        let mut opts = ChamferOpts::new(ChamferSpec::DistanceAngle {
+            distance: d * scale,
+            angle: std::f64::consts::FRAC_PI_4,
+        });
+        opts.first_on = vec![wall, wall];
+        let out = k
+            .chamfer_with(b, &rims, &opts)
+            .unwrap_or_else(|e| panic!("{axis:?} {angle} x{scale}: {e}"))
+            .bodies[0];
+        assert!(k.get(out).unwrap().check().is_empty(), "{axis:?} x{scale}");
+        let removed = (v0 - k.mass_properties(out).unwrap().volume) / scale.powi(3);
+        let first = *removed_at_unit.get_or_insert(removed);
+        assert!(
+            (removed - first).abs() < 1e-2 * first,
+            "x{scale}: {removed} against {first}"
+        );
+    }
+}
+
+/// A 9 mm chamfer along the two rims of a lofted wall that ends on the two side walls of a stem.
+/// The wall's surface stops at its range and leans against the rims' section planes, so a march
+/// from a rim's end into the section plane leaves that range; the contacts collapsed (the
+/// boolean left an open shell).
+#[test]
+fn chamfer_two_rims_of_a_lofted_wall_ending_on_a_stem() {
+    chamfer_lofted_wall_rims(0.0, (110.0, 70.0, 40.0), 0.8, 9.0);
+}
+
+/// A half mm chamfer along the two rims of a lofted wall whose surface has a crease (its
+/// tangent turns by four degrees where two of its spans meet). The rolling ball's contact jumps
+/// over the crease from one side to the other, with no ball in between to check the strip
+/// against between two stations a hair apart (the result was empty).
+#[test]
+fn chamfer_two_rims_of_a_lofted_wall_over_a_crease() {
+    chamfer_lofted_wall_rims(0.0698, (150.0, 100.0, 20.0), 0.5, 0.5);
+}
+
+/// A pipe's bore cut by a cylinder of its own radius, coaxial with the straight leg and running
+/// back into the bend (a Document's Extruded Cut: the boolean left an open shell). The bore's
+/// torus is tangent to the cylinder all round the circle where the bend meets the leg, yet
+/// crosses it, along two curves leaving that circle where the curvatures across it change sign,
+/// so the pair has to be intersected although the faces touch along an edge; those curves end
+/// on the circle, flat to it, and must cut it there. The bend's outer wall inside the tool goes
+/// (a crescent a few hundredths of a millimetre thick). Nothing in it is tied to the placement:
+/// bends from 15 degrees to nearly half a turn, the seams (the cylinders' and the torus's) at
+/// several angles, the tool's profile circle in one arc or three, each operation with the pipe
+/// first and with the tool first, the pipe turned about a slanted axis and moved off the origin,
+/// and a tenth and ten times the size.
+#[test]
+fn cylinder_in_a_bore_runs_back_into_the_bend() {
+    let bends = [15.0, 45.0, 90.0, 179.0];
+    let ops = [
+        (BoolOp::Subtract, false),
+        (BoolOp::Union, true),
+        (BoolOp::Intersect, false),
+        (BoolOp::Subtract, true),
+        (BoolOp::Union, false),
+        (BoolOp::Intersect, true),
+    ];
+    BoreCase::all(bends.iter().enumerate().flat_map(|(i, &bend)| {
+        BoreCase::SEAMS
+            .iter()
+            .enumerate()
+            .map(move |(j, &seams)| BoreCase {
+                bend,
+                seams,
+                placed: BoreCase::PLACED[(i + j) % 4],
+                arcs: [1, 3][(i + j / 2) % 2],
+                op: ops[(i + j) % ops.len()].0,
+                tool_first: ops[(i + j) % ops.len()].1,
+                ..BoreCase::default()
+            })
+    }));
+}
+
+/// The same with the tool a millimetre or less into the bend, and its seam (and the pipe's, or
+/// not) down a side of the pipe, where the curves leave the circle. The corner the tool's seam
+/// and its end make is then within the tolerance of the bend's torus, though the torus crosses
+/// the tool's end a few thousandths of a millimetre from it: between the seam and the curve the
+/// tool's side is a sliver nowhere a tolerance off the torus, and it is cut, joined or shared
+/// with the rest of that side. At a quarter of a millimetre or less the crescent is as thin as
+/// the tolerances the boolean retries at (0.1 µm; 0.2 in it is 0.25 µm at its thickest), and a
+/// retry that leaves it in place or half cut is no result. (A cut 0.1 in is not here: its
+/// volume is off by up to half the crescent's.)
+#[test]
+fn cylinder_in_a_bore_runs_a_little_into_the_bend() {
+    let depths = [1.0, 0.5, 0.25, 0.2, 0.1];
+    BoreCase::all(depths.iter().enumerate().flat_map(|(i, &depth)| {
+        let ops: &[BoolOp] = if depth < 0.2 {
+            &[BoolOp::Union, BoolOp::Intersect]
+        } else {
+            &[BoolOp::Union, BoolOp::Subtract, BoolOp::Intersect]
+        };
+        BoreCase::PLACED
+            .iter()
+            .enumerate()
+            .map(move |(j, &placed)| BoreCase {
+                depth,
+                placed,
+                seams: BoreCase::SEAMS[(i + 3 * j) % BoreCase::SEAMS.len()],
+                arcs: [1, 3][(i + j) % 2],
+                op: ops[(i + j) % ops.len()],
+                tool_first: j % 2 == 1,
+                ..BoreCase::default()
+            })
+    }));
+}
+
+/// A pipe's bore and the cylinder of its radius run back into the bend: see [`BoreCase::run`].
+#[derive(Clone, Copy, Debug)]
+struct BoreCase {
+    /// The bend's angle, degrees.
+    bend: f64,
+    /// The size, a turn (radians) about a slanted axis, and an offset.
+    placed: (f64, f64, [f64; 3]),
+    /// The angles (degrees) the pipe's and the tool's profile circles start at.
+    seams: (f64, f64),
+    /// The arcs the tool's profile circle is made of.
+    arcs: usize,
+    /// How far the tool runs back into the bend.
+    depth: f64,
+    /// The bend's radius, to the pipe's centre line.
+    radius: f64,
+    /// What is done with the tool.
+    op: BoolOp,
+    /// The tool is the operation's first solid, the pipe its second.
+    tool_first: bool,
+}
+
+impl Default for BoreCase {
+    fn default() -> Self {
+        BoreCase {
+            bend: 90.0,
+            placed: Self::PLACED[0],
+            seams: (0.0, 0.0),
+            arcs: 1,
+            depth: 4.1,
+            radius: 60.0,
+            op: BoolOp::Subtract,
+            tool_first: false,
+        }
+    }
+}
+
+impl BoreCase {
+    /// As built, turned and moved, and a tenth and ten times the size.
+    const PLACED: [(f64, f64, [f64; 3]); 4] = [
+        (1.0, 0.0, [0.0; 3]),
+        (1.0, 0.83, [37.0, -12.5, 20.25]),
+        (0.1, 1.3, [3.7, -1.25, 2.0]),
+        (10.0, 0.4, [370.0, -125.0, 202.5]),
+    ];
+    /// The seams on the curves' ends (the pipe's sides, 0 and 180), a quarter turn off, and
+    /// anywhere.
+    const SEAMS: [(f64, f64); 6] = [
+        (0.0, 0.0),
+        (0.0, 180.0),
+        (90.0, 0.0),
+        (0.0, 270.0),
+        (90.0, 251.0),
+        (251.0, 137.0),
+    ];
+
+    /// Each of `cases` passes ([`Self::run`]).
+    fn all(cases: impl Iterator<Item = BoreCase>) {
+        let (mut n, mut failed) = (0, Vec::new());
+        for case in cases {
+            n += 1;
+            if let Err(e) = case.run() {
+                failed.push(format!("{case:?}: {e}"));
+            }
+        }
+        assert!(
+            failed.is_empty(),
+            "{} of {n} failed:\n{}",
+            failed.len(),
+            failed.join("\n")
+        );
+    }
+
+    /// A bend of a pipe (outer radius 23.5, bore 19.5) with a straight leg of 60 from where it
+    /// ends, and the bore's cylinder from `depth` into the bend to the leg's end: a valid solid,
+    /// the crescent between the bore's torus and the cylinder gone from the pipe (cut), from
+    /// the cylinder (the pipe cut from it), closed (joined), or left alone (what they share).
+    fn run(&self) -> std::result::Result<(), String> {
+        use nalgebra::{Point2, Point3, Rotation3, Unit, Vector3};
+        let (s, turn, off) = self.placed;
+        let (bore, leg_length) = (19.5, 60.0);
+        let rot =
+            Rotation3::from_axis_angle(&Unit::new_normalize(Vector3::new(1.0, 2.0, -0.7)), turn);
+        let at = |p: Point3<f64>| Point3::from(rot * (p.coords * s) + Vector3::from(off) * s);
+        let dir = |v: Vector3<f64>| rot * v;
+        // A disc or a ring at `y` along the leg, its circles of `arcs` arcs from the angle `seam`.
+        let ring = |outer: f64, inner: Option<f64>, y: f64, seam: f64, arcs: usize| {
+            let spin = Rotation3::from_axis_angle(&Vector3::y_axis(), seam.to_radians());
+            let plane = Plane {
+                origin: at(Point3::new(0.0, y, 0.0)),
+                x_dir: Unit::new_normalize(dir(spin * Vector3::x())),
+                normal: Unit::new_normalize(dir(Vector3::y())),
+            };
+            let circle = |r: f64| Loop {
+                curves: if arcs <= 1 {
+                    vec![Curve2::Circle {
+                        center: Point2::origin(),
+                        radius: r * s,
+                        source: None,
+                    }]
+                } else {
+                    let sweep = std::f64::consts::TAU / arcs as f64;
+                    (0..arcs)
+                        .map(|i| Curve2::Arc {
+                            center: Point2::origin(),
+                            radius: r * s,
+                            start_angle: sweep * i as f64,
+                            sweep,
+                            source: None,
+                        })
+                        .collect()
+                },
+            };
+            Profile::new(
+                plane,
+                vec![Region {
+                    outer: circle(outer),
+                    holes: inner.map(|r| vec![circle(r)]).unwrap_or_default(),
+                    source: None,
+                }],
+            )
+        };
+        let mut k = NativeKernel::new();
+        let pipe = ring(23.5, Some(bore), 0.0, self.seams.0, 1);
+        let bend = k
+            .revolve(
+                &pipe,
+                Axis {
+                    origin: at(Point3::new(0.0, 0.0, self.radius)),
+                    dir: Unit::new_normalize(dir(Vector3::x())),
+                },
+                self.bend.to_radians(),
+            )
+            .map_err(|e| format!("bend: {e}"))?
+            .bodies[0];
+        let leg = k
+            .extrude(&pipe, Extent::Blind(-leg_length * s))
+            .map_err(|e| format!("leg: {e}"))?
+            .bodies[0];
+        let body = k
+            .boolean(BoolOp::Union, bend, &[leg])
+            .map_err(|e| format!("pipe: {e}"))?
+            .bodies[0];
+        let v0 = k.mass_properties(body).unwrap().volume;
+        let tool_profile = ring(bore, None, self.depth, self.seams.1, self.arcs);
+        let tool = k
+            .extrude(&tool_profile, Extent::Blind(-(leg_length + self.depth) * s))
+            .map_err(|e| format!("tool: {e}"))?
+            .bodies[0];
+        let (first, second) = if self.tool_first {
+            (tool, body)
+        } else {
+            (body, tool)
+        };
+        let out = k
+            .boolean(self.op, first, &[second])
+            .map_err(|e| e.to_string())?
+            .bodies[0];
+        let errors = k.get(out).unwrap().check();
+        if !errors.is_empty() {
+            return Err(format!("invalid: {errors:?}"));
+        }
+        // The crescent between the bore's torus and the cylinder: at y along the leg and the
+        // angle a round the bore from its side, on the bend's outer half, they are
+        // y² sin a / (2 (radius + bore sin a)) apart.
+        let steps = 2000;
+        let round: f64 = (0..steps)
+            .map(|i| {
+                let sin = (std::f64::consts::PI * (i as f64 + 0.5) / steps as f64).sin();
+                sin / (self.radius + bore * sin) * std::f64::consts::PI / steps as f64
+            })
+            .sum();
+        let crescent = bore * self.depth.powi(3) / 6.0 * round;
+        let v = k.mass_properties(out).unwrap().volume / (s * s * s);
+        let v0 = v0 / (s * s * s);
+        let filled = std::f64::consts::PI * bore * bore * (leg_length + self.depth);
+        let expected = match (self.op, self.tool_first) {
+            (BoolOp::Union, _) => v0 + filled - crescent,
+            (BoolOp::Subtract, false) => v0 - crescent,
+            (BoolOp::Subtract, true) => filled - crescent,
+            (BoolOp::Intersect, _) => crescent,
+        };
+        if (v - expected).abs() > 0.02 * crescent {
+            return Err(format!(
+                "volume {v}, expected {expected} (the crescent {crescent})"
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// A rod and a rod (or half of one) of its radius joined on over its end, a hair off its axis
+/// and turned a hair from it: the two round faces are all but one cylinder, which only a
+/// retry at a coarser tolerance makes of them, and its edges round the ends then meet a
+/// little off their vertices.
+#[test]
+fn rod_joined_on_a_hair_off_the_axis_of_another() {
+    use nalgebra::{Point2, Point3, Unit, Vector3};
+    let radius = 23.5;
+    let disc = |y: f64, tilt: f64, shift: f64, half: bool| {
+        let plane = Plane {
+            origin: Point3::new(shift, y, 0.0),
+            x_dir: Vector3::x_axis(),
+            normal: Unit::new_normalize(Vector3::new(0.0, 1.0, tilt)),
+        };
+        let curves = if half {
+            vec![
+                Curve2::Arc {
+                    center: Point2::origin(),
+                    radius,
+                    start_angle: 0.0,
+                    sweep: std::f64::consts::PI,
+                    source: None,
+                },
+                Curve2::Line {
+                    a: Point2::new(-radius, 0.0),
+                    b: Point2::new(radius, 0.0),
+                    source: None,
+                },
+            ]
+        } else {
+            vec![Curve2::Circle {
+                center: Point2::origin(),
+                radius,
+                source: None,
+            }]
+        };
+        Profile::new(
+            plane,
+            vec![Region {
+                outer: Loop { curves },
+                holes: vec![],
+                source: None,
+            }],
+        )
+    };
+    let area = std::f64::consts::PI * radius * radius;
+    for (tilt, shift, half) in [
+        (3.9e-7, 3.8e-5, false),
+        (3.9e-7, 3.8e-5, true),
+        (3.9e-7, -3.8e-5, true),
+        (4e-6, 0.0, false),
+    ] {
+        let what = format!("turned {tilt}, {shift} off, half {half}");
+        let mut k = NativeKernel::new();
+        let rod = k
+            .extrude(&disc(0.0, 0.0, 0.0, false), Extent::Blind(60.0))
+            .unwrap()
+            .bodies[0];
+        let more = k
+            .extrude(&disc(52.0, tilt, shift, half), Extent::Blind(20.0))
+            .unwrap()
+            .bodies[0];
+        let out = k
+            .boolean(BoolOp::Union, rod, &[more])
+            .unwrap_or_else(|e| panic!("{what}: {e}"))
+            .bodies[0];
+        assert!(k.get(out).unwrap().check().is_empty(), "{what}");
+        let volume = k.mass_properties(out).unwrap().volume;
+        let expected = area * if half { 66.0 } else { 72.0 };
+        assert!((volume - expected).abs() < 0.1, "{what}: {volume}");
+    }
+}
+
+/// A 11.87 mm round along the foot of a lofted wall that ends on two slanted, curved side
+/// faces, the body running on behind them past the wall's ends. The round ends on the side
+/// faces: the tool, which runs on past the edge's ends over the wall's continuation, is cut
+/// flush with them (their surfaces continued under the wall), so it takes nothing off the
+/// body behind them. (Run on through the body, it cut two notches through the flange and the
+/// outer face there, 7636 mm³ in all.) Also turned off the axes, moved off the origin and at a
+/// tenth and ten times the size.
+#[test]
+fn fillet_foot_of_a_lofted_wall_ending_on_slanted_sides() {
+    let cases: [([f64; 3], f64, f64, [f64; 3]); 5] = [
+        ([0.0, 0.0, 1.0], 0.0, 1.0, [0.0, 0.0, 0.0]),
+        ([1.0, 2.0, 3.0], 0.7, 1.0, [13.0, -41.0, 77.0]),
+        ([-2.0, 1.0, 0.5], 2.4, 1.0, [-300.0, 5.0, 120.0]),
+        ([1.0, 2.0, 3.0], 0.7, 0.1, [1.3, -4.1, 7.7]),
+        ([-2.0, 1.0, 0.5], 2.4, 10.0, [130.0, -410.0, 770.0]),
+    ];
+    let r = 11.874143639115477;
+    for (axis, angle, scale, shift) in cases {
+        let mut k = NativeKernel::new();
+        let b = k.insert(
+            bodyio::read(include_bytes!(
+                "data/docs/fillet_wall_past_the_sides_bbox.body"
+            ))
+            .unwrap(),
+        );
+        let b = moved(&mut k, b, axis, angle, scale, shift);
+        let v0 = k.mass_properties(b).unwrap().volume;
+        let faces0 = k.faces(b).unwrap();
+        let box0 = k.bounding_box(b).unwrap();
+        // The edge's length, its two faces and the angle between their normals at its middle.
+        let (len, sides, phi) = {
+            let body = k.get(b).unwrap();
+            let e = &body.edges[0];
+            let m = e.point(e.mid_t());
+            let sides = body.edge_faces()[0].to_vec();
+            let n: Vec<_> = sides
+                .iter()
+                .map(|&f| {
+                    let f = &body.faces[f];
+                    let (u, v) = f.surf.project(&m, None);
+                    f.surf.normal(u, v) * if f.sense { 1.0 } else { -1.0 }
+                })
+                .collect();
+            (
+                (e.point(e.t[1]) - e.point(e.t[0])).norm(),
+                sides,
+                n[0].angle(&n[1]),
+            )
+        };
+        let out = k
+            .fillet(b, &[EdgeId(0)], r * scale)
+            .unwrap_or_else(|e| panic!("{axis:?} {angle} x{scale}: {e}"))
+            .bodies[0];
+        assert!(k.get(out).unwrap().check().is_empty(), "{axis:?} x{scale}");
+        let removed = (v0 - k.mass_properties(out).unwrap().volume) / scale.powi(3);
+        // Between flat faces at that angle the round's section is r²(tan(φ/2) − φ/2), 107 mm²
+        // (the faces are 57° apart), 4290 mm³ along the edge's 40 mm. The wall bends away from
+        // the ball above its foot and the sides lean in over the round, which takes a tenth off:
+        // 3846 mm³ summed over a 0.2 mm grid of the points under the wall, in front of the
+        // sides and outside the ball.
+        let wedge = r * r * ((phi / 2.0).tan() - phi / 2.0) * len / scale;
+        assert!(
+            (0.88 * wedge..0.91 * wedge).contains(&removed) && (removed - 3847.0).abs() < 4.0,
+            "x{scale}: {removed} of {wedge}"
+        );
+        // Nothing but the edge's two faces changes: every other face is still there, with
+        // its area and its place, and the body is no smaller.
+        let faces = k.faces(out).unwrap();
+        for f in faces0
+            .iter()
+            .filter(|f| !sides.contains(&(f.id.0 as usize)))
+        {
+            assert!(
+                faces.iter().any(|g| (g.area - f.area).abs() < 1e-6 * f.area
+                    && (g.center - f.center).norm() < 1e-6 * scale),
+                "x{scale}: face {} changed",
+                f.id.0
+            );
+        }
+        let box1 = k.bounding_box(out).unwrap();
+        assert!(
+            (box1.min - box0.min).norm() + (box1.max - box0.max).norm() < 1e-6 * scale,
+            "x{scale}: {box1:?}"
+        );
+    }
+}
+
+/// Blends of straight edges that end on side faces the body runs on behind: the floor and the
+/// wall of a slot in a block, a step's, a pocket's rim (flat side faces), and the top of a web
+/// between two bosses (curved ones). Each takes its section along the edge and no more: r²(1 −
+/// π/4) for a round, a third of the corner's triangle for a conic of ρ = ½, which the blend tool
+/// makes. The tool runs on past the edge's ends, and was cut flush with flat end faces only: the
+/// conic past the web's ends took a notch 2r + 1 deep out of each boss (6.60 mm³ for 3.46 at
+/// r = 1, 96.9 for 30.9 at r = 3). Also turned off the axes, moved and at a tenth of the size.
+#[test]
+fn blends_ending_on_side_faces_take_their_section_only() {
+    use nalgebra::{Point3, Vector3};
+    let block = |k: &mut NativeKernel, min: [f64; 3], max: [f64; 3]| {
+        k.primitive(&Primitive::Box {
+            min: min.into(),
+            max: max.into(),
+        })
+        .unwrap()
+        .bodies[0]
+    };
+    let less = |k: &mut NativeKernel, min: [f64; 3], max: [f64; 3]| {
+        let (slab, cut) = (block(k, [0.0; 3], [100.0, 40.0, 20.0]), block(k, min, max));
+        k.boolean(BoolOp::Subtract, slab, &[cut]).unwrap().bodies[0]
+    };
+    let slot = |k: &mut NativeKernel| less(k, [30.0, 30.0, 5.0], [70.0, 50.0, 30.0]);
+    let step = |k: &mut NativeKernel| less(k, [30.0, 20.0, 10.0], [110.0, 50.0, 30.0]);
+    let pocket = |k: &mut NativeKernel| less(k, [30.0, 10.0, 10.0], [70.0, 30.0, 30.0]);
+    let web = |k: &mut NativeKernel| {
+        let plate = block(k, [-30.0, -30.0, -5.0], [90.0, 30.0, 0.0]);
+        let mut boss = |x: f64| {
+            k.primitive(&Primitive::Cylinder {
+                base: Point3::new(x, 0.0, 0.0),
+                axis: Vector3::z_axis(),
+                radius: 20.0,
+                height: 30.0,
+            })
+            .unwrap()
+            .bodies[0]
+        };
+        let (b1, b2) = (boss(0.0), boss(60.0));
+        let web = block(k, [0.0, -4.0, 0.0], [60.0, 4.0, 15.0]);
+        k.boolean(BoolOp::Union, plate, &[b1, b2, web])
+            .unwrap()
+            .bodies[0]
+    };
+    // The web's edge between the bosses, y from its middle: the section spans 4 − r to 4.
+    let between = |y: f64| 60.0 - 2.0 * (400.0 - y * y).sqrt();
+    type Build<'a> = &'a dyn Fn(&mut NativeKernel) -> BodyId;
+    // (what, the body, a point of the edge, the edge's least and greatest length over a
+    // section of size r)
+    type Length<'a> = &'a dyn Fn(f64) -> (f64, f64);
+    let cases: [(&str, Build, [f64; 3], Length); 6] = [
+        ("slot floor", &slot, [50.0, 40.0, 5.0], &|_| (40.0, 40.0)),
+        ("slot wall", &slot, [50.0, 30.0, 20.0], &|_| (40.0, 40.0)),
+        ("step floor", &step, [60.0, 40.0, 10.0], &|_| (70.0, 70.0)),
+        ("step wall", &step, [60.0, 20.0, 20.0], &|_| (70.0, 70.0)),
+        ("pocket rim", &pocket, [50.0, 10.0, 20.0], &|_| (40.0, 40.0)),
+        ("web", &web, [30.0, 4.0, 15.0], &|r| {
+            (between(4.0 - r), between(4.0))
+        }),
+    ];
+    let poses: [([f64; 3], f64, f64, [f64; 3]); 2] = [
+        ([0.0, 0.0, 1.0], 0.0, 1.0, [0.0, 0.0, 0.0]),
+        ([1.0, 2.0, 3.0], 0.7, 0.1, [1.3, -4.1, 7.7]),
+    ];
+    for (what, build, at, length) in cases {
+        for (axis, angle, scale, shift) in poses {
+            for (conic, r) in [(false, 1.0), (false, 3.0), (true, 1.0), (true, 3.0)] {
+                let what = format!("{what}, r {r}, conic {conic}, x{scale}");
+                let mut k = NativeKernel::new();
+                let b = build(&mut k);
+                let b = moved(&mut k, b, axis, angle, scale, shift);
+                let turn = nalgebra::Rotation3::from_axis_angle(
+                    &nalgebra::Unit::new_normalize(Vector3::from(axis)),
+                    angle,
+                );
+                let at = Point3::from(turn * Vector3::from(at) * scale + Vector3::from(shift));
+                let edge = k.edge_at(b, at).unwrap();
+                let v0 = k.mass_properties(b).unwrap().volume;
+                let spec = FilletSpec {
+                    profile: if conic {
+                        FilletProfile::Conic { rho: 0.5 }
+                    } else {
+                        FilletProfile::Circular
+                    },
+                    ..FilletSpec::radius(r * scale)
+                };
+                let out = k
+                    .fillet_with(b, &[edge], &spec)
+                    .unwrap_or_else(|e| panic!("{what}: {e}"))
+                    .bodies[0];
+                assert!(k.get(out).unwrap().check().is_empty(), "{what}");
+                let removed = (v0 - k.mass_properties(out).unwrap().volume) / scale.powi(3);
+                let section = r
+                    * r
+                    * if conic {
+                        1.0 / 6.0
+                    } else {
+                        1.0 - std::f64::consts::FRAC_PI_4
+                    };
+                let (least, most) = length(r);
+                assert!(
+                    (section * least * 0.999..section * most * 1.001).contains(&removed),
+                    "{what}: {removed} for {} to {}",
+                    section * least,
+                    section * most
+                );
+            }
+        }
+    }
+}
+
+/// A shell between balls of radii 7 and 10 (seams at `seam` round z), cut flat above z = 6 and
+/// notched to z = 2 beside the plane y = 0, moved by `to` and scaled: alike either side of x = 0.
+fn notched_ball_shell(k: &mut NativeKernel, seam: f64, to: &Motion, scale: f64) -> BodyId {
+    use nalgebra::{Point3, Unit, Vector3};
+    let mut ball = |radius: f64| {
+        k.primitive(&Primitive::Sphere {
+            center: Point3::origin(),
+            radius,
+            axis: Vector3::z_axis(),
+            seam: Unit::new_normalize(Vector3::new(seam.cos(), seam.sin(), 0.0)),
+        })
+        .unwrap()
+        .bodies[0]
+    };
+    let (outer, inner) = (ball(10.0), ball(7.0));
+    let mut block = |min: [f64; 3]| {
+        k.primitive(&Primitive::Box {
+            min: min.into(),
+            max: [20.0; 3].into(),
+        })
+        .unwrap()
+        .bodies[0]
+    };
+    let (notch, top) = (block([-20.0, 0.0, 2.0]), block([-20.0, -20.0, 6.0]));
+    let cut = k
+        .boolean(BoolOp::Subtract, outer, &[inner, notch, top])
+        .unwrap()
+        .bodies[0];
+    let moved = k.transform_motion(cut, to).unwrap().bodies[0];
+    k.scale(moved, Point3::origin(), scale).unwrap().bodies[0]
+}
+
+/// The frames [`notched_ball_shell`] is tried in: the seam's angle, the motion and the scale.
+fn notched_ball_shell_frames() -> Vec<(f64, Motion, f64)> {
+    use nalgebra::{Point3, Vector3};
+    let turned = Motion::rotation(
+        &Axis::new(Point3::new(1.0, 2.0, 3.0), Vector3::new(1.0, -2.0, 4.0)),
+        0.7,
+    );
+    vec![
+        (0.0, Motion::identity(), 1.0),
+        (std::f64::consts::FRAC_PI_2, Motion::identity(), 1.0),
+        (std::f64::consts::PI, turned, 3.0),
+    ]
+}
+
+/// Tangent propagation from a wall's edge on a ball stops where the ball's seam runs on.
+#[test]
+fn a_tangent_chain_stops_at_a_seam() {
+    use nalgebra::Point3;
+    for (seam, to, scale) in notched_ball_shell_frames() {
+        let mut k = NativeKernel::new();
+        let b = notched_ball_shell(&mut k, seam, &to, scale);
+        for x in [84f64.sqrt(), -(84f64.sqrt())] {
+            let edge = k
+                .edge_at(b, to.point(&Point3::new(x, 0.0, 4.0)) * scale)
+                .unwrap();
+            assert_eq!(k.tangent_chain(b, edge).unwrap(), [edge], "seam {seam}");
+        }
+    }
+}
+
+/// The volume a fillet of the edge through `at` takes off `b`, the result valid with one face
+/// more.
+fn fillet_takes(k: &mut NativeKernel, b: BodyId, at: nalgebra::Point3<f64>, r: f64) -> f64 {
+    let edge = k.edge_at(b, at).unwrap();
+    let out = k
+        .fillet_with(b, &[edge], &FilletSpec::radius(r))
+        .unwrap_or_else(|e| panic!("{at:?}, r {r}: {e}"))
+        .bodies[0];
+    let (was, is) = (k.get(b).unwrap(), k.get(out).unwrap());
+    assert!(is.check().is_empty(), "{at:?}, r {r}");
+    assert_eq!(is.faces.len(), was.faces.len() + 1, "{at:?}, r {r}");
+    k.mass_properties(b).unwrap().volume - k.mass_properties(out).unwrap().volume
+}
+
+/// Asserts the fillets of the edges through `p` and its mirror image in x = 0 of a
+/// [`notched_ball_shell`] take the same volume, in every frame and at each of `radii`.
+fn assert_notched_ball_shell_twins(p: [f64; 3], radii: &[f64]) {
+    use nalgebra::Point3;
+    for (seam, to, scale) in notched_ball_shell_frames() {
+        let mut k = NativeKernel::new();
+        let b = notched_ball_shell(&mut k, seam, &to, scale);
+        for r in radii {
+            let [one, twin] = [1.0, -1.0].map(|side| {
+                let at = to.point(&Point3::new(side * p[0], p[1], p[2])) * scale;
+                fillet_takes(&mut k, b, at, r * scale)
+            });
+            assert!(
+                one > 0.0 && (one - twin).abs() < 1e-6 * one,
+                "seam {seam}, scale {scale}, r {r}: {one} and {twin}"
+            );
+        }
+    }
+}
+
+/// A fillet of a wall's edge on a ball ends on the floor where the ball's seam runs on from it.
+#[test]
+fn a_fillet_ending_where_a_seam_runs_on_ends_on_the_face_beyond() {
+    assert_notched_ball_shell_twins([84f64.sqrt(), 0.0, 4.0], &[1.0, 2.0]);
+}
+
+/// A fillet's end cut on a ball that starts on the line of the ball's seam isn't split there.
+#[test]
+fn a_fillet_end_starting_on_a_seams_line_is_not_split_there() {
+    assert_notched_ball_shell_twins([6.0, 0.0, 6.0], &[3.0]);
+}

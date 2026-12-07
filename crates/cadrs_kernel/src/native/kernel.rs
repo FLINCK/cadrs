@@ -3468,7 +3468,22 @@ impl Kernel for NativeKernel {
         }
         // [`Kernel::overlaps`] with the intersection's volume alone (the same number as its
         // mass properties', for a fraction of the work).
-        let r = self.boolean(BoolOp::Intersect, a, &[b])?;
+        let r = match self.boolean(BoolOp::Intersect, a, &[b]) {
+            Ok(r) => r,
+            // An intersection the boolean can't close (a swept B-spline face leaving an extruded
+            // one along a tangent, #578): what `a` loses to `b` is what they share.
+            Err(e) => {
+                let Ok(r) = self.boolean(BoolOp::Subtract, a, &[b]) else {
+                    return Err(e);
+                };
+                let v = |id: BodyId| self.get(id).map_or(0.0, |x| super::mass::body_volume(x));
+                let (va, left) = (v(a), r.bodies.iter().map(|x| v(*x)).sum::<f64>());
+                for x in r.bodies {
+                    self.release(x);
+                }
+                return Ok(va - left > tol::REL_POINT * va);
+            }
+        };
         let v = self
             .get(r.bodies[0])
             .map(|x| super::mass::body_volume(x))

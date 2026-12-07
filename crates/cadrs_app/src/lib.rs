@@ -24,6 +24,7 @@ pub mod collab;
 pub mod composite_ui;
 pub mod compute;
 pub mod config_table;
+pub mod configuration_tree;
 pub mod configuration_ui;
 pub mod crash;
 pub mod create_selection;
@@ -78,6 +79,7 @@ pub mod mass_props;
 pub mod material_dialog;
 pub mod sketch3d_mode;
 pub mod sketch3d_ui;
+pub mod soft_keyboard;
 pub mod solidworks_import;
 pub mod wrap_ui;
 // The MCP server listens on a port: not in the browser build (`tools/web`).
@@ -1086,6 +1088,7 @@ impl Plugin for CadrsAppPlugin {
                 replace_reference::ReplaceReferencePlugin,
                 configuration_ui::ConfigurationPlugin,
                 config_table::ConfigTablePlugin,
+                configuration_tree::ConfigurationTreePlugin,
             ))
             .add_plugins((
                 appearance::AppearancePlugin,
@@ -1131,6 +1134,7 @@ impl Plugin for CadrsAppPlugin {
                 analysis::AnalysisPlugin,
                 preferences_ui::PreferencesPlugin,
                 gestures::GesturesPlugin,
+                soft_keyboard::SoftKeyboardPlugin,
                 manipulator::ManipulatorPlugin,
             ))
             .add_plugins((

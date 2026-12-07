@@ -81,7 +81,8 @@ Onshape-style CAD in Rust + Bevy (main, 0.21-dev). Notes in `docs/` (tracked): t
 - Cold builds take 4+ minutes. Never run two cargo builds at once.
 - Project site: https://cadrs.net is `site/` (see its README): a page about cadrs in the app's
   twelve languages (`python3 site/build.py target/site`), with the browser build at `/app/` and
-  the documentation at `/docs/`. `.github/workflows/pages.yml` builds and deploys it for every
+  the documentation at `/docs/`, and the owner's page of issues, agents and CI at `/dashboard/`
+  (`site/dashboard/`, reads GitHub's API in the browser). `.github/workflows/pages.yml` builds and deploys it for every
   push to main (also by hand), without waiting for CI; a build that has started is never
   cancelled, and a commit that doesn't build leaves the site as it was. `site/screenshots.sh` retakes its screenshots.
 
@@ -155,4 +156,11 @@ Onshape-style CAD in Rust + Bevy (main, 0.21-dev). Notes in `docs/` (tracked): t
   https://github.com/fixed-width/skills, Apache-2.0) whenever you write or change one: one fact
   the reader cannot get from the code, in one sentence.
 - Units are mm.
+- Pull requests: one that changes what is seen shows it, with screenshots in its description,
+  before and after where that says more. Take them from a scenario's `Screenshot` steps (GPU:
+  `cargo run -r -- --headless --scenario <name>` → `target/scenarios/<name>/`), commit them on
+  the PR's branch in the issue's folder (`issues/<number>/`), or with no issue under
+  `.github/images/pr/<topic>/`, and link each by its raw URL at the commit
+  (`https://github.com/netrondev/cadrs/raw/<sha>/…`), which outlives the branch. With no GPU
+  (a cloud session) say in the description that the screenshots are missing, and why.
 - End commit messages with `Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>`.

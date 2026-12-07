@@ -338,7 +338,7 @@ fn faces_meeting_within_the_tangent_angle_are_too_flat_to_round() {
     );
     assert_ne!(fa, fb);
     match k.fillet_faces(b, fa, fb, 1.0) {
-        Err(KernelError::InvalidParameter(m)) => assert!(m.contains("tangent"), "{m}"),
+        Err(KernelError::TangentFaces { .. }) => {}
         other => panic!("{other:?}"),
     }
 }

@@ -391,6 +391,10 @@ pub enum Kind {
     /// `[a…, b…]` (four inputs each): the angle between the direction `a` leaves a joint in and
     /// the reverse of `b`'s: 0 when the curve runs smoothly through (G1), never at a cusp.
     Smooth(Tg, Tg),
+    /// `[p, a, b, c]` (one coordinate each): `p − (wa·a + wb·b + wc·c)`: `p` stays where it is
+    /// in the triangle `a`, `b`, `c` (a curvature-continuous corner's point between its first
+    /// end, its sharp and its last end, #578).
+    Affine([f64; 3]),
 }
 
 fn pt(x: &[D], i: usize) -> P2 {
@@ -467,6 +471,7 @@ impl Kind {
                 }
             }
             Kind::Midpoint => x[0] - (x[1] + x[2]) * 0.5,
+            Kind::Affine(w) => x[0] - (x[1] * w[0] + x[2] * w[1] + x[3] * w[2]),
             Kind::LineTangent(r) => {
                 let (a, b, c) = (pt(x, 0), pt(x, 2), pt(x, 4));
                 let d = b.sub(a);
@@ -1291,6 +1296,38 @@ impl System {
                     self.push_symmetric(s, PointRef::Point(p), PointRef::Point(q), &axis, src);
                 }
             }
+            ConstraintOf::Corner(c, sharp) => {
+                let Some((points, ideal)) = corner_points(s, c, sharp) else {
+                    return;
+                };
+                let (first, last) = (points[0], points[points.len() - 1]);
+                let (a, b, e) = (s.pos(first), self_pos(s, sharp), s.pos(last));
+                let (pa, pb, pe) = (
+                    self.point(s, PointRef::Point(first)),
+                    self.point(s, sharp),
+                    self.point(s, PointRef::Point(last)),
+                );
+                // Each point where the corner puts it, as its place in the triangle of the
+                // corner's ends and sharp: the corner follows them, and is exact where they
+                // rest ([`sync_corners`] puts it right after a solve that moved them).
+                let (u, v) = (b - a, e - a);
+                let det = u.cross(v);
+                if det.abs() < 1e-12 {
+                    return;
+                }
+                for (k, q) in points.iter().zip(&ideal).skip(1).take(points.len() - 2) {
+                    let d = *q - a;
+                    let (wb, we) = (d.cross(v) / det, u.cross(d) / det);
+                    let pk = self.point(s, PointRef::Point(*k));
+                    for i in 0..2 {
+                        self.push(
+                            Kind::Affine([1.0 - wb - we, wb, we]),
+                            vec![pk[i], pa[i], pb[i], pe[i]],
+                            src,
+                        );
+                    }
+                }
+            }
             ConstraintOf::Patterned(a, b, step) => {
                 let Some(pat) = s.patterns.get(step.pattern) else {
                     return;
@@ -1569,6 +1606,7 @@ impl System {
             }
         }
         sync_offsets(s);
+        sync_corners(s);
     }
 
     /// The groups of unknowns linked by equations: (unknowns, equations) per component, with
@@ -2091,6 +2129,52 @@ pub fn sync_offsets(s: &mut Sketch) {
         }
         if !changed {
             break;
+        }
+    }
+}
+
+fn self_pos(s: &Sketch, p: PointRef) -> Vec2 {
+    match p {
+        PointRef::Point(id) => s.pos(id),
+        PointRef::Origin => Vec2::ZERO,
+    }
+}
+
+/// A [`ConstraintOf::Corner`]'s spline points and where the corner puts them, from the
+/// first's place round `sharp` to the last's. `None` if the curve is no such spline or the
+/// three are in line.
+fn corner_points(s: &Sketch, c: CurveRef, sharp: PointRef) -> Option<(Vec<PointId>, Vec<Vec2>)> {
+    let CurveRef::Curve(id) = c else { return None };
+    let d = s.splines.get(id)?;
+    if d.periodic || d.points.len() < 3 {
+        return None;
+    }
+    let (first, last) = (d.points[0], d.points[d.points.len() - 1]);
+    let ideal = crate::entity::curvature_corner(self_pos(s, sharp), s.pos(first), s.pos(last))?;
+    (ideal.len() == d.points.len()).then(|| (d.points.clone(), ideal))
+}
+
+/// Puts the points of every curvature-continuous corner ([`ConstraintOf::Corner`], #578)
+/// where the corner from its ends round its sharp has them: the solver carries them along
+/// with the ends (see its equations), which is the corner itself only while its two distances
+/// keep their ratio and its lines their angle.
+pub fn sync_corners(s: &mut Sketch) {
+    let corners: Vec<(CurveRef, PointRef)> = s
+        .constraints
+        .values()
+        .filter_map(|c| match *c {
+            ConstraintOf::Corner(c, p) => Some((c, p)),
+            _ => None,
+        })
+        .collect();
+    for (c, sharp) in corners {
+        let Some((points, ideal)) = corner_points(s, c, sharp) else {
+            continue;
+        };
+        for (k, q) in points.iter().zip(ideal).skip(1).take(points.len() - 2) {
+            if let Some(p) = s.points.get_mut(*k) {
+                p.pos = q;
+            }
         }
     }
 }

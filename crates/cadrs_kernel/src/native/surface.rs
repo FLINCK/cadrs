@@ -201,6 +201,24 @@ impl Surface {
         }
     }
 
+    /// The normal curvature across `across` (a unit tangent) of the surface at a point with
+    /// derivatives `d` ([`D2`]) and unit normal `n`: II(a, a) / I(a, a), a = α Su + β Sv. `None`
+    /// at a point with no tangent plane.
+    pub fn normal_curvature(d: &D2, n: &V3, across: &V3) -> Option<f64> {
+        let (e1, f1, g1) = (d[1].dot(&d[1]), d[1].dot(&d[2]), d[2].dot(&d[2]));
+        let det = e1 * g1 - f1 * f1;
+        if det.abs() < 1e-300 {
+            return None;
+        }
+        let (ru, rv) = (across.dot(&d[1]), across.dot(&d[2]));
+        let (alpha, beta) = ((g1 * ru - f1 * rv) / det, (e1 * rv - f1 * ru) / det);
+        let second = alpha * alpha * d[3].dot(n)
+            + 2.0 * alpha * beta * d[4].dot(n)
+            + beta * beta * d[5].dot(n);
+        let first = alpha * alpha * e1 + 2.0 * alpha * beta * f1 + beta * beta * g1;
+        Some(second / first)
+    }
+
     /// The point and the first derivatives along u and v.
     pub fn d1(&self, u: f64, v: f64) -> (P3, V3, V3) {
         if let Surface::Nurbs(n) = self {
@@ -464,6 +482,46 @@ impl Surface {
             Surface::Extrusion { c, d } if hint.is_none() => project_extrusion(c, d, p),
             Surface::Extrusion { .. } | Surface::Nurbs(_) => self.project_newton(p, hint),
         }
+    }
+
+    /// [`Self::project`] on the surface continued past its range: a B-spline face's surface
+    /// goes on as its end spans' polynomials (as its curves do), so a point that lies past the
+    /// range projects to a foot there, not onto the range's edge. For a blend's sections past
+    /// the end of an edge, where the tool runs on beyond the faces.
+    pub fn project_extended(&self, p: &P3, hint: Option<(f64, f64)>) -> (f64, f64) {
+        let (mut u, mut v) = self.project(p, hint);
+        let Surface::Nurbs(_) = self else {
+            return (u, v);
+        };
+        let near_enough = tol::ROUNDOFF * (1.0 + p.coords.norm());
+        let ((u0, u1), (v0, v1)) = self.param_box();
+        let held = |u: f64, v: f64| u <= u0 || u >= u1 || v <= v0 || v >= v1;
+        if (self.eval(u, v) - p).norm() <= near_enough || !held(u, v) {
+            return (u, v);
+        }
+        // Gauss–Newton on the unclamped surface from the foot at the range's edge, each step
+        // halved until it comes closer.
+        for _ in 0..30 {
+            let d = self.d2(u, v);
+            let r = d[0] - p.coords;
+            let (a, b, c) = (d[1].norm_squared(), d[1].dot(&d[2]), d[2].norm_squared());
+            let Some((du, dv)) = solve2(a, b, b, c, -r.dot(&d[1]), -r.dot(&d[2])) else {
+                break;
+            };
+            let here = r.norm_squared();
+            let mut k = 1.0;
+            while k > 1e-4 && (self.eval(u + du * k, v + dv * k) - p).norm_squared() >= here {
+                k *= 0.5;
+            }
+            if k <= 1e-4 {
+                break;
+            }
+            (u, v) = (u + du * k, v + dv * k);
+            if (du * k).abs() + (dv * k).abs() < tol::REL_FINE {
+                break;
+            }
+        }
+        (u, v)
     }
 
     /// The closest point from a coarse `n` × `n` grid start (a cheap check of a hinted

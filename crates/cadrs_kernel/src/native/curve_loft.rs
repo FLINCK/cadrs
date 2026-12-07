@@ -1586,7 +1586,6 @@ pub fn extrude_faces(
     to: f64,
     source: u64,
 ) -> Result<OpResult> {
-    use super::math::Affine;
     let dir = dir
         .try_normalize(tol::DEGENERATE)
         .ok_or_else(|| invalid("The direction has no length"))?;
@@ -1607,6 +1606,22 @@ pub fn extrude_faces(
     sub.wires.clear();
     sub.points.clear();
     super::unify::compact(&mut sub);
+    let body = extruded(&sub, dir, from, to)?;
+    let tags = (0..body.faces.len())
+        .map(|i| {
+            vec![Origin::ProfileCurve {
+                region: source,
+                curve: i as u64,
+            }]
+        })
+        .collect();
+    Ok(Tagged { body, tags }.into_result(k))
+}
+
+/// The faces of sheet `sub` extruded along the unit `dir` from `from` to `to` into a solid (see
+/// [`extrude_faces`]).
+pub(crate) fn extruded(sub: &Body, dir: V3, from: f64, to: f64) -> Result<Body> {
+    use super::math::Affine;
     // The edges round them: those of one face of them only.
     let mut uses = vec![0usize; sub.edges.len()];
     for f in &sub.faces {
@@ -1636,14 +1651,5 @@ pub fn extrude_faces(
         let surf = NurbsSurface::new(c.degree, 1, c.knots.clone(), vec![0.0, 0.0, 1.0, 1.0], cols)?;
         all.append(&sheet(surf, [false; 4], [&[], &[]], &[])?);
     }
-    let body = super::surfacing::sewn_solid(all, tol::point() * 10.0)?;
-    let tags = (0..body.faces.len())
-        .map(|i| {
-            vec![Origin::ProfileCurve {
-                region: source,
-                curve: i as u64,
-            }]
-        })
-        .collect();
-    Ok(Tagged { body, tags }.into_result(k))
+    super::surfacing::sewn_solid(all, tol::point() * 10.0)
 }

@@ -1,4 +1,4 @@
-# Literal 1e-N per source file of cadrs_kernel (tests/tolerance_literals.rs); 2018 in all.
+# Literal 1e-N per source file of cadrs_kernel (tests/tolerance_literals.rs); 2038 in all.
 5 src/cadquery/geom.rs
 33 src/cadquery/make.rs
 1 src/cadquery/mod.rs
@@ -11,10 +11,10 @@
 5 src/loft.rs
 3 src/naming.rs
 8 src/native/affine.rs
-8 src/native/blend.rs
-4 src/native/blend_chain.rs
+9 src/native/blend.rs
+3 src/native/blend_chain.rs
 1 src/native/blend_setback.rs
-42 src/native/boolean.rs
+44 src/native/boolean.rs
 14 src/native/boolean_kinds.rs
 35 src/native/brep_occt.rs
 7 src/native/brep_write.rs
@@ -39,7 +39,7 @@
 8 src/native/face_build.rs
 1 src/native/face_fillet.rs
 10 src/native/features.rs
-74 src/native/fillet.rs
+82 src/native/fillet.rs
 1 src/native/fillet/seam.rs
 5 src/native/fillet_geom.rs
 8 src/native/flat_union.rs
@@ -49,7 +49,7 @@
 20 src/native/hlr.rs
 10 src/native/iges.rs
 18 src/native/kernel.rs
-26 src/native/local.rs
+27 src/native/local.rs
 20 src/native/loft_build.rs
 29 src/native/mass.rs
 7 src/native/math.rs
@@ -59,7 +59,7 @@
 60 src/native/nurbs.rs
 4 src/native/offset/mod.rs
 1 src/native/offset/prism.rs
-24 src/native/offset/round.rs
+25 src/native/offset/round.rs
 8 src/native/offset/sharp.rs
 5 src/native/offset/slab.rs
 30 src/native/offset/wire.rs
@@ -77,13 +77,13 @@
 3 src/native/snap.rs
 13 src/native/split.rs
 1 src/native/split_area.rs
-62 src/native/ssi.rs
+63 src/native/ssi.rs
 8 src/native/ssi_cci.rs
 2 src/native/ssi_coincident.rs
 4 src/native/ssi_graph.rs
-10 src/native/ssi_numeric.rs
+14 src/native/ssi_numeric.rs
 20 src/native/step.rs
-37 src/native/surface.rs
+40 src/native/surface.rs
 9 src/native/surfacing.rs
 1 src/native/sweep/body.rs
 15 src/native/sweep/corner.rs

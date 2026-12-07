@@ -76,6 +76,16 @@ pub enum GlyphIcon {
 /// Half a sketch glyph's size (px): its strokes span about twice this.
 pub const GLYPH_HALF: f32 = 7.0;
 
+/// How much larger a sketch's marks (its points, its constraints' glyphs) are drawn under a
+/// finger, which a mouse's sizes are too small to see round and to hit (issue #545).
+pub fn mark_scale() -> f32 {
+    if cadrs_sketch::hit::coarse_pointer() {
+        1.5
+    } else {
+        1.0
+    }
+}
+
 /// Points round a circle `c`, radius `r`, from `a0` to `a1` (degrees), in local units.
 fn ring(c: [f32; 2], r: f32, a0: f32, a1: f32) -> Vec<[f32; 2]> {
     let n = (((a1 - a0).abs() / 30.0).ceil() as usize).max(2);
@@ -309,7 +319,7 @@ pub fn glyph_group_at(overlay: &SketchOverlay, p: Vec2) -> Option<(Host, Vec2)> 
 impl GlyphSpec {
     /// True if the screen point is on the glyph's box.
     pub fn contains(&self, p: Vec2) -> bool {
-        (p - self.center).abs().max_element() <= BOX / 2.0
+        (p - self.center).abs().max_element() <= BOX / 2.0 * mark_scale()
     }
 
     /// Its UI node's `Name`.
@@ -389,7 +399,7 @@ impl CornerSpec {
     pub fn contains(&self, p: Vec2) -> bool {
         let [u, v] = self.dirs;
         let det = u.x * v.y - u.y * v.x;
-        if det.abs() < 1e-3 || p.distance(self.corner) <= POINT_PICK {
+        if det.abs() < 1e-3 || p.distance(self.corner) <= POINT_PICK * mark_scale() {
             return false;
         }
         let d = p - self.corner;
@@ -883,7 +893,9 @@ pub fn glyph_groups(s: &Sketch) -> Vec<(Host, Vec<GroupGlyph>)> {
             | ConstraintOf::TextAspect(..)
             // A sketch pattern's ties (#346) are drawn as no glyph.
             | ConstraintOf::Patterned(..)
-            | ConstraintOf::PatternedRadius(..) => {}
+            | ConstraintOf::PatternedRadius(..)
+            // A curvature-continuous corner's hold on its spline (#578) neither.
+            | ConstraintOf::Corner(..) => {}
         }
     }
     // A pattern's marker, a group of its own beside the seed (after the constraints' glyphs,

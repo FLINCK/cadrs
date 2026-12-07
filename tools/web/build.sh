@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds cadrs for the browser into OUT_DIR (default: target/web):
-#   index.html, files.js, cadrs.png,
+#   index.html, files.js, keyboard.js, cadrs.png,
 #   cadrs.js (and its snippets/) and cadrs_bg.wasm.gz: the app drawn with WebGPU,
 #   cadrs_gl.js and cadrs_gl_bg.wasm.gz: the app drawn with WebGL2, and
 #   bundle.tar.gz: the built-in libraries and the sample documents, which the page unpacks into
@@ -83,7 +83,17 @@ if [[ -z "$only" || "$only" == phone ]]; then
     cp tools/web/mobile.html "$out/404.html"
 fi
 
-cp tools/web/index.html tools/web/files.js "$out/"
+cp tools/web/index.html tools/web/files.js tools/web/keyboard.js "$out/"
+# The pages ask for their files as `<file>?v=<this build>`, so a cache that outlives a deploy
+# (the site's proxy keeps scripts for hours, pages not at all) never pairs two builds' files.
+version="$(git rev-parse --short HEAD 2>/dev/null || date +%s)"
+for page in "$out"/index.html "$out"/phone.html "$out"/404.html; do
+    if [[ -f "$page" ]]; then sed -i "s/?v=dev/?v=$version/g" "$page"; fi
+done
+# wasm-bindgen's scripts import their snippets by a path that outlives a change to them.
+for script in "$out"/cadrs.js "$out"/cadrs_gl.js "$out"/cadrs_mobile.js; do
+    if [[ -f "$script" ]]; then sed -i -E "/^import /s#(\./snippets/[^'\"?]*)(['\"])#\1?v=$version\2#" "$script"; fi
+done
 cp assets/icons/cadrs.png "$out/"
 du -h "$out"/*.wasm.gz "$out"/cadrs_mobile_bg.wasm 2>/dev/null || true
 echo "Built $out. Try it: python3 -m http.server -d $out 8080"

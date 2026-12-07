@@ -1415,8 +1415,8 @@ fn viewport_pointer(
     let modeling = sketch.is_none() && extrude.is_none();
     let mods = crate::preferences_ui::modifiers(&keys);
     let mouse = prefs.mouse();
-    // What fingers ask of the view: where (from the view's centre), a pan, a rotation, a zoom.
-    let mut fingers: Vec<(Vec2, Vec2, Vec2, f32)> = Vec::new();
+    // What fingers ask of the view: where (from the view's centre), a pan, a rotation, a zoom, a roll.
+    let mut fingers: Vec<(Vec2, Vec2, Vec2, f32, f32)> = Vec::new();
     for input in inputs.read() {
         if input.pointer_id != PointerId::Mouse {
             continue;
@@ -1538,7 +1538,10 @@ fn viewport_pointer(
                     {
                         // A click in the viewport: toggle what is under the cursor, or clear.
                         let picked = match (*kind, filter) {
-                            (ActiveKind::Assembly, Some(f)) if forced.is_some() => {
+                            // (A CAM Studio picks only for its dialogs' pick lists.)
+                            (ActiveKind::Assembly | ActiveKind::CamStudio, Some(f))
+                                if forced.is_some() =>
+                            {
                                 crate::parts::pick_scene_selected(
                                     &parts,
                                     &view.view,
@@ -1660,15 +1663,15 @@ fn viewport_pointer(
                     let lines = match scrolls.intent(unit, x, y) {
                         ScrollIntent::Wheel(lines) => lines,
                         ScrollIntent::Zoom(zoom) => {
-                            fingers.push((cursor, Vec2::ZERO, Vec2::ZERO, zoom));
+                            fingers.push((cursor, Vec2::ZERO, Vec2::ZERO, zoom, 0.0));
                             continue;
                         }
                         ScrollIntent::Pan(by) => {
-                            fingers.push((cursor, by, Vec2::ZERO, 1.0));
+                            fingers.push((cursor, by, Vec2::ZERO, 1.0, 0.0));
                             continue;
                         }
                         ScrollIntent::Rotate(by) => {
-                            fingers.push((cursor, Vec2::ZERO, by, 1.0));
+                            fingers.push((cursor, Vec2::ZERO, by, 1.0, 0.0));
                             continue;
                         }
                     };
@@ -1695,7 +1698,7 @@ fn viewport_pointer(
     // Fingers moving the view: a touchpad's (the scrolls above), and a touch screen's.
     for g in gestures.read() {
         if over {
-            fingers.push((rect.offset(g.at), g.pan, g.rotate, g.zoom));
+            fingers.push((rect.offset(g.at), g.pan, g.rotate, g.zoom, g.roll));
         }
     }
     // (Walking, the view is looked round with the mouse and moved with the keys.)
@@ -1703,10 +1706,14 @@ fn viewport_pointer(
         return;
     }
     let now = time.elapsed_secs();
-    for (at, pan, rotate, zoom) in fingers {
+    for (at, pan, rotate, zoom, roll) in fingers {
         view.animation = None;
         if pan != Vec2::ZERO {
             view.view.pan(pan);
+        }
+        // (Keeping the camera up, nothing rolls it.)
+        if roll != 0.0 && !view.keep_up {
+            view.view.roll_at(roll.to_degrees(), at);
         }
         if zoom != 1.0 {
             // (As the wheel: in perspective, about the part under the fingers.)
@@ -2702,6 +2709,15 @@ fn update_hover(
             } else {
                 crate::assembly::pick_filter()
             })
+        }
+        // A CAM Studio dialog's pick list: what a click would take lights up.
+        Some(f)
+            if over
+                && !drag.navigating
+                && *kind == ActiveKind::CamStudio
+                && pick_override.0.is_some() =>
+        {
+            Some(f)
         }
         _ => None,
     };

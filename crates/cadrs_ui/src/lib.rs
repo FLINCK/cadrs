@@ -118,7 +118,7 @@ pub use color_scheme::{
 pub use command_palette::{
     CommandPalette, CommandPaletteClose, CommandPaletteLayer, CommandPaletteResults, palette_row,
 };
-pub use cursor::{CursorKind, CursorRequest, CursorState};
+pub use cursor::{CursorBadge, CursorKind, CursorRequest, CursorState};
 pub use dialog::{Dialog, DialogClose, DialogOpen, DialogRoot};
 pub use dialog_fields::{
     FieldVariables, NumberField, NumberFieldCancel, NumberFieldCommit, NumberFieldEdit,
@@ -140,7 +140,8 @@ pub use entry_list::{
     EntryState, EntryToggled,
 };
 pub use feature_dialog::{
-    FeatureDialog, FeatureDialogAccept, FeatureDialogCancel, FeatureDialogState,
+    CollapsedDialogs, FeatureDialog, FeatureDialogAccept, FeatureDialogCancel, FeatureDialogFolded,
+    FeatureDialogState,
 };
 pub use file_picker::{
     FileGroup, FilePicked, FilePickerState, FilesPicked, open_file_picker,
@@ -161,9 +162,10 @@ pub use input::{
 pub use jog_slider::{JogSlider, JogSliderChange, JogSliderState};
 pub use list::{GridItem, ListItem};
 pub use menu::{
-    ContextMenuRequested, ContextMenuTarget, HoverMenu, HoverMenuAnchor, HoverMenuOnly,
-    HoverMenuRequested, Menu, MenuAction, MenuEntry, MenuHeader, MenuItem, MenuItemLabel, MenuKeys,
-    MenuNav, close_all_menus, menu_has_keys, open_context_menu, open_hover_menu, open_menu,
+    ContextMenuRequested, ContextMenuTarget, FingerTargets, HoverMenu, HoverMenuAnchor,
+    HoverMenuOnly, HoverMenuRequested, Menu, MenuAction, MenuEntry, MenuHeader, MenuItem,
+    MenuItemLabel, MenuKeys, MenuNav, close_all_menus, menu_has_keys, open_context_menu,
+    open_hover_menu, open_menu,
 };
 pub use name_popup::{NamePopup, NamePopupCancel, NamePopupCommit};
 pub use path_field::{
@@ -218,9 +220,9 @@ pub use toast::{
     show_toast_for, toast_action,
 };
 pub use toolbar::{
-    Kbd, TOOL_ROW_GAP, TOOL_ROW_HEIGHT, ToolButton, ToolCaption, ToolFace, ToolKey, ToolMenuPick,
-    ToolSubmenu, ToolbarGrid, ToolbarGroup, ToolbarLabels, ToolbarLastRow, ToolbarRows,
-    ToolbarSection, ToolbarSeparator, ToolbarSpan, ToolbarTabBar, ToolbarTabMoved,
+    Kbd, ShortcutHint, TOOL_ROW_GAP, TOOL_ROW_HEIGHT, ToolButton, ToolCaption, ToolFace, ToolKey,
+    ToolMenuPick, ToolSubmenu, ToolbarGrid, ToolbarGroup, ToolbarLabels, ToolbarLastRow,
+    ToolbarRows, ToolbarSection, ToolbarSeparator, ToolbarSpan, ToolbarTabBar, ToolbarTabMoved,
     ToolbarTabPicked, ToolbarTabRenamed, ToolbarTabs, key_glyphs, pick_toolbar_tab, toolbar_grid,
     toolbar_group, toolbar_section, toolbar_separator, toolbar_tabs,
 };
@@ -299,7 +301,11 @@ impl Plugin for CadrsUiPlugin {
             .init_resource::<ToolbarLabels>()
             .add_systems(
                 PostUpdate,
-                (toolbar::layout_toolbars, toolbar::show_tab_bars)
+                (
+                    toolbar::layout_toolbars,
+                    toolbar::show_tab_bars,
+                    toolbar::show_shortcut_hints,
+                )
                     .before(bevy::ui::UiSystems::Prepare),
             )
             .add_systems(
