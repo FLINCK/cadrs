@@ -11,12 +11,12 @@ use super::surface::Surface;
 use super::tol;
 
 /// A central difference's step relative to `1 + |t|`, near the cube root of a double's precision.
-const CENTRAL_STEP: f64 = 1e-7;
+const CENTRAL_STEP: f64 = tol::DIFF_STEP_FINE;
 /// Rational weights within this fraction of one another are one weight.
 const SAME_WEIGHT: f64 = tol::EXACT;
 /// A fit's tolerance as a fraction of the curve's size, where a tenth of [`tol::point`] would
 /// take too many points.
-const FIT_REL: f64 = 1e-10;
+const FIT_REL: f64 = tol::REL_TIGHT;
 /// Crossings closer than this fraction of the march step are one point.
 const JOIN: f64 = 1e-3;
 /// How near a point or curve must come to a surface or curve for SSI to take it as on it,
@@ -24,7 +24,7 @@ const JOIN: f64 = 1e-3;
 /// measured against where that is more. One rule for every stage, so a curve on the surface for
 /// one is on it for the next.
 pub(crate) fn on_within(tol: f64, size: f64) -> f64 {
-    tol.max(1e-7 * size)
+    tol.max(tol::REL_CONFUSION * size)
 }
 
 /// A curve whose distance stays within this fraction of its scale over three samples runs along
@@ -539,7 +539,8 @@ fn screw_screw(a: &Surface, b: &Surface, bb: &Bbox) -> Option<Vec<IntCurve>> {
                 let (s, t) = (s.clamp(ua0, ua1), t.clamp(ub0, ub1));
                 // (One crossing found twice: within a ten-millionth of both ranges.)
                 if found.iter().any(|(fs, ft)| {
-                    (fs - s).abs() < 1e-7 * (ua1 - ua0) && (ft - t).abs() < 1e-7 * (ub1 - ub0)
+                    (fs - s).abs() < tol::REL_CONFUSION * (ua1 - ua0)
+                        && (ft - t).abs() < tol::REL_CONFUSION * (ub1 - ub0)
                 }) {
                     continue;
                 }

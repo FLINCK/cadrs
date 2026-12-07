@@ -1956,7 +1956,7 @@ pub(crate) fn offset_meridian(b: &Body, d: f64) -> Option<Body> {
                 Some((c.point(v) - P3::new(qr, qh, 0.0)).norm())
             })
             .fold(0.0, f64::max);
-        if worst <= 1e-10 * size {
+        if worst <= tol::REL_TIGHT * size {
             break c;
         }
         if n >= 4096 {
@@ -2445,7 +2445,7 @@ fn polyhedron_turned(k: &mut NativeKernel, b: &Body, axis: Axis) -> Option<Resul
         value(&lines[piece.0].q, h).max(0.0).sqrt()
     };
     // Radii and gaps under this are nil.
-    let nil = 1e-7 * size;
+    let nil = tol::REL_CONFUSION * size;
     // (Off the axis but at an end, where a piece may come to a point on it.)
     let on_axis = |lines: &[&Along], p: &(usize, f64, f64)| {
         (1..8).any(|i| radius(lines, p, p.1 + (p.2 - p.1) * i as f64 / 8.0) <= nil)
@@ -5101,7 +5101,7 @@ fn cut_by_leads(
     };
     let mut all: Vec<Body> = (0..whole).map(moved).collect();
     // (A part of a lead longer than a sliver of the size is one more piece.)
-    if rest > 1e-7 * size {
+    if rest > tol::REL_CONFUSION * size {
         let copy = k.insert(moved(whole));
         let last = less(k, copy, t1, lead + size);
         k.release(copy);

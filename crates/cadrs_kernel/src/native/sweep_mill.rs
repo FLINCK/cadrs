@@ -299,7 +299,7 @@ pub(crate) fn mill(k: &mut NativeKernel, b: &Body, motion: &Motion) -> Option<Re
     // How far inside the swept volume a point of a sheet is taken as cut away.
     let delta = 1e-11 * size;
     // How closely a sheet's patch follows the swept surface.
-    let fit_tol = 1e-7 * size;
+    let fit_tol = tol::REL_CONFUSION * size;
     // The sheets: whole on the boundary (a mill that sweeps back over its own sheets is not
     // taken yet).
     let sheets = [
@@ -463,8 +463,15 @@ pub(crate) fn mill(k: &mut NativeKernel, b: &Body, motion: &Motion) -> Option<Re
                     vec![f]
                 } else {
                     // A cut's end within a ten-millionth of the size is on the boundary.
-                    match super::sweep_moving::cut_face(&f, 0, cuts, &pos, size, 1e-7 * size, None)
-                    {
+                    match super::sweep_moving::cut_face(
+                        &f,
+                        0,
+                        cuts,
+                        &pos,
+                        size,
+                        tol::REL_CONFUSION * size,
+                        None,
+                    ) {
                         Ok(ps) => ps,
                         Err(why) => {
                             return refused(format!("its own faces along the contact: {why}"));

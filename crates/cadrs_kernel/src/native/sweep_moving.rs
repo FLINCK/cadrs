@@ -1333,7 +1333,7 @@ impl Tracer<'_> {
             pts: vec![self.entry(a, &q)],
         }];
         let hmax = 4e-3 * self.size;
-        let hmin = 1e-10 * self.size;
+        let hmin = tol::REL_TIGHT * self.size;
         let ctol = tol::REL_FINE * self.size;
         let mut h = 0.25 * hmax;
         let Some((_, v0)) = pair_tangent(self.cands[a].surf(), self.cands[b].surf(), &q) else {
@@ -1722,7 +1722,7 @@ fn triple_point(s: [&Surface; 3], start: [P2; 3], tol: f64) -> Option<[P2; 3]> {
 }
 
 /// How near two ends of curves given whole are one vertex, in the measure of the size.
-const GIVEN_VERTEX: f64 = 1e-7;
+const GIVEN_VERTEX: f64 = tol::REL_CONFUSION;
 
 /// How near a corner both faces have (in the measure of the size) a traced curve ends on it.
 const CORNER_REACH: f64 = 1e-4;
@@ -1893,7 +1893,9 @@ fn network(tr: &Tracer, mixed: &[usize], m: usize, given: Vec<Given>, complete: 
         for (i, p) in places.iter().enumerate() {
             for q in places[i + 1..].iter().take_while(|q| q.1 == p.1) {
                 // (One place: a ten-millionth of the face's (u, v) extent apart, near in space.)
-                if (p.2 - q.2).norm() <= 1e-7 * extent[p.1] && (p.3 - q.3).norm() <= 1e-4 * size {
+                if (p.2 - q.2).norm() <= tol::REL_CONFUSION * extent[p.1]
+                    && (p.3 - q.3).norm() <= 1e-4 * size
+                {
                     let (a, b) = (find(&mut root, p.0), find(&mut root, q.0));
                     root[a.max(b)] = a.min(b);
                 }
@@ -3032,7 +3034,7 @@ fn assemble(
         let volume: f64 = after.iter().sum();
         let sound = merged.faces.len() < b.faces.len()
             // (The volume unchanged to a part in 10⁷.)
-            && (volume - before).abs() <= 1e-7 * before.abs()
+            && (volume - before).abs() <= tol::REL_CONFUSION * before.abs()
             && {
                 lap("volume after");
                 super::boolean::assemble_shells_with(&mut merged, Some(&after)).is_ok()
@@ -3857,7 +3859,7 @@ pub(crate) fn boundary_of_some(
     let faces: Vec<Cand> = faces.into_iter().map(Cand::new).collect();
     let t_built = web_time::Instant::now();
     // How far a sample is moved out along its normal to test whether it is covered.
-    let eps = 1e-7 * size;
+    let eps = tol::REL_CONFUSION * size;
     let shallow = 1e-8 * size;
     // A face's samples outside (or inside by less than `shallow`) and inside; one inside only
     // by a dip of less than twenty times `shallow` counts as outside: a pocket that shallow
@@ -4051,7 +4053,7 @@ pub(crate) fn boundary_of_some(
             let (on, exact) = if member.is_some() {
                 ((tol::REL_POINT * size).max(8.0 * loose), Some(1e-7))
             } else {
-                (1e-7 * size, None)
+                (tol::REL_CONFUSION * size, None)
             };
             let pieces = split_by(&faces[i], i, &net, &curves, size, on, exact)?;
             if pieces.is_empty() {

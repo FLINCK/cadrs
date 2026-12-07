@@ -48,7 +48,7 @@ use fan::{Fan, FanPlan, fan_corner, fan_face};
 
 /// A solve along the spine has converged when its residual is under this times the scale (1
 /// plus the coordinates and radius, mm).
-const SOLVED: f64 = 1e-10;
+const SOLVED: f64 = tol::REL_TIGHT;
 /// [`SOLVED`] for residuals of balls solved directly, which settle to about this.
 const SOLVED_FINE: f64 = 1e-11;
 /// The first step of a bracket along the spine, a fraction of the radius.
@@ -10710,7 +10710,7 @@ fn open_cliffs(
         return Ok(Vec::new());
     }
     // Crossings this fraction of the range from its ends are the ends.
-    let margin = 1e-7 * (1.0 + (hi - lo));
+    let margin = tol::REL_CONFUSION * (1.0 + (hi - lo));
     let reach = ef.reach + ed_len(b, ef.e);
     let mut cs: Vec<Crossing> = Vec::new();
     for c in b.faces[fi].loops.iter().flatten() {
@@ -10981,7 +10981,7 @@ fn fit_cut(xs: &[P3], g: Option<&Face>, centres: [Option<P3>; 2]) -> (Curve, f64
         let size = xs.iter().fold(0.0f64, |m, p| m.max(p.coords.abs().max()));
         let e0 = off(&c, &chord);
         // A chord-length fit off the face by less than this fraction of the size is kept.
-        if e0 > 1e-7 * (1.0 + size) {
+        if e0 > tol::REL_CONFUSION * (1.0 + size) {
             // Chord lengths, then a blend of them with even steps.
             let mut best = (e0, c, chord.clone());
             let mut len = vec![0.0; xs.len()];
@@ -12004,7 +12004,7 @@ fn ring_corners(b: &Body, ef: &EdgeFillet, k: usize, period: f64) -> Result<Vec<
                 break;
             }
             // Finite-difference steps: a fraction of the period, and of w's unit range.
-            let (dt, dw) = (1e-7 * period, 1e-7);
+            let (dt, dw) = (tol::DIFF_STEP_FINE * period, tol::DIFF_STEP_FINE);
             let (gt, ht, _, _) = eval(t + dt, w, &at)?;
             let (gw, hw, _, _) = eval(t, w + dw, &at)?;
             let j = [
@@ -12211,7 +12211,7 @@ fn sampled_laws(at: impl Fn(f64) -> Option<[f64; 2]>) -> Option<Vec<(f64, [f64; 
             let off = (0..2).any(|k| {
                 let straight = 0.5 * (prev.1[k] + end.1[k]);
                 // Midpoints within this fraction of the straight line need no more subdivision.
-                (value[k] - straight).abs() > 1e-7 * value[k].abs().max(tol::TINY)
+                (value[k] - straight).abs() > tol::REL_CONFUSION * value[k].abs().max(tol::TINY)
             });
             if depth < DEEPEST && off {
                 stack.push((end, depth + 1));

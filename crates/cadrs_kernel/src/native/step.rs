@@ -2606,7 +2606,7 @@ fn build_shapes(
         // (A file stating no uncertainty is sewn at a ten-millionth of its size.)
         let tol = m
             .rep_uncertainty(*rep)
-            .unwrap_or(1e-7 * size)
+            .unwrap_or(tol::REL_CONFUSION * size)
             .max(tol::REL * size);
         if !loose.is_empty() {
             let (b, w) = super::xbuild::sew_loose(loose, tol, true);

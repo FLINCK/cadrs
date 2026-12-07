@@ -1212,7 +1212,7 @@ fn scan_integrals<const ALL: bool>(
         }
     }
     // (More than this left out and the integral misses part of the face.)
-    if left_out > 1e-7 * (b_hi - b_lo) {
+    if left_out > tol::REL_CONFUSION * (b_hi - b_lo) {
         return None;
     }
     let mut acc = [0.0; NE];

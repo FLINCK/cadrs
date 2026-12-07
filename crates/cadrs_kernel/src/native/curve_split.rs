@@ -61,7 +61,7 @@ pub fn project_curve(k: &NativeKernel, spec: &ProjectCurveSpec) -> Result<Vec<Bs
     }
     let reach = 4.0 * size;
     // Rounding slack for the hits: a part in 10⁷ of the size.
-    let near = 1e-7 * size;
+    let near = tol::REL_CONFUSION * size;
     let cast = |p: P3| -> Option<P3> {
         // The nearest hit along the direction, else the nearest the other way.
         let mut best: Option<(f64, P3)> = None;
@@ -164,7 +164,7 @@ impl Target {
                 let (q, su, sv) = f.surf.d1(u, v);
                 let r = q - (p + d * t);
                 // Newton converged.
-                if r.norm() < 1e-10 * (1.0 + q.coords.norm()) {
+                if r.norm() < tol::REL_TIGHT * (1.0 + q.coords.norm()) {
                     done = true;
                     break;
                 }

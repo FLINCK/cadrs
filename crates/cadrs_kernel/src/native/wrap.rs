@@ -57,7 +57,7 @@ pub fn wrap_sheet(k: &mut NativeKernel, spec: &WrapSheetSpec) -> Result<OpResult
     let mut sheet = Body::default();
     let size = b.bbox().diagonal().max(1.0);
     // Vertices of the rolled regions this close (relative to the body) are one.
-    let merge = 1e-7 * size;
+    let merge = tol::REL_CONFUSION * size;
     let vertex = |sheet: &mut Body, p: P3| -> usize {
         match (0..sheet.verts.len()).find(|&i| (sheet.verts[i].p - p).norm() <= merge) {
             Some(i) => i,

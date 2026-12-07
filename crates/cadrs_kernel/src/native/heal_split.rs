@@ -717,7 +717,7 @@ fn distinct_knots(knots: &[f64], a: f64, b: f64) -> Vec<f64> {
 }
 
 /// The step off a knot, as a part of the range, at which a one-sided derivative is taken.
-const SIDE_STEP: f64 = 1e-7;
+const SIDE_STEP: f64 = tol::DIFF_STEP_FINE;
 
 /// A B-spline curve's derivative at `t` from the left (`right` false) or the right.
 fn side_tangent(n: &NurbsCurve, t: f64, right: bool) -> V3 {

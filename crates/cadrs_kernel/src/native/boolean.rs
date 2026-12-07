@@ -140,9 +140,6 @@ pub const FUZZY_MAX: f64 = 1e-5;
 /// the runaway runs it stops spend 30 million and more over minutes.
 pub const DEFAULT_WORK_BUDGET: u64 = 20_000_000;
 
-/// [`tol::CONFUSION`] as a fraction of the size it multiplies.
-const REL_CONFUSION: f64 = 1e-7;
-
 /// The shortest boundary edge (mm) that counts as one face's edge lying on the other face's
 /// surface, for faces whose boxes are `size` across: a micron, less on a part under a millimetre.
 fn shortest_contact(size: f64) -> f64 {
@@ -1257,7 +1254,7 @@ fn arc_crossing(a: &Arc, y: f64, s0: f64, s1: f64, on: Level) -> Option<f64> {
         if let Some(t) = level_crossing(surf, curve, y, t0.min(t1), t0.max(t1)) {
             let q = a.pc.point(t);
             // The p-curve's v at the crossing matches to a part in 10⁷.
-            if (q.y - y).abs() <= 1e-7 * (1.0 + y.abs()) {
+            if (q.y - y).abs() <= tol::REL_CONFUSION * (1.0 + y.abs()) {
                 return Some(q.x);
             }
         }
@@ -2398,7 +2395,7 @@ fn near_coincident_tolerances(a: &Body, b: &Body, tol: f64, fuzzy: f64) -> Optio
         for (fb, (pb, xb)) in bb.iter().enumerate() {
             let size = xa.diagonal().max(xb.diagonal());
             // (Within the fuzzy value, with half again for the faces' own deviations.)
-            let ctol = (size * REL_CONFUSION).max(1.5 * fuzzy);
+            let ctol = (size * tol::REL_CONFUSION).max(1.5 * fuzzy);
             if ctol <= tol || !xa.grow(ctol).overlaps(&xb.grow(ctol)) {
                 continue;
             }
@@ -3185,7 +3182,7 @@ pub(crate) fn flush_cavity(a: &Body, c: &Body) -> Option<BoolOut> {
     if !super::classify::locally_convex(a) {
         return None;
     }
-    let tol = REL_CONFUSION * (1.0 + size);
+    let tol = tol::REL_CONFUSION * (1.0 + size);
     let off_plane = |p: &P3| (p - oa).dot(&na).abs() > tol;
     let inside = |p: &P3| cl.classify(p, tol) == crate::PointClass::Inside;
     if c.verts.iter().any(|v| off_plane(&v.p) && !inside(&v.p)) {
@@ -3344,7 +3341,7 @@ pub(crate) fn through_cut(a: &Body, c: &Body) -> Option<BoolOut> {
     // The faces of `a` near `c`: exactly two planes square to the axis.
     let cb = c.bbox();
     let close: Vec<usize> = (0..a.faces.len())
-        .filter(|&f| boxes_meet(&a.face_bbox(f), &cb, REL_CONFUSION * size))
+        .filter(|&f| boxes_meet(&a.face_bbox(f), &cb, tol::REL_CONFUSION * size))
         .collect();
     let [f0, f1] = close[..] else {
         return None;
@@ -4711,7 +4708,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
         // blend tool's strip ending on the face it blends, a wall through a tube's axis), is
         // imprinted exactly by the edge stages: the curve the intersection finds along it
         // again, inexactly, goes.
-        let near = (run_tol * 10.0).max(REL_CONFUSION * ob.diagonal());
+        let near = (run_tol * 10.0).max(tol::REL_CONFUSION * ob.diagonal());
         let along = |ic: &ssi::IntCurve| {
             let pts: Vec<P3> = (0..=8)
                 .map(|k| ic.c.point(ic.t0 + (ic.t1 - ic.t0) * k as f64 / 8.0))
@@ -7552,7 +7549,7 @@ fn shell_points_out(b: &Body, faces: &[usize], polys: &[Vec<Vec<P2>>]) -> Option
             let hits = classify::ray_hits_among(b, polys, faces, Some(&boxes), &p, &d);
             let k = hits
                 .iter()
-                .filter(|(t, _, _)| *t > REL_CONFUSION * size)
+                .filter(|(t, _, _)| *t > tol::REL_CONFUSION * size)
                 .count();
             if k % 2 == 0 {
                 out += 1;
@@ -7792,7 +7789,7 @@ fn union_copies(
     }
     let same = |a: &Affine, b: &Affine| {
         // Placements equal to rounding.
-        let near = |x: f64, y: f64| (x - y).abs() <= 1e-10 * (1.0 + x.abs());
+        let near = |x: f64, y: f64| (x - y).abs() <= tol::REL_TIGHT * (1.0 + x.abs());
         a.m.iter().zip(b.m.iter()).all(|(x, y)| near(*x, *y))
             && a.t.iter().zip(b.t.iter()).all(|(x, y)| near(*x, *y))
     };

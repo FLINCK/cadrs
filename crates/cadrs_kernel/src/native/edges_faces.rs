@@ -83,7 +83,7 @@ pub fn edges_to_faces(edges: &[Edge3]) -> Result<Vec<PlaneFace>> {
     }
     let size = bb.diagonal().max(tol::ROUNDOFF);
     // Exact geometry coincides within a part in 10⁷ of the edges' size.
-    let tol = 1e-7 * size;
+    let tol = tol::REL_CONFUSION * size;
     // The planes: circles', and those of two lines that meet at an angle.
     let mut planes: Vec<(P3, V3)> = Vec::new();
     let mut add_plane = |o: P3, n: V3| {

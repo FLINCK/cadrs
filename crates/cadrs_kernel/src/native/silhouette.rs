@@ -835,7 +835,7 @@ fn closed_dirs(s: &Surface, ub: (f64, f64), vb: (f64, f64), size: f64) -> (bool,
                 let u = ub.0 + (ub.1 - ub.0) * f;
                 (s.eval(u, vb.0), s.eval(u, vb.1))
             };
-            (p - q).norm() <= 1e-7 * size
+            (p - q).norm() <= tol::REL_CONFUSION * size
         })
     };
     let wu = if s.u_periodic() {

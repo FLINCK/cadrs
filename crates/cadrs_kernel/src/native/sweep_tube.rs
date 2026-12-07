@@ -1491,7 +1491,7 @@ impl<'a> Tube<'a> {
     /// as it sets out, or toward as it arrives.
     fn bare(&self, chart: usize, x: &P3) -> bool {
         // (On the join itself, to rounding, it is: the bare half's edge.)
-        let slack = 1e-10 * self.size;
+        let slack = tol::REL_TIGHT * self.size;
         if chart == START {
             self.rate(0.0, x) >= -slack
         } else {
@@ -2400,7 +2400,7 @@ fn prepare<'a>(
                                                 }
                                                 d(0.5 * (lo + hi))
                                             };
-                                            if off > 1e-10 * size {
+                                            if off > tol::REL_TIGHT * size {
                                                 add.push((i + 1, (x, P2::new(psi, v))));
                                             }
                                         }
@@ -2468,7 +2468,7 @@ fn prepare<'a>(
                         &pos,
                         size,
                         // (On the boundary within a ten-millionth of the size.)
-                        1e-7 * size,
+                        tol::REL_CONFUSION * size,
                         None,
                     ) {
                         Ok(ps) => ps,
@@ -3539,7 +3539,7 @@ fn shared_poses(a: &Tube, b: &Tube) -> Vec<(f64, f64)> {
                 h *= 0.6;
             }
             // (The tori lie one on the other to a ten-billionth of the size.)
-            if best <= 1e-10 * a.size
+            if best <= tol::REL_TIGHT * a.size
                 && !out.iter().any(|o| {
                     (o.0 - c.0).abs() < tol::REL_POINT && (o.1 - c.1).abs() < tol::REL_POINT
                 })
@@ -4103,7 +4103,7 @@ impl Sheet {
 }
 
 /// How near a sheet its fitted surface keeps, in the measure of the body's size.
-const SHEET_FIT: f64 = 1e-7;
+const SHEET_FIT: f64 = tol::REL_CONFUSION;
 
 /// The degree of the B-splines fitted through a sheet's points.
 const PATCH_DEGREE: usize = 5;

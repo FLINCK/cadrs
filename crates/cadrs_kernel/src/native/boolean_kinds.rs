@@ -770,7 +770,7 @@ fn wire_with(a: &Body, b: &Body, op: BoolOp) -> Result<BoolOut> {
         .max(b.bbox().diagonal())
         .max(tol::point());
     // Grows with a part so large that `tol()` is below its round-off.
-    let t = (size * 1e-10).max(tol());
+    let t = (size * super::tol::REL_TIGHT).max(tol());
     let theirs;
     let other = match kind(b) {
         BodyClass::Wire => {

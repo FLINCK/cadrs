@@ -1063,7 +1063,7 @@ pub fn merge_regions(regions: &[Region2]) -> Result<Vec<MergedFace>> {
         bb.diagonal().max(1.0)
     };
     // A ten-billionth of the size, above JOIN only for profiles over 100 m.
-    let tol = JOIN.max(size * 1e-10);
+    let tol = JOIN.max(size * tol::REL_TIGHT);
     // Split every piece at the vertices of other loops lying on it.
     let verts: Vec<(usize, P2)> = loops
         .iter()

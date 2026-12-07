@@ -4235,8 +4235,8 @@ fn iso_ends(out: &mut Body, fi: usize) {
         let (s0, s1) = (iso.closest(&p0, v0, v1), iso.closest(&p1, v0, v1));
         let size = (p1 - p0).norm().max(tol::point());
         // An end off the iso line by more than a ten-millionth of the edge's length: not on it.
-        if (iso.point(s0) - p0).norm() > 1e-7 * size
-            || (iso.point(s1) - p1).norm() > 1e-7 * size
+        if (iso.point(s0) - p0).norm() > tol::REL_CONFUSION * size
+            || (iso.point(s1) - p1).norm() > tol::REL_CONFUSION * size
             || (s1 - s0).abs() <= tol::TINY
         {
             continue;

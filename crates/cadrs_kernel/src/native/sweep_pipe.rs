@@ -583,7 +583,7 @@ pub(crate) fn slide(k: &mut NativeKernel, pipe: &Pipe, d: V3) -> Option<Result<O
     let cands = cands;
     let delta = sl.delta();
     // How far (relative to the size) a fitted curve may stray from its points.
-    let fit_tol = 1e-7 * sl.size;
+    let fit_tol = tol::REL_CONFUSION * sl.size;
     let jump = 0.5 / nseg as f64;
     super::par::start();
     // Each candidate traced in its own parameters: where its points pass from boundary to
@@ -701,7 +701,7 @@ pub(crate) fn slide(k: &mut NativeKernel, pipe: &Pipe, d: V3) -> Option<Result<O
     // Two walls meet along a line (both run along the slide): its two ends are all of it.
     for g in &mut given {
         // Points this near the chord (relative to the size) lie on it.
-        let (n, straight) = (g.pts.len(), 1e-10 * sl.size);
+        let (n, straight) = (g.pts.len(), tol::REL_TIGHT * sl.size);
         if n < 3
             || !matches!(
                 (cands[g.a].kind, cands[g.b].kind),

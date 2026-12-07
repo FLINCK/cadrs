@@ -14,7 +14,7 @@ use super::surface::Surface;
 use super::tol;
 
 /// How far a sample may lie off a candidate: a fraction of its size, or of a unit vector.
-const REL: f64 = 1e-7;
+const REL: f64 = tol::REL_CONFUSION;
 
 /// The line or circle a B-spline curve is (over its whole range), if it is one.
 pub fn curve(n: &NurbsCurve) -> Option<Curve> {

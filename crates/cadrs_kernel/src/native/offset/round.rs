@@ -19,7 +19,7 @@ use crate::native::topo::Body;
 use crate::*;
 
 /// Exactly built geometry coincides within this fraction of the size it is measured against.
-const EXACT_REL: f64 = 1e-7;
+const EXACT_REL: f64 = tol::REL_CONFUSION;
 
 /// A planar face swept along its outward normal by `d` (negative: inward).
 fn face_slab(b: &Body, fi: usize, d: f64) -> Result<Body> {
@@ -1835,7 +1835,7 @@ pub fn shell(k: &mut NativeKernel, body: BodyId, spec: &ShellSpec) -> Result<OpR
                     && i == 0
                     && let Some(fv) = flush_volume
                     // (Past round-off: a part in 10⁷ of the volume.)
-                    && v0 - v1 > fv + 1e-7 * v0.max(1.0)
+                    && v0 - v1 > fv + tol::REL_CONFUSION * v0.max(1.0)
                 {
                     return Err(KernelError::InvalidResult {
                         op: "shell",

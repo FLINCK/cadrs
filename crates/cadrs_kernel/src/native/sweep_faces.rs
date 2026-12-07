@@ -593,7 +593,7 @@ fn contact_plane(b: &Body, fi: usize, mv: &Move, size: f64) -> Option<Plane> {
         return None;
     }
     // Points within this of a plane lie on it.
-    let close = 1e-7 * size;
+    let close = tol::REL_CONFUSION * size;
     // The plane through `on` (its points' fit: a line's, square to the face there): Some when
     // they all lie on it.
     let fit = |on: &[P3]| -> Option<(P3, V3)> {
@@ -775,7 +775,10 @@ fn contact_curves(b: &Body, fi: usize, mv: &Move) -> Vec<Curve> {
     }
     // Filled in and pulled onto the zero set.
     // (Difference steps a ten-millionth of the box.)
-    let (du, dv) = ((u1 - u0) * 1e-7, (v1 - v0) * 1e-7);
+    let (du, dv) = (
+        (u1 - u0) * tol::DIFF_STEP_FINE,
+        (v1 - v0) * tol::DIFF_STEP_FINE,
+    );
     let onto = |mut q: (f64, f64)| {
         for _ in 0..8 {
             let gq = g(q.0, q.1);
@@ -2112,7 +2115,7 @@ pub(super) fn glued_with(
     apart: bool,
 ) -> Option<OpResult> {
     // Faces whose middles and measures agree within this are the same face of two bodies.
-    let close = 1e-7 * size.max(crate::native::tol::point());
+    let close = tol::REL_CONFUSION * size.max(tol::point());
     // Each face's measure and middle, and its outward normal near there: its area and
     // centroid, or on a surface that must be walked over to have them (a B-spline, a swept or
     // a revolved one) its boundary's length and middle. (A face closed on itself by a seam has

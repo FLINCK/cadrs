@@ -131,7 +131,7 @@ fn offset_edge(e: &Piece2, l: f64, size: f64) -> Option<(Piece2, f64)> {
                 (p + V3::new(n.x, n.y, 0.0) * l, V3::new(dv.x, dv.y, 0.0))
             };
             // The fit keeps within a part in 10¹⁰ of the wire's size.
-            let fit_tol = size * 1e-10;
+            let fit_tol = size * tol::REL_TIGHT;
             // Evenly along each knot span (the piece is smooth: `cut_at_cusps` cut it where its
             // curvature may jump).
             let mut base: Vec<f64> = vec![e.t0];
@@ -1102,7 +1102,7 @@ pub fn offset_wire(edges: &[(Curve, f64, f64)], d: f64) -> Result<Vec<Vec<Piece2
     }
     let size = bb.diagonal().max(d.abs());
     // The wire's tolerance: a part in 10⁷ of its size.
-    let tol = size * 1e-7;
+    let tol = size * tol::REL_CONFUSION;
     // (Edges however short are kept: OCCT offsets them to edges of their own.)
     let spine = chained(prepare_spine(&flat));
     // The wire's own gaps between edges (vertex tolerances) set the closure and chaining.

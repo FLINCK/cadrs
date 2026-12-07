@@ -1807,7 +1807,7 @@ pub fn sew_faces(mut b: Body, tol: f64) -> Result<Body> {
                     && (0..=16).all(|i| {
                         let t = ed.t[0] + (ed.t[1] - ed.t[0]) * i as f64 / 16.0;
                         (old.curve.point(t) - ed.curve.point(t)).norm()
-                            <= 1e-10 * (1.0 + ed.curve.point(t).coords.norm())
+                            <= tol::REL_TIGHT * (1.0 + ed.curve.point(t).coords.norm())
                     });
                 let mut pc = if alike {
                     c.pc.clone()

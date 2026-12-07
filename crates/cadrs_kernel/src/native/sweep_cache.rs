@@ -17,7 +17,7 @@ use super::topo::Body;
 use crate::*;
 
 /// Motions whose numbers differ by less than this (relative) are the same.
-const SAME: f64 = 1e-10;
+const SAME: f64 = super::tol::REL_TIGHT;
 
 /// A kept sweep: the motion as the first body sees it, the sweep's bodies in that body's
 /// coordinates, its history, and the body it was made of.

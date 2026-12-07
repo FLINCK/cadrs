@@ -161,7 +161,10 @@ pub fn offset_surface(s: &Surface, sense: bool, d: f64) -> Option<Surface> {
                     return None;
                 }
                 // (Just inside the pole: on it the normal is rounding noise.)
-                let (du, dv) = (1e-7 * (a1 - a0), 1e-7 * (b1 - b0));
+                let (du, dv) = (
+                    tol::DIFF_STEP_FINE * (a1 - a0),
+                    tol::DIFF_STEP_FINE * (b1 - b0),
+                );
                 let ns: Vec<V3> = (0..16)
                     .map(|j| {
                         let f = j as f64 / 16.0;

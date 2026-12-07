@@ -278,7 +278,7 @@ pub fn split_face(surf: &Surface, flip: bool, boundary: &[Vec<Arc>], cuts: &[Arc
         bb.diagonal().max(tol::ROUNDOFF)
     };
     // Arc ends within a part in 10⁷ of the face are one node.
-    let ntol = (size * 1e-7).max(tol::CONFUSION * tol::small(size));
+    let ntol = (size * tol::REL_CONFUSION).max(tol::CONFUSION * tol::small(size));
     let mut nodes: Vec<(usize, P2)> = Vec::new();
     // One vertex's arcs meet in one node within a part in 10³ of the face in (u, v), their
     // p-curves ending a vertex tolerance apart (a face handed on by an earlier operation), but

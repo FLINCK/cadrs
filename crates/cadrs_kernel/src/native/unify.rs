@@ -1908,7 +1908,7 @@ pub fn planarize(b: &mut Body) -> bool {
             eprintln!("planarize face {fi}: deviation {dev:e} (net {net:e}, size {size})");
         }
         // Off its plane by rounding only.
-        if dev > 1e-10 * (1.0 + size) {
+        if dev > tol::REL_TIGHT * (1.0 + size) {
             continue;
         }
         let x = su.normalize();

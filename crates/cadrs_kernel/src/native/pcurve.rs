@@ -111,7 +111,7 @@ pub fn project_along(
 ) -> P2 {
     let (u, v) = s.project(p, hint);
     let mut q = P2::new(u, v);
-    let near_enough = 1e-7 * (1.0 + p.coords.norm());
+    let near_enough = tol::REL_CONFUSION * (1.0 + p.coords.norm());
     // A curve within a tolerance of the surface (a fitted intersection) is off it by more
     // than `near_enough` everywhere: the hinted foot stands where it is the true foot (the
     // miss square to the surface there) and near, not only where it reaches the point.
@@ -575,7 +575,7 @@ pub(super) fn iso_line(s: &Surface, c: &Curve, t0: f64, t1: f64) -> Option<Curve
         return None;
     }
     // Affine within 1e-10 of the ends' size.
-    let tol = 1e-10 * (1.0 + a.coords.norm() + b.coords.norm());
+    let tol = tol::REL_TIGHT * (1.0 + a.coords.norm() + b.coords.norm());
     for (i, q) in uv.iter().enumerate() {
         let t = t0 + (t1 - t0) * i as f64 / n as f64;
         let l = line.point(t);

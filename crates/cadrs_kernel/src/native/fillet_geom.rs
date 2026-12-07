@@ -30,7 +30,7 @@ use nalgebra::{Matrix3, Matrix4, SMatrix, SVector, Vector2};
 /// A ball's Newton residual under this fraction of the scale has converged.
 const SETTLED: f64 = 1e-11;
 /// The finite-difference step, a fraction of the parameter's size.
-const FD_STEP: f64 = 1e-7;
+const FD_STEP: f64 = tol::DIFF_STEP_FINE;
 /// A face runs along a straight spine when its normal is square to it (or its axis parallel)
 /// within this.
 const ALONG: f64 = 1e-10;

@@ -1452,7 +1452,7 @@ fn march(ctx: &Ctx, seed: Pt, traced: &[(Traced, Bbox)]) -> Option<Traced> {
     .unwrap_or(start);
     let h_max = ctx.size / 40.0;
     // The shortest marching step: a march failing at it ends there.
-    let h_min = ctx.size * 1e-7;
+    let h_min = ctx.size * tol::REL_CONFUSION;
     let mut halves: [Vec<Pt>; 2] = [Vec::new(), Vec::new()];
     let mut ends = [End::Stuck; 2];
     for (side, sign) in [1.0, -1.0].into_iter().enumerate() {
@@ -2090,7 +2090,7 @@ fn singular_point(ctx: &Ctx, mut p: Pt) -> Option<Pt> {
             _ => {
                 for k in 0..4 {
                     // A central difference's step, about the cube root of a double's precision.
-                    let h = 1e-7 * (1.0 + x[k].abs());
+                    let h = tol::DIFF_STEP_FINE * (1.0 + x[k].abs());
                     let (mut xp, mut xm) = (x, x);
                     xp[k] += h;
                     xm[k] -= h;

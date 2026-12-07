@@ -258,7 +258,7 @@ const JOIN: f64 = 1e-5;
 
 /// The precision files are written to, as a fraction of the size it multiplies (a radius, a
 /// period).
-const FILE_REL: f64 = 1e-7;
+const FILE_REL: f64 = tol::REL_CONFUSION;
 
 /// The least distance (mm) off its surface at which [`project`] retries a point from afresh.
 const RETRY_OFF: f64 = 5e-4;
@@ -847,7 +847,7 @@ fn settle_pole_samples(s: &Surface, mut pts: Vec<P3>) -> Vec<P3> {
     let collapsed = |q: &P3| -> (bool, bool) {
         let (_, su, sv) = s.d1(q.x, q.y);
         let (a, b) = (su.norm(), sv.norm());
-        (a <= 1e-7 * b, b <= 1e-7 * a)
+        (a <= tol::REL_CONFUSION * b, b <= tol::REL_CONFUSION * a)
     };
     let flags: Vec<(bool, bool)> = pts.iter().map(collapsed).collect();
     for dir in 0..2 {

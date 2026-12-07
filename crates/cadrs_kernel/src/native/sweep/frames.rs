@@ -463,7 +463,7 @@ pub(crate) fn spiral_through(pts: &[P3], tans: &[V3], tol: f64) -> Option<crate:
         let mut jac = DMatrix::zeros(3 * n, 8);
         for j in 0..8 {
             // The finite-difference step of the Jacobian.
-            let h = 1e-7 * (1.0 + q[j].abs());
+            let h = tol::DIFF_STEP_FINE * (1.0 + q[j].abs());
             let mut qp = q.clone();
             qp[j] += h;
             let rp = resid(&qp, &th)?;

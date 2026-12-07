@@ -620,7 +620,7 @@ pub fn face_slab(b: &Body, fi: usize, d: f64) -> Result<Body> {
         let q = xb.body.verts[top].p;
         let size = (pts[n / 2] - q).norm();
         // A point after all (a smooth pole), or a fan that doesn't start at the offset vertex.
-        let tol = 1e-7 * (1.0 + d.abs());
+        let tol = tol::REL_CONFUSION * (1.0 + d.abs());
         if size < tol || (pts[0] - q).norm() > tol || (pts[n] - q).norm() > tol {
             continue;
         }

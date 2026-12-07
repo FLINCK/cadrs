@@ -942,7 +942,7 @@ impl Gen<'_> {
         let (sigma, t) = newton2_sided(
             &eq,
             guess,
-            (1e-7 * self.tool.size, DT_STEP * self.dt),
+            (tol::REL_CONFUSION * self.tool.size, DT_STEP * self.dt),
             tol::REL_FINE * self.tool.size,
             (0.02 * span, 4.0 * self.dt),
             self.near_joint < 1.0,
@@ -5424,7 +5424,7 @@ impl Gen<'_> {
                 eprintln!("generated cut: an outline {}", told(p));
             }
         }
-        let tol = 1e-7 * range;
+        let tol = tol::REL_CONFUSION * range;
         // The outline before the first of them and after the last, where those stop within
         // reach of the target: found a little beyond where they stop.
         let near = |row: &Row| {

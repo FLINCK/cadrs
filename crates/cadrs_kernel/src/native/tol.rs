@@ -37,6 +37,14 @@
 //! - [`TINY`]: the guard of a division or a normalisation against an exact zero, far below any
 //!   meaningful value.
 //!
+//! - [`REL_TIGHT`] (1e-10): relative, a tenth of [`REL`]: fits and solves taken to near
+//!   round-off, and the relative floor under an absolute tolerance for a model past 10 km.
+//!
+//! At the exact-geometry level (1e-7, [`CONFUSION`]'s), relative and as a step:
+//! - [`REL_CONFUSION`]: [`CONFUSION`] as a fraction of the size, span or value it multiplies;
+//! - [`DIFF_STEP_FINE`]: the step of a central or one-sided finite difference (about the cube
+//!   root of a double's precision), relative to `1 + |t|` or a span.
+//!
 //! A thousandth of those (1e-12), for comparisons of values computed exactly (closed forms,
 //! knots, parameters of analytic curves) where 1e-9 would merge distinct ones:
 //! - [`REL_FINE`], [`ANGULAR_FINE`] and [`ROUNDOFF_FINE`]: as [`REL`], [`ANGULAR`] and
@@ -106,6 +114,12 @@ pub const ANGULAR: f64 = 1e-9;
 /// The absolute round-off margin for lengths (mm) and parameters of order one. See the module
 /// docs.
 pub const ROUNDOFF: f64 = 1e-9;
+/// A tenth of [`REL`]: fits and solves to near round-off, relative. See the module docs.
+pub const REL_TIGHT: f64 = 1e-10;
+/// [`CONFUSION`] as a fraction of the size, span or value it multiplies. See the module docs.
+pub const REL_CONFUSION: f64 = 1e-7;
+/// The step of a central or one-sided finite difference, relative. See the module docs.
+pub const DIFF_STEP_FINE: f64 = 1e-7;
 /// The guard against dividing by (or normalising) an exact zero.
 pub const TINY: f64 = 1e-300;
 
@@ -322,6 +336,10 @@ mod tests {
             [1e-12; 4]
         );
         assert_eq!([EXACT, STALL], [1e-14, 1e-15]);
+        assert_eq!(
+            [REL_TIGHT, REL_CONFUSION, DIFF_STEP_FINE],
+            [1e-10, 1e-7, 1e-7]
+        );
         assert_eq!(
             [POINT_DEFAULT, REL_POINT, ANGULAR_POINT, DIFF_STEP],
             [1e-6; 4]

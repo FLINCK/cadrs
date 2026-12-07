@@ -4006,7 +4006,7 @@ fn no_edges(edges: &[EdgeId], what: &str) -> Result<()> {
 /// (a line it uses twice), not at the seam's ends.
 fn seam_through_a_vertex(b: &Body) -> bool {
     // A vertex this close to the seam lies on it.
-    let near = 1e-7 * b.bbox().diagonal().max(1.0) + super::tol::LOOP_GAP;
+    let near = tol::REL_CONFUSION * b.bbox().diagonal().max(1.0) + tol::LOOP_GAP;
     b.faces.iter().any(|f| {
         if !f.surf.u_periodic() {
             return false;

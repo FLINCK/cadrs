@@ -1605,7 +1605,7 @@ fn wire_plane(parts: &[Part]) -> Option<Plane> {
     // Planar within a ten-millionth of the section's size.
     if pts
         .iter()
-        .any(|p| (p - o).dot(&nrm).abs() > 1e-7 * size.max(tol::point()))
+        .any(|p| (p - o).dot(&nrm).abs() > tol::REL_CONFUSION * size.max(tol::point()))
     {
         return None;
     }

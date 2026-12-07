@@ -201,7 +201,7 @@ pub(crate) fn disc_less(c: P2, r: f64, lp: &[Curve2]) -> Option<Vec<Vec<Curve2>>
     // Chained end to start into loops.
     // Ends as near as a profile's loop joins them are one point (a ten-millionth of the radius
     // for a rod over 100 m).
-    let near = super::profile::JOIN.max(1e-7 * r);
+    let near = super::profile::JOIN.max(tol::REL_CONFUSION * r);
     let mut used = vec![false; pieces.len()];
     let mut loops: Vec<Vec<Curve2>> = Vec::new();
     for start in 0..pieces.len() {

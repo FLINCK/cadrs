@@ -258,7 +258,7 @@ fn edge_meets(
         }
         let t = argmin(ts[i.saturating_sub(1)], ts[(i + 1).min(ts.len() - 1)], df);
         // Off the minimum by a ten-millionth of the samples' span either way.
-        let step = 1e-7 * (ts[ts.len() - 1] - ts[0]).abs();
+        let step = tol::DIFF_STEP_FINE * (ts[ts.len() - 1] - ts[0]).abs();
         if df(t) <= tol && df(t - step) > tol && df(t + step) > tol {
             out.push(t);
         }
@@ -526,7 +526,7 @@ pub fn edge_boolean(
     let size = size_of(edges, other);
     // Edges within the merge distance coincide, as faces do in a boolean of solids; a
     // ten-billionth of the size above it only for parts over 10 km.
-    let tol = (size * 1e-10).max(tol::point());
+    let tol = (size * tol::REL_TIGHT).max(tol::point());
     let mine = pieces(edges, other, size, tol);
     Some(match op {
         BoolOp::Intersect => mine
