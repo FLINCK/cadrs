@@ -1055,7 +1055,7 @@ fn traced_at(
     traced: &[(Traced, Bbox)],
 ) -> Option<(usize, usize)> {
     // The on-curve distance at short segments: the tolerance and a ten-millionth of the region.
-    let floor = 1e-7 * ctx.size + ctx.tol;
+    let floor = super::ssi::on_within(ctx.tol, ctx.size);
     traced.iter().enumerate().find_map(|(i, (c, bb))| {
         if !bb.contains(p) {
             return None;

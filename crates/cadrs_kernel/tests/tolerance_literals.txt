@@ -1,4 +1,4 @@
-# Literal 1e-N per source file of cadrs_kernel (tests/tolerance_literals.rs); 2020 in all.
+# Literal 1e-N per source file of cadrs_kernel (tests/tolerance_literals.rs); 2018 in all.
 5 src/cadquery/geom.rs
 33 src/cadquery/make.rs
 1 src/cadquery/mod.rs
@@ -77,11 +77,11 @@
 3 src/native/snap.rs
 13 src/native/split.rs
 1 src/native/split_area.rs
-63 src/native/ssi.rs
+62 src/native/ssi.rs
 8 src/native/ssi_cci.rs
 2 src/native/ssi_coincident.rs
 4 src/native/ssi_graph.rs
-11 src/native/ssi_numeric.rs
+10 src/native/ssi_numeric.rs
 20 src/native/step.rs
 37 src/native/surface.rs
 9 src/native/surfacing.rs

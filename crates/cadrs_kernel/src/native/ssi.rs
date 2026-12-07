@@ -19,11 +19,21 @@ const SAME_WEIGHT: f64 = 1e-14;
 /// A fit's tolerance as a fraction of the curve's size, where a tenth of [`tol::point`] would
 /// take too many points.
 const FIT_REL: f64 = 1e-10;
-/// A plane within this fraction of a cylinder's radius of touching it grazes it along one line.
-const GRAZE: f64 = 1e-7;
 /// Crossings closer than this fraction of the march step are one point.
 const JOIN: f64 = 1e-3;
-/// A curve whose distance stays within this fraction of its scale runs along the surface.
+/// How near a point or curve must come to a surface or curve for SSI to take it as on it,
+/// touching or traced already: the merge distance `tol`, or a ten-millionth of the `size` it is
+/// measured against where that is more. One rule for every stage, so a curve on the surface for
+/// one is on it for the next.
+pub(crate) fn on_within(tol: f64, size: f64) -> f64 {
+    tol.max(1e-7 * size)
+}
+
+/// A curve whose distance stays within this fraction of its scale over three samples runs along
+/// the surface. Far finer than [`on_within`] on purpose: a curve crossing at a shallow angle
+/// stays within the merge distance for a stretch (an edge circle through an equal cylinder
+/// 1e-5 off its axis, for a tenth of a radian either side), and taken as running along it there
+/// the crossing itself would be lost.
 const ALONG: f64 = 1e-8;
 /// A coefficient below this fraction of the distance's natural scale is zero.
 const NIL_COEF: f64 = 1e-11;
@@ -333,9 +343,8 @@ fn screw_cylinder(a: &Surface, b: &Surface, bb: &Bbox) -> Option<Vec<IntCurve>> 
         let q = first.point(t) - f.o;
         (q - z * q.dot(&z)).norm() - r
     };
-    // The first curve on the cylinder over a stretch (within a ten-millionth of the region): the
-    // pair is traced.
-    let near = 1e-7 * size;
+    // The first curve on the cylinder over a stretch: the pair is traced.
+    let near = on_within(tol::point(), size);
     if (0..=16)
         .filter(|i| gap(u0 + (u1 - u0) * *i as f64 / 16.0).abs() <= near)
         .count()
@@ -588,7 +597,7 @@ fn screw_screw(a: &Surface, b: &Surface, bb: &Bbox) -> Option<Vec<IntCurve>> {
     }
     // Curves that come within a hair of one another where no crossing was found touch, or run
     // along one another (two passes at one depth, their floors one surface): traced.
-    let touch = 1e-7 * size;
+    let touch = on_within(tol::point(), size);
     for k in k0..=k1 {
         let shift = k as f64 * period;
         for (i, a0) in pa.iter().enumerate() {
@@ -1998,7 +2007,7 @@ fn analytic(a: &Surface, b: &Surface, bb: &Bbox, run_tol: f64) -> Option<Vec<Int
                     // The plane's trace in the section plane: n projected square to z.
                     let np = (n - z * n.dot(&z)).try_normalize(tol::DEGENERATE)?;
                     let dd = d / n.dot(&np);
-                    if dd.abs() > *r + GRAZE * r.max(tol::point()) {
+                    if dd.abs() > *r + on_within(tol::point(), r.abs()) {
                         return None;
                     }
                     let w = z.cross(&np).normalize();
@@ -2008,7 +2017,7 @@ fn analytic(a: &Surface, b: &Surface, bb: &Bbox, run_tol: f64) -> Option<Vec<Int
                 };
                 if let (Some(a), Some(b)) = (cuts(h0), cuts(h1)) {
                     let mut out = Vec::new();
-                    let tangent = (a[0] - a[1]).norm() < GRAZE * r.max(tol::point());
+                    let tangent = (a[0] - a[1]).norm() < on_within(tol::point(), r.abs());
                     for i in 0..if tangent { 1 } else { 2 } {
                         if let Some(d) = (b[i] - a[i]).try_normalize(tol::DEGENERATE) {
                             out.extend(bound_line(a[i], d, &bbig));
@@ -2022,16 +2031,15 @@ fn analytic(a: &Surface, b: &Surface, bb: &Bbox, run_tol: f64) -> Option<Vec<Int
                 let d = (fc.o - fp.o).dot(&n); // signed distance of the axis from the plane
                 // (A plane touching within the tangency tolerance, outside as well as inside,
                 // meets the cylinder along one line.)
-                if d.abs() > r + GRAZE * r.max(tol::point()) {
+                if d.abs() > r + on_within(tol::point(), r.abs()) {
                     return Some(vec![]);
                 }
                 let foot = fc.o - n * d;
                 let w = z.cross(&n).normalize();
                 let h = (r * r - d * d).max(0.0).sqrt();
                 let mut out = Vec::new();
-                // Tangent (to within a tenth of the boolean's tolerance in distance; the two lines
-                // of a plane 1e-16 inside are still 1.5e-8 apart): one line.
-                if h < tol::ROUNDOFF || r - d.abs() < GRAZE * r.max(tol::point()) {
+                // Tangent (the two lines of a plane 1e-16 inside are still 1.5e-8 apart): one line.
+                if h < tol::ROUNDOFF || r - d.abs() < on_within(tol::point(), r.abs()) {
                     out.extend(bound_line(foot, z, &bbig));
                 } else {
                     out.extend(bound_line(foot + w * h, z, &bbig));
@@ -2267,7 +2275,7 @@ fn analytic(a: &Surface, b: &Surface, bb: &Bbox, run_tol: f64) -> Option<Vec<Int
             let l = d.norm();
             // Touching within the run's tolerance or a relative 1e-7 (a gap or overlap that
             // small): a point of tangency, not a circle (one of radius √(2rδ) would cut a sliver cap).
-            let tol = run_tol.max(1e-7 * (r1 + r2));
+            let tol = on_within(run_tol, r1 + r2);
             if l < tol::DEGENERATE || l > r1 + r2 - tol || l < (r1 - r2).abs() + tol {
                 return Some(vec![]);
             }
@@ -4600,6 +4608,29 @@ fn line_extrusion(c: &Curve, t0: f64, t1: f64, s: &Surface) -> Option<Vec<f64>> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A plane within the merge distance of touching a cylinder meets it along one line, as the
+    /// boolean merging there takes it: not two lines a millimetre apart round a sliver.
+    #[test]
+    fn a_plane_grazing_a_cylinder_within_the_merge_distance_meets_it_once() {
+        let cyl = Surface::Cylinder {
+            f: Frame::from_z(P3::origin(), V3::x()),
+            r: 1.0,
+        };
+        let bb = {
+            let mut bb = Bbox::empty();
+            bb.add(&P3::new(-5.0, -2.0, -2.0));
+            bb.add(&P3::new(5.0, 2.0, 2.0));
+            bb
+        };
+        for gap in [-5e-7, 5e-7] {
+            let plane = Surface::Plane {
+                f: Frame::from_z(P3::new(0.0, 0.0, 1.0 + gap), V3::z()),
+            };
+            let curves = analytic(&plane, &cyl, &bb, tol::point()).expect("closed form");
+            assert_eq!(curves.len(), 1, "a plane {gap} off touching");
+        }
+    }
 
     /// A saddle (the patch z = 10 + xy/8 between four corners) cut by planes and by a drum
     /// about z, in closed form: every point of every curve on both surfaces. Level through its
