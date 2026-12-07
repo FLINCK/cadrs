@@ -8,6 +8,9 @@ use super::surface::Surface;
 use super::tol;
 use super::topo::{Body, Coedge, Edge, Face, co_range};
 
+/// Unit directions whose cross product is shorter than this are one carrier's.
+const SAME_AXIS: f64 = 1e-10;
+
 /// p-curve start point (uv) of a coedge.
 fn co_uv(b: &Body, c: &Coedge, end: bool) -> P2 {
     let (t0, t1) = co_range(&b.edges[c.edge], c.fwd);
@@ -1674,7 +1677,7 @@ pub fn merge_edges(b: &mut Body) {
             // Same carrier.
             let same = match (&a.curve, &c.curve) {
                 (Curve::Line { o: o1, d: d1 }, Curve::Line { o: o2, d: d2 }) => {
-                    d1.normalize().cross(&d2.normalize()).norm() < 1e-10 && {
+                    d1.normalize().cross(&d2.normalize()).norm() < SAME_AXIS && {
                         let w = o2 - o1;
                         w.cross(&d1.normalize()).norm() < tol::ANGULAR
                     }
@@ -1695,7 +1698,7 @@ pub fn merge_edges(b: &mut Body) {
                 ) => {
                     (c1 - c2).norm() < tol::ROUNDOFF
                         && (r1 - r2).abs() < tol::ROUNDOFF
-                        && x1.cross(y1).cross(&x2.cross(y2)).norm() < 1e-10
+                        && x1.cross(y1).cross(&x2.cross(y2)).norm() < SAME_AXIS
                 }
                 _ => false,
             };
@@ -1850,7 +1853,7 @@ pub fn straighten(b: &mut Body) -> bool {
         }
         let d = (p1 - p0) / (t1 - t0);
         let o = p0 - d * t0;
-        let close = 1e-12 * (1.0 + len + p0.coords.norm());
+        let close = tol::REL_FINE * (1.0 + len + p0.coords.norm());
         if (1..16).all(|i| {
             let t = t0 + (t1 - t0) * i as f64 / 16.0;
             (n.point(t) - (o + d * t)).norm() <= close
@@ -1901,6 +1904,7 @@ pub fn planarize(b: &mut Body) -> bool {
                 .fold(0.0, f64::max);
             eprintln!("planarize face {fi}: deviation {dev:e} (net {net:e}, size {size})");
         }
+        // Off its plane by rounding only.
         if dev > 1e-10 * (1.0 + size) {
             continue;
         }
@@ -1978,6 +1982,7 @@ fn cylindrize_in(b: &mut Body, faces: &[usize], own_extent: bool) -> bool {
                 );
                 let (p, su, sv) = s.d1(u, v);
                 let nn = su.cross(&sv);
+                // A pole: no normal.
                 if nn.norm() < 1e-14 {
                     continue;
                 }
@@ -1998,6 +2003,7 @@ fn cylindrize_in(b: &mut Body, faces: &[usize], own_extent: bool) -> bool {
             .min_by(|&a, &c| eig.eigenvalues[a].total_cmp(&eig.eigenvalues[c]))
             .unwrap();
         let z = eig.eigenvectors.column(k).into_owned().normalize();
+        // Every normal square to the axis to 1e-7, or the face is no cylinder about it.
         if nrm.iter().any(|q| q.dot(&z).abs() > 1e-7) {
             continue;
         }

@@ -24,6 +24,13 @@ use super::tol;
 use super::topo::{Body, Face, co_range};
 use crate::*;
 
+/// A Newton step on a ball's centre shorter than this has converged (mm; relative to the
+/// centre's distance from the origin where scaled by it).
+const CENTRE_STEP: f64 = 1e-13;
+/// How far (mm) a tool's section reaches past what it must cover, so no tool face lies on a
+/// body face.
+const TOOL_MARGIN: f64 = 1e-3;
+
 /// What each face of a body continues: an input face, or a new face with an origin.
 #[derive(Debug, Clone, PartialEq)]
 pub enum FaceSrc {
@@ -431,7 +438,7 @@ pub(crate) fn ball_in_plane(
         let rhs = V3::new(s * r - d1, s * r - d2, -(x - p).dot(tan));
         let dx = m.try_inverse()? * rhs;
         x += dx;
-        if dx.norm() < 1e-13 * (1.0 + x.coords.norm()) {
+        if dx.norm() < CENTRE_STEP * (1.0 + x.coords.norm()) {
             break;
         }
     }
@@ -463,7 +470,7 @@ fn finish(
     let bis = (c.u1 + c.u2).normalize();
     let size = (c1.coords.norm()).max(c2.coords.norm());
     // The corner pushed out of the wedge, so no tool face lies on a body face.
-    let pc = P2::origin() - bis * (size * 0.5 + 1e-3);
+    let pc = P2::origin() - bis * (size * 0.5 + TOOL_MARGIN);
     let line = |a: P2, b: P2| {
         let d = b - a;
         let l = d.norm();
@@ -651,7 +658,7 @@ pub fn edge_tool_range(
                 Surface::Plane { f } => f.x.cross(&f.y).cross(&axis_dir).norm() < tol::ANGULAR,
                 _ => s.axis().is_some_and(|(o, z)| {
                     z.cross(&axis_dir).norm() < tol::ANGULAR
-                        && (o - c).cross(&axis_dir).norm() < 1e-7
+                        && (o - c).cross(&axis_dir).norm() < tol::CONFUSION
                 }),
             };
             if !coaxial(f1) || !coaxial(f2) {
@@ -778,6 +785,7 @@ pub fn edge_tool_range(
                 let room = if closed {
                     0.0
                 } else {
+                    // A thousandth of a radian short of meeting the other end's extension.
                     (TAU - span) / 2.0 - 1e-3
                 };
                 let ext = 0.2f64.min(room).max(0.0);
@@ -904,7 +912,7 @@ pub fn corner_tool(
     let Some(dinv) = dm.try_inverse() else {
         return Ok(None);
     };
-    let push = r * 0.5 + 1e-3;
+    let push = r * 0.5 + TOOL_MARGIN;
     let corner = |s: [bool; 3]| -> P3 {
         // s[i]: on the outer plane (d·(x − p) = push) or the inner one (d·(x − c) = 0).
         let rhs = V3::new(
@@ -1624,7 +1632,7 @@ pub fn blend(
                         Surface::Plane { f } => f.x.cross(&f.y).cross(&axis).norm() < tol::ANGULAR,
                         _ => s.axis().is_some_and(|(o, z)| {
                             z.cross(&axis).norm() < tol::ANGULAR
-                                && (o - c).cross(&axis).norm() < 1e-7
+                                && (o - c).cross(&axis).norm() < tol::CONFUSION
                         }),
                     };
                     coax(f1) && coax(f2)
@@ -2021,7 +2029,7 @@ pub fn blend(
         super::mass::body_volume(&b),
         super::mass::body_volume(&cur.body),
     );
-    let slack = 1e-6 * (before.abs() + cut_volume + fill_volume) + tol::point();
+    let slack = tol::REL_POINT * (before.abs() + cut_volume + fill_volume) + tol::point();
     if crate::native::env_flag!("CADRS_BLEND_DEBUG") {
         eprintln!("blend: volume {before} -> {after}; tools cut {cut_volume}, fill {fill_volume}");
     }
@@ -2232,7 +2240,7 @@ fn fits(
             let inside = super::classify::periodic_candidates(&f.surf, u, v, &polys)
                 .into_iter()
                 .any(|uv| {
-                    super::classify::in_face(&polys, &f.surf, uv, 1e-7)
+                    super::classify::in_face(&polys, &f.surf, uv, tol::CONFUSION)
                         != super::classify::InFace::Outside
                 });
             if inside {
@@ -2266,7 +2274,9 @@ fn check_overlaps(b: &Body, edges: &[EdgeBlend]) -> Result<()> {
         let (n, into) = face_dirs(b, fi, e, fwd, t);
         let v = p - ed.point(t);
         let across = v.dot(&into);
-        v.dot(&n).abs() < 1e-6 * (1.0 + w) && across > 1e-7 && across < w - 1e-7
+        v.dot(&n).abs() < tol::REL_POINT * (1.0 + w)
+            && across > tol::CONFUSION
+            && across < w - tol::CONFUSION
     };
     // Points of the strip: across it at a few widths and on its far side (its contact line,
     // inside the other strip by however little they overlap), along it at a few places.
@@ -2351,7 +2361,7 @@ fn check_overlaps(b: &Body, edges: &[EdgeBlend]) -> Result<()> {
                         let t = c.curve.closest(&p, c.t[0], c.t[1]);
                         d = d.min((c.point(t) - p).norm());
                     }
-                    if d < ai + aj - 1e-7
+                    if d < ai + aj - tol::CONFUSION
                         && (strip_points(ei, fi, fwd_i, ai)
                             .iter()
                             .any(|p| in_strip(ej, fj, fwd_j, aj, p))
@@ -2380,6 +2390,7 @@ fn check_overlaps(b: &Body, edges: &[EdgeBlend]) -> Result<()> {
 /// off it by as much as the pieces were off theirs).
 fn merge_edges(b: &mut Body) {
     super::unify::merge_edges(b);
+    // The largest gap the search sizes a tolerance to: a ten-thousandth of the body's size.
     b.fit_tolerances_searched(1e-4 * (1.0 + b.bbox().diagonal()));
 }
 
@@ -2533,7 +2544,7 @@ pub(super) fn on_face(b: &Body, f: usize, p: &P3) -> bool {
     super::classify::periodic_candidates(&face.surf, u, v, &polys)
         .into_iter()
         .any(|uv| {
-            super::classify::in_face(&polys, &face.surf, uv, 1e-7)
+            super::classify::in_face(&polys, &face.surf, uv, tol::CONFUSION)
                 != super::classify::InFace::Outside
         })
 }
@@ -2648,7 +2659,7 @@ fn round_face(b: &Body, f: usize, picked: &[usize], r: f64) -> Option<RoundFace>
 /// the face, the axis at the origin): the strip between the walls from the axis to half a
 /// radius above the face, less the half disc of the round (curve source 1).
 fn round_section(plane: Plane, r: f64) -> Result<Vec<MergedFace>> {
-    let top = r * 1.5 + 1e-3;
+    let top = r * 1.5 + TOOL_MARGIN;
     let p2 = |a: f64, c: f64| nalgebra::Point2::new(a, c);
     let l = |a, c| Curve2::Line {
         a,
@@ -2740,7 +2751,7 @@ fn round_corner(
     };
     // The same section as the straight tools', in (radial, across) coordinates: the strip
     // from the axis out to `top`, less the half disc (from (0, −r) round through (r, 0)).
-    let top = r * 1.5 + 1e-3;
+    let top = r * 1.5 + TOOL_MARGIN;
     let p2 = |a: f64, c: f64| nalgebra::Point2::new(a, c);
     let l = |a, c| Curve2::Line {
         a,
@@ -3272,7 +3283,7 @@ fn fillet_together(
                         Surface::Plane { f } => f.x.cross(&f.y).cross(&axis).norm() < tol::ANGULAR,
                         _ => s.axis().is_some_and(|(o, z)| {
                             z.cross(&axis).norm() < tol::ANGULAR
-                                && (o - c).cross(&axis).norm() < 1e-7
+                                && (o - c).cross(&axis).norm() < tol::CONFUSION
                         }),
                     };
                     about(&b.faces[s1.0].surf) && about(&b.faces[s2.0].surf)
@@ -3832,7 +3843,7 @@ pub fn flat_corners(
                 let tan = e.curve.tangent(t);
                 let away = if e.v[0] == v { tan } else { -tan };
                 if let Some(u) = away.try_normalize(tol::TINY)
-                    && !dirs.iter().any(|w| (w - u).norm() < 1e-9)
+                    && !dirs.iter().any(|w| (w - u).norm() < tol::ANGULAR)
                 {
                     dirs.push(u);
                 }
@@ -4073,7 +4084,9 @@ fn iso_ends(out: &mut Body, fi: usize) {
         let (ta, tb) = super::topo::co_range(e, c.fwd);
         let (pa, pb) = (c.pc.point(ta), c.pc.point(tb));
         for ub in [u0, u1] {
-            if (pa.x - ub).abs() <= 1e-6 * span && (pb.x - ub).abs() <= 1e-6 * span {
+            if (pa.x - ub).abs() <= tol::REL_POINT * span
+                && (pb.x - ub).abs() <= tol::REL_POINT * span
+            {
                 todo.push((c.edge, ub));
             }
         }
@@ -4086,6 +4099,7 @@ fn iso_ends(out: &mut Body, fi: usize) {
         let (p0, p1) = (out.verts[e.v[0]].p, out.verts[e.v[1]].p);
         let (s0, s1) = (iso.closest(&p0, v0, v1), iso.closest(&p1, v0, v1));
         let size = (p1 - p0).norm().max(tol::point());
+        // An end off the iso line by more than a ten-millionth of the edge's length: not on it.
         if (iso.point(s0) - p0).norm() > 1e-7 * size
             || (iso.point(s1) - p1).norm() > 1e-7 * size
             || (s1 - s0).abs() <= tol::TINY
@@ -4173,11 +4187,9 @@ pub fn chamfer_variable(
         let ei = e.0 as usize;
         if law.first.is_empty()
             || law.second.is_empty()
-            || law
-                .first
-                .iter()
-                .chain(&law.second)
-                .any(|&(t, d)| !(t.is_finite() && (-1e-12..=1.0 + 1e-12).contains(&t) && d > 0.0))
+            || law.first.iter().chain(&law.second).any(|&(t, d)| {
+                !(t.is_finite() && (-tol::REL_FINE..=1.0 + tol::REL_FINE).contains(&t) && d > 0.0)
+            })
         {
             return Err(bad(
                 "A variable chamfer's distances must be positive, at fractions of its edge",
@@ -4208,7 +4220,7 @@ pub fn chamfer_variable(
             .chain([0.0, 1.0])
             .collect();
         ts.sort_by(f64::total_cmp);
-        ts.dedup_by(|a, b| (*a - *b).abs() <= 1e-12);
+        ts.dedup_by(|a, b| (*a - *b).abs() <= tol::REL_FINE);
         let dist = |t: f64| -> Option<[f64; 2]> {
             let (a, c) = (at(&law.first, t)?, at(&law.second, t)?);
             Some(if first_side == 0 { [a, c] } else { [c, a] })
@@ -4229,9 +4241,9 @@ pub fn chamfer_variable(
             let (k0, k1) = (offs(w[0])?, offs(w[1])?);
             let ratio = |k: [f64; 2]| k[1] / k[0];
             // (The ratio's change between the two: where one offset holds, linear exactly.)
-            let steady = (k0[0] - k1[0]).abs() <= 1e-12 * (1.0 + k0[0])
-                || (k0[1] - k1[1]).abs() <= 1e-12 * (1.0 + k0[1])
-                || (ratio(k0) - ratio(k1)).abs() <= 1e-12 * (1.0 + ratio(k0));
+            let steady = (k0[0] - k1[0]).abs() <= tol::REL_FINE * (1.0 + k0[0])
+                || (k0[1] - k1[1]).abs() <= tol::REL_FINE * (1.0 + k0[1])
+                || (ratio(k0) - ratio(k1)).abs() <= tol::REL_FINE * (1.0 + ratio(k0));
             let n = if steady { 1 } else { 16 };
             for i in 0..n {
                 let t = w[0] + (w[1] - w[0]) * i as f64 / n as f64;
@@ -4685,7 +4697,7 @@ fn half_round_section(n1: V3, nm: V3, o1: P3, o2: P3, om: P3, r: f64) -> (Plane,
     let ydir = plane.y_dir().into_inner();
     let up = if ydir.dot(&nm) > 0.0 { 1.0 } else { -1.0 };
     // Rectangle above the axis less the half disc: corners (±r, 0), (±r, r + δ) in (x, y·up).
-    let delta = r * 0.5 + 1e-3;
+    let delta = r * 0.5 + TOOL_MARGIN;
     let p2 = |a: f64, c: f64| nalgebra::Point2::new(a, c * up);
     let l = |a, c| Curve2::Line {
         a,
@@ -4757,7 +4769,7 @@ fn leaning_round_section(faces: [(P3, V3); 3], along: V3) -> Result<(Plane, Regi
         }
         t + d * ((nm.dot(&(om - t)) + delta) / d.dot(&nm))
     };
-    let mut delta = r * 0.5 + 1e-3;
+    let mut delta = r * 0.5 + TOOL_MARGIN;
     let (mut p1, mut p2) = (past(t1, n1, delta), past(t2, n2, delta));
     // Sides closing toward the middle: stay short of where their traces cross.
     while (p2 - p1).dot(&(t2 - t1)) <= 0.0 && delta > tol::REL {
@@ -5193,6 +5205,7 @@ pub(crate) fn along_face(f: &Face, p: &P3, t: &V3, w: &V3, dist: f64) -> P3 {
             x -= t * (x - p).dot(t);
         }
         let step = x - q;
+        // A shorter step (mm) has no direction worth taking.
         if step.norm() > 1e-15 {
             dir = step.normalize();
         }
@@ -5349,7 +5362,7 @@ fn chain_tool_lofted(
                     let Some(inv) = m.try_inverse() else { break };
                     let dx = inv * rhs;
                     x += dx;
-                    if dx.norm() < 1e-13 {
+                    if dx.norm() < CENTRE_STEP {
                         break;
                     }
                 }
@@ -5380,7 +5393,7 @@ fn chain_tool_lofted(
             let (q1, q2) = (to2(&c1), to2(&c2));
             let bis = (q1.coords.normalize() + q2.coords.normalize()).normalize();
             let size = q1.coords.norm().max(q2.coords.norm());
-            let pc = nalgebra::Point2::origin() - bis * (size * 0.5 + 1e-3);
+            let pc = nalgebra::Point2::origin() - bis * (size * 0.5 + TOOL_MARGIN);
             let (mid, q1, q2): (Curve2, nalgebra::Point2<f64>, nalgebra::Point2<f64>) = match curve
             {
                 Curve2Section::Line => (

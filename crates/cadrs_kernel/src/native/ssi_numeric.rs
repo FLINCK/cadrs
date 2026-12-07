@@ -39,7 +39,9 @@ const CONE_MARGIN: f64 = 1e-3;
 const TINY: f64 = 2e-3;
 /// How far apart the surfaces may be at a point of the intersection, relative to the region
 /// (at least that times 1 mm).
-const REL_TOL: f64 = 1e-9;
+const REL_TOL: f64 = tol::REL;
+/// The fraction of the tolerance a Newton solve's residual must fall below to stop.
+const RESIDUAL: f64 = 1e-3;
 
 use super::math::*;
 use super::surface::Surface;
@@ -632,7 +634,7 @@ fn edge_newton(
         let ds = s.d2(u, v);
         let dd = o.d2(ouv.0, ouv.1);
         let f = ds[0] - dd[0];
-        if f.norm() < tol * 1e-3 {
+        if f.norm() < tol * RESIDUAL {
             break;
         }
         let st = if fix_u { ds[2] } else { ds[1] };
@@ -714,6 +716,7 @@ fn edge_seeds(
                 // (Near enough for the exact solve that follows (`edge_newton`, quadratic from
                 // here): each step projects onto the other surface, and narrowing the bracket
                 // down to the tolerance took a fifth of a blend tool's boolean.)
+                // (Or the bracket narrowed to a double's resolution of the parameter.)
                 if gm.abs() < 100.0 * ctx.tol || (b - a).abs() < 1e-14 * (1.0 + a.abs()) {
                     a = m;
                     b = m;
@@ -793,11 +796,12 @@ fn meet(ctx: &Ctx, mut a: (f64, f64), mut b: (f64, f64)) -> Option<Pt> {
         let da = sa.d2(a.0, a.1);
         let db = sb.d2(b.0, b.1);
         let f = da[0] - db[0];
-        if f.norm() < ctx.tol * 1e-3 {
+        if f.norm() < ctx.tol * RESIDUAL {
             break;
         }
         let j = nalgebra::Matrix3x4::from_columns(&[da[1], da[2], -db[1], -db[2]]);
         let jjt = j * j.transpose();
+        // Levenberg damping, just enough to keep a rank-deficient JJᵀ invertible.
         let lambda = 1e-14 * jjt.trace().max(tol::TINY);
         let y = (jjt + nalgebra::Matrix3::identity() * lambda)
             .lu()
@@ -1009,7 +1013,7 @@ fn solve(sa: &Surface, sb: &Surface, tol: f64, mut s: Pt, extra: &Extra<'_>) -> 
         let (pb, bu, bv) = sb.d1(s.b.0, s.b.1);
         let d = pa - pb;
         let (g, gr) = extra(&s, &pa);
-        if d.norm() < tol * 1e-3 && g.abs() < tol * 1e-3 {
+        if d.norm() < tol * RESIDUAL && g.abs() < tol * RESIDUAL {
             s.p = pa;
             return Some(s);
         }
@@ -1050,6 +1054,7 @@ fn traced_at(
     t: Option<&V3>,
     traced: &[(Traced, Bbox)],
 ) -> Option<(usize, usize)> {
+    // The on-curve distance at short segments: the tolerance and a ten-millionth of the region.
     let floor = 1e-7 * ctx.size + ctx.tol;
     traced.iter().enumerate().find_map(|(i, (c, bb))| {
         if !bb.contains(p) {
@@ -1073,7 +1078,7 @@ fn traced_at(
 /// its end (a surface closed across its box without being periodic, as an extrusion of a closed
 /// spline: the curve left by the seam and runs on from the other side, a piece still to trace).
 fn across_an_end(ctx: &Ctx, p: &Pt, traced: &[(Traced, Bbox)]) -> bool {
-    let near = 1e-6 * ctx.size + 10.0 * ctx.tol;
+    let near = tol::REL_POINT * ctx.size + 10.0 * ctx.tol;
     let (da, db) = (&ctx.a.bx, &ctx.bt.bx);
     let half = [da.du() / 2.0, da.dv() / 2.0, db.du() / 2.0, db.dv() / 2.0];
     let x = [p.a.0, p.a.1, p.b.0, p.b.1];
@@ -1238,6 +1243,7 @@ fn march(ctx: &Ctx, seed: Pt, traced: &[(Traced, Bbox)]) -> Option<Traced> {
     }
     let t0 = tangent(ctx, &start)?;
     let h_max = ctx.size / 40.0;
+    // The shortest marching step: a march failing at it ends there.
     let h_min = ctx.size * 1e-7;
     let mut halves: [Vec<Pt>; 2] = [Vec::new(), Vec::new()];
     let mut ends = [End::Stuck; 2];
@@ -1865,6 +1871,7 @@ fn singular_point(ctx: &Ctx, mut p: Pt) -> Option<Pt> {
             }
             _ => {
                 for k in 0..4 {
+                    // A central difference's step, about the cube root of a double's precision.
                     let h = 1e-7 * (1.0 + x[k].abs());
                     let (mut xp, mut xm) = (x, x);
                     xp[k] += h;
@@ -1889,6 +1896,7 @@ fn singular_point(ctx: &Ctx, mut p: Pt) -> Option<Pt> {
         for k in 0..4 {
             x[k] += dx[k];
         }
+        // The step is at a double's resolution of the unknowns.
         if dx.norm() < 1e-14 * (1.0 + x.iter().fold(0.0f64, |a, v| a.max(v.abs()))) {
             break;
         }

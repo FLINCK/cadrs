@@ -17,6 +17,9 @@ use super::tol;
 use super::topo::Body;
 use crate::{BoolOp, PointClass};
 
+/// Points along an edge closer than this share of the size are one cut.
+const CUT_GAP: f64 = 1e-5;
+
 /// An edge: its curve on [t0, t1].
 #[derive(Debug, Clone)]
 pub struct Piece {
@@ -150,12 +153,14 @@ fn samples(e: &Piece, size: f64) -> Vec<f64> {
     let (a, b) = (e.t0, e.t1);
     let mut ts: Vec<f64> = (0..=200).map(|i| a + (b - a) * i as f64 / 200.0).collect();
     let (lo, hi) = (a.min(b), a.max(b));
+    // Sampled to within a ten-thousandth of the size.
     ts.extend(e.curve.sample_params(lo, hi, size * 1e-4, 0.05));
     if b < a {
         ts.sort_by(|x, y| y.total_cmp(x));
     } else {
         ts.sort_by(|x, y| x.total_cmp(y));
     }
+    // Repeats to rounding.
     ts.dedup_by(|x, y| (*x - *y).abs() < 1e-14 * (1.0 + x.abs()));
     ts
 }
@@ -248,6 +253,7 @@ fn edge_meets(
             continue;
         }
         let t = argmin(ts[i.saturating_sub(1)], ts[(i + 1).min(ts.len() - 1)], df);
+        // Off the minimum by a ten-millionth of the samples' span either way.
         let step = 1e-7 * (ts[ts.len() - 1] - ts[0]).abs();
         if df(t) <= tol && df(t - step) > tol && df(t + step) > tol {
             out.push(t);
@@ -279,13 +285,14 @@ fn handovers(e: &Piece, ts: &[f64], edges: &[Piece], tol: f64, size: f64) -> Vec
         }
     });
     let any = |t: f64| edges.iter().any(|o| on(o, t));
-    let gap = size * 1e-5;
+    let gap = size * CUT_GAP;
     let mut out = Vec::new();
     let mut i = 0;
     while i < events.len() {
         let mut j = i + 1;
         while j < events.len()
             && (e.point(events[j].0) - e.point(events[i].0)).norm() <= gap
+            // A thousandth of the edge's parameter range apart at most.
             && (events[j].0 - events[i].0).abs() <= 1e-3 * (e.t1 - e.t0).abs()
         {
             j += 1;
@@ -401,7 +408,7 @@ fn splits(cx: &Ctx, e: &Piece, size: f64) -> Vec<f64> {
     // In order along the edge, without repeats or the ends.
     let (t0, t1) = (e.t0, e.t1);
     let fwd = t1 >= t0;
-    let gap = size * 1e-5;
+    let gap = size * CUT_GAP;
     out.retain(|&t| {
         (e.point(t) - e.point(t0)).norm() > gap
             && (e.point(t) - e.point(t1)).norm() > gap
@@ -472,7 +479,7 @@ fn pieces(edges: &[Piece], other: &Other, size: f64, tol: f64) -> Vec<(Piece, Si
                 t0: w[0],
                 t1: w[1],
             };
-            if p.length() <= size * 1e-5 {
+            if p.length() <= size * CUT_GAP {
                 continue;
             }
             let side = cx.side(&p.point((w[0] + w[1]) / 2.0));
@@ -513,7 +520,8 @@ pub fn edge_boolean(
     keep_shared: bool,
 ) -> Option<Vec<Piece>> {
     let size = size_of(edges, other);
-    let tol = (size * 1e-10).max(1e-7);
+    // Edges this near each other coincide.
+    let tol = (size * 1e-10).max(tol::CONFUSION);
     let mine = pieces(edges, other, size, tol);
     Some(match op {
         BoolOp::Intersect => mine

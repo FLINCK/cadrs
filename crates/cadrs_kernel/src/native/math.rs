@@ -10,11 +10,8 @@ pub type V3 = Vector3<f64>;
 pub type P2 = Point2<f64>;
 pub type V2 = Vector2<f64>;
 
-/// The linear modelling tolerance (mm): points closer than this are the same point
-/// (OCCT's `Precision::Confusion`).
-pub const TOL: f64 = 1e-7;
-/// Angular tolerance (radians) for parallel and coincident directions.
-pub const ANG_TOL: f64 = 1e-10;
+/// [`super::tol::CONFUSION`] by its short name.
+pub const TOL: f64 = super::tol::CONFUSION;
 
 pub const PI: f64 = std::f64::consts::PI;
 pub const TAU: f64 = std::f64::consts::TAU;

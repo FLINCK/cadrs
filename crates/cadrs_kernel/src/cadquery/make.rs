@@ -415,8 +415,7 @@ pub fn helix(
 
 /// `Wire.makePolygon(points, close)`: segments between consecutive points (repeats skipped).
 pub fn polygon(pts: &[V3], close: bool) -> CqResult<Vec<EdgeGeom>> {
-    // (Points within OCCT's `Precision::Confusion` of the last are the same point.)
-    const CONFUSION: f64 = 1e-7;
+    use crate::native::tol::CONFUSION;
     let mut q: Vec<V3> = Vec::with_capacity(pts.len() + 1);
     for p in pts {
         if q.last().is_none_or(|l: &V3| (p - l).norm() > CONFUSION) {

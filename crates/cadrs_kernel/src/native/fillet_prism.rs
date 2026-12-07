@@ -20,6 +20,9 @@ use super::tol;
 use super::topo::{Body, CheckLevel, Coedge, Edge, Face, TOL_MIN, Vertex};
 use crate::{BodyId, EdgeId, Origin};
 
+/// Angles (radians) within this of 0 or π are too flat or too folded to round.
+const FOLD: f64 = 1e-3;
+
 /// The outward unit normal of face `fi` of `b` at `p` (a point on it).
 fn outward(b: &Body, fi: usize, p: &P3) -> V3 {
     let f = &b.faces[fi];
@@ -60,7 +63,7 @@ pub(crate) fn prism_rim(
         return None;
     }
     let size = b.bbox().diagonal();
-    let near = 1e-9 * (1.0 + size);
+    let near = tol::REL * (1.0 + size);
     let mut chosen: Vec<usize> = edges.to_vec();
     chosen.sort_unstable();
     chosen.dedup();
@@ -213,7 +216,7 @@ pub(crate) fn prism_rim(
         };
         let w = if eu.v[0] == v { eu.v[1] } else { eu.v[0] };
         if d.normalize().cross(&n).norm() > tol::ANGULAR
-            || (b.verts[w].p - b.verts[v].p).dot(&n) > -(r + 1e-6 * (1.0 + size))
+            || (b.verts[w].p - b.verts[v].p).dot(&n) > -(r + tol::REL_POINT * (1.0 + size))
         {
             return None;
         }
@@ -350,7 +353,7 @@ pub(crate) fn prism_rim(
         return None;
     }
     let (v0, v1) = (super::mass::input_volume(b), super::mass::body_volume(&nb));
-    ((v0 - removed - v1).abs() <= 1e-9 * v0.abs().max(1.0)).then_some((nb, src))
+    ((v0 - removed - v1).abs() <= tol::REL * v0.abs().max(1.0)).then_some((nb, src))
 }
 
 /// A plane face's outward unit normal.
@@ -477,7 +480,7 @@ pub(crate) fn prism_uprights(
         let (t1, t2) = (away(e1t), away(e2t));
         let phi = t1.dot(&t2).clamp(-1.0, 1.0).acos();
         // Convex: along one wall away from the corner lies inside the other's half-space.
-        if t1.dot(&normals[w2]) >= -tol::ANGULAR || phi < 1e-3 || phi > std::f64::consts::PI - 1e-3
+        if t1.dot(&normals[w2]) >= -tol::ANGULAR || phi < FOLD || phi > std::f64::consts::PI - FOLD
         {
             return None;
         }
@@ -516,7 +519,7 @@ pub(crate) fn prism_uprights(
             };
             edge.t[slot] = line_t(&edge.curve, &to)?;
             edge.v[slot] = newv;
-            if !(edge.t[1] - edge.t[0] > 1e-9 * (1.0 + size_of(b))) {
+            if !(edge.t[1] - edge.t[0] > tol::REL * (1.0 + size_of(b))) {
                 return None;
             }
         }
@@ -621,7 +624,7 @@ pub(crate) fn prism_uprights(
         return None;
     }
     let (v0, v1) = (super::mass::input_volume(b), super::mass::body_volume(&nb));
-    ((v0 - removed - v1).abs() <= 1e-9 * v0.abs().max(1.0)).then_some((nb, src))
+    ((v0 - removed - v1).abs() <= tol::REL * v0.abs().max(1.0)).then_some((nb, src))
 }
 
 /// [`super::fillet`]'s conic rounds of a prism's upright edges (`edges`, each along the
@@ -748,7 +751,7 @@ pub(crate) fn prism_conic_uprights(
         let (t1, t2) = (away(e1t), away(e2t));
         let phi = t1.dot(&t2).clamp(-1.0, 1.0).acos();
         // Convex: along one wall away from the corner lies inside the other's half-space.
-        if t1.dot(&normals[w2]) >= -tol::ANGULAR || phi < 1e-3 || phi > std::f64::consts::PI - 1e-3
+        if t1.dot(&normals[w2]) >= -tol::ANGULAR || phi < FOLD || phi > std::f64::consts::PI - FOLD
         {
             return None;
         }
@@ -759,7 +762,7 @@ pub(crate) fn prism_conic_uprights(
             let te = &b.edges[te];
             (b.verts[te.v[0]].p - b.verts[te.v[1]].p).norm()
         };
-        if s >= wall_len(e1t) * (1.0 - 1e-9) || s >= wall_len(e2t) * (1.0 - 1e-9) {
+        if s >= wall_len(e1t) * (1.0 - tol::REL) || s >= wall_len(e2t) * (1.0 - tol::REL) {
             return None;
         }
         // The corner's vertices moved to w1's side; new ones on w2's.
@@ -792,7 +795,7 @@ pub(crate) fn prism_conic_uprights(
             };
             edge.t[slot] = line_t(&edge.curve, &to)?;
             edge.v[slot] = newv;
-            if !(edge.t[1] - edge.t[0] > 1e-9 * (1.0 + size_of(b))) {
+            if !(edge.t[1] - edge.t[0] > tol::REL * (1.0 + size_of(b))) {
                 return None;
             }
         }
@@ -941,7 +944,7 @@ pub(crate) fn prism_conic_uprights(
         return None;
     }
     let (v0, v1) = (super::mass::input_volume(b), super::mass::body_volume(&nb));
-    ((v0 - removed - v1).abs() <= 1e-9 * v0.abs().max(1.0)).then_some((nb, src))
+    ((v0 - removed - v1).abs() <= tol::REL * v0.abs().max(1.0)).then_some((nb, src))
 }
 
 fn size_of(b: &Body) -> f64 {
@@ -991,7 +994,7 @@ pub(crate) fn rims(
         else {
             return None;
         };
-        if !ed.closed() || (ed.t[1] - ed.t[0] - TAU).abs() > 1e-9 {
+        if !ed.closed() || (ed.t[1] - ed.t[0] - TAU).abs() > tol::ANGULAR {
             return None;
         }
         let axis = cx.cross(&cy).normalize();
@@ -1018,8 +1021,8 @@ pub(crate) fn rims(
             Surface::Cylinder { f, r: cr } => {
                 let off = oc - f.o;
                 f.z.cross(&axis).norm() < tol::ANGULAR
-                    && (off - f.z * off.dot(&f.z)).norm() < 1e-9 * (1.0 + big)
-                    && (cr - big).abs() < 1e-9 * (1.0 + big)
+                    && (off - f.z * off.dot(&f.z)).norm() < tol::REL * (1.0 + big)
+                    && (cr - big).abs() < tol::REL * (1.0 + big)
             }
             // A cone about the axis through the rim.
             Surface::Cone { f, r: cr, a } => {
@@ -1027,8 +1030,8 @@ pub(crate) fn rims(
                 let (sa, ca) = a.sin_cos();
                 let v = off.dot(&f.z) / ca;
                 f.z.cross(&axis).norm() < tol::ANGULAR
-                    && (off - f.z * off.dot(&f.z)).norm() < 1e-9 * (1.0 + big)
-                    && (cr + v * sa - big).abs() < 1e-9 * (1.0 + big)
+                    && (off - f.z * off.dot(&f.z)).norm() < tol::REL * (1.0 + big)
+                    && (cr + v * sa - big).abs() < tol::REL * (1.0 + big)
             }
             _ => false,
         };
@@ -1051,7 +1054,7 @@ pub(crate) fn rims(
         // of the faces the wedge between ma and mb is: material for a convex rim, air for a
         // concave one).
         let theta = ma.dot(&mb).clamp(-1.0, 1.0).acos();
-        if !(theta > 1e-3 && theta < PI - 1e-3) {
+        if !(theta > FOLD && theta < PI - FOLD) {
             return None;
         }
         let s_len = r / (theta / 2.0).tan();
@@ -1064,7 +1067,7 @@ pub(crate) fn rims(
             ((w - axis * h).norm(), h)
         };
         let (rc, hc) = radial(centre);
-        if !(rc > r * (1.0 + 1e-9)) {
+        if !(rc > r * (1.0 + tol::REL)) {
             return None;
         }
         let circle_at = |q: P3| {
@@ -1101,7 +1104,7 @@ pub(crate) fn rims(
                         let (rx, hx) = radial(x);
                         // (A point of the rim itself: a seam's end.)
                         let (r0, h0) = radial(p);
-                        if (rx - r0).abs() + (hx - h0).abs() <= 1e-9 * (1.0 + big) {
+                        if (rx - r0).abs() + (hx - h0).abs() <= tol::REL * (1.0 + big) {
                             return true;
                         }
                         if is_plane(fi) {
@@ -1301,5 +1304,5 @@ pub(crate) fn rims(
         return None;
     }
     let (v0, v1) = (super::mass::input_volume(b), super::mass::body_volume(&nb));
-    ((v0 + change - v1).abs() <= 1e-9 * v0.abs().max(1.0)).then_some((nb, src))
+    ((v0 + change - v1).abs() <= tol::REL * v0.abs().max(1.0)).then_some((nb, src))
 }

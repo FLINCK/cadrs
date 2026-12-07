@@ -46,6 +46,20 @@ mod fan;
 mod seam;
 use fan::{Fan, FanPlan, fan_corner, fan_face};
 
+/// A solve along the spine has converged when its residual is under this times the scale (1
+/// plus the coordinates and radius, mm).
+const SOLVED: f64 = 1e-10;
+/// [`SOLVED`] for residuals of balls solved directly, which settle to about this.
+const SOLVED_FINE: f64 = 1e-11;
+/// The first step of a bracket along the spine, a fraction of the radius.
+const BRACKET: f64 = 1e-3;
+/// A mitre ending short of its rail (u = 1) by more than this fraction doesn't reach it.
+const RAIL_SHORT: f64 = 1e-4;
+/// Unit tangents whose dot product is within this of 1 meet smoothly.
+const SMOOTH: f64 = 1e-7;
+/// A step in the mitre's (t1, u1) plane this short is none.
+const NO_STEP: f64 = 1e-15;
+
 /// A hair, a fraction of the radius (plus one): how near a crossing found again to the strip's
 /// own start, or an edge's end, still counts as there. Well past a point's tolerance (a
 /// crossing found again a hair off moves its contact 1e-5 of the radius or so), well short of
@@ -912,6 +926,7 @@ fn edge_fillet(
     let theta = (0..=8)
         .filter_map(|i| wedge(b, &ef, ed.t[0] + (ed.t[1] - ed.t[0]) * i as f64 / 8.0).map(|w| w.2))
         .fold(std::f64::consts::PI, f64::min);
+    // The floor keeps a nearly flat wedge's reach finite.
     ef.reach = ef.reach.max(2.0 * rr / (theta / 2.0).tan().max(1e-3) + rr);
     ef.mid = ef.ball(b, tm, None).ok_or_else(|| too_large(NO_BALL))?;
     // The centre on the side the faces' normals say (inside a convex edge, outside a concave
@@ -994,7 +1009,9 @@ fn folded_centres(b: &Body, ef: &EdgeFillet) -> Option<P3> {
             .filter_map(|w| {
                 let ((ta, ca), (tb, cb)) = (w[0]?, w[1]?);
                 let s = cb - ca;
-                Some(s.dot(&ed.curve.tangent(0.5 * (ta + tb)).normalize()) / s.norm().max(1e-300))
+                Some(
+                    s.dot(&ed.curve.tangent(0.5 * (ta + tb)).normalize()) / s.norm().max(tol::TINY),
+                )
             })
             .fold(f64::INFINITY, f64::min);
         format!(
@@ -1014,7 +1031,7 @@ fn folded_centres(b: &Body, ef: &EdgeFillet) -> Option<P3> {
         // offset p + D of a curve turns back where its curvature κ and principal normal N have
         // κ (D · N) > 1. (Not at a corner of the edge, where the centres jump back too: that's
         // where the strips either side meet and are trimmed, as round any convex corner.)
-        if step.dot(&along) >= -1e-9 * (len + step.norm()) {
+        if step.dot(&along) >= -tol::REL * (len + step.norm()) {
             continue;
         }
         let d = [ca - ed.point(ta), cb - ed.point(tb)];
@@ -1731,6 +1748,7 @@ fn rim_corners(b: &Body, edges: &[RadiusLaw]) -> Vec<RimCorner> {
         let mut solved = false;
         for _ in 0..50 {
             let f = [g1.dist(&c) + sg * r, g2.dist(&c) + sg * r];
+            // Two distances solved to near double precision of the scale.
             if f[0].abs().max(f[1].abs()) <= 1e-13 * (1.0 + r + c.coords.abs().max()) {
                 solved = true;
                 break;
@@ -2070,21 +2088,21 @@ fn square_end(b: &Body, ef: &EdgeFillet, j: usize) -> Result<End> {
     let lost = || failed("end", "the fillet's ball doesn't reach its square end");
     let ball = ef.ball_from(b, &ef.mid, ef.tm, te).ok_or_else(lost)?;
     let sc = 1.0 + vp.coords.abs().max() + ef.r();
-    let h = 1e-3 * ef.r() / ef.spine.curve.d2(te).1.norm().max(tol::DEGENERATE);
+    let h = BRACKET * ef.r() / ef.spine.curve.d2(te).1.norm().max(tol::DEGENERATE);
     let mut t = [te; 2];
     let mut balls = [ball; 2];
     for k in 0..2 {
         let f = |bl: &Ball| (bl.q[k].p - vp).dot(&n);
         let (mut ta, mut ba) = (te, ball);
         let mut fa = f(&ba);
-        if fa.abs() > 1e-11 * sc {
+        if fa.abs() > SOLVED_FINE * sc {
             let mut tb = te + h;
             let mut bb = ef
                 .ball(b, tb, Some([ba.q[0].uv, ba.q[1].uv]))
                 .ok_or_else(lost)?;
             let mut fb = f(&bb);
             for _ in 0..60 {
-                if fb.abs() < 1e-11 * sc {
+                if fb.abs() < SOLVED_FINE * sc {
                     break;
                 }
                 if (fb - fa).abs() < tol::TINY {
@@ -2560,7 +2578,7 @@ fn welds(b: &Body, efs: &mut [EdgeFillet], rim_verts: &[usize]) -> Result<Vec<We
                             Surface::Plane { f: fr } if f != face => {
                                 let n = fr.x.cross(&fr.y).normalize()
                                     * if b.faces[f].sense { 1.0 } else { -1.0 };
-                                -n.dot(&(pc - fr.o)) < a.r() * (1.0 - 1e-6)
+                                -n.dot(&(pc - fr.o)) < a.r() * (1.0 - tol::REL_POINT)
                             }
                             _ => false,
                         })
@@ -2876,6 +2894,7 @@ fn first_contact(b: &Body, ef: &EdgeFillet, k: usize, x: Exit) -> Exit {
         let tv = ef.spine.param_of(&p, hi);
         if let Some(bl) = ef
             .ball_from(b, &hi_ball, hi, tv)
+            // Far inside the bisection's tolerance: the contact is the vertex itself.
             .filter(|bl| (bl.q[k].p - p).norm() < 1e-3 * tol)
         {
             return Exit {
@@ -3267,6 +3286,7 @@ fn rail_rail_bridge(p0: P2, d0: V2, p1: P2, d1: V2, n: usize) -> (Vec<P2>, bool)
         let m = p0 + a * t0;
         // As far from both: a circular arc, its weight the cosine of the chord's angle to the
         // tangent.
+        // Equal within this fraction of the distance: the arc's tangents are symmetric.
         let circular = (t0 + t1).abs() < 1e-8 * (1.0 + dist);
         let w = if circular { a.dot(&chord) / dist } else { 1.0 };
         let pts = ss
@@ -3841,6 +3861,7 @@ fn mitre(
     let mut f_bad: Option<f64> = None;
     let mut side = 0i32;
     for _ in 0..60 {
+        // The bracket at double precision of the parameters.
         if (t_bad - t_good).abs() <= 1e-15 * (1.0 + t_good.abs() + (t1e - t1s).abs()) {
             break;
         }
@@ -3873,6 +3894,7 @@ fn mitre(
             }
             side = -1;
         }
+        // On the rail but for round-off.
         if good_end.0.max(good_end.2) - 1.0 > -1e-14 {
             break;
         }
@@ -3882,7 +3904,7 @@ fn mitre(
     // past the turn: traced on as a curve in (t1, u1) instead, each step predicted along the
     // curve and corrected across it, to where it reaches a rail.
     let mut traced: Option<Vec<MitrePt>> = None;
-    if good_end.0.max(good_end.2) < 1.0 - 1e-4 && marched.len() >= 2 {
+    if good_end.0.max(good_end.2) < 1.0 - RAIL_SHORT && marched.len() >= 2 {
         traced = mitre_past_turn(
             &marched,
             t1e - t1s,
@@ -3907,7 +3929,7 @@ fn mitre(
     }
     let (u1, end_p, u2, bl1, t1q) = good_end;
     debug(|| format!("vertex {v}: mitre ends at t1 {t1q}: u1 {u1}, u2 {u2}"));
-    if u1.max(u2) < 1.0 - 1e-4 {
+    if u1.max(u2) < 1.0 - RAIL_SHORT {
         return Err(unsupported(
             "a mitre that turns back before it reaches a rail",
         ));
@@ -3960,11 +3982,11 @@ fn mitre(
             let d0 = off(&p0);
             // (The ball's contacts are on their faces to about 1e-12, which no step along the
             // rail removes.)
-            if d0.norm() <= 1e-10 * scale {
+            if d0.norm() <= SOLVED * scale {
                 done = true;
                 break;
             }
-            let h = 1e-6 * (1.0 + t.abs() + (t1e - t1s).abs());
+            let h = tol::DIFF_STEP * (1.0 + t.abs() + (t1e - t1s).abs());
             let Some(bh) = s1.ball_from(b, &bl, t, t + h) else {
                 break;
             };
@@ -3972,7 +3994,7 @@ fn mitre(
             // The rail's step that cancels the offset across it (the edge crossed at an angle).
             let et = ed.curve.tangent(ed.curve.closest(&p0, lo, hi)).normalize();
             let along = dir - et * dir.dot(&et);
-            if along.norm_squared() <= 1e-12 * dir.norm_squared() {
+            if along.norm_squared() <= tol::REL_FINE * dir.norm_squared() {
                 break;
             }
             let dt = -d0.dot(&along) / along.norm_squared();
@@ -4228,7 +4250,7 @@ fn rail_cross(
     let sc = 1.0 + ba.c.coords.abs().max() + a.r();
     for _ in 0..60 {
         let r = ba.q[ka].p - bb.q[kb].p;
-        if r.norm() < 1e-10 * sc {
+        if r.norm() < SOLVED * sc {
             return Some((ta, ba, tb, bb));
         }
         // The rails' directions: the balls' contacts' velocities (blends card 1).
@@ -4944,7 +4966,7 @@ fn patch_corner(
             .find(|x| {
                 x.1.q
                     .iter()
-                    .any(|q| (q.p - end).norm() < 1e-6 * (1.0 + ef.r()))
+                    .any(|q| (q.p - end).norm() < tol::REL_POINT * (1.0 + ef.r()))
             })
             .copied()
         else {
@@ -5479,6 +5501,7 @@ fn end_chain(b: &Body, ef: &EdgeFillet, j: usize, exits: &[Exit; 2]) -> Result<V
     // well over 1; on the arc to 1, up to how far the point is out of the section's plane).
     let on_strip = |m: &Mark| {
         (-tol::REL_POINT..=1.0 + tol::REL_POINT).contains(&m.w)
+            // The slack for the point's distance out of the section's plane.
             && (m.w + m.ball.frac(1, &m.p) - 1.0).abs() < 1e-2
     };
     for _ in 0..edges.len() + 8 {
@@ -5861,7 +5884,7 @@ fn first_roll(
                 // (Not the crossing the strip starts at, found again a hair off: where the rail
                 // runs nearly along the edge it rolled over, its contact hardly moved.)
                 if !(t > lo + tol::REL * span && t < hi - tol::REL * span)
-                    || (t - t0).abs() < 1e-6 * whole
+                    || (t - t0).abs() < tol::REL_POINT * whole
                     || (ball.q[k].p - from.q[k].p).norm() < HAIR * (1.0 + ef.r())
                 {
                     continue;
@@ -6163,7 +6186,7 @@ fn pieces_of(
             ed.curve.tangent(ed.t[0]).normalize(),
             ed.curve.tangent(ed.t[1]).normalize(),
         );
-        if d0.dot(&d1) < 1.0 - 1e-7 && base.law.is_none() {
+        if d0.dot(&d1) < 1.0 - SMOOTH && base.law.is_none() {
             debug(|| format!("edge {e}: closed with a corner at its vertex: opened there"));
             // (Its spine open too: running straight on past the corner each way, not round.)
             return Ok(vec![(
@@ -6798,7 +6821,7 @@ fn plan(
                 let (da, db) = (away(ea.e, ja), away(eb.e, jb));
                 if (ea.k[0] < 0.0) != (eb.k[0] < 0.0) {
                     // At an angle at a vertex of three edges: a mixed corner.
-                    if all.len() != 3 || da.dot(&-db) > 1.0 - 1e-7 {
+                    if all.len() != 3 || da.dot(&-db) > 1.0 - SMOOTH {
                         return Err(unsupported("a convex and a concave fillet meeting"));
                     }
                     let third = all
@@ -6837,7 +6860,7 @@ fn plan(
                     knees.push(kn);
                     continue;
                 }
-                if da.dot(&-db) < 1.0 - 1e-7 {
+                if da.dot(&-db) < 1.0 - SMOOTH {
                     if ends_here != 3 {
                         debug(|| {
                             format!(
@@ -7374,10 +7397,10 @@ fn march_on(b: &Body, ef: &EdgeFillet, a: &Mark, z: &Mark, g: &Face) -> Result<V
         let sc = 1.0 + ball.c.coords.abs().max() + r;
         // On the face already (a face holding the strip's lines, as a plane holds a cylinder's
         // rulings): there, not a step on (the steps would add up past the end).
-        if ga.abs() < 1e-10 * sc {
+        if ga.abs() < SOLVED * sc {
             return Ok((ta, ba));
         }
-        let h = 1e-3 * r / ef.spine.curve.d2(ta).1.norm().max(tol::DEGENERATE);
+        let h = BRACKET * r / ef.spine.curve.d2(ta).1.norm().max(tol::DEGENERATE);
         let mut tb = ta + h;
         let mut bb = ef
             .ball(b, tb, Some([ba.q[0].uv, ba.q[1].uv]))
@@ -7385,7 +7408,8 @@ fn march_on(b: &Body, ef: &EdgeFillet, a: &Mark, z: &Mark, g: &Face) -> Result<V
         let mut gb = sd(&bb.arc_point(w));
         for _ in 0..60 {
             let stalled = (tb - ta).abs() <= tol::REL_FINE * (1.0 + tb.abs());
-            if gb.abs() < 1e-10 * sc || (stalled && gb.abs() < 1e-8 * sc) {
+            // A stalled bracket takes a residual a hundred times coarser.
+            if gb.abs() < SOLVED * sc || (stalled && gb.abs() < 1e-8 * sc) {
                 return Ok((tb, bb));
             }
             if (gb - ga).abs() < tol::TINY || stalled {
@@ -7581,6 +7605,7 @@ fn build_strip(
             let fresh: Vec<f64> = bad
                 .iter()
                 .copied()
+                // Stations within this fraction of the span of a kink are the kink's.
                 .filter(|t| !kinks.iter().any(|k| (k - t).abs() < 1e-5 * span))
                 .collect();
             if fresh.is_empty() {
@@ -8014,7 +8039,7 @@ fn quick_fit(s: &Surface, c: &Curve, t0: f64, t1: f64, pieces: &[f64], k: usize)
             if d.is_nan() { f64::INFINITY } else { d }
         })
         .fold(0.0, f64::max);
-    (gap <= 1.5 * off + 1e-6 * (1.0 + size)).then_some(pc)
+    (gap <= 1.5 * off + tol::REL_POINT * (1.0 + size)).then_some(pc)
 }
 
 /// A p-curve the strip gives for curve `c` on [t0, t1] on `s`, brought into the face's chart
@@ -8044,6 +8069,7 @@ fn given_pcurve(
             if d.is_nan() { f64::INFINITY } else { d }
         })
         .fold(0.0, f64::max);
+    // A given p-curve may miss its curve by ten times the merge level of the size.
     (gap <= 1e-5 * (1.0 + size)).then_some(pc)
 }
 
@@ -8104,6 +8130,7 @@ fn one_chart_loop(arcs: &mut [Arc], periods: [Option<f64>; 2]) {
         // at the vertex, a seam's own other coedge only when nothing else starts there, and of
         // two starting at the same point (a vertex the loop passes twice) the one turning most
         // to the left (the face's material is on the left).
+        // Directions taken this fraction of the arc from its end.
         let din = end - arcs[cur].uv_at(1.0 - 1e-4);
         let key = |k: usize| {
             let s = arcs[k].uv_at(0.0);
@@ -8547,6 +8574,7 @@ fn section_cut(
                 let (p, su, sv) = f.surf.d1(uv.x, uv.y);
                 let g = (p - o).dot(n);
                 let grad = V2::new(su.dot(n), sv.dot(n));
+                // The foot's distance at near double precision of the scale.
                 if g.abs() < 1e-13 * sc || grad.norm_squared() < tol::TINY {
                     break;
                 }
@@ -9278,7 +9306,7 @@ fn trace_to(
                 let (f0, x, p) = eval(tn, wn, &cur, tc).ok_or_else(lost)?;
                 cur = x;
                 tc = tn;
-                if f0.abs() < 1e-10 * (1.0 + r + p.coords.abs().max()) {
+                if f0.abs() < SOLVED * (1.0 + r + p.coords.abs().max()) {
                     ok = Some((tn, wn, x, p));
                     break;
                 }
@@ -9289,6 +9317,7 @@ fn trace_to(
             match ok {
                 Some(x)
                     if dir.is_none_or(|dp| tan.0 * dp.0 + tan.1 * dp.1 > 0.996)
+                        // A step shrunk to this fraction of the largest is taken anyway.
                         || h < 1e-3 * hmax =>
                 {
                     accepted = Some(x);
@@ -9346,7 +9375,7 @@ fn trace_to(
                 for _ in 0..8 {
                     let (f0, xb, pp) = eval(tc, wc, &cur, tb).ok_or_else(lost)?;
                     (cur, tb, pc) = (xb, tc, pp);
-                    if f0.abs() < 1e-11 * (1.0 + r + pp.coords.abs().max()) {
+                    if f0.abs() < SOLVED_FINE * (1.0 + r + pp.coords.abs().max()) {
                         break;
                     }
                     let k = f0 / (gn * gn);
@@ -9872,6 +9901,7 @@ fn seam_crossing_of(nb: &Body, g: usize, ce: usize, seam: usize) -> Option<(f64,
     let c0 = ed.point(tc);
     let tx = se.curve.closest(&c0, se.t[0] - 1e6, se.t[1] + 1e6);
     let at = se.curve.point(tx);
+    // The seam's line passes within this fraction of the size of the cut's middle.
     ((at - c0).norm() <= 1e-4 * (1.0 + c0.coords.abs().max())).then_some((tc, at, tx))
 }
 
@@ -10049,7 +10079,7 @@ impl StripRails<'_> {
             (c > x.min(y) && c < x.max(y)).then_some(c)
         };
         let n = 64;
-        let margin = 1e-6 * (t1 - t0).abs();
+        let margin = tol::REL_POINT * (t1 - t0).abs();
         let mut prev = (t0, uv(t0, None));
         for i in 1..=n {
             let t = t0 + (t1 - t0) * i as f64 / n as f64;
@@ -10401,6 +10431,7 @@ fn open_cliffs(
     if hi <= lo && !junctions {
         return Ok(Vec::new());
     }
+    // Crossings this fraction of the range from its ends are the ends.
     let margin = 1e-7 * (1.0 + (hi - lo));
     let reach = ef.reach + ed_len(b, ef.e);
     let mut cs: Vec<Crossing> = Vec::new();
@@ -10448,6 +10479,7 @@ fn open_cliffs(
                 || cs.iter().any(|x| (x.t - t).abs() < margin)
                 || ends
                     .iter()
+                    // A crossing this fraction of the radius from an end is that end.
                     .any(|q| (q - ball.q[k].p).norm() < 1e-5 * (1.0 + ef.r()))
             {
                 continue;
@@ -10667,6 +10699,7 @@ fn fit_cut(xs: &[P3], g: Option<&Face>, centres: [Option<P3>; 2]) -> (Curve, f64
         };
         let size = xs.iter().fold(0.0f64, |m, p| m.max(p.coords.abs().max()));
         let e0 = off(&c, &chord);
+        // A chord-length fit off the face by less than this fraction of the size is kept.
         if e0 > 1e-7 * (1.0 + size) {
             // Chord lengths, then a blend of them with even steps.
             let mut best = (e0, c, chord.clone());
@@ -11278,6 +11311,7 @@ fn closed_strip(
             && cross
                 .iter()
                 .flatten()
+                // A point this fraction of the period from a crossing is clear of it.
                 .all(|c| (wrap(c.t - t, -PI, period)).abs() > 1e-3 * period))
     };
     if cliffs && !clear(ts)? {
@@ -11684,10 +11718,11 @@ fn ring_corners(b: &Body, ef: &EdgeFillet, k: usize, period: f64) -> Result<Vec<
         for _ in 0..40 {
             let (fg, fh, x, p) = eval(t, w, &at)?;
             at = (t, x);
-            if fg.abs().max(fh.abs()) < 1e-10 * (1.0 + ef.r() + p.coords.abs().max()) {
+            if fg.abs().max(fh.abs()) < SOLVED * (1.0 + ef.r() + p.coords.abs().max()) {
                 found = Some(Mark { t, w, ball: x, p });
                 break;
             }
+            // Finite-difference steps: a fraction of the period, and of w's unit range.
             let (dt, dw) = (1e-7 * period, 1e-7);
             let (gt, ht, _, _) = eval(t + dt, w, &at)?;
             let (gw, hw, _, _) = eval(t, w + dw, &at)?;
@@ -11894,6 +11929,7 @@ fn sampled_laws(at: impl Fn(f64) -> Option<[f64; 2]>) -> Option<Vec<(f64, [f64; 
             let value = at(mid)?;
             let off = (0..2).any(|k| {
                 let straight = 0.5 * (prev.1[k] + end.1[k]);
+                // Midpoints within this fraction of the straight line need no more subdivision.
                 (value[k] - straight).abs() > 1e-7 * value[k].abs().max(tol::TINY)
             });
             if depth < DEEPEST && off {
@@ -12430,7 +12466,7 @@ fn loops_in_chart(b: &Body) -> Option<Body> {
             let shift = |k: usize, (a, z): (f64, f64), (oa, oz): (f64, f64)| match periods[k] {
                 Some(p) if p > 0.0 => {
                     let d = ((0.5 * (oa + oz) - 0.5 * (a + z)) / p).round() * p;
-                    let slack = 1e-9 * (1.0 + p);
+                    let slack = tol::REL * (1.0 + p);
                     if d != 0.0 && a + d >= oa - slack && z + d <= oz + slack {
                         d
                     } else {
@@ -12601,7 +12637,9 @@ fn open_seam_hole(b: &Body, fi: usize, d: usize, p: f64) -> Option<Body> {
                 })
                 .collect();
             let at = uv(&h[0], false)[d];
-            let side = sides.iter().position(|x| (x.2 - at).abs() < 1e-6 * p)?;
+            let side = sides
+                .iter()
+                .position(|x| (x.2 - at).abs() < tol::REL_POINT * p)?;
             if placed.iter().any(|x| x.0 == side) {
                 return None;
             }
@@ -12887,7 +12925,7 @@ fn local_blend_as_is(
     // B-spline strips within 1e-6 of the size (their sections exact at the stations): a rail
     // 1e-5 off bounds its flat face's area by as much along the whole edge (an elliptic rim's
     // top short by 1.5e-6 of the volume), past the agreement a volume is held to.
-    let fit_tol = 1e-6 * (1.0 + size);
+    let fit_tol = tol::REL_POINT * (1.0 + size);
     let vtol = tol::REL_POINT * (1.0 + r);
     let out_of_work = || out_of_budget("the local fillet takes more work than its budget");
     let p = plan(b, edges, slopes, ratios, flat, &budget, true)
@@ -13785,7 +13823,7 @@ fn trim(
                             let vk = nb.add_vertex(q);
                             let (a, z) = (pts[0].0, pts[pts.len() - 1].0);
                             let inner = &pts[1..pts.len() - 1];
-                            let near = 1e-9 * (1.0 + (z - a).abs());
+                            let near = tol::REL * (1.0 + (z - a).abs());
                             // The marched points strictly on one side of the kink.
                             let side = |end: f64| {
                                 inner
@@ -14992,7 +15030,7 @@ fn edge_crossing(c: &Curve, t: f64, e: &super::topo::Edge) -> Option<f64> {
         let (pc, dc, _) = c.d2(t);
         let (pe, de, _) = e.curve.d2(s);
         let r = pc - pe;
-        if r.norm() < 1e-12 * sc {
+        if r.norm() < tol::REL_FINE * sc {
             break;
         }
         // Least squares: [dc, −de] (dt, ds) = −r.
@@ -15483,6 +15521,7 @@ fn ribbon_triangle(
     for (i, dci) in dc.iter().enumerate() {
         for s in [0.0, 0.5, 1.0] {
             let (d, t) = (dci(s), across(i, s));
+            // Under this sine of the angle a way out runs along its side.
             if d.cross(&t).norm() <= 1e-3 * d.norm() * t.norm() {
                 return None;
             }
@@ -16102,7 +16141,7 @@ fn assemble(
             let z = last
                 .pc
                 .point(super::topo::co_range(&nb.edges[last.edge], last.fwd).1);
-            (a - z).norm() <= 1e-6 * (1.0 + a.coords.abs().max())
+            (a - z).norm() <= tol::REL_POINT * (1.0 + a.coords.abs().max())
         };
         if !closes(&coedges) {
             for i in 0..coedges.len() {
@@ -16197,10 +16236,11 @@ fn assemble(
     for fi in 0..nb.faces.len() {
         let mut loops = std::mem::take(&mut nb.faces[fi].loops);
         for l in loops.iter_mut() {
-            close_gaps(&nb, &nb.faces[fi].surf, l, 1e-5 * (1.0 + size));
+            close_gaps(&nb, &nb.faces[fi].surf, l, tol::LOOP_GAP * (1.0 + size));
         }
         nb.faces[fi].loops = loops;
     }
+    // The largest tolerance the search may give an entity, of the size.
     nb.fit_tolerances_searched(1e-4 * (1.0 + size));
     debug(|| {
         let mut o = String::new();
@@ -16267,7 +16307,7 @@ fn mitre_across(
     let (zx, zy) = (z.0 / scale, z.1);
     let (dx, dy) = (zx - ax, zy - ay);
     let len = dx.hypot(dy);
-    if len <= 1e-15 {
+    if len <= NO_STEP {
         return None;
     }
     let (nx, ny) = (-dy / len, dx / len);
@@ -16327,7 +16367,7 @@ fn mitre_past_turn(marched: &[MitrePt], span: f64, eval: &MitreEval) -> Option<V
         let (p, q) = (out[out.len() - 2], out[out.len() - 1]);
         let (dx, dy) = ((q.4 - p.4) / scale, q.0 - p.0);
         let len = dx.hypot(dy);
-        if len <= 1e-15 {
+        if len <= NO_STEP {
             return None;
         }
         // The predicted point a step on, and the point across from it on the curve: the chord
@@ -16371,11 +16411,12 @@ fn mitre_past_turn(marched: &[MitrePt], span: f64, eval: &MitreEval) -> Option<V
                 } else {
                     lo = m;
                 }
+                // The bisection at near double precision of the point.
                 if (hi.1 - lo.1).norm() <= 1e-13 * (1.0 + hi.1.coords.norm()) {
                     break;
                 }
             }
-            if lo.0.max(lo.2) < 1.0 - 1e-6 {
+            if lo.0.max(lo.2) < 1.0 - tol::REL_POINT {
                 return None;
             }
             out.push(lo);

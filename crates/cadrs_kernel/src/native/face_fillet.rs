@@ -16,6 +16,7 @@ use super::math::*;
 use super::profile::{MergedFace, Src};
 use super::surface::Surface;
 use super::sweep::{self, Prism};
+use super::tol;
 use super::topo::Body;
 use crate::*;
 
@@ -74,7 +75,7 @@ pub fn fillet_faces(
     };
     // The line the planes meet in.
     let t = na.cross(&nb);
-    if t.norm() < 1e-9 {
+    if t.norm() < tol::ANGULAR {
         return Err(invalid(
             "The faces are parallel: no ball rolls touching both",
         ));
@@ -92,6 +93,7 @@ pub fn fillet_faces(
     // run that way from the line (the solid is convex across the virtual edge).
     let u1 = (-nb + na * na.dot(&nb)).normalize();
     let u2 = (-na + nb * nb.dot(&na)).normalize();
+    // A boundary point this fraction of the body's size behind the line still lies on its side.
     let tol = 1e-7 * (1.0 + b.bbox().diagonal());
     let (pa, pb) = (boundary(&b, ia), boundary(&b, ib));
     let reach = |pts: &[P3], u: &V3| {
@@ -108,7 +110,7 @@ pub fn fillet_faces(
         ));
     }
     let theta = u1.dot(&u2).clamp(-1.0, 1.0).acos();
-    if !(theta > 1e-9 && theta < PI - 1e-9) {
+    if !(theta > tol::ANGULAR && theta < PI - tol::ANGULAR) {
         return Err(invalid("The faces are tangent: nothing to round"));
     }
     // The contacts' distance from the line: the ball must touch each face on the face.

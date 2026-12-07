@@ -1,6 +1,7 @@
 //! Plane regions bounded by sketch curves ([`Curve2`]): a curve's piece and its reverse, and a
 //! disc less a closed loop of curves (a rod's section less a groove's, both screwed up the rod).
 
+use super::tol;
 use crate::Curve2;
 use nalgebra::Point2;
 use std::f64::consts::TAU;
@@ -105,7 +106,7 @@ pub(crate) fn disc_less(c: P2, r: f64, lp: &[Curve2]) -> Option<Vec<Vec<Curve2>>
     };
     let poly = polygon(&lp, PER);
     let f = |q: P2| (q - c).norm() - r;
-    let eps = 1e-12 * r;
+    let eps = tol::REL_FINE * r;
     // Each curve's crossings of the circle (its places, in order).
     let mut cuts: Vec<Vec<f64>> = Vec::with_capacity(lp.len());
     for cv in &lp {
@@ -160,7 +161,7 @@ pub(crate) fn disc_less(c: P2, r: f64, lp: &[Curve2]) -> Option<Vec<Vec<Curve2>>
         ss.extend(at.iter().copied());
         ss.push(1.0);
         for w in ss.windows(2) {
-            if w[1] - w[0] <= 1e-12 {
+            if w[1] - w[0] <= tol::REL_FINE {
                 continue;
             }
             if f(cv.point_at(0.5 * (w[0] + w[1]))) < 0.0 {
@@ -180,7 +181,7 @@ pub(crate) fn disc_less(c: P2, r: f64, lp: &[Curve2]) -> Option<Vec<Vec<Curve2>>
         } else {
             angles[0] + TAU
         };
-        if a1 - a0 <= 1e-12 {
+        if a1 - a0 <= tol::ANGULAR_FINE {
             continue;
         }
         let m = 0.5 * (a0 + a1);
@@ -198,6 +199,7 @@ pub(crate) fn disc_less(c: P2, r: f64, lp: &[Curve2]) -> Option<Vec<Vec<Curve2>>
         }
     }
     // Chained end to start into loops.
+    // Ends within a ten-millionth of the radius are one point.
     let near = 1e-7 * r;
     let mut used = vec![false; pieces.len()];
     let mut loops: Vec<Vec<Curve2>> = Vec::new();

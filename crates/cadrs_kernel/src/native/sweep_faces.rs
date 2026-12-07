@@ -150,8 +150,8 @@ enum Stand {
 }
 
 /// How far a screw's rails and side surfaces may stray from the true sweep, per unit of the body's
-/// size.
-const SCREW_TOL: f64 = 1e-7;
+/// size (not the sections' own fit in `sweep::frames`, which is per mm of the profile's reach).
+const SCREW_TOL: f64 = super::tol::CONFUSION;
 
 /// A screw's piece with its faces cut so none wraps more than a quarter turn about the axis
 /// (the faces a screw of several turns sweeps wind round it, which a boolean then traces whole):

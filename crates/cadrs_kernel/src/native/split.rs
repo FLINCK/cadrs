@@ -277,7 +277,8 @@ pub fn split_face(surf: &Surface, flip: bool, boundary: &[Vec<Arc>], cuts: &[Arc
         }
         bb.diagonal().max(tol::ROUNDOFF)
     };
-    let ntol = (size * 1e-7).max(1e-7 * tol::small(size));
+    // Arc ends within a part in 10⁷ of the face are one node.
+    let ntol = (size * 1e-7).max(tol::CONFUSION * tol::small(size));
     let mut nodes: Vec<(usize, P2)> = Vec::new();
     // One vertex's arcs meet in one node within a part in 10³ of the face in (u, v), their
     // p-curves ending a vertex tolerance apart (a face handed on by an earlier operation), but
@@ -440,6 +441,7 @@ pub fn split_face(surf: &Surface, flip: bool, boundary: &[Vec<Arc>], cuts: &[Arc
     for (k, &l) in lengths.iter().enumerate() {
         if alive[k] {
             for n in ends[k] {
+                // Arcs under a thousandth of the node's longest don't set its tie scale.
                 if l >= 1e-3 * longest[n] {
                     tie_scale[n] = tie_scale[n].min(l);
                 }
@@ -487,6 +489,7 @@ pub fn split_face(surf: &Surface, flip: bool, boundary: &[Vec<Arc>], cuts: &[Arc
         let s1 = if d.is_finite() && d > ntol {
             at_dist(a, s > 0.5, d)
         } else if s < 0.5 {
+            // (Too short to measure along: a fixed fraction of the arc.)
             1e-4
         } else {
             1.0 - 1e-4
@@ -497,15 +500,17 @@ pub fn split_face(surf: &Surface, flip: bool, boundary: &[Vec<Arc>], cuts: &[Arc
         if l > 0.0 { d / l } else { d }
     };
     let dir_at = |a: &Arc, s: f64, node: usize, frac: f64| dir_at_by(a, s, scale[node], frac);
+    // How far along an arc its first direction is taken, as a part of its node's scale.
+    const FIRST_STEP: f64 = 1e-3;
     let dep: Vec<V2> = arcs
         .iter()
         .enumerate()
-        .map(|(k, a)| dir_at(a, 0.0, ends[k][0], 1e-3))
+        .map(|(k, a)| dir_at(a, 0.0, ends[k][0], FIRST_STEP))
         .collect();
     let arr: Vec<V2> = arcs
         .iter()
         .enumerate()
-        .map(|(k, a)| -dir_at(a, 1.0, ends[k][1], 1e-3))
+        .map(|(k, a)| -dir_at(a, 1.0, ends[k][1], FIRST_STEP))
         .collect();
     // Secondary directions (further along) for ties, the way in measured as far along as the
     // ways out: compared with the way in at its first step, a way out further along turns by

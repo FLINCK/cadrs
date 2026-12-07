@@ -140,6 +140,15 @@ pub const FUZZY_MAX: f64 = 1e-5;
 /// the runaway runs it stops spend 30 million and more over minutes.
 pub const DEFAULT_WORK_BUDGET: u64 = 20_000_000;
 
+/// [`tol::CONFUSION`] as a fraction of the size it multiplies.
+const REL_CONFUSION: f64 = 1e-7;
+
+/// Surfaces whose unit normals' cross product is shorter than this are tangent at a point.
+const TANGENT_SIN: f64 = 1e-3;
+
+/// The shortest parameter interval of an intersection curve kept as a piece.
+const SHORTEST_PIECE: f64 = 1e-10;
+
 impl Default for BoolOptions {
     fn default() -> Self {
         BoolOptions {
@@ -349,6 +358,7 @@ impl Pool {
             return i;
         }
         if super::env_flag!("CADRS_VERTEX_DEBUG") {
+            // Debug: coordinates just off a half-millimetre grid.
             let near_round = |x: f64| {
                 let r = (x * 2.0).round() / 2.0;
                 (x - r).abs() > 1e-11 && (x - r).abs() < 1e-5
@@ -653,6 +663,7 @@ fn refine_param(c: &Curve, t0: f64, t1: f64, p: &P3, t: f64) -> f64 {
     match c {
         Curve::Line { .. } | Curve::Circle { .. } => {
             let tc = c.closest(p, t0 - (t1 - t0), t1 + (t1 - t0));
+            // A closed-form foot far from the guess is another foot of the curve.
             if (tc - t).abs() < 1e-4 * (1.0 + t.abs()) {
                 tc.clamp(t0, t1)
             } else {
@@ -670,6 +681,7 @@ fn refine_param(c: &Curve, t0: f64, t1: f64, p: &P3, t: f64) -> f64 {
                     break;
                 }
                 let nx = (x - f / df).clamp(t0, t1);
+                // Converged to the double's resolution.
                 if (nx - x).abs() < 1e-16 * (1.0 + x.abs()) {
                     x = nx;
                     break;
@@ -791,7 +803,7 @@ fn tangent_along_shared_edge(
     // intersection finds along such an edge again.)
     let tangent_at = |f: &WFace, g: &WFace, p: &P3| {
         let ((fu, fv), (gu, gv)) = (f.surf.project(p, None), g.surf.project(p, None));
-        f.surf.normal(fu, fv).cross(&g.surf.normal(gu, gv)).norm() < 1e-3
+        f.surf.normal(fu, fv).cross(&g.surf.normal(gu, gv)).norm() < TANGENT_SIN
     };
     let tangent_on = |edges: &[usize], f: &WFace, g: &WFace, bound: Option<&SurfaceBound>| {
         edges.iter().any(|&x| {
@@ -802,6 +814,7 @@ fn tangent_along_shared_edge(
                 && e.curve.longer_than(
                     e.t[0],
                     e.t[1],
+                    // The shortest edge that counts: a micron, less on a small part.
                     1e-3 * tol::small(f.bbox.diagonal().max(g.bbox.diagonal())),
                 )
                 && [0.25, 0.5, 0.75]
@@ -996,6 +1009,7 @@ fn carried_pcurve(
     }
     let mid = pc.point(0.5 * (t[0] + t[1]));
     let (u0, v0) = (mid.x, mid.y);
+    // The parameter step of the finite differences that make the affine map.
     let h = 1e-2;
     let on = |u: f64, v: f64, hint: Option<(f64, f64)>| {
         let (a, b) = to.project(&from.eval(u, v), hint);
@@ -1014,7 +1028,7 @@ fn carried_pcurve(
         t: V3::new(o.x, o.y, 0.0) - m * V3::new(u0, v0, 0.0),
     };
     let carried = pc.transformed(&map);
-    let near = 1e-9 * (1.0 + curve.point(t[0]).coords.norm());
+    let near = tol::REL * (1.0 + curve.point(t[0]).coords.norm());
     [0.0, 0.27, 0.5, 0.81, 1.0]
         .iter()
         .all(|f| {
@@ -1179,6 +1193,7 @@ fn arc_crossing(a: &Arc, y: f64, s0: f64, s1: f64, on: Level) -> Option<f64> {
         let (t0, t1) = (t_of(s0), t_of(s1));
         if let Some(t) = level_crossing(surf, curve, y, t0.min(t1), t0.max(t1)) {
             let q = a.pc.point(t);
+            // The p-curve's v at the crossing matches to a part in 10⁷.
             if (q.y - y).abs() <= 1e-7 * (1.0 + y.abs()) {
                 return Some(q.x);
             }
@@ -1252,6 +1267,7 @@ impl<'a> Scan<'a> {
                 ub = (ub.0.min(q.x), ub.1.max(q.x));
             }
         }
+        // A face of no extent in v.
         if !vb.0.is_finite() || vb.1 - vb.0 < 1e-14 {
             return None;
         }
@@ -1383,6 +1399,7 @@ pub fn boolean_bodies_with(a: &Body, b: &Body, op: BoolOp, opts: BoolOptions) ->
         c[2] - c0[2],
         c[3] - c0[3],
         c[4] - c0[4],
+        // (Nanoseconds to milliseconds.)
         (c[5] - c0[5]) as f64 * 1e-6
     );
     r
@@ -2286,7 +2303,7 @@ fn near_coincident_tolerances(a: &Body, b: &Body, tol: f64, fuzzy: f64) -> Optio
         for (fb, (pb, xb)) in bb.iter().enumerate() {
             let size = xa.diagonal().max(xb.diagonal());
             // (Within the fuzzy value, with half again for the faces' own deviations.)
-            let ctol = (size * 1e-7).max(1.5 * fuzzy);
+            let ctol = (size * REL_CONFUSION).max(1.5 * fuzzy);
             if ctol <= tol || !xa.grow(ctol).overlaps(&xb.grow(ctol)) {
                 continue;
             }
@@ -3040,7 +3057,7 @@ pub(crate) fn flush_cavity(a: &Body, c: &Body) -> Option<BoolOut> {
         _ => None,
     };
     let size = a.bbox().diagonal().max(tol::point());
-    let near = 1e-9 * (size + a.bbox().center().coords.norm());
+    let near = tol::REL * (size + a.bbox().center().coords.norm());
     // The one face pair on one plane, facing the same way.
     let mut pair = None;
     for fc in 0..c.faces.len() {
@@ -3051,7 +3068,7 @@ pub(crate) fn flush_cavity(a: &Body, c: &Body) -> Option<BoolOut> {
             let Some((oa, na)) = outward(a, fa) else {
                 continue;
             };
-            if (na - nc).norm() <= 1e-12 && (oc - oa).dot(&na).abs() <= near {
+            if (na - nc).norm() <= tol::ANGULAR_FINE && (oc - oa).dot(&na).abs() <= near {
                 if pair.is_some() {
                     return None;
                 }
@@ -3073,7 +3090,7 @@ pub(crate) fn flush_cavity(a: &Body, c: &Body) -> Option<BoolOut> {
     if !super::classify::locally_convex(a) {
         return None;
     }
-    let tol = 1e-7 * (1.0 + size);
+    let tol = REL_CONFUSION * (1.0 + size);
     let off_plane = |p: &P3| (p - oa).dot(&na).abs() > tol;
     let inside = |p: &P3| cl.classify(p, tol) == crate::PointClass::Inside;
     if c.verts.iter().any(|v| off_plane(&v.p) && !inside(&v.p)) {
@@ -3228,11 +3245,11 @@ pub(crate) fn through_cut(a: &Body, c: &Body) -> Option<BoolOut> {
         .diagonal()
         .max(c.bbox().diagonal())
         .max(tol::point());
-    let near = 1e-9 * (size + a.bbox().center().coords.norm());
+    let near = tol::REL * (size + a.bbox().center().coords.norm());
     // The faces of `a` near `c`: exactly two planes square to the axis.
     let cb = c.bbox();
     let close: Vec<usize> = (0..a.faces.len())
-        .filter(|&f| boxes_meet(&a.face_bbox(f), &cb, 1e-7 * size))
+        .filter(|&f| boxes_meet(&a.face_bbox(f), &cb, REL_CONFUSION * size))
         .collect();
     let [f0, f1] = close[..] else {
         return None;
@@ -3242,7 +3259,7 @@ pub(crate) fn through_cut(a: &Body, c: &Body) -> Option<BoolOut> {
             return None;
         };
         let n = pf.x.cross(&pf.y).normalize() * if a.faces[f].sense { 1.0 } else { -1.0 };
-        (n.dot(&z).abs() >= 1.0 - 1e-12).then_some((pf.o, n))
+        (n.dot(&z).abs() >= 1.0 - tol::ANGULAR_FINE).then_some((pf.o, n))
     };
     let ((p0, n0), (p1, n1)) = (plane(f0)?, plane(f1)?);
     let cross = |p: P3, n: V3| (p - o).dot(&n) / z.dot(&n);
@@ -3319,7 +3336,7 @@ pub(crate) fn through_cut(a: &Body, c: &Body) -> Option<BoolOut> {
                 let n = pf.x.cross(&pf.y).normalize() * if f.sense { 1.0 } else { -1.0 };
                 let fa = if n.dot(&z) > 0.0 { hi } else { lo };
                 let (pa, na) = if fa == f0 { (p0, n0) } else { (p1, n1) };
-                if (n - na).norm() > 1e-9 || (pf.o - pa).dot(&na).abs() > 1e3 * near {
+                if (n - na).norm() > tol::ANGULAR || (pf.o - pa).dot(&na).abs() > 1e3 * near {
                     return None;
                 }
                 pairs.push((fa, fi));
@@ -3421,6 +3438,7 @@ fn snap_to(a: &mut Body, b: &Body, tol: f64) -> bool {
         return false;
     }
     // (`b`'s box once: it is not kept here, and each of its curved faces is trimmed for it.)
+    // A micron's margin, less on a small part.
     let grow = 1e-3 * tol::small(b.bbox().diagonal());
     let targets: Vec<(usize, Bbox)> = b
         .faces
@@ -3842,6 +3860,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                 .collect();
             let ed = &pool.edges[e];
             let q = P3::new(at[0], at[1], at[2]);
+            // Debug: an end within a micron of the asked point.
             if [ed.t[0], ed.t[1]]
                 .iter()
                 .any(|&t| (ed.curve.point(t) - q).norm() < 1e-3)
@@ -4024,6 +4043,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
         let (u, v) = surf.project(&p, None);
         let tn = ed.curve.tangent(t);
         let l = tn.norm();
+        // Within about half a degree of tangent.
         l > 0.0 && (tn.dot(&surf.normal(u, v)) / l).abs() < 1e-2
     };
     let meets: Vec<Meet> = near_pairs
@@ -4093,7 +4113,8 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                         let along = || {
                             let (u, v) = surf.project(&p, None);
                             let d = ed.curve.tangent(t);
-                            d.norm() == 0.0 || (d.normalize().dot(&surf.normal(u, v))).abs() < 1e-9
+                            d.norm() == 0.0
+                                || (d.normalize().dot(&surf.normal(u, v))).abs() < tol::ANGULAR
                         };
                         (pool.verts[w] - p).norm() <= et.max(run_tol) * 1e5 && {
                             let (a, b) = (side(t - h), side(t + h));
@@ -4443,6 +4464,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
             )
         };
         let near_edges = |f: usize, p: &P3| {
+            // (The floor for a run at a merge distance far below the default.)
             let tol = (run_tol * 100.0).max(faces[f].tol * 10.0).max(1e-6);
             face_edges[f].iter().any(|&e| {
                 let ed = &pool.edges[e];
@@ -4498,7 +4520,8 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                 grown(fa),
                 &faces[fb].surf,
                 grown(fb),
-                &trace_box(fa, fb).grow(1e-3 * faces[fa].bbox.diagonal().max(1e-9)),
+                // (Slack for curves running along the box's boundary.)
+                &trace_box(fa, fb).grow(1e-3 * faces[fa].bbox.diagonal().max(tol::ROUNDOFF)),
                 run_tol,
             );
             // (A trace that finds fewer curves lost one, not mended it: a patch's face cut
@@ -4535,7 +4558,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
         // blend tool's strip ending on the face it blends, a wall through a tube's axis), is
         // imprinted exactly by the edge stages: the curve the intersection finds along it
         // again, inexactly, goes.
-        let near = (run_tol * 10.0).max(1e-7 * ob.diagonal());
+        let near = (run_tol * 10.0).max(REL_CONFUSION * ob.diagonal());
         let along = |ic: &ssi::IntCurve| {
             let pts: Vec<P3> = (0..=8)
                 .map(|k| ic.c.point(ic.t0 + (ic.t1 - ic.t0) * k as f64 / 8.0))
@@ -4597,6 +4620,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                 edges.iter().any(|&x| {
                     let e = &pool.edges[x];
                     !e.degenerate
+                        // The shortest edge that counts: a micron.
                         && e.curve
                             .longer_than(e.t[0].min(e.t[1]), e.t[0].max(e.t[1]), 1e-3)
                         && edge_on_bounded(e, &g.surf, bound, 0.0, pool.tol)
@@ -4944,6 +4968,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                                 for _ in 0..40 {
                                     let t2 = ic.c.closest(&ed.curve.point(s), a0, a1);
                                     let s2 = ed.curve.closest(&ic.c.point(t2), lo2, hi2);
+                                    // Converged to the double's resolution.
                                     let done = (t2 - tc).abs() < 1e-15 * (1.0 + tc.abs())
                                         && (s2 - s).abs() < 1e-15 * (1.0 + s.abs());
                                     tc = t2;
@@ -5037,14 +5062,14 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                         } else {
                             (ps[0].0 + (ic.t1 - ic.t0), ps[0].1)
                         };
-                        if tb - ta > 1e-10 {
+                        if tb - ta > SHORTEST_PIECE {
                             ivs.push((ta, tb, Some(va), Some(vb)));
                         }
                     }
                 }
             } else {
                 for w in ps.windows(2) {
-                    if w[1].0 - w[0].0 > 1e-10 {
+                    if w[1].0 - w[0].0 > SHORTEST_PIECE {
                         ivs.push((w[0].0, w[1].0, Some(w[0].1), Some(w[1].1)));
                     }
                 }
@@ -5100,7 +5125,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                 let tangent_at = |p: &P3| {
                     let (sa, sb) = (&faces[fa].surf, &faces[fb].surf);
                     let ((ua, va_), (ub, vb_)) = (sa.project(p, None), sb.project(p, None));
-                    sa.normal(ua, va_).cross(&sb.normal(ub, vb_)).norm() < 1e-3
+                    sa.normal(ua, va_).cross(&sb.normal(ub, vb_)).norm() < TANGENT_SIN
                 };
                 // (Also where they cross along it, the edge lying on the other surface: the edge
                 // stages imprint it.)
@@ -7217,7 +7242,10 @@ fn shell_points_out(b: &Body, faces: &[usize], polys: &[Vec<Vec<P2>>]) -> Option
         let (t1, t2) = (any_perpendicular(&n), n.cross(&any_perpendicular(&n)));
         for d in [n, (n + t1 * 0.3).normalize(), (n + t2 * 0.3).normalize()] {
             let hits = classify::ray_hits_among(b, polys, faces, Some(&boxes), &p, &d);
-            let k = hits.iter().filter(|(t, _, _)| *t > 1e-7 * size).count();
+            let k = hits
+                .iter()
+                .filter(|(t, _, _)| *t > REL_CONFUSION * size)
+                .count();
             if k % 2 == 0 {
                 out += 1;
             } else {
@@ -7455,6 +7483,7 @@ fn union_copies(
         class: usize,
     }
     let same = |a: &Affine, b: &Affine| {
+        // Placements equal to rounding.
         let near = |x: f64, y: f64| (x - y).abs() <= 1e-10 * (1.0 + x.abs());
         a.m.iter().zip(b.m.iter()).all(|(x, y)| near(*x, *y))
             && a.t.iter().zip(b.t.iter()).all(|(x, y)| near(*x, *y))
@@ -7811,8 +7840,8 @@ fn split_at_open_vertices(b: &mut Body) -> bool {
             let p = b.verts[w].p;
             let tol = ed.tol.max(b.verts[w].tol).max(super::tol::point());
             let t = ed.curve.closest(&p, ed.t[0], ed.t[1]);
-            if t > ed.t[0] + 1e-6 * span
-                && t < ed.t[1] - 1e-6 * span
+            if t > ed.t[0] + tol::REL_POINT * span
+                && t < ed.t[1] - tol::REL_POINT * span
                 && (ed.point(t) - p).norm() <= tol
             {
                 splits.push((e, t, w));
@@ -7849,9 +7878,9 @@ fn drop_open_slivers(b: &mut Body) {
             let ed = &b.edges[e];
             u != 0
                 && !ed.degenerate
-                && (ed.curve.point(ed.t[0]) - ed.curve.point(ed.t[1])).norm() < 1e-6
+                && (ed.curve.point(ed.t[0]) - ed.curve.point(ed.t[1])).norm() < tol::point()
                 && (ed.curve.point(0.5 * (ed.t[0] + ed.t[1])) - ed.curve.point(ed.t[0])).norm()
-                    < 1e-6
+                    < tol::point()
         })
         .map(|(&e, _)| e)
         .collect();

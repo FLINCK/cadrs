@@ -616,7 +616,7 @@ fn check_transversal(b: &Body, mv: &BodyMove) -> Result<()> {
             hi = hi.max(d);
         }
     }
-    const EPS: f64 = 1e-6;
+    const EPS: f64 = tol::ANGULAR_POINT;
     if hi > EPS && lo < -EPS {
         return Err(KernelError::InvalidParameter(
             "The sheet folds back across the sweep: its solid would cross itself".into(),

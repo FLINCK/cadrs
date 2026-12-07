@@ -1700,8 +1700,9 @@ fn hermite_quintic(sites: &[f64], jets: &[[H; 3]]) -> (Vec<f64>, Vec<H>) {
 }
 
 /// How far (mm, per mm of the profile's reach from the path, plus one) a screw's sides and
-/// rails may stray from the true helicoids and helices between their sections.
-const SCREW_TOL: f64 = 1e-9;
+/// rails may stray from the true helicoids and helices between their sections (not the bound on
+/// the faces cut from them in `sweep_faces`, which is per unit of the body's size).
+const SCREW_TOL: f64 = tol::REL;
 
 /// Splits section intervals in halves until each is at most twice as long as its neighbours (or
 /// there are [`MAX_SECTIONS`]).

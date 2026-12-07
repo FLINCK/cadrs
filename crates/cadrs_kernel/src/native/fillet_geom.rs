@@ -27,6 +27,14 @@ use super::tol;
 use super::topo::Face;
 use nalgebra::{Matrix3, Matrix4, SMatrix, SVector, Vector2};
 
+/// A ball's Newton residual under this fraction of the scale has converged.
+const SETTLED: f64 = 1e-11;
+/// The finite-difference step, a fraction of the parameter's size.
+const FD_STEP: f64 = 1e-7;
+/// A face runs along a straight spine when its normal is square to it (or its axis parallel)
+/// within this.
+const ALONG: f64 = 1e-10;
+
 /// A point where the ball touches a face: (u, v) on the face's surface, the point and the
 /// face's outward unit normal there.
 #[derive(Debug, Clone, Copy)]
@@ -141,6 +149,7 @@ fn offset(f: &Face, k: f64, uv: P2, plane: Option<&V3>) -> Option<Offset> {
     let s = P3::from(d[0]);
     let nn = d[1].cross(&d[2]);
     let l = nn.norm();
+    // A normal this much shorter than its partials' product is round-off, not a direction.
     if !(l > 1e-14 * (1.0 + d[1].norm() * d[2].norm())) {
         return None;
     }
@@ -249,7 +258,7 @@ pub fn ball_in_plane(
         let r3 = a.o - b.o;
         let rp = (a.o - p0).dot(t);
         let res = SVector::<f64, 4>::new(r3.x, r3.y, r3.z, rp);
-        if res.norm() < 1e-11 * sc {
+        if res.norm() < SETTLED * sc {
             return Some(Ball {
                 c: P3::from((a.o.coords + b.o.coords) * 0.5),
                 q: [a.contact, b.contact],
@@ -371,7 +380,7 @@ pub fn ball3(f: [&Face; 3], k: [f64; 3], guess: [P2; 3]) -> Option<(P3, [Contact
         }
         let (r1, r2) = (a.o - b.o, a.o - c.o);
         let res = SVector::<f64, 6>::new(r1.x, r1.y, r1.z, r2.x, r2.y, r2.z);
-        if res.norm() < 1e-11 * sc {
+        if res.norm() < SETTLED * sc {
             let cen = P3::from((a.o.coords + b.o.coords + c.o.coords) / 3.0);
             return Some((cen, [a.contact, b.contact, c.contact]));
         }
@@ -461,7 +470,7 @@ pub fn rail_crossings(
                     o.du * dp.x + o.dv * dp.y + (dm - o.dir * o.dir.dot(&dm)) * (k[side] / o.part)
                 }
                 None => {
-                    let h = 1e-7 * (1.0 + t.abs());
+                    let h = FD_STEP * (1.0 + t.abs());
                     let (q2, _, _) = bd.pc.d2(t + h);
                     let uv2 = P2::new(q2.x, q2.y);
                     let pl2 = plane_at(&fs.surf.eval(uv2.x, uv2.y));
@@ -487,7 +496,7 @@ pub fn rail_crossings(
             let mut settled = false;
             for _ in 0..20 {
                 let r = res(uv);
-                if r.norm() < 1e-12 * sc {
+                if r.norm() < tol::REL_FINE * sc {
                     settled = true;
                     break;
                 }
@@ -512,7 +521,7 @@ pub fn rail_crossings(
                         rate(sv, turn(suv.cross(&sv) + su.cross(&svv))),
                     )
                 } else {
-                    let h = 1e-7 * (1.0 + uv.x.abs().max(uv.y.abs()));
+                    let h = FD_STEP * (1.0 + uv.x.abs().max(uv.y.abs()));
                     (
                         (res(uv + Vector2::new(h, 0.0)) - r) / h,
                         (res(uv + Vector2::new(0.0, h)) - r) / h,
@@ -599,7 +608,7 @@ pub fn rail_crossings(
                 break;
             };
             let r = c - o.o;
-            if r.norm() < 1e-11 * sc {
+            if r.norm() < SETTLED * sc {
                 let q = if side == 0 {
                     [cs, o.contact]
                 } else {
@@ -738,6 +747,7 @@ impl Spine {
             }
             let dt = -gt / dg;
             t += dt;
+            // Steps below double precision of t: Newton has settled.
             if dt.abs() < 1e-14 * (1.0 + t.abs()) {
                 break;
             }
@@ -770,9 +780,9 @@ pub fn exact_kind(f: [&Face; 2], spine: &Spine) -> Option<Exact> {
         Curve::Line { d, .. } => {
             let d = d.normalize();
             let along = |s: &Surface| match s {
-                Surface::Plane { f } => f.x.cross(&f.y).normalize().dot(&d).abs() < 1e-10,
-                Surface::Cylinder { f, .. } => f.z.cross(&d).norm() < 1e-10,
-                Surface::Extrusion { d: e, .. } => e.normalize().cross(&d).norm() < 1e-10,
+                Surface::Plane { f } => f.x.cross(&f.y).normalize().dot(&d).abs() < ALONG,
+                Surface::Cylinder { f, .. } => f.z.cross(&d).norm() < ALONG,
+                Surface::Extrusion { d: e, .. } => e.normalize().cross(&d).norm() < ALONG,
                 _ => false,
             };
             (along(surf(0)) && along(surf(1))).then_some(Exact::Cylinder)
@@ -782,7 +792,7 @@ pub fn exact_kind(f: [&Face; 2], spine: &Spine) -> Option<Exact> {
             let coaxial = |s: &Surface| match s {
                 Surface::Plane { f } => f.x.cross(&f.y).cross(&z).norm() < tol::ANGULAR,
                 _ => s.axis().is_some_and(|(o, a)| {
-                    a.cross(&z).norm() < tol::ANGULAR && (o - c).cross(&z).norm() < 1e-7
+                    a.cross(&z).norm() < tol::ANGULAR && (o - c).cross(&z).norm() < tol::CONFUSION
                 }),
             };
             (coaxial(surf(0)) && coaxial(surf(1))).then_some(Exact::Torus)

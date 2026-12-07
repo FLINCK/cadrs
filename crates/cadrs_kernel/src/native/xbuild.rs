@@ -335,7 +335,8 @@ pub fn edge_range(c: &Curve, p0: &P3, p1: &P3, closed: bool) -> Option<(f64, f64
 /// plane, a revolved circle in a plane through the axis a torus or sphere; an extruded line is a
 /// plane and a circle extruded along its normal a cylinder. None when it is none of these.
 pub fn analytic(s: &Surface) -> Option<Surface> {
-    const EPS: f64 = 1e-9;
+    // Lengths, sines and cosines: all of order one.
+    const EPS: f64 = tol::ROUNDOFF;
     match s {
         // A B-spline that is exactly a plane, cylinder, cone or sphere.
         Surface::Nurbs(n) if std::env::var_os("CADRS_NO_RECOG_S").is_none() => {
