@@ -146,6 +146,12 @@ const REL_CONFUSION: f64 = 1e-7;
 /// Surfaces whose unit normals' cross product is shorter than this are tangent at a point.
 const TANGENT_SIN: f64 = 1e-3;
 
+/// The shortest boundary edge (mm) that counts as one face's edge lying on the other face's
+/// surface, for faces whose boxes are `size` across: a micron, less on a part under a millimetre.
+fn shortest_contact(size: f64) -> f64 {
+    1e-3 * tol::small(size)
+}
+
 /// The shortest parameter interval of an intersection curve kept as a piece.
 const SHORTEST_PIECE: f64 = 1e-10;
 
@@ -814,8 +820,7 @@ fn tangent_along_shared_edge(
                 && e.curve.longer_than(
                     e.t[0],
                     e.t[1],
-                    // The shortest edge that counts: a micron, less on a small part.
-                    1e-3 * tol::small(f.bbox.diagonal().max(g.bbox.diagonal())),
+                    shortest_contact(f.bbox.diagonal().max(g.bbox.diagonal())),
                 )
                 && [0.25, 0.5, 0.75]
                     .iter()
@@ -4616,13 +4621,14 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
             .collect();
         // Whether a boundary edge of either face lies on the other's surface.
         let edge_on_other = {
+            let shortest =
+                shortest_contact(faces[fa].bbox.diagonal().max(faces[fb].bbox.diagonal()));
             let lies = |edges: &[usize], g: &WFace, bound: Option<&SurfaceBound>| {
                 edges.iter().any(|&x| {
                     let e = &pool.edges[x];
                     !e.degenerate
-                        // The shortest edge that counts: a micron.
                         && e.curve
-                            .longer_than(e.t[0].min(e.t[1]), e.t[0].max(e.t[1]), 1e-3)
+                            .longer_than(e.t[0].min(e.t[1]), e.t[0].max(e.t[1]), shortest)
                         && edge_on_bounded(e, &g.surf, bound, 0.0, pool.tol)
                 })
             };
