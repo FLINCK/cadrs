@@ -40,6 +40,9 @@
 //! - `PatternedRadius(a, b, step)`: a patterned circle's (or ellipse's) radius is its seed's.
 //!   Hidden.
 //!
+//! - `Corner(c, p)`: the spline `c` is a curvature-continuous corner round `p` (#578): each
+//!   of its points between its ends is where the corner puts it. Hidden.
+//!
 //! The solver ([`crate::solve`]) turns these into equations.
 
 use serde::{Deserialize, Serialize};
@@ -163,6 +166,10 @@ pub enum ConstraintOf<P, C> {
     Patterned(P, P, crate::pattern::PatternStep),
     /// A patterned circle's or ellipse's radius is its seed's (#346). Hidden.
     PatternedRadius(C, C, crate::pattern::PatternStep),
+    /// The spline is a curvature-continuous corner round the point, its sharp (#578,
+    /// [`crate::entity::curvature_corner`]): the points between its ends lie where the corner
+    /// from its first end round the sharp to its last puts them. Hidden.
+    Corner(C, P),
 }
 
 /// A constraint stored in a sketch.
@@ -216,6 +223,7 @@ impl<P: Copy, C: Copy> ConstraintOf<P, C> {
             Curvature(a, b) => Curvature(fc(a)?, fc(b)?),
             Patterned(a, b, st) => Patterned(fp(a)?, fp(b)?, st),
             PatternedRadius(a, b, st) => PatternedRadius(fc(a)?, fc(b)?, st),
+            Corner(c, p) => Corner(fc(c)?, fp(p)?),
         })
     }
 
@@ -228,7 +236,9 @@ impl<P: Copy, C: Copy> ConstraintOf<P, C> {
             | Vertical(Orient::Points(a, b)) => {
                 vec![a, b]
             }
-            PointOnCurve(p, _) | Midpoint(p, _) | FixPoint(p) | Pierce(p, _) => vec![p],
+            PointOnCurve(p, _) | Midpoint(p, _) | FixPoint(p) | Pierce(p, _) | Corner(_, p) => {
+                vec![p]
+            }
             SymmetricPoints(a, b, _) | Patterned(a, b, _) => vec![a, b],
             Center(p, a, b) | EqualDistance(p, a, b) => vec![p, a, b],
             _ => vec![],
@@ -249,7 +259,7 @@ impl<P: Copy, C: Copy> ConstraintOf<P, C> {
             | Concentric(a, b)
             | Curvature(a, b)
             | PatternedRadius(a, b, _) => vec![a, b],
-            FixCurve(c) | Use(c, _) => vec![c],
+            FixCurve(c) | Use(c, _) | Corner(c, _) => vec![c],
             SymmetricPoints(_, _, l) => vec![l],
             SymmetricCurves(a, b, l) => vec![a, b, l],
             EqualOffset(a, b, c, d) => vec![a, b, c, d],

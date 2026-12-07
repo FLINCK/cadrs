@@ -1,0 +1,43 @@
+// Issue #578: Fillet ▾ → Curvature-continuous fillet. A rectangle; clicking its top-right
+// corner rounds it with a corner that leaves both edges 20 mm from the sharp with no jump in
+// curvature, and opens the distance's box: 16, Enter. Clicking the top-left corner makes one
+// the same size. Pressing on the bottom-right corner and dragging sizes one live.
+Scenario(
+    start: Some("document"),
+    steps: [
+        WaitFor("document-shell"),
+        Click(ui("sketch")),
+        WaitFor("sketch-dialog"),
+        Click(ui("feature-top")),
+        Key("N"),
+        Key("G"),
+        ClickWorld(-45, -25),
+        ClickWorld(45, 25),
+        Key("Escape"),
+        Hover(ui("sketch-fillet-caret")),
+        WaitFor("sketch-variant-curvature-fillet"),
+        Screenshot("01-fillet-menu"),
+        Click(ui("sketch-variant-curvature-fillet")),
+        ClickWorld(45, 25),
+        Screenshot("02-distance-box"),
+        Type("16"),
+        Key("Enter"),
+        ClickWorld(-45, 25),
+        Hover(world(110.5, -81.8)),
+        Wait(3),
+        Screenshot("03-two-corners"),
+        Press(world(45, -25)),
+        MoveWorld(43, -25),
+        MoveWorld(38, -25),
+        MoveWorld(33, -25),
+        Wait(3),
+        Screenshot("04-drag-sizes-live"),
+        Release,
+        Wait(4),
+        Key("Escape"),
+        Key("Escape"),
+        Hover(world(110.5, -81.8)),
+        Wait(3),
+        Screenshot("05-three-corners"),
+    ],
+)

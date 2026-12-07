@@ -467,7 +467,8 @@ pub fn constraint_type(c: &crate::Constraint) -> Option<ItemType> {
         Pierce(_, l) if l.is_point() => ItemType::Projected,
         Pierce(..) => ItemType::Pierce,
         Curvature(..) => ItemType::Curvature,
-        Center(..) | EqualDistance(..) | TextAspect(_) | Patterned(..) | PatternedRadius(..) => {
+        Center(..) | EqualDistance(..) | TextAspect(_) | Patterned(..) | PatternedRadius(..)
+        | Corner(..) => {
             return None;
         }
     })

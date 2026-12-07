@@ -187,6 +187,7 @@ mod tests {
             T::Text,
             T::Fillet,
             T::Chamfer,
+            T::CurvatureFillet,
             T::Trim,
             T::Extend,
             T::Split,

@@ -1208,6 +1208,16 @@ pub fn is_formula(text: &str) -> bool {
     }
 }
 
+/// Whether `text` is one number with its unit, such as "3 in", "-2.5mm" or "45 deg": not a
+/// formula, but kept with a dimension's value all the same, so its editor opens on the unit it
+/// was typed in.
+pub fn is_value_with_unit(text: &str) -> bool {
+    matches!(
+        tokenize(text).as_deref(),
+        Ok([Tok::Num(_), Tok::Unit(_)] | [Tok::Op('-' | '+'), Tok::Num(_), Tok::Unit(_)])
+    )
+}
+
 /// [`eval_with`] of tokens already read.
 fn eval_toks(
     toks: &[Tok],
@@ -1452,6 +1462,15 @@ mod tests {
             assert!(is_formula(formula), "{formula}");
         }
         assert!(!is_formula(""));
+        // One number with its unit is kept as typed, though no formula.
+        for with_unit in ["50 mm", " 2.5cm ", "-5 mm", "3in", "45°"] {
+            assert!(is_value_with_unit(with_unit), "{with_unit}");
+        }
+        for not in [
+            "50", "-5", "", "100/2", "2*20 mm", "#width", "#w mm", "(3 in)",
+        ] {
+            assert!(!is_value_with_unit(not), "{not}");
+        }
     }
 
     #[test]

@@ -109,7 +109,10 @@ pub fn fillet_faces(
     }
     let theta = u1.dot(&u2).clamp(-1.0, 1.0).acos();
     if !(theta > 1e-9 && theta < PI - 1e-9) {
-        return Err(invalid("The faces are tangent: nothing to round"));
+        return Err(KernelError::TangentFaces {
+            op: "fillet",
+            why: "The faces are tangent: nothing to round".into(),
+        });
     }
     // The contacts' distance from the line: the ball must touch each face on the face.
     let d = r / (theta / 2.0).tan();

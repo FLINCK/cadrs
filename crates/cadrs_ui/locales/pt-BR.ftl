@@ -1308,6 +1308,7 @@ sketch-tool-bezier = Curva de Bézier
 sketch-tool-point = Ponto
 sketch-tool-fillet = Filete de esboço
 sketch-tool-chamfer = Chanfro de esboço
+sketch-tool-curvature-fillet = Arredondamento com curvatura contínua
 sketch-tool-trim = Aparar
 sketch-tool-extend = Estender
 sketch-tool-split = Dividir

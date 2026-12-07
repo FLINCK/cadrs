@@ -1308,6 +1308,7 @@ sketch-tool-bezier = Bézierkurve
 sketch-tool-point = Punkt
 sketch-tool-fillet = Skizzenverrundung
 sketch-tool-chamfer = Skizzenfase
+sketch-tool-curvature-fillet = Krümmungsstetige Verrundung
 sketch-tool-trim = Trimmen
 sketch-tool-extend = Verlängern
 sketch-tool-split = Teilen
