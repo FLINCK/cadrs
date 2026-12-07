@@ -1,4 +1,4 @@
-# Literal 1e-N per source file of cadrs_kernel (tests/tolerance_literals.rs); 2023 in all.
+# Literal 1e-N per source file of cadrs_kernel (tests/tolerance_literals.rs); 2022 in all.
 5 src/cadquery/geom.rs
 33 src/cadquery/make.rs
 1 src/cadquery/mod.rs
@@ -69,7 +69,7 @@
 5 src/native/pattern.rs
 23 src/native/pcurve.rs
 31 src/native/polytope.rs
-12 src/native/profile.rs
+11 src/native/profile.rs
 13 src/native/recognize.rs
 2 src/native/region2.rs
 1 src/native/rim_blend.rs

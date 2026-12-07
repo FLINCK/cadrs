@@ -1461,7 +1461,7 @@ fn ray_crossings(p: &Piece, q: &P2) -> i32 {
                 let a = unwrap_near(ang, (p.t0 + p.t1) * 0.5, TAU);
                 // Half-open on the parameter so joints count once.
                 let (lo, hi) = (p.t0, p.t1);
-                if a > lo && a <= hi || (a - lo).abs() < 1e-14 && false {
+                if a > lo && a <= hi {
                     n += 1;
                 }
             }
