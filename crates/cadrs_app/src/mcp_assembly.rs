@@ -585,6 +585,56 @@ mod tests {
         assert!(e.contains("Pedal <1>"), "{e}");
     }
 
+    /// A mate in a studio names a part the studio builds itself: the part is ground for it and
+    /// the instance moves onto it, in one undo step.
+    #[test]
+    fn a_mate_names_the_studios_own_part() {
+        let mut w = two_parts();
+        call(&mut w, Call::AddPartStudio(p(json!({ "name": "Pin" })))).unwrap();
+        let sketch = call(
+            &mut w,
+            Call::AddSketch(p(
+                json!({ "plane": "Top", "part_studio": "Pin", "entities": [
+                { "type": "circle", "cx": 0, "cy": 0, "r": 1 },
+            ] }),
+            )),
+        )
+        .unwrap();
+        call(
+            &mut w,
+            Call::Extrude(p(
+                json!({ "sketch": sketch["sketch"], "depth": 3, "part_studio": "Pin" }),
+            )),
+        )
+        .unwrap();
+        call(
+            &mut w,
+            Call::InsertInstance(p(json!({
+                "assembly": "Part Studio 1", "part_studio": "Pin", "part": "Part 1",
+                "translation": [50, 50, 0],
+            }))),
+        )
+        .unwrap();
+        let n = undo_len(&w);
+        let asm = call(
+            &mut w,
+            Call::AddMate(p(json!({
+                "assembly": "Part Studio 1", "mate_type": "Fastened",
+                "a": { "instance": "Pedal", "origin": [25, 5, 5] },
+                "b": { "instance": "Part 1 <1>", "origin": [0, 0, 0] },
+            }))),
+        )
+        .unwrap();
+        assert_eq!(undo_len(&w), n + 1);
+        assert_eq!(asm["mates"][0]["a"]["instance"], "Pedal");
+        assert_eq!(asm["mates"][0]["a"]["own_part"], true);
+        assert_eq!(asm["instances"].as_array().unwrap().len(), 1, "{asm}");
+        assert_eq!(
+            asm["instances"][0]["translation_mm"],
+            json!([25.0, 5.0, 5.0])
+        );
+    }
+
     /// A mate is listed with its connectors and limits, renamed, moved, suppressed and deleted.
     #[test]
     fn a_mate_is_listed_changed_and_deleted() {

@@ -931,7 +931,8 @@ pub struct ImportFile {
 /// Part Studio's, in mm).
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct MateFrame {
-    /// The instance's name ("link_1 <1>", as get_assembly lists it) or id.
+    /// The instance's name ("link_1 <1>", as get_assembly lists it) or id; or the name of a
+    /// part the studio's own features build ("Part 1"), which the mate makes ground.
     pub instance: String,
     /// The connector's origin, [x, y, z] in mm.
     #[serde(default)]
