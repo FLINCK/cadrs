@@ -317,7 +317,8 @@ fn an_earlier_document_opens_and_is_written_back_the_same() {
     let again = cadrs_core::Store::parse_document(&file.text().unwrap()).unwrap();
     assert_eq!(again.document, file.document);
 
-    // A node of its node view moved: it stays an Assembly, in a version 5 file.
+    // A node of its node view moved: an edit makes it a studio that lists what it places,
+    // which a version 6 file holds.
     let mut moved = file.document.clone();
     let asm = assemblies[0];
     History::default()
@@ -334,11 +335,19 @@ fn an_earlier_document_opens_and_is_written_back_the_same() {
         )
         .unwrap();
     let el = moved.element(asm.id).unwrap();
-    assert!(matches!(el.kind, cadrs_core::ElementKind::Assembly));
+    assert!(matches!(
+        el.kind,
+        cadrs_core::ElementKind::PartStudio { .. }
+    ));
+    assert!(
+        el.features()
+            .iter()
+            .all(|f| matches!(f.kind, cadrs_core::FeatureKind::Placed(_)))
+    );
     assert_eq!(el.node_layout().unwrap().instances.len(), 1);
     assert_eq!(
         cadrs_core::store::written_version(&moved),
-        cadrs_core::store::SCHEMA_VERSION
+        cadrs_core::store::STUDIO_VERSION
     );
 
     // It takes a feature beside its instances, and that too is read back.
@@ -362,8 +371,9 @@ fn an_earlier_document_opens_and_is_written_back_the_same() {
     };
     let read = cadrs_core::Store::parse_document(&mixed.text().unwrap()).unwrap();
     assert_eq!(read.document, d);
+    // (The document's other assemblies stay listed as studios.)
     h.undo(&mut d).unwrap();
-    assert_eq!(d, file.document);
+    assert_eq!(d.element(asm), file.document.element(asm));
 }
 
 /// A new studio `Top` with one instance of the whole Bench, in `configuration` if given.
@@ -847,7 +857,7 @@ fn a_studios_mass_has_its_own_part() {
 #[test]
 fn a_cancelled_sketch_leaves_an_assembly_one() {
     use cadrs_core::commands::{AddSketch, DeleteFeature};
-    use cadrs_core::store::{SCHEMA_VERSION, STUDIO_VERSION, written_version};
+    use cadrs_core::store::{STUDIO_VERSION, written_version};
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/issue191_assembly_tests.ron"
@@ -883,11 +893,9 @@ fn a_cancelled_sketch_leaves_an_assembly_one() {
         },
     )
     .unwrap();
-    assert!(matches!(
-        d.element(asm).unwrap().kind,
-        cadrs_core::ElementKind::Assembly
-    ));
-    assert_eq!(written_version(&d), SCHEMA_VERSION);
+    // (What it places stays listed: a studio, in a version 6 file.)
+    assert!(!d.element(asm).unwrap().has_own_parts());
+    assert_eq!(written_version(&d), STUDIO_VERSION);
     h.undo(&mut d).unwrap();
     assert!(d.element(asm).unwrap().has_own_parts());
 }

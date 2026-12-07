@@ -520,7 +520,42 @@
             (
                 id: ("3e500000-0000-0000-0000-000000000102"),
                 name: "CARBURETOR",
-                kind: Assembly,
+                kind: PartStudio(
+                    features: [
+                        (
+                            id: ("4e3c6163-6564-0000-0000-000000001000"),
+                            name: "MANIFOLD <1>",
+                            kind: Placed((
+                                target: Instance(("3e500000-0000-0000-0000-000000001001")),
+                                name: "MANIFOLD <1>",
+                            )),
+                        ),
+                        (
+                            id: ("28551963-6564-0000-0000-000000001002"),
+                            name: "Fix 1",
+                            kind: Placed((
+                                target: Mate(("58397800-0000-0000-0000-000000001003")),
+                                name: "Fix 1",
+                            )),
+                        ),
+                        (
+                            id: ("4e3c6163-6564-0000-0000-000000001003"),
+                            name: "CARBURETOR_BODY <1>",
+                            kind: Placed((
+                                target: Instance(("3e500000-0000-0000-0000-000000001002")),
+                                name: "CARBURETOR_BODY <1>",
+                            )),
+                        ),
+                        (
+                            id: ("4e3c6163-6564-0000-0000-000000002000"),
+                            name: "Fastened 1",
+                            kind: Placed((
+                                target: Mate(("3e500000-0000-0000-0000-000000002001")),
+                                name: "Fastened 1",
+                            )),
+                        ),
+                    ],
+                ),
                 assembly: (
                     instances: [
                         (
@@ -556,6 +591,14 @@
                         ),
                     ],
                     mates: [
+                        (
+                            id: ("58397800-0000-0000-0000-000000001003"),
+                            name: "Fix 1",
+                            kind: Fix(
+                                instance: ("3e500000-0000-0000-0000-000000001001"),
+                                on: true,
+                            ),
+                        ),
                         (
                             id: ("3e500000-0000-0000-0000-000000002001"),
                             name: "Fastened 1",
@@ -882,7 +925,26 @@
             (
                 id: ("3e500000-0000-0000-0000-000000000104"),
                 name: "FUEL AND POWER TRAIN",
-                kind: Assembly,
+                kind: PartStudio(
+                    features: [
+                        (
+                            id: ("4e3c6163-6564-0000-0000-000000001005"),
+                            name: "DRILL_BODY <1>",
+                            kind: Placed((
+                                target: Instance(("3e500000-0000-0000-0000-000000001004")),
+                                name: "DRILL_BODY <1>",
+                            )),
+                        ),
+                        (
+                            id: ("28551963-6564-0000-0000-000000001007"),
+                            name: "Fix 1",
+                            kind: Placed((
+                                target: Mate(("58397800-0000-0000-0000-000000001006")),
+                                name: "Fix 1",
+                            )),
+                        ),
+                    ],
+                ),
                 assembly: (
                     instances: [
                         (
@@ -900,6 +962,16 @@
                                 translation: (0.0, 0.0, 0.0),
                             ),
                             fixed: true,
+                        ),
+                    ],
+                    mates: [
+                        (
+                            id: ("58397800-0000-0000-0000-000000001006"),
+                            name: "Fix 1",
+                            kind: Fix(
+                                instance: ("3e500000-0000-0000-0000-000000001004"),
+                                on: true,
+                            ),
                         ),
                     ],
                     properties: (

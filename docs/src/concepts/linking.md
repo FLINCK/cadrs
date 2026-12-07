@@ -44,7 +44,7 @@ the tabs that use it. The **Reference manager** shows what can be updated:
 - **Selective update** lists each reference, so you can choose which to update and to which
   version.
 
-An updated instance keeps its position and its mates. A reference can be **pinned** to its
+An updated instance keeps its position and its constraints. A reference can be **pinned** to its
 version, so that updating all leaves it alone.
 
 To see where a document is used, right-click it on the documents page and choose **Used in…**.

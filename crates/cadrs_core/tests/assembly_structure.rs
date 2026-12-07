@@ -62,7 +62,8 @@ impl Ex3 {
     }
 
     fn model(&self, el: ElementId) -> &Assembly {
-        self.doc.element(el).unwrap().assembly_model().unwrap()
+        // (A tab emptied of what it placed is a studio with nothing: read what it holds.)
+        &self.doc.element(el).unwrap().assembly
     }
 
     fn run(&mut self, cmd: &dyn cadrs_core::Command) {
@@ -159,7 +160,8 @@ fn the_ex2_fixture_is_current() {
         .unwrap()
         .assembly_model()
         .unwrap();
-    assert_eq!((asm.instances.len(), asm.mates.len()), (17, 14));
+    // (Fourteen mates and the Fix.)
+    assert_eq!((asm.instances.len(), asm.mates.len()), (17, 15));
 }
 
 #[test]
@@ -192,7 +194,8 @@ fn move_to_new_subassembly_keeps_every_placement_and_takes_the_mates() {
     let parent = ex.model(ex2::ASSEMBLY);
     assert_eq!(parent.instances.len(), 14);
     assert_eq!(parent.instances[2].id, TOP_SUB);
-    assert_eq!(parent.mates.len(), 12);
+    // (Twelve and the Fix.)
+    assert_eq!(parent.mates.len(), 13);
     let group = parent.mate(ex2::GROUP_1).unwrap();
     assert_eq!(group.instances(), vec![ex2::REAR_CAP, ex2::BARREL, TOP_SUB]);
     let rod_mate = parent
@@ -309,7 +312,7 @@ fn ex3_structure_steps() {
     // Listed as `ex3-step8.png` lists them: the fastened ones first (P3B.4 judge).
     assert_eq!(
         ex.names(REAR_SUB_EL),
-        ["Fastened 1", "Fastened 2", "Revolute 1"]
+        ["Fastened 1", "Fastened 2", "Revolute 1", "Fix 1"]
     );
     same_world(&before, &ex.world(ex2::ASSEMBLY));
     // A21.9–A21.10: Piston & Rod and the three O-Ring 0.185 → "Piston subassembly", Fix.
@@ -334,7 +337,7 @@ fn ex3_structure_steps() {
     });
     assert_eq!(
         ex.names(PISTON_SUB_EL),
-        ["Fastened 9", "Fastened 10", "Fastened 11"]
+        ["Fastened 9", "Fastened 10", "Fastened 11", "Fix 1"]
     );
     // The slider now holds a part of the Piston subassembly to one of the Rear Cap's.
     let slider = ex.model(ex2::ASSEMBLY).mate(ex2::SLIDER_1).unwrap().clone();
@@ -350,7 +353,7 @@ fn ex3_structure_steps() {
         at: Some(0),
     });
     assert_eq!(ex.model(ex2::ASSEMBLY).instances[0].id, ex2::REAR_CAP_MOUNT);
-    assert_eq!(ex.names(REAR_SUB_EL), ["Fastened 1", "Fastened 2"]);
+    assert_eq!(ex.names(REAR_SUB_EL), ["Fastened 1", "Fastened 2", "Fix 1"]);
     let rev = ex.model(ex2::ASSEMBLY).mate(ex2::REVOLUTE_1).unwrap();
     assert!(rev.involves(ex2::REAR_CAP_MOUNT) && rev.involves(derive(REAR_SUB, ex2::REAR_CAP)));
     same_world(&before, &ex.world(ex2::ASSEMBLY));
@@ -443,7 +446,8 @@ fn dissolve_restores_the_flat_structure() {
     }
     assert_eq!(flat.mates.len(), old.mates.len() + 1);
     // The tab stays, empty (A17.5).
-    assert!(ex.model(TOP_SUB_EL).instances.is_empty() && ex.model(TOP_SUB_EL).mates.is_empty());
+    let tab = &ex.doc.element(TOP_SUB_EL).unwrap().assembly;
+    assert!(tab.instances.is_empty() && tab.mates.is_empty());
     assert!(ex.resolve(ex2::ASSEMBLY).is_empty());
     ex.h.undo(&mut ex.doc);
     ex.h.undo(&mut ex.doc);
@@ -686,7 +690,7 @@ fn suppressed_instances_are_not_drawn_or_solved() {
     assert!(ex.mass(ex2::ASSEMBLY).mass.unwrap().mass < m0);
     let flat = solver_model(&ex.doc, ex.model(ex2::ASSEMBLY));
     assert!(flat.instance(ex2::RODS[0]).is_none());
-    assert_eq!(flat.mates.len(), 13, "its mate is left out");
+    assert_eq!(flat.mates.len(), 14, "its mate is left out");
     assert!(ex.resolve(ex2::ASSEMBLY).is_empty());
     ex.h.undo(&mut ex.doc);
     assert!((ex.mass(ex2::ASSEMBLY).mass.unwrap().mass - m0).abs() < 1e-12);
@@ -771,7 +775,8 @@ fn folders_in_both_lists() {
         folder: f,
     });
     assert_eq!(ex.model(el).instances.len(), 13);
-    assert_eq!(ex.model(el).mates.len(), 10);
+    // (Ten and the Fix.)
+    assert_eq!(ex.model(el).mates.len(), 11);
     assert!(ex.model(el).folders.is_empty());
     ex.h.undo(&mut ex.doc);
     assert_eq!(ex.doc, before);
@@ -807,7 +812,8 @@ fn folders_in_both_lists() {
         list: FolderList::Mates,
         folder: mf,
     });
-    assert_eq!(ex.model(el).mates.len(), 3);
+    // (The three that are not Fastened, and the Fix.)
+    assert_eq!(ex.model(el).mates.len(), 4);
     // Moving an instance into a subassembly takes it out of its folder.
     ex.h.undo(&mut ex.doc);
     ex.run(&MoveToNewSubassembly {

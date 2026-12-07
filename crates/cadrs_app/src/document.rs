@@ -6082,11 +6082,6 @@ fn on_feature_context_menu(
                 .disabled(editing || in_dialog),
         );
     }
-    menu = menu.separator().item(
-        MenuItem::new("feature-delete", tr("common-delete"))
-            .icon("remove-circle")
-            .disabled(editing),
-    );
     // An instance's or a constraint's entry: what is about a feature's geometry goes, and an
     // instance's gets Hide and Fix.
     let placed = doc.as_deref().and_then(|d| {
@@ -6122,9 +6117,18 @@ fn on_feature_context_menu(
             } else {
                 MenuItem::new("placed-fix", tr("asm-menu-fix"))
             };
-            menu = menu.separator().item(hide).item(fix.icon("constraint-fix"));
+            menu = menu
+                .separator()
+                .item(MenuItem::new("placed-go-to", tr("asm-go-to-part")))
+                .item(hide)
+                .item(fix.icon("constraint-fix"));
         }
     }
+    menu = menu.separator().item(
+        MenuItem::new("feature-delete", tr("common-delete"))
+            .icon("remove-circle")
+            .disabled(editing),
+    );
     let anchor = open_context_menu(&mut commands, ev.position, menu.build(&theme));
     commands
         .entity(anchor)
@@ -6186,6 +6190,13 @@ fn on_feature_menu_action(
         "feature-zoom-to" => {
             commands.queue(move |world: &mut World| crate::feature_menu::zoom_to_feature(world, id))
         }
+        "placed-go-to" => commands.queue(move |world: &mut World| {
+            if let Some(cadrs_core::assembly::placed::Placed::Instance(i)) =
+                placed_target(world.resource::<ActiveDocument>(), id)
+            {
+                crate::assembly::menu::go_to_part(world, i);
+            }
+        }),
         "placed-hide" | "placed-show" | "placed-fix" | "placed-unfix" => {
             let item = ev.item.clone();
             commands.queue(move |world: &mut World| {

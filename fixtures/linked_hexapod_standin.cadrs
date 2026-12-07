@@ -16,7 +16,34 @@
             (
                 id: ("91570000-0000-0000-0000-000000000121"),
                 name: "Hexapod",
-                kind: Assembly,
+                kind: PartStudio(
+                    features: [
+                        (
+                            id: ("e13b6163-6564-0000-0000-000000001010"),
+                            name: "Baseplate <1>",
+                            kind: Placed((
+                                target: Instance(("91570000-0000-0000-0000-000000001011")),
+                                name: "Baseplate <1>",
+                            )),
+                        ),
+                        (
+                            id: ("e13b6163-6564-0000-0000-000000001013"),
+                            name: "Topplate <1>",
+                            kind: Placed((
+                                target: Instance(("91570000-0000-0000-0000-000000001012")),
+                                name: "Topplate <1>",
+                            )),
+                        ),
+                        (
+                            id: ("87521963-6564-0000-0000-000000001012"),
+                            name: "Fix 1",
+                            kind: Placed((
+                                target: Mate(("f73e7800-0000-0000-0000-000000001013")),
+                                name: "Fix 1",
+                            )),
+                        ),
+                    ],
+                ),
                 assembly: (
                     instances: [
                         (
@@ -48,6 +75,16 @@
                             pose: (
                                 rotation: ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)),
                                 translation: (0.0, 0.0, 116.0),
+                            ),
+                        ),
+                    ],
+                    mates: [
+                        (
+                            id: ("f73e7800-0000-0000-0000-000000001013"),
+                            name: "Fix 1",
+                            kind: Fix(
+                                instance: ("91570000-0000-0000-0000-000000001011"),
+                                on: true,
                             ),
                         ),
                     ],

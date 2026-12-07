@@ -8,7 +8,7 @@ buttons that belong to the document as a whole:
 - The **toolbar** under it: the tools of the active tab. Its first button shows or hides the
   feature list.
 - The **feature list** on the left: a Part Studio's features and parts, or an assembly's
-  instances and mates.
+  instances and constraints.
 - The **view** in the middle, with the view ball in its bottom right corner.
 - The **tab bar** at the bottom: the document's tabs and, at its right end, the view tools, from
   **Section view** to **View options**.
@@ -84,7 +84,7 @@ See [Editing together](../under-the-hood/editing-together.md) and
 ## Feature list
 
 The list on the left of the view holds a Part Studio's features and parts, or an assembly's
-instances and mates.
+instances and constraints.
 
 - The small triangle in the list's top left corner hides the list, and the view takes its room.
 - The small button left in its place shows the list again.
@@ -148,8 +148,8 @@ configuration shown.
   one to an input of this studio and the instance follows it. Its **Enabled** socket suppresses
   the instance when the wired value is off. **Show its nodes** opens the node into a box with
   the source studio's own network inside (its inputs on the left, its features, instances and
-  mates along their wires, its parts last), and **Hide its nodes** closes it to one node again.
-- A mate is a node between the instances it holds, with sockets for its offsets and angle and an
+  constraints along their wires, its parts last), and **Hide its nodes** closes it to one node again.
+- A constraint is a node between the instances it holds, with sockets for its offsets and angle and an
   **Enabled** socket.
 - The **Parts** node lists what the studio ends with: the parts its features build, then its
   instances.
@@ -160,7 +160,7 @@ kept with the Part Studio and can be undone.
 
 ## Filter by name
 
-A studio's instances and mates are rows of its feature list, after the features.
+A studio's instances and constraints are rows of its feature list, after the features.
 
 - **Filter by name**, under the list, narrows them to the rows whose names match.
 - **New folder** puts the selected instances in a folder.
@@ -228,7 +228,7 @@ measures the selected parts, or in an assembly the selected instances.
 - Mass, centre of mass and inertia need a material on every part measured. A part without one
   is named in red.
 - **Face**: the **Area** and **Centroid** of the selected faces.
-- **Mate connector for reference frame** gives the centre of mass and the inertia in that
+- **Connector for reference frame** gives the centre of mass and the inertia in that
   connector's frame, and **Override** takes a mass you type instead of the materials'.
 
 Several parts are measured together, as one body. While the panel shows a mass, the centre of
@@ -247,7 +247,7 @@ Studio or an assembly, under the loads you give them.
   factor**, and **Deformation** draws them undeformed, as they deform, or exaggerated.
 
 Hover the model to read the value at a point. When the model or its loads change, the results
-are out of date until you solve again. In an assembly, a mate with **Simulation connection**
+are out of date until you solve again. In an assembly, a constraint with **Simulation connection**
 checked bonds its two parts.
 
 ## Sheet metal table and flat view
@@ -421,7 +421,7 @@ BOM**, **Properties…**, **Assign material…** and **Generate next part number
 ## Exploded views
 
 Exploded views opens the panel of an assembly's exploded views: its instances moved apart in
-steps, to show how it goes together. The mates and the instances' real positions don't change.
+steps, to show how it goes together. The constraints and the instances' real positions don't change.
 
 - **Add exploded view** makes one and opens it for editing.
 - For a step, select instances, choose to move along or rotate about **X**, **Y** or **Z**, type
@@ -435,13 +435,13 @@ in the list loads it to be changed. **Export image…** saves a picture of the v
 
 ## Named positions
 
-Named positions opens the panel of an assembly's saved positions: the values of its mates, kept
+Named positions opens the panel of an assembly's saved positions: the values of its constraints, kept
 under a name so that the assembly can return to them.
 
-- **Add position** saves the mates' current values as a new row.
+- **Add position** saves the constraints' current values as a new row.
 - **Apply**, or a double-click on the row, moves the assembly to that position. It is one undo
   step.
-- Each mate has a column. Type in a cell to change the value a position keeps for that mate.
+- Each constraint has a column. Type in a cell to change the value a position keeps for that constraint.
 - Right-click a row for **Update to current position**, **Rename** and **Delete**.
 
 A check marks the position the assembly is in now.

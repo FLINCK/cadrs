@@ -407,7 +407,12 @@ impl Element {
 
     /// Whether the studio builds parts of its own beside its instances.
     pub fn has_own_parts(&self) -> bool {
-        self.is_studio() && !self.features().is_empty()
+        // (The entries for what it places are not parts of its own.)
+        self.is_studio()
+            && self
+                .features()
+                .iter()
+                .any(|f| !matches!(f.kind, FeatureKind::Placed(_)))
     }
 
     /// The feature list as the user sees it. A rebuild takes [`Self::active_features`] or

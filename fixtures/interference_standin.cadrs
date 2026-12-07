@@ -1,5 +1,5 @@
 (
-    version: 4,
+    version: 5,
     meta: (
         created: 1790553600,
         modified: 1790553600,
@@ -16,7 +16,58 @@
             (
                 id: ("3b090000-0000-0000-0000-00000000010e"),
                 name: "Interference Assembly",
-                kind: Assembly,
+                kind: PartStudio(
+                    features: [
+                        (
+                            id: ("4b656163-6564-0000-0000-00000000100a"),
+                            name: "Block <1>",
+                            kind: Placed((
+                                target: Instance(("3b090000-0000-0000-0000-00000000100b")),
+                                name: "Block <1>",
+                            )),
+                        ),
+                        (
+                            id: ("4b656163-6564-0000-0000-00000000100d"),
+                            name: "Block <2>",
+                            kind: Placed((
+                                target: Instance(("3b090000-0000-0000-0000-00000000100c")),
+                                name: "Block <2>",
+                            )),
+                        ),
+                        (
+                            id: ("4b656163-6564-0000-0000-00000000100c"),
+                            name: "Plate <1>",
+                            kind: Placed((
+                                target: Instance(("3b090000-0000-0000-0000-00000000100d")),
+                                name: "Plate <1>",
+                            )),
+                        ),
+                        (
+                            id: ("4b656163-6564-0000-0000-00000000100f"),
+                            name: "Pin <1>",
+                            kind: Placed((
+                                target: Instance(("3b090000-0000-0000-0000-00000000100e")),
+                                name: "Pin <1>",
+                            )),
+                        ),
+                        (
+                            id: ("2d0c1963-6564-0000-0000-000000001008"),
+                            name: "Fix 1",
+                            kind: Placed((
+                                target: Mate(("5d607800-0000-0000-0000-000000001009")),
+                                name: "Fix 1",
+                            )),
+                        ),
+                        (
+                            id: ("2d0c1963-6564-0000-0000-00000000100e"),
+                            name: "Fix 2",
+                            kind: Placed((
+                                target: Mate(("5d607800-0000-0000-0000-00000000100f")),
+                                name: "Fix 2",
+                            )),
+                        ),
+                    ],
+                ),
                 assembly: (
                     instances: [
                         (
@@ -79,6 +130,24 @@
                             pose: (
                                 rotation: ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)),
                                 translation: (130.0, 20.0, -8.0),
+                            ),
+                        ),
+                    ],
+                    mates: [
+                        (
+                            id: ("5d607800-0000-0000-0000-000000001009"),
+                            name: "Fix 1",
+                            kind: Fix(
+                                instance: ("3b090000-0000-0000-0000-00000000100b"),
+                                on: true,
+                            ),
+                        ),
+                        (
+                            id: ("5d607800-0000-0000-0000-00000000100f"),
+                            name: "Fix 2",
+                            kind: Fix(
+                                instance: ("3b090000-0000-0000-0000-00000000100d"),
+                                on: true,
                             ),
                         ),
                     ],

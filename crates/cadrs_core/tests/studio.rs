@@ -238,7 +238,7 @@ fn an_assembly_of_an_earlier_document_takes_features() {
     let asm = doc
         .elements
         .iter()
-        .find(|e| matches!(e.kind, cadrs_core::ElementKind::Assembly))
+        .find(|e| !e.assembly.instances.is_empty())
         .expect("the sample's assembly")
         .id;
     let before = doc.element(asm).unwrap().assembly.clone();
@@ -253,12 +253,16 @@ fn an_assembly_of_an_earlier_document_takes_features() {
     )
     .unwrap();
     let el = doc.element(asm).unwrap();
-    assert_eq!(el.features().len(), 1);
+    let own = |el: &cadrs_core::Element| {
+        el.features()
+            .iter()
+            .filter(|f| !matches!(f.kind, cadrs_core::FeatureKind::Placed(_)))
+            .count()
+    };
+    assert_eq!(own(el), 1);
     assert_eq!(el.assembly_model(), Some(&before));
     // Undo gives the assembly back as it was.
     h.undo(&mut doc).unwrap();
-    assert!(matches!(
-        doc.element(asm).unwrap().kind,
-        cadrs_core::ElementKind::Assembly
-    ));
+    assert_eq!(own(doc.element(asm).unwrap()), 0);
+    assert_eq!(doc.element(asm).unwrap().assembly_model(), Some(&before));
 }

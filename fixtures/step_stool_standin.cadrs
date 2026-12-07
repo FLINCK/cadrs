@@ -16,7 +16,50 @@
             (
                 id: ("3b070000-0000-0000-0000-000000000201"),
                 name: "Step Stool Assembly",
-                kind: Assembly,
+                kind: PartStudio(
+                    features: [
+                        (
+                            id: ("4b6b6163-6564-0000-0000-000000001000"),
+                            name: "Large Frame Bar <1>",
+                            kind: Placed((
+                                target: Instance(("3b070000-0000-0000-0000-000000001001")),
+                                name: "Large Frame Bar <1>",
+                            )),
+                        ),
+                        (
+                            id: ("4b6b6163-6564-0000-0000-000000001003"),
+                            name: "Base Frame Bar <1>",
+                            kind: Placed((
+                                target: Instance(("3b070000-0000-0000-0000-000000001002")),
+                                name: "Base Frame Bar <1>",
+                            )),
+                        ),
+                        (
+                            id: ("4b6b6163-6564-0000-0000-000000001002"),
+                            name: "Cross Bar <1>",
+                            kind: Placed((
+                                target: Instance(("3b070000-0000-0000-0000-000000001003")),
+                                name: "Cross Bar <1>",
+                            )),
+                        ),
+                        (
+                            id: ("2d021963-6564-0000-0000-000000001002"),
+                            name: "Fix 1",
+                            kind: Placed((
+                                target: Mate(("5d6e7800-0000-0000-0000-000000001003")),
+                                name: "Fix 1",
+                            )),
+                        ),
+                        (
+                            id: ("4b6b6163-6564-0000-0000-000000002000"),
+                            name: "Fastened 1",
+                            kind: Placed((
+                                target: Mate(("3b070000-0000-0000-0000-000000002001")),
+                                name: "Fastened 1",
+                            )),
+                        ),
+                    ],
+                ),
                 assembly: (
                     instances: [
                         (
@@ -67,6 +110,14 @@
                         ),
                     ],
                     mates: [
+                        (
+                            id: ("5d6e7800-0000-0000-0000-000000001003"),
+                            name: "Fix 1",
+                            kind: Fix(
+                                instance: ("3b070000-0000-0000-0000-000000001001"),
+                                on: true,
+                            ),
+                        ),
                         (
                             id: ("3b070000-0000-0000-0000-000000002001"),
                             name: "Fastened 1",

@@ -577,6 +577,11 @@ impl Menu {
         self
     }
 
+    /// Adds `item` when `on`.
+    pub fn item_if(self, on: bool, item: MenuItem) -> Self {
+        if on { self.item(item) } else { self }
+    }
+
     /// Takes the items named in `names` out, and the separators left with nothing between
     /// them or at an end.
     pub fn without(mut self, names: &[&str]) -> Self {

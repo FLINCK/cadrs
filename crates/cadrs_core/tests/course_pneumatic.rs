@@ -586,12 +586,13 @@ fn ex2_pneumatic_cylinder_mass_properties() {
             None,
         );
     }
-    // The end state: 17 instances, 14 mates in creation order.
+    // The end state: 17 instances, the Fix and 14 mates in creation order.
     assert_eq!(ex.model().instances.len(), 17);
     let names: Vec<&str> = ex.model().mates.iter().map(|m| m.name.as_str()).collect();
     assert_eq!(
         names,
         [
+            "Fix 1",
             "Group 1",
             "Revolute 1",
             "Fastened 1",

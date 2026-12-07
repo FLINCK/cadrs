@@ -172,7 +172,15 @@ pub fn open_modeling_menu(world: &mut World, at: Vec2, pick: Option<Pick>) {
                 "viewport-zoom-to-fit",
                 tr("common-zoom-to-fit"),
             )),
-        MenuTarget::Face(..) => {
+        MenuTarget::Face(part, _) => {
+            // A placed part: where it comes from.
+            let placed = world
+                .get_resource::<crate::ActiveDocument>()
+                .and_then(|d| d.active_element()?.studio_assembly())
+                .is_some_and(|a| {
+                    a.instance(cadrs_core::assembly::InstanceId::of_part(part))
+                        .is_some()
+                });
             let m = menu
                 .item(
                     MenuItem::new("viewport-new-sketch", tr("view-ctx-new-sketch"))
@@ -196,6 +204,10 @@ pub fn open_modeling_menu(world: &mut World, at: Vec2, pick: Option<Pick>) {
                     "viewport-find-part",
                     tr("view-ctx-find-in-parts-list"),
                 ))
+                .item_if(
+                    placed,
+                    MenuItem::new("viewport-go-to-part", tr("asm-go-to-part")),
+                )
                 .separator()
                 .item(section.clone().icon("section-view"))
                 // P3F.2 (P3.2): a flat face as DXF or DWG, for cutting machines.
@@ -541,6 +553,12 @@ fn act(world: &mut World, target: MenuTarget, item: &str) {
         }
         ("viewport-find-part", MenuTarget::Face(part, _)) => {
             crate::parts_list::reveal_part(world, part);
+        }
+        ("viewport-go-to-part", MenuTarget::Face(part, _)) => {
+            crate::assembly::menu::go_to_part(
+                world,
+                cadrs_core::assembly::InstanceId::of_part(part),
+            );
         }
         ("viewport-part-material", MenuTarget::Face(part, _)) => {
             crate::material_dialog::open_material_dialog(world, vec![part]);

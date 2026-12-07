@@ -1,5 +1,5 @@
 (
-    version: 4,
+    version: 5,
     meta: (
         created: 1790553600,
         modified: 1790553600,
@@ -16,7 +16,34 @@
             (
                 id: ("3b090000-0000-0000-0000-000000000117"),
                 name: "Assembly 1",
-                kind: Assembly,
+                kind: PartStudio(
+                    features: [
+                        (
+                            id: ("4b656163-6564-0000-0000-000000001014"),
+                            name: "Base <1>",
+                            kind: Placed((
+                                target: Instance(("3b090000-0000-0000-0000-000000001015")),
+                                name: "Base <1>",
+                            )),
+                        ),
+                        (
+                            id: ("4b656163-6564-0000-0000-000000001017"),
+                            name: "Cover <1>",
+                            kind: Placed((
+                                target: Instance(("3b090000-0000-0000-0000-000000001016")),
+                                name: "Cover <1>",
+                            )),
+                        ),
+                        (
+                            id: ("2d0c1963-6564-0000-0000-000000001015"),
+                            name: "Fix 1",
+                            kind: Placed((
+                                target: Mate(("5d607800-0000-0000-0000-000000001014")),
+                                name: "Fix 1",
+                            )),
+                        ),
+                    ],
+                ),
                 assembly: (
                     instances: [
                         (
@@ -49,6 +76,16 @@
                                 translation: (0.0, 0.0, 0.0),
                             ),
                             fixed: true,
+                        ),
+                    ],
+                    mates: [
+                        (
+                            id: ("5d607800-0000-0000-0000-000000001014"),
+                            name: "Fix 1",
+                            kind: Fix(
+                                instance: ("3b090000-0000-0000-0000-000000001016"),
+                                on: true,
+                            ),
                         ),
                     ],
                 ),

@@ -85,7 +85,7 @@ available.
 ## Variable
 
 A Variable is a feature that gives a value a name. The features below it in a Part Studio's
-feature list, or the mates below it in an assembly's **Mate Features**, can use it as `#name`.
+feature list, or the constraints below it in an assembly's **Constraints**, can use it as `#name`.
 
 - The tabs set the type: **Length**, **Angle**, **Number**, or **Any**, which takes whatever the
   value gives.
@@ -97,7 +97,7 @@ feature list, or the mates below it in an assembly's **Mate Features**, can use 
 
 The feature is listed as `#name`. Double-click it to change its value: every dimension and
 feature that uses it follows, as one undo step. In an assembly the Variable joins the end of
-**Mate Features**, and mate offsets take it.
+**Constraints**, and constraint offsets take it.
 
 Typing `#` in a value lists the variables that can be used there with their values; keep typing
 to narrow the list, then press <kbd>Enter</kbd> or click one. In a Part Studio the list ends

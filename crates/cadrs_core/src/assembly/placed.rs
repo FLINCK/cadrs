@@ -57,6 +57,10 @@ pub fn listed(doc: &Document) -> Vec<(crate::ids::ElementId, Vec<Placed>)> {
         .collect()
 }
 
+/// What an entry's id differs from its target's by, and a Fix's from its instance's.
+const ENTRY: u128 = 0x706c_6163_6564_0000_0000_0000_0000_0001;
+const FIX: u128 = 0x6669_7800_0000_0000_0000_0000_0000_0002;
+
 fn suppressed_mut(asm: &mut Assembly, target: Placed) -> Option<&mut bool> {
     match target {
         Placed::Instance(i) => asm
@@ -125,7 +129,7 @@ fn fix_constraints(asm: &mut Assembly) {
     for instance in new {
         let name = super::mate::next_name(&asm.mates, "Fix");
         asm.mates.push(MateFeature::new(
-            MateId::new(),
+            MateId(uuid::Uuid::from_u128(instance.0.as_u128() ^ FIX)),
             name,
             MateKind::Fix { instance, on: true },
         ));
@@ -289,8 +293,13 @@ pub fn sync_after(doc: &mut Document, before: &[(crate::ids::ElementId, Vec<Plac
                     }
                 }
                 None => {
+                    // (Its id from its target's: the same document every time it is made.)
+                    let of = match target {
+                        Placed::Instance(i) => i.0,
+                        Placed::Mate(m) => m.0,
+                    };
                     let f = Feature::new(
-                        FeatureId::new(),
+                        FeatureId(uuid::Uuid::from_u128(of.as_u128() ^ ENTRY)),
                         name.clone(),
                         FeatureKind::Placed(PlacedFeature {
                             target: *target,
@@ -374,7 +383,7 @@ pub fn sync_after(doc: &mut Document, before: &[(crate::ids::ElementId, Vec<Plac
                 _ => None,
             })
             .collect();
-        for (n, instance, active) in fixes {
+        for (n, _, active) in fixes {
             if let MateKind::Fix { on, .. } = &mut el.assembly.mates[n].kind {
                 *on = active;
             }

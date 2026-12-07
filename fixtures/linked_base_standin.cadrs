@@ -236,7 +236,26 @@
             (
                 id: ("3a610000-0000-0000-0000-000000000902"),
                 name: "Assembly 1",
-                kind: Assembly,
+                kind: PartStudio(
+                    features: [
+                        (
+                            id: ("4a0d6163-6564-0000-0000-000000000920"),
+                            name: "Base <1>",
+                            kind: Placed((
+                                target: Instance(("3a610000-0000-0000-0000-000000000921")),
+                                name: "Base <1>",
+                            )),
+                        ),
+                        (
+                            id: ("2c641963-6564-0000-0000-000000000922"),
+                            name: "Fix 1",
+                            kind: Placed((
+                                target: Mate(("5c087800-0000-0000-0000-000000000923")),
+                                name: "Fix 1",
+                            )),
+                        ),
+                    ],
+                ),
                 assembly: (
                     instances: [
                         (
@@ -254,6 +273,16 @@
                                 translation: (0.0, 0.0, 0.0),
                             ),
                             fixed: true,
+                        ),
+                    ],
+                    mates: [
+                        (
+                            id: ("5c087800-0000-0000-0000-000000000923"),
+                            name: "Fix 1",
+                            kind: Fix(
+                                instance: ("3a610000-0000-0000-0000-000000000921"),
+                                on: true,
+                            ),
                         ),
                     ],
                 ),

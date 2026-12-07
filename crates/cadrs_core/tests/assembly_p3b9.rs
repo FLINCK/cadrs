@@ -473,7 +473,7 @@ mod documents {
             inst.name(&assembly::source_part_name(&doc, &inst.source, None)),
             "Long Screw <1>"
         );
-        assert_eq!(asm.mates.len(), 1);
+        assert_eq!(asm.mates.iter().filter(|m| m.mate().is_some()).count(), 1);
         let b = builds(&doc);
         let solids = assembly::source_solids(&asm, |e| b.get(&e).cloned());
         let sol = assembly::solve(&asm, &solids, &Default::default());
@@ -511,7 +511,8 @@ mod documents {
                 .assembly_model()
                 .unwrap()
                 .mates
-                .is_empty()
+                .iter()
+                .all(|m| m.mate().is_none())
         );
     }
 
@@ -618,7 +619,8 @@ mod documents {
             "undo removes the relation"
         );
         let asm = doc.element(asm_el).unwrap().assembly_model().unwrap();
-        assert_eq!(structure::solver_model(&doc, asm).mates.len(), 7);
+        // (The seven mates and the two Fixes.)
+        assert_eq!(structure::solver_model(&doc, asm).mates.len(), 9);
     }
 
     #[test]

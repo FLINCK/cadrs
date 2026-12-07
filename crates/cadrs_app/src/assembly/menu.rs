@@ -1538,6 +1538,28 @@ fn show_preset(world: &mut World, element: ElementId) -> ElementId {
 
 /// **Switch to** (A4.6, X11): the instance's Part Studio becomes the active tab with its part
 /// selected (highlighted); a subassembly's tab opens.
+/// **Go to part**: where an instance comes from, opened: its tab of this document, or the
+/// document it is linked from.
+pub fn go_to_part(world: &mut World, instance: InstanceId) {
+    let doc = world.resource::<ActiveDocument>();
+    let Some(el) = doc.active_element() else {
+        return;
+    };
+    let linked = el
+        .studio_assembly()
+        .and_then(|a| a.instance(instance))
+        .is_some_and(|i| i.link.is_some());
+    if linked {
+        let element = el.id;
+        crate::linked_session::open_site(
+            world,
+            cadrs_core::link_update::RefSite::Instance { element, instance },
+        );
+    } else {
+        switch_to(world, instance);
+    }
+}
+
 pub fn switch_to(world: &mut World, instance: InstanceId) {
     let Some(source) = world
         .resource::<ActiveDocument>()

@@ -33,22 +33,22 @@ In cadrs, **Shift+/** (or the app menu's **Keyboard shortcuts**) opens this list
 | <kbd>H</kbd> | Hide or show the selection |
 | <kbd>Shift</kbd>+<kbd>N</kbd> | Rename |
 | <kbd>Shift</kbd>+<kbd>S</kbd> | Sketch |
-| <kbd>K</kbd> | Show or hide mate connectors |
-| <kbd>Ctrl</kbd>+<kbd>M</kbd> | Mate connector |
+| <kbd>K</kbd> | Show or hide connectors |
+| <kbd>Ctrl</kbd>+<kbd>M</kbd> | Connector |
 | <kbd>Ctrl</kbd>+<kbd>G</kbd> | Put the selected features in a new folder |
 
 ## Assembly
 
 | Keys | Action |
 | --- | --- |
-| <kbd>M</kbd> | Fastened mate |
+| <kbd>M</kbd> | Fastened constraint |
 | <kbd>I</kbd> | Insert parts and assemblies |
 | <kbd>Y</kbd> | Hide the instance under the pointer |
 | <kbd>Shift</kbd>+<kbd>Y</kbd> | Show all instances |
-| <kbd>Ctrl</kbd>+<kbd>M</kbd> | Mate connector |
-| <kbd>J</kbd> | Show or hide mates |
-| <kbd>K</kbd> | Show or hide mate connectors |
-| <kbd>H</kbd> | Toggle show-mates mode |
+| <kbd>Ctrl</kbd>+<kbd>M</kbd> | Connector |
+| <kbd>J</kbd> | Show or hide constraints |
+| <kbd>K</kbd> | Show or hide connectors |
+| <kbd>H</kbd> | Toggle show-constraints mode |
 
 ## 3D view
 

@@ -30,7 +30,7 @@ a frame's path.
 - The first list chooses how the helix is placed:
   - **Cylinder/Cone** follows a **Cylindrical or conical face**, taking its radius and height
     from the face. On a cone the radius changes along the way.
-  - **Axis** runs around an axis: a sketch line, an edge, a cylindrical face, a mate connector or
+  - **Axis** runs around an axis: a sketch line, an edge, a cylindrical face, a connector or
     an origin axis. You give it a **Radius**.
   - **Circle** starts from a circle and takes the circle's radius.
 - The arrow beside the selection starts the helix at the other end.
@@ -211,7 +211,7 @@ appear under **Composite parts** in the Parts list.
 
 Publish geometry packs the references a top-down design passes down into one named package,
 which another Part Studio brings in with a single pick in [Derived](#derived). A skeleton Part
-Studio holds the hard points of a whole machine (mate connectors, a few sketches, rough space
+Studio holds the hard points of a whole machine (connectors, a few sketches, rough space
 claims). It publishes one package for each area: the front suspension gets the front wheels,
 the vehicle's coordinate system and the steering axis; the skid plate gets the inside faces of
 the chassis rails and the sketches where its links join. Each detailed Part Studio derives only
@@ -221,21 +221,21 @@ its package, so its references all come from one place and it can't refer back u
 - **Surfaces and faces** copies faces (as surfaces).
 - **Bodies** copies whole parts. With this list active, clicking a face picks its part.
 - **Curves and edges** copies edges as one curve.
-- **Sketches** and **Mate connectors** name sketches and mate connectors of the Part Studio.
+- **Sketches** and **Connectors** name sketches and connectors of the Part Studio.
 
 Whichever list is active, a pick goes in the list for what it is. The faces and bodies become
 one part, listed under **Composite parts** and drawn see-through in magenta. The edges become a
-curve, drawn like a helix. The faces, parts, sketches and mate connectors you picked stay as
+curve, drawn like a helix. The faces, parts, sketches and connectors you picked stay as
 they were.
 
 In a Derived feature, each package of the source is a row of its own: tick it to bring in its
-part, curve, sketches and mate connectors together, placed like everything else it derives. When
+part, curve, sketches and connectors together, placed like everything else it derives. When
 the package changes upstream (a reference added to it), every Part Studio deriving it follows:
 at once from a tab of this document, at the next update from a version.
 
 ## Derived
 
-Derived brings parts, sketches, planes and mate connectors of another Part Studio into this one,
+Derived brings parts, sketches, planes and connectors of another Part Studio into this one,
 or a PCB Studio board with its components. A tab of this document follows its edits as you make
 them. A version, of this document or another, stays as it was until you update it (see [Using
 one document in another](../concepts/linking.md)).
@@ -245,11 +245,11 @@ one document in another](../concepts/linking.md)).
   chosen, **Change** picks another.
 - **Derive**: **Part Studio (every part, sketch and plane)**, or tick the items you want one by
   one.
-- **Locations**: mate connectors of this Part Studio, or its origin. Each location gets a copy.
+- **Locations**: connectors of this Part Studio, or its origin. Each location gets a copy.
   Left empty, one copy goes at the origin.
-- **Placement**: **Base origin** puts the source's origin on each location, and **Base mate
-  connector** uses one of the source's mate connectors instead.
-- **Include mate connectors** brings the source's mate connectors along. **Include properties**
+- **Placement**: **Base origin** puts the source's origin on each location, and **Base
+  connector** uses one of the source's connectors instead.
+- **Include connectors** brings the source's connectors along. **Include properties**
   brings every property. Without it, only the name, material and appearance come over.
 
 A Part Studio can't derive itself, the same Part Studio twice, or a chain that leads back to
@@ -262,7 +262,7 @@ is **All**, **Top**, **Bottom** or **None**, or pick them one by one, and **Incl
 off the board** adds the parts outside the outline. Without a location the board sits on the
 plane of the sketch it was made from. **Board point on the location** (**Fixed**, **Origin**,
 **Centre** or **Footprint**) and **Board face on the location** (**Bottom face** or **Top face**)
-set how it sits on a mate connector. **Show the mask, copper and silkscreen** draws the board's
+set how it sits on a connector. **Show the mask, copper and silkscreen** draws the board's
 layers.
 
 In the feature list a Derived row opens to show what it brought in. For a source at a version,
