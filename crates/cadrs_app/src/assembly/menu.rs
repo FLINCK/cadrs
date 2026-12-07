@@ -116,15 +116,12 @@ fn names(world: &World, instance: InstanceId) -> (String, String, String) {
 /// The instance menu. `handle` is where it was opened: the list (`None`), the view (`View`),
 /// or a triad handle (its own items first).
 /// The instance menu's items left out since a studio's instances are entries of its feature
-/// list (suppressed, put in folders and found there), and the ones few reached for: one comes
-/// back by leaving this list.
+/// list (suppressed, put in folders and found there), and the view's own that every menu
+/// repeated: one comes back by leaving this list.
 const RETIRED: &[&str] = &[
     "asm-suppress",
     "asm-unsuppress",
     "asm-folder",
-    "asm-move-to-new",
-    "asm-empty-sub",
-    "asm-dissolve",
     "asm-hide-all",
     "asm-show-mates",
     "asm-hide-mates",
@@ -133,12 +130,6 @@ const RETIRED: &[&str] = &[
     "asm-select-same-part",
     "asm-find",
     "asm-clear-selection",
-    "asm-where-used",
-    "asm-interference",
-    "asm-interference-all",
-    "asm-connector",
-    "asm-drawing",
-    "asm-drawing-asm",
     "asm-zoom-fit",
     "asm-isometric",
     "asm-show-all",

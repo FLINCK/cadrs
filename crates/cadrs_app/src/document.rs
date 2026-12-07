@@ -5729,10 +5729,11 @@ fn on_feature_context_menu(
     doc: Option<Res<ActiveDocument>>,
     session: Option<Res<SketchSession>>,
     extrude: Option<Res<crate::extrude::ExtrudeSession>>,
-    (cache, shown_dims, log): (
+    (cache, shown_dims, log, units): (
         Res<crate::parts::PartCache>,
         Res<crate::feature_menu::ShownDimensions>,
         Res<crate::history_panel::DocLog>,
+        Res<crate::WorkspaceUnits>,
     ),
     (mut tabs, mut clipboard): (
         ResMut<crate::tab_clipboard::TabClipboard>,
@@ -6095,6 +6096,20 @@ fn on_feature_context_menu(
             cadrs_core::assembly::placed::Placed::Mate(_) => Some(None),
         }
     });
+    // A constraint's own: its limits, Reset and Animate.
+    let constraint = doc.as_deref().and_then(|d| match placed_target(d, row.0)? {
+        cadrs_core::assembly::placed::Placed::Mate(m) => {
+            crate::assembly::mates_list::constraint_items(d, &units.0, m)
+        }
+        _ => None,
+    });
+    let constraint = constraint.map(|(items, of)| {
+        menu = std::mem::replace(&mut menu, Menu::new("feature-context-menu")).separator();
+        for item in items {
+            menu = std::mem::replace(&mut menu, Menu::new("feature-context-menu")).item(item);
+        }
+        of
+    });
     if let Some(instance) = placed {
         menu = menu.without(&[
             "feature-edit-healthy",
@@ -6133,6 +6148,9 @@ fn on_feature_context_menu(
     commands
         .entity(anchor)
         .insert((FeatureMenuFor(row.0), DespawnOnExit(AppState::Document)));
+    if let Some(of) = constraint {
+        commands.entity(anchor).insert(of);
+    }
 }
 
 fn on_feature_menu_action(

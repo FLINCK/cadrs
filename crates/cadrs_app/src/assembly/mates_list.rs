@@ -1480,7 +1480,7 @@ pub fn rename_mate(world: &mut World, mate: MateId) {
 
 /// What an open mate menu is for.
 #[derive(Component, Debug, Clone, Copy)]
-struct MateMenu {
+pub(crate) struct MateMenu {
     element: ElementId,
     mate: MateId,
 }
@@ -1522,6 +1522,79 @@ pub fn beside_row(world: &mut World, row: Entity, at: Vec2) -> Vec2 {
 }
 
 /// The mate menu (`lesson-mate-context-menu.png`, `ex2-step19.png`).
+/// **Apply limit position ▸** of a constraint's menu: each limit of each of its motions.
+fn apply_limit_item(
+    f: &cadrs_core::assembly::mate::MateFeature,
+    units: &cadrs_sketch::units::Units,
+) -> MenuItem {
+    // Apply limit position ▸: each limit of each DOF.
+    let mut limit_items: Vec<MenuEntry> = Vec::new();
+    if let Some(m) = f.mate() {
+        for d in m.mate_type.limit_dofs() {
+            let Some((lo, hi)) = m.limit(*d) else {
+                continue;
+            };
+            let key = match d {
+                Dof::X => "x",
+                Dof::Y => "y",
+                Dof::Z => "z",
+                Dof::Angle => "angle",
+            };
+            let label = super::dof_name(*d);
+            limit_items.push(
+                MenuItem::new(
+                    format!("mate-limit-{key}-min"),
+                    tr_with(
+                        "asm-mates-limit-minimum",
+                        &[("dof", &label), ("value", &dof_text(units, *d, lo))],
+                    ),
+                )
+                .into(),
+            );
+            limit_items.push(
+                MenuItem::new(
+                    format!("mate-limit-{key}-max"),
+                    tr_with(
+                        "asm-mates-limit-maximum",
+                        &[("dof", &label), ("value", &dof_text(units, *d, hi))],
+                    ),
+                )
+                .into(),
+            );
+        }
+    }
+    let mut apply = MenuItem::new("mate-apply-limit", tr("asm-mates-apply-limit-position"));
+    // Always a submenu (▸), disabled when there are no limits.
+    apply = if limit_items.is_empty() {
+        apply.submenu(Vec::new()).disabled(true)
+    } else {
+        apply.submenu(limit_items)
+    };
+    apply
+}
+
+/// What a constraint's row of the feature list adds to the feature menu: its limits, Reset and
+/// Animate, which [`MateMenu`] on the menu's anchor carries out.
+pub(crate) fn constraint_items(
+    doc: &ActiveDocument,
+    units: &cadrs_sketch::units::Units,
+    mate: MateId,
+) -> Option<(Vec<MenuItem>, MateMenu)> {
+    let element = super::active_assembly(doc)?;
+    let f = doc.active_element()?.studio_assembly()?.mate(mate)?;
+    let m = f.mate()?;
+    let movable = !m.mate_type.dof().is_empty();
+    Some((
+        vec![
+            apply_limit_item(f, units),
+            MenuItem::new("mate-reset", tr("asm-mates-reset"))
+                .disabled(m.limits.is_none() && !movable),
+            MenuItem::new("mate-animate", tr("asm-animate-ellipsis")).disabled(!movable),
+        ],
+        MateMenu { element, mate },
+    ))
+}
+
 pub fn open_mate_menu(world: &mut World, at: Vec2, mate: MateId) {
     let Some(doc) = world.get_resource::<ActiveDocument>() else {
         return;
@@ -1541,50 +1614,8 @@ pub fn open_mate_menu(world: &mut World, at: Vec2, mate: MateId) {
     let expanded = world.resource::<MatesExpanded>().0.contains(&mate);
     let m = f.mate().cloned();
     let limited = m.as_ref().is_some_and(|m| m.limits.is_some());
-    // Apply limit position ▸: each limit of each DOF.
-    let mut limit_items: Vec<MenuEntry> = Vec::new();
-    if let Some(m) = &m {
-        for d in m.mate_type.limit_dofs() {
-            let Some((lo, hi)) = m.limit(*d) else {
-                continue;
-            };
-            let key = match d {
-                Dof::X => "x",
-                Dof::Y => "y",
-                Dof::Z => "z",
-                Dof::Angle => "angle",
-            };
-            let label = super::dof_name(*d);
-            limit_items.push(
-                MenuItem::new(
-                    format!("mate-limit-{key}-min"),
-                    tr_with(
-                        "asm-mates-limit-minimum",
-                        &[("dof", &label), ("value", &dof_text(&units, *d, lo))],
-                    ),
-                )
-                .into(),
-            );
-            limit_items.push(
-                MenuItem::new(
-                    format!("mate-limit-{key}-max"),
-                    tr_with(
-                        "asm-mates-limit-maximum",
-                        &[("dof", &label), ("value", &dof_text(&units, *d, hi))],
-                    ),
-                )
-                .into(),
-            );
-        }
-    }
     let off = |id: &'static str, label: &str| MenuItem::new(id, label.to_string()).disabled(true);
-    let mut apply = MenuItem::new("mate-apply-limit", tr("asm-mates-apply-limit-position"));
-    // Always a submenu (▸), disabled when there are no limits.
-    apply = if limit_items.is_empty() {
-        apply.submenu(Vec::new()).disabled(true)
-    } else {
-        apply.submenu(limit_items)
-    };
+    let apply = apply_limit_item(&f, &units);
     let is_mate = m.is_some();
     let movable = m.as_ref().is_some_and(|m| !m.mate_type.dof().is_empty());
     let show = if shown {
