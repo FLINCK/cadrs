@@ -3,7 +3,7 @@
 //! features. Their lengths are in cm and their axes kept as they are, so a replay compares with
 //! the bodies the dataset saved beside each design.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadrs_cadir::{
     Builder, Frame, Imported, Outcome, Report, Row, Shape, Studio, cross, dot, nurbs_samples, sub,
@@ -12,6 +12,7 @@ use cadrs_core::commands::{AddElement, AddSketch, NewElementKind, RenameFeature}
 use cadrs_core::document::{BooleanOp, Document, FeatureKind, RegionRef};
 use cadrs_core::ids::{ElementId, FeatureId};
 use cadrs_core::import::AddImport;
+use cadrs_sketch::region::Region;
 use cadrs_sketch::{CurveId, SketchOp, Vec2};
 use serde_json::Value;
 
@@ -24,7 +25,8 @@ const CM: f64 = 10.0;
 /// A sketch drawn in cadrs.
 struct Drawn {
     /// Each Fusion profile's cadrs region, where one was found.
-    profiles: HashMap<String, RegionRef>,
+    /// The cadrs regions of each of Fusion's profiles: one, or the several it spans.
+    profiles: HashMap<String, Vec<RegionRef>>,
     /// How many regions cadrs finds in it.
     regions: usize,
     /// The cadrs plane faces against the sketch's normal.
@@ -203,6 +205,69 @@ pub fn import(name: &str, design: &Value, saved: Option<&[u8]>) -> Result<Replay
         after,
         constraints,
     })
+}
+
+/// The regions that together are a profile of `area` about `c`, which Fusion draws as one
+/// where cadrs divides it (a disc with a circle inside it): the first set found whose areas
+/// add up to it and whose centroid is its own. None among more than 24 regions.
+fn spanned(regions: &[Region], area: f64, c: Vec2) -> Option<Vec<&Region>> {
+    let tol = 1e-5 * area.abs() + 1e-9;
+    let mut parts: Vec<(f64, Vec2, &Region)> = regions
+        .iter()
+        .map(|r| (r.area(), r.centroid(), r))
+        .filter(|(a, ..)| *a > 0.0 && *a < area - tol)
+        .collect();
+    if parts.len() < 2 || parts.len() > 24 {
+        return None;
+    }
+    parts.sort_by(|a, b| b.0.total_cmp(&a.0));
+    // (what the regions from each one on can still add)
+    let mut rest = vec![0.0; parts.len() + 1];
+    for i in (0..parts.len()).rev() {
+        rest[i] = rest[i + 1] + parts[i].0;
+    }
+    fn pick<'r>(
+        parts: &[(f64, Vec2, &'r Region)],
+        rest: &[f64],
+        i: usize,
+        left: f64,
+        moment: Vec2,
+        (area, c, tol): (f64, Vec2, f64),
+        chosen: &mut Vec<&'r Region>,
+    ) -> bool {
+        if left.abs() <= tol {
+            return chosen.len() > 1 && (moment / area).distance(c) <= 1e-3 * area.sqrt() + 1e-6;
+        }
+        if i == parts.len() || left < -tol || rest[i] < left - tol {
+            return false;
+        }
+        let (a, at, r) = parts[i];
+        chosen.push(r);
+        if pick(
+            parts,
+            rest,
+            i + 1,
+            left - a,
+            moment + at * a,
+            (area, c, tol),
+            chosen,
+        ) {
+            return true;
+        }
+        chosen.pop();
+        pick(parts, rest, i + 1, left, moment, (area, c, tol), chosen)
+    }
+    let mut chosen = Vec::new();
+    pick(
+        &parts,
+        &rest,
+        0,
+        area,
+        Vec2::ZERO,
+        (area, c, tol),
+        &mut chosen,
+    )
+    .then_some(chosen)
 }
 
 impl<'a> Replay<'a, '_> {
@@ -402,7 +467,33 @@ impl<'a> Replay<'a, '_> {
             .flatten()
             .filter_map(|(k, p)| Some((k.as_str(), xy(p).map(|p| to2(p.0, p.1))?)))
             .collect();
+        // A point only a constraint or a dimension names (a sketch point on its own) is drawn,
+        // for them to hold; the origin is cadrs's own.
+        let named: HashSet<&str> = ["constraints", "dimensions"]
+            .iter()
+            .flat_map(|k| e[*k].as_object().into_iter().flatten())
+            .flat_map(|(_, c)| c.as_object().into_iter().flatten())
+            .filter_map(|(_, v)| v.as_str())
+            .collect();
+        let mut lone: Vec<(&str, Vec2)> = places
+            .iter()
+            .filter(|(id, at)| named.contains(*id) && at.length() >= 1e-9)
+            .map(|(id, at)| (*id, *at))
+            .collect();
+        lone.sort_by(|a, b| a.0.cmp(b.0));
+        for (_, at) in lone {
+            let drawn = self
+                .b
+                .geometry(feature)
+                .is_some_and(|g| g.points.iter().any(|(_, p)| p.pos.distance(at) < 1e-9));
+            if !drawn {
+                let _ = self.b.add_curve(feature, SketchOp::AddPoint { pos: at });
+            }
+        }
         self.constrain(feature, e, &curves, &places);
+        // (Fusion's sketch x along the cadrs sketch's y: its horizontal dimensions are vertical)
+        let x = to2(1.0, 0.0) - to2(0.0, 0.0);
+        self.dimension(feature, e, &curves, &places, x.x.abs() < x.y.abs());
         // Each of Fusion's profiles is the cadrs region of its area, about its centroid.
         let mut profiles = HashMap::new();
         let regions = self
@@ -460,6 +551,17 @@ impl<'a> Replay<'a, '_> {
                 .map(|r| (r.centroid().distance(c), r))
                 .filter(|(d, _)| *d <= 0.02 * size + 1e-6)
                 .min_by(|a, b| a.0.total_cmp(&b.0));
+            // Fusion's own figures of a profile by splines are rough, its area by half a
+            // percent or its centroid by a fifth of its size: then the one region near both.
+            let found = found.or_else(|| {
+                let mut near = regions.iter().filter_map(|r| {
+                    let da = (r.area() - area).abs() / area.abs().max(1e-12);
+                    let dc = r.centroid().distance(c) / size.max(1e-9);
+                    ((da <= 1e-6 && dc <= 0.2) || (da <= 6e-3 && dc <= 5e-3)).then_some((dc, r))
+                });
+                let one = near.next()?;
+                near.next().is_none().then_some(one)
+            });
             if debug {
                 eprintln!(
                     "  profile {} {:.6} mm² at ({:.4}, {:.4}): {}",
@@ -475,7 +577,10 @@ impl<'a> Replay<'a, '_> {
                 );
             }
             if let Some((_, region)) = found {
-                profiles.insert(pid.clone(), RegionRef::new(feature, region));
+                profiles.insert(pid.clone(), vec![RegionRef::new(feature, region)]);
+            } else if let Some(parts) = spanned(&regions, area, c) {
+                let parts = parts.into_iter().map(|r| RegionRef::new(feature, r));
+                profiles.insert(pid.clone(), parts.collect());
             }
         }
         self.drawn.insert(
@@ -500,6 +605,16 @@ impl<'a> Replay<'a, '_> {
         let mut regions = Vec::new();
         let mut reversed = None;
         let mut lift: Option<f64> = None;
+        let area_of = |p: &Value| {
+            let (sk, pid) = (p["sketch"].as_str()?, p["profile"].as_str()?);
+            self.entities[sk]["profiles"][pid]["properties"]["area"].as_f64()
+        };
+        let whole: f64 = e["profiles"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(area_of)
+            .sum();
         for p in e["profiles"].as_array().into_iter().flatten() {
             let (Some(sk), Some(pid)) = (p["sketch"].as_str(), p["profile"].as_str()) else {
                 return Err("a profile is not named".into());
@@ -508,17 +623,22 @@ impl<'a> Replay<'a, '_> {
                 .drawn
                 .get(sk)
                 .ok_or("its profile's sketch was not drawn")?;
+            let area = self.entities[sk]["profiles"][pid]["properties"]["area"]
+                .as_f64()
+                .unwrap_or(0.0);
+            // (A sliver Fusion finds between curves a hair apart, which cadrs joins: a
+            // millionth of the extrude's area.)
+            if !d.profiles.contains_key(pid) && area < 1e-6 * whole {
+                continue;
+            }
             let region = d.profiles.get(pid).ok_or_else(|| {
-                let area = self.entities[sk]["profiles"][pid]["properties"]["area"]
-                    .as_f64()
-                    .unwrap_or(0.0);
                 format!(
                     "a profile of {:.6} mm² is none of its sketch's {} regions",
                     area * CM * CM,
                     d.regions
                 )
             })?;
-            regions.push(region.clone());
+            regions.extend(region.iter().cloned());
             reversed.get_or_insert(d.reversed);
             // A Fusion sketch holds geometry off its plane (projected edges): the extrude
             // starts where its profile lies.
@@ -775,6 +895,196 @@ impl Replay<'_, '_> {
                 Some(_) if held => Constrained::Held,
                 Some(specs) => self.add_constraints(feature, geometry.as_ref(), specs),
             };
+            *self.constraints.entry((kind, came)).or_default() += 1;
+        }
+    }
+
+    /// Adds Fusion's dimensions of sketch `e` to its cadrs sketch `feature`, one at a time, each
+    /// with the value the drawn sketch measures, which is Fusion's to within the dataset's
+    /// single-precision noise: one that measures otherwise, or that moves the sketch all the
+    /// same, is left out. `upright`: Fusion's horizontal is the cadrs sketch's
+    /// vertical. A dimension Fusion doesn't drive is driven here too.
+    fn dimension(
+        &mut self,
+        feature: FeatureId,
+        e: &Value,
+        curves: &HashMap<String, Vec<CurveId>>,
+        places: &HashMap<&str, Vec2>,
+        upright: bool,
+    ) {
+        use cadrs_sketch::{CurveKind, CurveRef, Dimension, DimensionKind as K, PointRef};
+        let mut ids: Vec<&String> = e["dimensions"]
+            .as_object()
+            .map(|m| m.keys().collect())
+            .unwrap_or_default();
+        ids.sort();
+        for did in ids {
+            let d = &e["dimensions"][did];
+            let kind = d["type"].as_str().unwrap_or("?").to_string();
+            let came = (|| {
+                let Some(g) = self.b.geometry(feature) else {
+                    return Constrained::Unresolved;
+                };
+                let Some(value) = num(&d["parameter"], "value") else {
+                    return Constrained::Unresolved;
+                };
+                let curve = |k: &str| -> Option<CurveId> {
+                    match curves.get(d[k].as_str()?)?.as_slice() {
+                        [one] => Some(*one),
+                        _ => None,
+                    }
+                };
+                let line = |k: &str| {
+                    curve(k).filter(|c| {
+                        matches!(
+                            g.curves.get(*c).map(|c| c.kind),
+                            Some(CurveKind::Line { .. })
+                        )
+                    })
+                };
+                let point = |k: &str| {
+                    let at = *places.get(d[k].as_str()?)?;
+                    let (id, _) = g.points.iter().find(|(_, p)| p.pos.distance(at) < 1e-9)?;
+                    Some(id)
+                };
+                // A distance between two of a point or a line.
+                let between = |one: &str, two: &str| -> Option<Vec<K>> {
+                    let to_line = |p, line| K::PointLine {
+                        p: PointRef::Point(p),
+                        line: CurveRef::Curve(line),
+                    };
+                    // (along the cadrs sketch's x, along its y, or straight between)
+                    let level = match d["orientation"].as_str() {
+                        Some("HorizontalDimensionOrientation") => Some(!upright),
+                        Some("VerticalDimensionOrientation") => Some(upright),
+                        _ => None,
+                    };
+                    let origin = |k: &str| {
+                        let at = d[k].as_str().and_then(|id| places.get(id));
+                        at.is_some_and(|p| p.length() < 1e-9)
+                    };
+                    Some(match (point(one), point(two), line(one), line(two)) {
+                        (Some(a), Some(b), ..) => match level {
+                            Some(true) => vec![K::Horizontal { a, b }],
+                            Some(false) => vec![K::Vertical { a, b }],
+                            None => vec![K::Aligned { a, b }],
+                        },
+                        // (from the origin: to the sketch's other axis, or straight)
+                        (Some(p), None, ..) | (None, Some(p), ..) if origin(one) || origin(two) => {
+                            let to_axis = |line| K::PointLine {
+                                p: PointRef::Point(p),
+                                line,
+                            };
+                            match level {
+                                Some(true) => vec![to_axis(CurveRef::YAxis)],
+                                Some(false) => vec![to_axis(CurveRef::XAxis)],
+                                None => vec![K::OriginAligned { p }],
+                            }
+                        }
+                        (Some(p), _, _, Some(l)) | (_, Some(p), Some(l), _) => vec![to_line(p, l)],
+                        (None, None, Some(l), None) if origin(two) => vec![K::PointLine {
+                            p: PointRef::Origin,
+                            line: CurveRef::Curve(l),
+                        }],
+                        (None, None, None, Some(l)) if origin(one) => vec![K::PointLine {
+                            p: PointRef::Origin,
+                            line: CurveRef::Curve(l),
+                        }],
+                        (_, _, Some(a), Some(b)) => vec![K::Offset {
+                            source: a,
+                            target: b,
+                        }],
+                        _ => return None,
+                    })
+                };
+                let (candidates, value) = match kind.as_str() {
+                    "SketchDiameterDimension" => (
+                        curve("curve").map(|c| vec![K::Diameter { curve: c }]),
+                        value * CM,
+                    ),
+                    "SketchRadialDimension" => (
+                        curve("curve").map(|c| vec![K::Radius { curve: c }]),
+                        value * CM,
+                    ),
+                    "SketchLinearDimension" => (between("entity_one", "entity_two"), value * CM),
+                    "SketchOffsetDimension" => (between("line", "entity_two"), value * CM),
+                    "SketchConcentricCircleDimension" => (
+                        curve("curve_one").zip(curve("curve_two")).map(|(a, b)| {
+                            vec![K::Offset {
+                                source: a,
+                                target: b,
+                            }]
+                        }),
+                        value * CM,
+                    ),
+                    // (the rays the angle is between: those that measure it)
+                    "SketchAngularDimension" => (
+                        line("line_one").zip(line("line_two")).map(|(a, b)| {
+                            [(false, false), (false, true), (true, false), (true, true)]
+                                .into_iter()
+                                .map(|(flip_a, flip_b)| K::Angle {
+                                    a: CurveRef::Curve(a),
+                                    b: CurveRef::Curve(b),
+                                    flip_a,
+                                    flip_b,
+                                    ccw: None,
+                                })
+                                .collect()
+                        }),
+                        value.to_degrees(),
+                    ),
+                    _ => return Constrained::NotImported,
+                };
+                let Some(candidates) = candidates else {
+                    return Constrained::Unresolved;
+                };
+                // (single-precision noise of a length of this size, mm)
+                let noise = 1e-5 * (1.0 + value.abs());
+                let measured = candidates.into_iter().find_map(|k| {
+                    let m = cadrs_sketch::dimension::measure(&g, k)?;
+                    ((m - value.abs()).abs() <= noise).then_some((k, m))
+                });
+                let Some((kind, measured)) = measured else {
+                    return Constrained::Unresolved;
+                };
+                // (Fusion's value where the sketch has it exactly, else what the sketch
+                // measures: a point moved by the noise comes apart from one that isn't)
+                let value = if (measured - value.abs()).abs() <= 1e-9 {
+                    value.abs()
+                } else {
+                    measured
+                };
+                let offset = match kind {
+                    K::Diameter { .. } | K::Radius { .. } => std::f64::consts::FRAC_PI_4,
+                    _ => 5.0,
+                };
+                let mut dimension = Dimension::new(kind, value, offset);
+                dimension.driven = d["is_driving"].as_bool() == Some(false);
+                let op = SketchOp::SetDimension {
+                    dimension,
+                    moves: Vec::new(),
+                    radii: Vec::new(),
+                };
+                if self.b.add_curve(feature, op).is_err() {
+                    return Constrained::Unresolved;
+                }
+                let Some(after) = self.b.geometry(feature) else {
+                    return Constrained::Unresolved;
+                };
+                let moved = g
+                    .points
+                    .iter()
+                    .filter_map(|(id, p)| Some(after.points.get(id)?.pos.distance(p.pos)))
+                    .fold(0.0, f64::max);
+                if moved > 1e-6 {
+                    self.b.s.undo();
+                    Constrained::Moves
+                } else if after.dimensions.len() <= g.dimensions.len() {
+                    Constrained::Unresolved
+                } else {
+                    Constrained::Added
+                }
+            })();
             *self.constraints.entry((kind, came)).or_default() += 1;
         }
     }

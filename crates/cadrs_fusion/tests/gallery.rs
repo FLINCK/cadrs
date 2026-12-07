@@ -42,6 +42,22 @@ fn sketch() -> Value {
             "e": {"type": "ParallelConstraint", "line_one": "l1", "line_two": "l3"},
             "off": {"type": "OffsetConstraint"},
         },
+        "dimensions": {
+            "width": {"type": "SketchLinearDimension", "is_driving": true,
+                      "parameter": {"value": 4.0}, "entity_one": "p0", "entity_two": "p1",
+                      "orientation": "HorizontalDimensionOrientation"},
+            "wrong": {"type": "SketchLinearDimension", "is_driving": true,
+                      "parameter": {"value": 3.0}, "entity_one": "p0", "entity_two": "p1",
+                      "orientation": "HorizontalDimensionOrientation"},
+            "height": {"type": "SketchOffsetDimension", "is_driving": true,
+                       "parameter": {"value": 2.0}, "line": "l0", "entity_two": "l2"},
+            "hole": {"type": "SketchDiameterDimension", "is_driving": true,
+                     "parameter": {"value": 1.0}, "curve": "o"},
+            "corner": {"type": "SketchAngularDimension", "is_driving": false,
+                       "parameter": {"value": std::f64::consts::FRAC_PI_2},
+                       "line_one": "l0", "line_two": "l1"},
+            "offset": {"type": "SketchOffsetCurvesDimension", "parameter": {"value": 0.1}},
+        },
         "profiles": {
             "whole": profile(8.0 - disc, 2.0, 1.0),
             "disc": profile(disc, 2.0, 1.0),
@@ -256,6 +272,82 @@ fn constraints_are_added_where_cadrs_has_them() {
         );
     }
     assert_eq!(came("OffsetConstraint", Constrained::NotImported), Some(1));
+}
+
+#[test]
+fn dimensions_are_added_with_fusion_s_values() {
+    let r = replay(vec![extrude("Extrude1", &["whole"], json!({}))]);
+    let came = |kind: &str, what| r.constraints.get(&(kind.to_string(), what)).copied();
+    assert_eq!(
+        came("SketchLinearDimension", Constrained::Added),
+        Some(1),
+        "{:?}",
+        r.constraints
+    );
+    // (3 cm between corners 4 cm apart)
+    assert_eq!(
+        came("SketchLinearDimension", Constrained::Unresolved),
+        Some(1)
+    );
+    for kind in [
+        "SketchOffsetDimension",
+        "SketchDiameterDimension",
+        "SketchAngularDimension",
+    ] {
+        assert_eq!(
+            came(kind, Constrained::Added),
+            Some(1),
+            "{:?}",
+            r.constraints
+        );
+    }
+    assert_eq!(
+        came("SketchOffsetCurvesDimension", Constrained::NotImported),
+        Some(1)
+    );
+    // In mm and degrees; the angle Fusion didn't drive is driven.
+    let sketch = r
+        .doc
+        .elements
+        .iter()
+        .flat_map(|e| e.features())
+        .find_map(|f| f.sketch())
+        .unwrap();
+    let mut values: Vec<(f64, bool)> = sketch
+        .geometry
+        .dimensions
+        .values()
+        .map(|d| (d.value, d.driven))
+        .collect();
+    values.sort_by(|a, b| a.0.total_cmp(&b.0));
+    assert_eq!(
+        values,
+        [(10.0, false), (20.0, false), (40.0, false), (90.0, true)]
+    );
+    // The body is the one built without them.
+    assert!(close(r.after[0].measured.volume, 24000.0 - HOLE));
+}
+
+/// Fusion's profiles that are no one cadrs region: the rectangle whole (cadrs's plate and
+/// disc together), the disc with its centroid a tenth of its size off (Fusion's figures of
+/// a spline profile are rough), and a sliver of no area, which is left out.
+#[test]
+fn profiles_fusion_draws_otherwise_are_found() {
+    let disc = std::f64::consts::PI * 0.25;
+    for (name, p, volume) in [
+        ("both", profile(8.0, 2.0, 1.0), 24000.0),
+        ("rough", profile(disc, 2.08, 1.0), 3000.0 * disc),
+    ] {
+        let mut design = json!({
+            "timeline": [{"index": 0, "entity": "s"}, {"index": 1, "entity": "x"}],
+            "entities": {"s": sketch(), "x": extrude("Extrude1", &[name, "sliver"], json!({}))},
+        });
+        design["entities"]["s"]["profiles"][name] = p;
+        design["entities"]["s"]["profiles"]["sliver"] = profile(1e-9, 3.0, 0.5);
+        let r = gallery::import("test", &design, None).unwrap();
+        all_built(&r.report);
+        assert!(close(r.after[0].measured.volume, volume), "{name}");
+    }
 }
 
 #[test]

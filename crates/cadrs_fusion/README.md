@@ -12,11 +12,15 @@ Imports Fusion designs as cadrs documents with their design history (issue #449)
   boundary, Identical leaves out the copies that would have to, Adjust copies the seed as it
   is. Components are placed by their occurrences, nested and rotated.
 - The Fusion 360 Gallery's reconstruction JSON (`gallery::import`): sketches with their
-  constraints, and extrudes of every extent, start and operation.
+  constraints and dimensions, and extrudes of every extent, start and operation. A dimension
+  has the value its sketch measures, Fusion's to within the dataset's single precision, so
+  that adding it moves nothing.
 - `src/semantics.rs`: what a Fusion extrude's settings mean as a cadrs extrude, shared by
   both. Faces an extrude continues are merged, as Fusion merges them
   (`ExtrudeFeature::merge_faces`). A tapered two-sided extrude with both ends on one side is
   the farther side's body from the profile plane less the nearer side's.
+- Kernel rules `KernelRules::Fusion` (`CADRS_RULES=fusion`): cadrs's, merging at Fusion's
+  1e-5 mm.
 
 The history is replayed through the command layer and compared with the body the file
 saved, which is kept as an Import in a Part Studio of its own. What the file names by its own
