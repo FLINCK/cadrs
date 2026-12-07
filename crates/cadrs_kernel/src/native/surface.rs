@@ -201,6 +201,24 @@ impl Surface {
         }
     }
 
+    /// The normal curvature across `across` (a unit tangent) of the surface at a point with
+    /// derivatives `d` ([`D2`]) and unit normal `n`: II(a, a) / I(a, a), a = α Su + β Sv. `None`
+    /// at a point with no tangent plane.
+    pub fn normal_curvature(d: &D2, n: &V3, across: &V3) -> Option<f64> {
+        let (e1, f1, g1) = (d[1].dot(&d[1]), d[1].dot(&d[2]), d[2].dot(&d[2]));
+        let det = e1 * g1 - f1 * f1;
+        if det.abs() < 1e-300 {
+            return None;
+        }
+        let (ru, rv) = (across.dot(&d[1]), across.dot(&d[2]));
+        let (alpha, beta) = ((g1 * ru - f1 * rv) / det, (e1 * rv - f1 * ru) / det);
+        let second = alpha * alpha * d[3].dot(n)
+            + 2.0 * alpha * beta * d[4].dot(n)
+            + beta * beta * d[5].dot(n);
+        let first = alpha * alpha * e1 + 2.0 * alpha * beta * f1 + beta * beta * g1;
+        Some(second / first)
+    }
+
     /// The point and the first derivatives along u and v.
     pub fn d1(&self, u: f64, v: f64) -> (P3, V3, V3) {
         if let Surface::Nurbs(n) = self {

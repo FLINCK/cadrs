@@ -3399,3 +3399,257 @@ fn a_fillet_that_runs_off_the_plate_s_side_is_cut_by_the_wall() {
         assert!((9.5 * r * r..13.0 * r * r).contains(&gain), "r {r}: {gain}");
     }
 }
+
+/// A pipe's bore cut by a cylinder of its own radius, coaxial with the straight leg and running
+/// back into the bend (a Document's Extruded Cut: the boolean left an open shell). The bore's
+/// torus is tangent to the cylinder all round the circle where the bend meets the leg, yet
+/// crosses it, along two curves leaving that circle where the curvatures across it change sign,
+/// so the pair has to be intersected although the faces touch along an edge; those curves end
+/// on the circle, flat to it, and must cut it there. The bend's outer wall inside the tool goes
+/// (a crescent a few hundredths of a millimetre thick). Nothing in it is tied to the placement:
+/// bends from 15 degrees to nearly half a turn, the seams (the cylinders' and the torus's) at
+/// several angles, the tool's profile circle in one arc or three, each operation with the pipe
+/// first and with the tool first, the pipe turned about a slanted axis and moved off the origin,
+/// and a tenth and ten times the size.
+#[test]
+fn cylinder_in_a_bore_runs_back_into_the_bend() {
+    let bends = [15.0, 45.0, 90.0, 179.0];
+    let ops = [
+        (BoolOp::Subtract, false),
+        (BoolOp::Union, true),
+        (BoolOp::Intersect, false),
+        (BoolOp::Subtract, true),
+        (BoolOp::Union, false),
+        (BoolOp::Intersect, true),
+    ];
+    BoreCase::all(bends.iter().enumerate().flat_map(|(i, &bend)| {
+        BoreCase::SEAMS
+            .iter()
+            .enumerate()
+            .map(move |(j, &seams)| BoreCase {
+                bend,
+                seams,
+                placed: BoreCase::PLACED[(i + j) % 4],
+                arcs: [1, 3][(i + j / 2) % 2],
+                op: ops[(i + j) % ops.len()].0,
+                tool_first: ops[(i + j) % ops.len()].1,
+                ..BoreCase::default()
+            })
+    }));
+}
+
+/// The same with the tool a millimetre or less into the bend, and its seam (and the pipe's, or
+/// not) down a side of the pipe, where the curves leave the circle. The corner the tool's seam
+/// and its end make is then within the tolerance of the bend's torus, though the torus crosses
+/// the tool's end a few thousandths of a millimetre from it: between the seam and the curve the
+/// tool's side is a sliver nowhere a tolerance off the torus, and it is cut, joined or shared
+/// with the rest of that side.
+#[test]
+fn cylinder_in_a_bore_runs_a_little_into_the_bend() {
+    let depths = [1.0, 0.5];
+    BoreCase::all(depths.iter().enumerate().flat_map(|(i, &depth)| {
+        let ops = [BoolOp::Union, BoolOp::Subtract, BoolOp::Intersect];
+        BoreCase::PLACED
+            .iter()
+            .enumerate()
+            .map(move |(j, &placed)| BoreCase {
+                depth,
+                placed,
+                seams: BoreCase::SEAMS[(i + 3 * j) % BoreCase::SEAMS.len()],
+                arcs: [1, 3][(i + j) % 2],
+                op: ops[(i + j) % ops.len()],
+                tool_first: j % 2 == 1,
+                ..BoreCase::default()
+            })
+    }));
+}
+
+/// A pipe's bore and the cylinder of its radius run back into the bend: see [`BoreCase::run`].
+#[derive(Clone, Copy, Debug)]
+struct BoreCase {
+    /// The bend's angle, degrees.
+    bend: f64,
+    /// The size, a turn (radians) about a slanted axis, and an offset.
+    placed: (f64, f64, [f64; 3]),
+    /// The angles (degrees) the pipe's and the tool's profile circles start at.
+    seams: (f64, f64),
+    /// The arcs the tool's profile circle is made of.
+    arcs: usize,
+    /// How far the tool runs back into the bend.
+    depth: f64,
+    /// The bend's radius, to the pipe's centre line.
+    radius: f64,
+    /// What is done with the tool.
+    op: BoolOp,
+    /// The tool is the operation's first solid, the pipe its second.
+    tool_first: bool,
+}
+
+impl Default for BoreCase {
+    fn default() -> Self {
+        BoreCase {
+            bend: 90.0,
+            placed: Self::PLACED[0],
+            seams: (0.0, 0.0),
+            arcs: 1,
+            depth: 4.1,
+            radius: 60.0,
+            op: BoolOp::Subtract,
+            tool_first: false,
+        }
+    }
+}
+
+impl BoreCase {
+    /// As built, turned and moved, and a tenth and ten times the size.
+    const PLACED: [(f64, f64, [f64; 3]); 4] = [
+        (1.0, 0.0, [0.0; 3]),
+        (1.0, 0.83, [37.0, -12.5, 20.25]),
+        (0.1, 1.3, [3.7, -1.25, 2.0]),
+        (10.0, 0.4, [370.0, -125.0, 202.5]),
+    ];
+    /// The seams on the curves' ends (the pipe's sides, 0 and 180), a quarter turn off, and
+    /// anywhere.
+    const SEAMS: [(f64, f64); 6] = [
+        (0.0, 0.0),
+        (0.0, 180.0),
+        (90.0, 0.0),
+        (0.0, 270.0),
+        (90.0, 251.0),
+        (251.0, 137.0),
+    ];
+
+    /// Each of `cases` passes ([`Self::run`]).
+    fn all(cases: impl Iterator<Item = BoreCase>) {
+        let (mut n, mut failed) = (0, Vec::new());
+        for case in cases {
+            n += 1;
+            if let Err(e) = case.run() {
+                failed.push(format!("{case:?}: {e}"));
+            }
+        }
+        assert!(
+            failed.is_empty(),
+            "{} of {n} failed:\n{}",
+            failed.len(),
+            failed.join("\n")
+        );
+    }
+
+    /// A bend of a pipe (outer radius 23.5, bore 19.5) with a straight leg of 60 from where it
+    /// ends, and the bore's cylinder from `depth` into the bend to the leg's end: a valid solid,
+    /// the crescent between the bore's torus and the cylinder gone from the pipe (cut), from
+    /// the cylinder (the pipe cut from it), closed (joined), or left alone (what they share).
+    fn run(&self) -> std::result::Result<(), String> {
+        use nalgebra::{Point2, Point3, Rotation3, Unit, Vector3};
+        let (s, turn, off) = self.placed;
+        let (bore, leg_length) = (19.5, 60.0);
+        let rot =
+            Rotation3::from_axis_angle(&Unit::new_normalize(Vector3::new(1.0, 2.0, -0.7)), turn);
+        let at = |p: Point3<f64>| Point3::from(rot * (p.coords * s) + Vector3::from(off) * s);
+        let dir = |v: Vector3<f64>| rot * v;
+        // A disc or a ring at `y` along the leg, its circles of `arcs` arcs from the angle `seam`.
+        let ring = |outer: f64, inner: Option<f64>, y: f64, seam: f64, arcs: usize| {
+            let spin = Rotation3::from_axis_angle(&Vector3::y_axis(), seam.to_radians());
+            let plane = Plane {
+                origin: at(Point3::new(0.0, y, 0.0)),
+                x_dir: Unit::new_normalize(dir(spin * Vector3::x())),
+                normal: Unit::new_normalize(dir(Vector3::y())),
+            };
+            let circle = |r: f64| Loop {
+                curves: if arcs <= 1 {
+                    vec![Curve2::Circle {
+                        center: Point2::origin(),
+                        radius: r * s,
+                        source: None,
+                    }]
+                } else {
+                    let sweep = std::f64::consts::TAU / arcs as f64;
+                    (0..arcs)
+                        .map(|i| Curve2::Arc {
+                            center: Point2::origin(),
+                            radius: r * s,
+                            start_angle: sweep * i as f64,
+                            sweep,
+                            source: None,
+                        })
+                        .collect()
+                },
+            };
+            Profile::new(
+                plane,
+                vec![Region {
+                    outer: circle(outer),
+                    holes: inner.map(|r| vec![circle(r)]).unwrap_or_default(),
+                    source: None,
+                }],
+            )
+        };
+        let mut k = NativeKernel::new();
+        let pipe = ring(23.5, Some(bore), 0.0, self.seams.0, 1);
+        let bend = k
+            .revolve(
+                &pipe,
+                Axis {
+                    origin: at(Point3::new(0.0, 0.0, self.radius)),
+                    dir: Unit::new_normalize(dir(Vector3::x())),
+                },
+                self.bend.to_radians(),
+            )
+            .map_err(|e| format!("bend: {e}"))?
+            .bodies[0];
+        let leg = k
+            .extrude(&pipe, Extent::Blind(-leg_length * s))
+            .map_err(|e| format!("leg: {e}"))?
+            .bodies[0];
+        let body = k
+            .boolean(BoolOp::Union, bend, &[leg])
+            .map_err(|e| format!("pipe: {e}"))?
+            .bodies[0];
+        let v0 = k.mass_properties(body).unwrap().volume;
+        let tool_profile = ring(bore, None, self.depth, self.seams.1, self.arcs);
+        let tool = k
+            .extrude(&tool_profile, Extent::Blind(-(leg_length + self.depth) * s))
+            .map_err(|e| format!("tool: {e}"))?
+            .bodies[0];
+        let (first, second) = if self.tool_first {
+            (tool, body)
+        } else {
+            (body, tool)
+        };
+        let out = k
+            .boolean(self.op, first, &[second])
+            .map_err(|e| e.to_string())?
+            .bodies[0];
+        let errors = k.get(out).unwrap().check();
+        if !errors.is_empty() {
+            return Err(format!("invalid: {errors:?}"));
+        }
+        // The crescent between the bore's torus and the cylinder: at y along the leg and the
+        // angle a round the bore from its side, on the bend's outer half, they are
+        // y² sin a / (2 (radius + bore sin a)) apart.
+        let steps = 2000;
+        let round: f64 = (0..steps)
+            .map(|i| {
+                let sin = (std::f64::consts::PI * (i as f64 + 0.5) / steps as f64).sin();
+                sin / (self.radius + bore * sin) * std::f64::consts::PI / steps as f64
+            })
+            .sum();
+        let crescent = bore * self.depth.powi(3) / 6.0 * round;
+        let v = k.mass_properties(out).unwrap().volume / (s * s * s);
+        let v0 = v0 / (s * s * s);
+        let filled = std::f64::consts::PI * bore * bore * (leg_length + self.depth);
+        let expected = match (self.op, self.tool_first) {
+            (BoolOp::Union, _) => v0 + filled - crescent,
+            (BoolOp::Subtract, false) => v0 - crescent,
+            (BoolOp::Subtract, true) => filled - crescent,
+            (BoolOp::Intersect, _) => crescent,
+        };
+        if (v - expected).abs() > 0.02 * crescent {
+            return Err(format!(
+                "volume {v}, expected {expected} (the crescent {crescent})"
+            ));
+        }
+        Ok(())
+    }
+}

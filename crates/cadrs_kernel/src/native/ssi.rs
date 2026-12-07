@@ -3327,6 +3327,12 @@ fn fit_curve(
             if off <= tol {
                 return Vec::new();
             }
+            // (Not where the refined point is itself known along the surfaces to no less than a
+            // tenth of what the fit is off it by: towards a curve's end on a circle the surfaces
+            // touch along, where the fit would follow the points' rounding.)
+            if off <= 10.0 * super::ssi_numeric::blur(a, b, &exact) {
+                return Vec::new();
+            }
             // (One point, the middle, where the fit swung off the span: a hairpin's.)
             let m = if many && off < 0.5 * chord {
                 ((off / tol).powf(0.25).ceil() as usize).clamp(2, 16)
