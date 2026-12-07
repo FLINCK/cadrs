@@ -5261,7 +5261,7 @@ pub(crate) fn along_face(f: &Face, p: &P3, t: &V3, w: &V3, dist: f64) -> P3 {
         let mut x = q + dir * h;
         // Back onto the surface and into the plane.
         for _ in 0..4 {
-            let (u, v) = f.surf.project(&x, foot);
+            let (u, v) = f.surf.project_extended(&x, foot);
             foot = Some((u, v));
             x = f.surf.eval(u, v);
             x -= t * (x - p).dot(t);
