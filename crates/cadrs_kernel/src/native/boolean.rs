@@ -184,6 +184,9 @@ thread_local! {
     /// The result a run on this thread just refused for crossing faces (and nothing else),
     /// for [`ladder`] to fall back on.
     static REFUSED: std::cell::RefCell<Option<BoolOut>> = const { std::cell::RefCell::new(None) };
+    /// The middles of the cuts the runs on this thread made between faces that graze, on
+    /// different kinds of surface, for [`ladder`]: a retry keeps what its first run cut along.
+    static CUTS: std::cell::RefCell<Vec<P3>> = const { std::cell::RefCell::new(Vec::new()) };
     /// Booleans on this thread that handed back a result with crossing faces (no run of the
     /// ladder gave one without): see [`take_invalid_results`].
     static INVALID_RESULTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -793,23 +796,41 @@ fn tangent_along_shared_edge(
         let ((fu, fv), (gu, gv)) = (f.surf.project(p, None), g.surf.project(p, None));
         f.surf.normal(fu, fv).cross(&g.surf.normal(gu, gv)).norm() < 1e-3
     };
-    let tangent_on = |edges: &[usize], f: &WFace, g: &WFace, bound: Option<&SurfaceBound>| {
-        edges.iter().any(|&x| {
-            let e = &pool.edges[x];
-            !e.degenerate
-                && (e.t[1] - e.t[0]).abs() > 0.0
-                && edge_on_bounded(e, &g.surf, bound, 0.0, pool.tol)
-                && e.curve.longer_than(
-                    e.t[0],
-                    e.t[1],
-                    1e-3 * tol::small(f.bbox.diagonal().max(g.bbox.diagonal())),
-                )
-                && [0.25, 0.5, 0.75]
-                    .iter()
-                    .all(|k| tangent_at(f, g, &e.curve.point(e.t[0] + (e.t[1] - e.t[0]) * k)))
-        })
-    };
-    if tangent_on(eb, fb, fa, bounds.0) || tangent_on(ea, fa, fb, bounds.1) {
+    // (`other`: the edges of `g`. An edge `g` doesn't have lies inside it or across it, so `g`
+    // reaches both sides of it: where the surfaces then cross along the edges (a half circle
+    // each way, as a bend and the straight cylinder it continues do), curves leave the edges
+    // and the faces meet away from them too: the pair is intersected.)
+    let tangent_on =
+        |edges: &[usize], other: &[usize], f: &WFace, g: &WFace, bound: Option<&SurfaceBound>| {
+            let (mut any, mut shared, mut high, mut low) = (false, false, false, false);
+            for &x in edges {
+                let e = &pool.edges[x];
+                if !(!e.degenerate
+                    && (e.t[1] - e.t[0]).abs() > 0.0
+                    && edge_on_bounded(e, &g.surf, bound, 0.0, pool.tol)
+                    && e.curve.longer_than(
+                        e.t[0],
+                        e.t[1],
+                        1e-3 * tol::small(f.bbox.diagonal().max(g.bbox.diagonal())),
+                    )
+                    && [0.25, 0.5, 0.75]
+                        .iter()
+                        .all(|k| tangent_at(f, g, &e.curve.point(e.t[0] + (e.t[1] - e.t[0]) * k))))
+                {
+                    continue;
+                }
+                any = true;
+                if other.contains(&x) {
+                    shared = true;
+                } else {
+                    let (h, l) = curvature_signs(e, &f.surf, &g.surf);
+                    high |= h;
+                    low |= l;
+                }
+            }
+            any && (shared || !(high && low))
+        };
+    if tangent_on(eb, ea, fb, fa, bounds.0) || tangent_on(ea, eb, fa, fb, bounds.1) {
         return true;
     }
     for &x in ea {
@@ -868,6 +889,46 @@ fn tangent_along_shared_edge(
         }
     }
     false
+}
+
+/// Whether the difference of the normal curvatures across an edge of two surfaces tangent along
+/// it (taken against one normal) is positive somewhere along it, and whether negative. Where it
+/// keeps one sign one surface stays on a side of the other (a fillet on its face); where it
+/// takes both they cross, along curves leaving the edge.
+fn curvature_signs(e: &WEdge, f: &Surface, g: &Surface) -> (bool, bool) {
+    let mut feet: [Option<(f64, f64)>; 2] = [None, None];
+    let mut most = 0.0_f64;
+    let mut gaps = Vec::new();
+    for k in 1..16 {
+        let t = e.t[0] + (e.t[1] - e.t[0]) * k as f64 / 16.0;
+        let p = e.curve.point(t);
+        let (uf, vf) = f.project(&p, feet[0]);
+        let (ug, vg) = g.project(&p, feet[1]);
+        feet = [Some((uf, vf)), Some((ug, vg))];
+        let (df, dg) = (f.d2(uf, vf), g.d2(ug, vg));
+        let (nf, ng) = (f.normal(uf, vf), g.normal(ug, vg));
+        // (Of unit vectors: the sine of the angle between the normal and the edge.)
+        let along = e.curve.tangent(t);
+        let across = nf.cross(&along) / (nf.norm() * along.norm()).max(tol::TINY);
+        if across.norm() < tol::ROUNDOFF || nf.dot(&ng).abs() < 0.5 {
+            return (false, false);
+        }
+        let across = across.normalize();
+        let (Some(kf), Some(kg)) = (
+            Surface::normal_curvature(&df, &nf, &across),
+            Surface::normal_curvature(&dg, &ng, &across),
+        ) else {
+            return (false, false);
+        };
+        most = most.max(kf.abs()).max(kg.abs());
+        gaps.push(kf - kg * nf.dot(&ng).signum());
+    }
+    // (Beyond a thousandth of the largest curvature.)
+    let floor = 1e-3 * most;
+    (
+        most > 0.0 && gaps.iter().any(|&g| g > floor),
+        most > 0.0 && gaps.iter().any(|&g| g < -floor),
+    )
 }
 
 /// Whether an edge lies on a surface (its sample points are on it).
@@ -1791,7 +1852,39 @@ fn ladder(a: &Body, b: &Body, op: BoolOp, mut opts: BoolOptions) -> Result<BoolO
         // (The first run's, as its faces' boxes are grown: it traces as before.)
         trace_margin: Some(opts.tol.point * 10.0),
     };
-    let first = match attempt(run(a, b, Mode::Bool(op), at(opts.tol.point))) {
+    CUTS.with(|c| c.borrow_mut().clear());
+    let first = attempt(run(a, b, Mode::Bool(op), at(opts.tol.point)));
+    // A retry merges what lies within a coarser tolerance: faces all but on one surface become
+    // one face. Surfaces of different kinds are never one: where the first run cut two that
+    // graze, what lies between them may be thinner than a retry's tolerance (a crescent
+    // between a torus and the cylinder touching it), and a retry that leaves it in place or
+    // half cut is refused: the curve is on an edge of its result, and the edges between
+    // surfaces of different kinds end at their vertices as closely as the first run's.
+    let seen = CUTS.with(|c| c.take());
+    let exact = opts.tol.point.max(fuzzy);
+    let retried = |r: Result<BoolOut>| {
+        attempt(r).ok().filter(|(r, _)| {
+            let b = &r.body;
+            // (Each edge's first face's kind of surface, and whether another's differs.)
+            let mut kinds: Vec<Option<(SurfaceKind, bool)>> = vec![None; b.edges.len()];
+            for f in &b.faces {
+                for c in f.loops.iter().flatten() {
+                    let k = kinds[c.edge].get_or_insert((f.surf.kind(), false));
+                    k.1 |= k.0 != f.surf.kind();
+                }
+            }
+            let on = |e: &Edge, p: &P3| on_curve(&e.curve, e.t[0], e.t[1], p, exact).is_some();
+            seen.is_empty()
+                || b.edges.iter().zip(&kinds).all(|(e, k)| {
+                    e.degenerate
+                        || !k.is_some_and(|k| k.1)
+                        || (0..2).all(|k| (e.point(e.t[k]) - b.verts[e.v[k]].p).norm() <= exact)
+                }) && seen
+                    .iter()
+                    .all(|p| b.edges.iter().any(|e| !e.degenerate && on(e, p)))
+        })
+    };
+    let first = match first {
         Ok((r, true)) => Ok(r),
         // Refused only for crossing faces: no retry has been seen to do better (on the
         // documents, the soak), and the whole ladder costs as much again: handed back now.
@@ -1888,7 +1981,7 @@ fn ladder(a: &Body, b: &Body, op: BoolOp, mut opts: BoolOptions) -> Result<BoolO
             .take(rungs)
             .filter(|_| !super::env_flag!("CADRS_DEBUG_NO_RETRY"));
         for t in std::iter::once(opts.tol.point).chain(retries) {
-            if let Ok((mut r, clean)) = attempt(run(a2, b2, Mode::Bool(op), at(t))) {
+            if let Some((mut r, clean)) = retried(run(a2, b2, Mode::Bool(op), at(t))) {
                 if t > opts.tol.point {
                     cover_absorbed_faces(&mut r, a2, b2, t);
                 }
@@ -1914,7 +2007,7 @@ fn ladder(a: &Body, b: &Body, op: BoolOp, mut opts: BoolOptions) -> Result<BoolO
         .take(rungs)
         .filter(|_| !super::env_flag!("CADRS_DEBUG_NO_RETRY"))
     {
-        if let Ok((mut r, clean)) = attempt(run(a, b, Mode::Bool(op), at(t))) {
+        if let Some((mut r, clean)) = retried(run(a, b, Mode::Bool(op), at(t))) {
             cover_absorbed_faces(&mut r, a, b, t);
             if clean {
                 return Ok(r);
@@ -1936,7 +2029,7 @@ fn ladder(a: &Body, b: &Body, op: BoolOp, mut opts: BoolOptions) -> Result<BoolO
         };
         // (At the ladder's largest tolerance only: the moved faces lie within it of the others.)
         let t = opts.tol.retries[1];
-        if let Ok((mut r, clean)) = attempt(run(&fa, &fb, Mode::Bool(op), at(t))) {
+        if let Some((mut r, clean)) = retried(run(&fa, &fb, Mode::Bool(op), at(t))) {
             for srcs in &mut r.from {
                 for (o, f) in srcs.iter_mut() {
                     *f = if *o == 0 { keep_a[*f] } else { keep_b[*f] };
@@ -4007,24 +4100,26 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
     // a wall's edge crossing the line a G2 blend touches the wall along) are placed last, so
     // that the vertex another edge crosses there at a clean angle can take them.
     let mut deferred: Vec<(usize, usize, f64)> = Vec::new();
-    // (On a fitted surface only, a blend's: a plane or a quadric's crossings at a hair's angle
-    // are crossings where they are found.)
     let grazing = |e: usize, fi: usize, t: f64| {
-        if !matches!(
+        let fitted = matches!(
             faces[fi].surf,
             Surface::Nurbs(_) | Surface::Extrusion { .. } | Surface::Revolution { .. }
-        ) {
-            return false;
-        }
+        );
         // (The edge meets it all but tangentially: a cubic contact's root is anywhere in a
-        // band along the edge.)
+        // band along the edge. A plane's or a quadric's crossings at a hair's angle are
+        // crossings where they are found: on those only where the edge is tangent to rounding,
+        // a root of several that rounding parts along the edge by its own root of their number.
+        // A pipe's straight line touches the bend's torus where they meet in a fourfold root,
+        // found 0.02 mm either side of the point or not at all.)
         let ed = &pool.edges[e];
         let surf = &faces[fi].surf;
         let p = ed.curve.point(t);
         let (u, v) = surf.project(&p, None);
         let tn = ed.curve.tangent(t);
         let l = tn.norm();
-        l > 0.0 && (tn.dot(&surf.normal(u, v)) / l).abs() < 1e-2
+        l > 0.0
+            && (tn.dot(&surf.normal(u, v)) / l).abs()
+                < if fitted { 1e-2 } else { tol::ANGULAR_POINT }
     };
     let meets: Vec<Meet> = near_pairs
         .iter()
@@ -4089,7 +4184,21 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                         // (A curve on a cylinder crossing the line along which a plane is tangent
                         // to the cylinder: found 0.12 µm along from the vertex there, 1e-9 off.)
                         // (The sides only for a vertex near: `side` carries its foot on.)
-                        let noise = 1e-2 * et.max(run_tol);
+                        // (On exact geometry rounding is far less, and a crossing at a
+                        // hair's angle is a crossing where it is found: a tool's end circle
+                        // through the bend's torus 0.07 mm from its seam, 5e-9 off there.)
+                        let exact = !matches!(ed.curve, Curve::Nurbs(_))
+                            && !matches!(
+                                surf,
+                                Surface::Nurbs(_)
+                                    | Surface::Extrusion { .. }
+                                    | Surface::Revolution { .. }
+                            );
+                        let noise = if exact {
+                            tol::ROUNDOFF_FINE
+                        } else {
+                            1e-2 * et.max(run_tol)
+                        };
                         let along = || {
                             let (u, v) = surf.project(&p, None);
                             let d = ed.curve.tangent(t);
@@ -5052,6 +5161,42 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                     }
                 }
             }
+            // An open curve's end on a boundary edge of one face that lies on the other's surface,
+            // the surfaces tangent there (a branch leaving the circle they touch along), is a
+            // vertex, splitting the edge: the edge–face stage found no crossing there.
+            if !sectioning && !ic.closed {
+                for t in [ic.t0, ic.t1] {
+                    let p = ic.c.point(t);
+                    if ps
+                        .iter()
+                        .any(|&(_, v)| (pool.verts[v] - p).norm() <= tf * 10.0)
+                    {
+                        continue;
+                    }
+                    let (sa, sb) = (&faces[fa].surf, &faces[fb].surf);
+                    let ((ua, va_), (ub, vb_)) = (sa.project(&p, None), sb.project(&p, None));
+                    let tangent = sa.normal(ua, va_).cross(&sb.normal(ub, vb_)).norm() < 1e-3;
+                    let on_an_edge = || {
+                        [(fa, fb), (fb, fa)].iter().any(|&(own, other)| {
+                            face_edges[own].iter().any(|&e| {
+                                let ed = &pool.edges[e];
+                                !ed.degenerate
+                                    && ebox[e].grow(tf).contains(&p)
+                                    && on_curve(&ed.curve, ed.t[0], ed.t[1], &p, tf).is_some()
+                                    && edge_on_surface(ed, &faces[other].surf, run_tol)
+                            })
+                        })
+                    };
+                    if tangent
+                        && on_an_edge()
+                        && point_in_face(&faces[fa], &p, tf) != InFace::Outside
+                        && point_in_face(&faces[fb], &p, tf) != InFace::Outside
+                    {
+                        let v = pool.vertex_tol(p, ft);
+                        ps.push((t, v));
+                    }
+                }
+            }
             if sectioning && !ic.closed {
                 for t in [ic.t0, ic.t1] {
                     if !ps
@@ -5250,6 +5395,16 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                             pcs: ic.pcs.clone(),
                         });
                         new_edges.push(pool.edges.len() - 1);
+                        let normal = |f: usize| {
+                            let (u, v) = faces[f].surf.project(&pm, None);
+                            faces[f].surf.normal(u, v)
+                        };
+                        if faces[fa].surf.kind() != faces[fb].surf.kind()
+                            && normal(fa).cross(&normal(fb)).norm()
+                                < super::ssi_numeric::TRANSVERSAL_SIN
+                        {
+                            CUTS.with(|c| c.borrow_mut().push(pm));
+                        }
                         pool.edges.len() - 1
                     }
                 };
@@ -5743,7 +5898,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
     // (Each body prepared once for the many points classified against it, its faces' loops
     // sampled as rays reach them.)
     let (cls_a, cls_b) = (classify::Classifier::lazy(a), classify::Classifier::lazy(b));
-    let mut keep: Vec<(usize, Vec<Vec<Arc>>, bool)> = Vec::new(); // (face, loops, flip)
+    let mut keep: Vec<(usize, bool)> = Vec::new(); // (sub-face, flip)
     // Sub-faces of one body joined across an edge piece no cut runs along lie on one side of
     // the other body: grouped (union-find over shared uncut pieces), each group is classified
     // once and its answer shared (faces on a coincident face keep their own test).
@@ -5893,11 +6048,11 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
     };
     let ready: Vec<Ready> =
         super::par::map(&(0..subs.len()).collect::<Vec<usize>>(), |&i| ready_one(i));
-    for (sk, (fi, loops)) in subs.into_iter().enumerate() {
+    for (sk, &(fi, ref loops)) in subs.iter().enumerate() {
         let f = &faces[fi];
         if imprinting && !(splitting && f.owner == 1) {
             if f.owner == 0 {
-                keep.push((fi, loops, false));
+                keep.push((sk, false));
             }
             continue;
         }
@@ -5916,7 +6071,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
             }
             None
         } else {
-            let Some(at) = found.unwrap_or_else(|| point_of(fi, &loops)) else {
+            let Some(at) = found.unwrap_or_else(|| point_of(fi, loops)) else {
                 continue;
             };
             Some(at)
@@ -5941,7 +6096,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                 // along its middle line has every middle on the other's boundary.)
                 'retry: for along in [0.5, 0.25, 0.75] {
                     for q in interior_points_along(
-                        &loops,
+                        loops,
                         Some((&f.surf, &|e| pool.edges.get(e).map(|e| &e.curve))),
                         along,
                     )
@@ -5966,7 +6121,43 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                     // (A hundredth of a micron in, less on a part under a millimetre.)
                     let q = p - n_out
                         * (1e-5 * tol::small(a.bbox().diagonal().max(b.bbox().diagonal())));
-                    if other.parity_inside(&q) {
+                    // But a sliver nearer that boundary than the nudge (between a seam of its
+                    // face within the tolerance of the other surface and the curve the two
+                    // surfaces cross along, at next to no angle) is on the side its own point
+                    // is on, when a sub-face beside it is clearly on that side: across an edge
+                    // no cut runs along and no edge of the other body lies on, where the
+                    // other body's boundary doesn't pass between the two.
+                    let inside = other.parity_inside(&p);
+                    let beside = |a: &Arc| {
+                        subs.iter().any(|(fo, lo)| {
+                            lo.iter().flatten().any(|b| b.edge == a.edge)
+                                && point_of(*fo, lo).is_some_and(|(q, _)| {
+                                    match other.classify(&q, run_tol) {
+                                        PointClass::Inside => inside,
+                                        PointClass::Outside => !inside,
+                                        PointClass::OnBoundary => false,
+                                    }
+                                })
+                        })
+                    };
+                    let sliver = loops.iter().flatten().any(|a| {
+                        !a.cut
+                            && !a.deg
+                            && !cuts
+                                .iter()
+                                .flatten()
+                                .any(|&c| canon.get(c) == Some(&a.edge))
+                            && !canon
+                                .iter()
+                                .enumerate()
+                                .any(|(e, &c)| c == a.edge && e != c)
+                            && beside(a)
+                    });
+                    if if sliver {
+                        inside
+                    } else {
+                        other.parity_inside(&q)
+                    } {
                         Class::In
                     } else {
                         Class::Out
@@ -6015,7 +6206,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
             _ => (false, false),
         };
         if k {
-            keep.push((fi, loops, flip));
+            keep.push((sk, flip));
         }
     }
     prof.mark("classify");
@@ -6027,7 +6218,8 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
     let mut vmap: HashMap<usize, usize> = HashMap::default();
     let mut emap: HashMap<usize, usize> = HashMap::default();
     let mut from = Vec::new();
-    for (fi, loops, flip) in keep {
+    for (sk, flip) in keep {
+        let (fi, loops) = std::mem::take(&mut subs[sk]);
         let f = &faces[fi];
         let mut nloops: Vec<Vec<Coedge>> = Vec::new();
         for l in loops {
