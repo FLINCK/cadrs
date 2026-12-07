@@ -1086,6 +1086,11 @@ pub fn merge_regions(regions: &[Region2]) -> Result<Vec<MergedFace>> {
                 if *lj == li || near.is_some_and(|b| !in_box(&b, v)) {
                     continue;
                 }
+                // (Not at the piece's own ends, within the joining distance: the sliver left
+                // there would be swept into a face of its own.)
+                if (v - p.start()).norm() < tol || (v - p.end()).norm() < tol {
+                    continue;
+                }
                 let t = p.param_of(v);
                 if t > p.t0 + tol::ROUNDOFF && t < p.t1 - tol::ROUNDOFF {
                     let q = p.c.point(t);
@@ -1570,6 +1575,36 @@ mod tests {
             source: Some(region),
         };
         piece_of(&curve, Src::Curve { region, curve: 2 }).unwrap()
+    }
+
+    /// Two rectangles across a line that one of them has 1e-7 longer than the other (a sketch
+    /// line ending just off the side it meets): one rectangle of four sides, no sliver of the
+    /// line left between them.
+    #[test]
+    fn a_line_a_hair_longer_leaves_no_sliver() {
+        let rect = |region, y0: f64, y1: f64, x1: f64| Region2 {
+            outer: vec![
+                line(region, [0.0, y0], [x1, y0]),
+                line(region, [10.0, y0], [10.0, y1]),
+                line(region, [x1, y1], [0.0, y1]),
+                line(region, [0.0, y1], [0.0, y0]),
+            ],
+            holes: vec![],
+            source: region,
+        };
+        // (the lower one's top and the upper one's bottom: the shared line, to x = 10 + 1e-7)
+        let mut lower = rect(1, 0.0, 5.0, 10.0);
+        lower.outer[2] = line(1, [10.0 + 1e-7, 5.0], [0.0, 5.0]);
+        let upper = rect(2, 5.0, 9.0, 10.0);
+        let faces = merge_regions(&[lower, upper]).unwrap();
+        assert_eq!(faces.len(), 1);
+        let shortest = faces[0]
+            .outer
+            .iter()
+            .map(Piece::length)
+            .fold(f64::MAX, f64::min);
+        assert!(shortest > 3.9, "{shortest}");
+        assert!((loop_area(&faces[0].outer) - 90.0).abs() < 1e-5);
     }
 
     /// Two half discs that merge beside whole circles: each circle's face is its own region's
