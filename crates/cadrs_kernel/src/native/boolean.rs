@@ -7356,12 +7356,8 @@ pub(crate) fn assemble_shells_with(b: &mut Body, terms: Option<&[f64]>) -> Resul
                         return fs.iter().map(|&f| terms[f]).sum::<f64>() >= 0.0;
                     }
                     let shift = rough_bbox(b).center().coords;
-                    // (The volume's term alone: a spline face's other integrals take twice
-                    // the points.)
                     fs.iter()
-                        .map(|&f| {
-                            super::mass::face_integrals_of::<false>(b, &b.faces[f], &shift)[4]
-                        })
+                        .map(|&f| super::mass::face_integrals(b, &b.faces[f], &shift)[4])
                         .sum::<f64>()
                         >= 0.0
                 };
