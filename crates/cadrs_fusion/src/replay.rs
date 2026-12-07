@@ -36,6 +36,11 @@ pub fn item(design: &Path) -> Result<Value, String> {
         Ok(Err(e)) => return Ok(json!({"id": id, "outcome": "error", "said": e})),
         Err(e) => return Ok(json!({"id": id, "outcome": "panic", "said": panic_text(e)})),
     };
+    let constraints: Vec<Value> = r
+        .constraints
+        .iter()
+        .map(|((kind, came), n)| json!([kind, came.label(), n]))
+        .collect();
     let rows: Vec<Value> = r
         .report
         .rows
@@ -77,11 +82,24 @@ pub fn item(design: &Path) -> Result<Value, String> {
         steps.push(json!({"name": name, "diffs": diffs_json(&diffs)}));
     }
     let last = r.after.last().map(|a| a.measured.clone());
-    let final_diffs = match (&last, Measured::recorded(&v["properties"])) {
-        (Some(got), Some(want)) => differences(got, &want),
+    // Against the body the dataset saved, as cadrs reads it: the properties Fusion recorded
+    // are of another state of some designs (another count of bodies, another centre of mass).
+    let recorded = Measured::recorded(&v["properties"]);
+    let body = crate::sweep::body(&dir.join(format!("{id}.step")))
+        .ok()
+        .map(|(m, _, _)| m);
+    let inconsistent =
+        matches!((&body, &recorded), (Some(b), Some(r)) if shape_differs(&differences(b, r)));
+    // (they disagree: the history may build either)
+    let against = |want: &Option<Measured>| match (&last, want) {
+        (Some(got), Some(want)) => differences(got, want),
         (None, _) => vec![("no body", "no extrude was built".to_string())],
         _ => Vec::new(),
     };
+    let mut final_diffs = against(&recorded.clone().or(body.clone()));
+    if inconsistent && shape_differs(&final_diffs) {
+        final_diffs = against(&body);
+    }
     let all_built = r
         .report
         .rows
@@ -108,6 +126,8 @@ pub fn item(design: &Path) -> Result<Value, String> {
         "steps": steps,
         "first_bad": first_bad.map(|i| steps.get(i).cloned()),
         "final": diffs_json(&final_diffs),
+        "recorded_is_not_the_body": inconsistent,
+        "constraints": constraints,
     }))
 }
 
@@ -208,6 +228,26 @@ pub fn summary(results: &[Value]) -> String {
         "The final parts against Fusion's recorded properties, by what differs:",
         finals,
     );
+    // Fusion's sketch constraints, by type and what became of them.
+    let mut constraints: BTreeMap<(String, String), (u64, Vec<&str>)> = BTreeMap::new();
+    for r in results {
+        let id = r["id"].as_str().unwrap_or("");
+        for c in r["constraints"].as_array().into_iter().flatten() {
+            let key = (
+                c[0].as_str().unwrap_or("").to_string(),
+                c[1].as_str().unwrap_or("").to_string(),
+            );
+            let e = constraints.entry(key).or_default();
+            e.0 += c[2].as_u64().unwrap_or(0);
+            e.1.push(id);
+        }
+    }
+    if !constraints.is_empty() {
+        s += "\nSketch constraints (constraints, designs):\n";
+        for ((kind, came), (n, ids)) in &constraints {
+            s += &format!("  {n:>7} {:>5}  {kind}: {came} ({})\n", ids.len(), few(ids));
+        }
+    }
     s
 }
 

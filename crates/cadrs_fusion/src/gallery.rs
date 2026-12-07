@@ -3,7 +3,7 @@
 //! features. Their lengths are in cm and their axes kept as they are, so a replay compares with
 //! the bodies the dataset saved beside each design.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use cadrs_cadir::{
     Builder, Frame, Imported, Outcome, Report, Row, Shape, Studio, cross, dot, nurbs_samples, sub,
@@ -48,6 +48,35 @@ pub struct Replayed {
     pub report: Report,
     /// The parts after each extrude that was built, in the timeline's order.
     pub after: Vec<After>,
+    /// How many of Fusion's sketch constraints of each type came to what ([`Constrained`]).
+    pub constraints: BTreeMap<(String, Constrained), usize>,
+}
+
+/// What became of one of Fusion's sketch constraints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Constrained {
+    /// Added, the sketch staying as Fusion solved it.
+    Added,
+    /// Two points that are one point in cadrs: nothing to add.
+    Held,
+    /// cadrs has no such constraint, or it is on a curve that was not drawn as one curve.
+    NotImported,
+    /// Its entities were not found in the sketch.
+    Unresolved,
+    /// Added, cadrs' solver moved the sketch off Fusion's: taken back.
+    Moves,
+}
+
+impl Constrained {
+    pub fn label(self) -> &'static str {
+        match self {
+            Constrained::Added => "added",
+            Constrained::Held => "held by a shared point",
+            Constrained::NotImported => "not imported",
+            Constrained::Unresolved => "not resolved",
+            Constrained::Moves => "moves the sketch",
+        }
+    }
 }
 
 impl From<Replayed> for Imported {
@@ -72,6 +101,7 @@ struct Replay<'a, 'b> {
     entities: &'a serde_json::Map<String, Value>,
     drawn: HashMap<&'a str, Drawn>,
     after: Vec<After>,
+    constraints: BTreeMap<(String, Constrained), usize>,
 }
 
 /// Replays `design` (the JSON of one reconstruction design, named `name`); `saved` is the STEP
@@ -141,6 +171,7 @@ pub fn import(name: &str, design: &Value, saved: Option<&[u8]>) -> Result<Replay
         entities,
         drawn: HashMap::new(),
         after: Vec::new(),
+        constraints: BTreeMap::new(),
     };
     let mut timeline: Vec<(u64, &str)> = design["timeline"]
         .as_array()
@@ -166,12 +197,14 @@ pub fn import(name: &str, design: &Value, saved: Option<&[u8]>) -> Result<Replay
         });
     }
     let after = std::mem::take(&mut r.after);
+    let constraints = std::mem::take(&mut r.constraints);
     drop(r);
     report.replayed = Shape::of(&s.parts(el));
     Ok(Replayed {
         doc: s.doc,
         report,
         after,
+        constraints,
     })
 }
 
@@ -330,12 +363,16 @@ impl<'a> Replay<'a, '_> {
                             fit
                         }
                     };
-                    let closed = samples.first()?.distance(*samples.last()?) < 1e-9;
-                    let (start_tangent, end_tangent) = if closed {
-                        (None, None)
-                    } else {
-                        cadrs_sketch::spline::end_derivatives(&samples)
+                    let ends = cadrs_sketch::spline::end_derivatives(&samples);
+                    // Closed and smooth where it closes: else an open one that ends where it
+                    // starts, with a corner there.
+                    let smooth = match ends {
+                        (Some(a), Some(b)) => a.normalize().dot(b.normalize()) > 0.9999,
+                        _ => true,
                     };
+                    let closed =
+                        samples.first()?.distance(*samples.last()?) < 1e-9 && (periodic || smooth);
+                    let (start_tangent, end_tangent) = if closed { (None, None) } else { ends };
                     let mut points = samples;
                     if closed {
                         points.pop();
@@ -362,6 +399,13 @@ impl<'a> Replay<'a, '_> {
                 }
             }
         }
+        let places: HashMap<&str, Vec2> = points
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(k, p)| Some((k.as_str(), xy(p).map(|p| to2(p.0, p.1))?)))
+            .collect();
+        self.constrain(feature, e, &curves, &places);
         // Each of Fusion's profiles is the cadrs region of its area, about its centroid.
         let mut profiles = HashMap::new();
         let regions = self
@@ -413,7 +457,9 @@ impl<'a> Replay<'a, '_> {
             let size = area.abs().sqrt();
             let found = regions
                 .iter()
-                .filter(|r| (r.area() - area).abs() <= 1e-4 * area.abs() + 1e-9)
+                // (to a five-hundredth: a profile by arcs a hair off their tangent points is
+                // a ten-thousandth off Fusion's area, and no other region is about its centroid)
+                .filter(|r| (r.area() - area).abs() <= 2e-3 * area.abs() + 1e-9)
                 .map(|r| (r.centroid().distance(c), r))
                 .filter(|(d, _)| *d <= 0.02 * size + 1e-6)
                 .min_by(|a, b| a.0.total_cmp(&b.0));
@@ -598,6 +644,180 @@ impl<'a> Replay<'a, '_> {
             measured: measure(&self.b.s.parts(self.b.el)),
         });
         Ok(outcome)
+    }
+}
+
+impl Replay<'_, '_> {
+    /// Adds Fusion's constraints of sketch `e` to its cadrs sketch `feature`, one at a time: one
+    /// that moves a point off where Fusion solved it (the sketch is drawn as solved) is taken
+    /// back. `curves` and `places` are the sketch's curves and points by their Fusion ids.
+    fn constrain(
+        &mut self,
+        feature: FeatureId,
+        e: &Value,
+        curves: &HashMap<String, Vec<CurveId>>,
+        places: &HashMap<&str, Vec2>,
+    ) {
+        use cadrs_sketch::{ConstraintSpec as C, CurveSpec, Orient, PointSpec};
+        let mut ids: Vec<&String> = e["constraints"]
+            .as_object()
+            .map(|m| m.keys().collect())
+            .unwrap_or_default();
+        ids.sort();
+        for cid in ids {
+            let c = &e["constraints"][cid];
+            let kind = c["type"].as_str().unwrap_or("?").to_string();
+            let curve = |k: &str| -> Option<CurveSpec> {
+                match curves.get(c[k].as_str()?)?.as_slice() {
+                    [one] => Some(CurveSpec::Id(*one)),
+                    _ => None,
+                }
+            };
+            let place = |k: &str| c[k].as_str().and_then(|id| places.get(id)).copied();
+            let point = |k: &str| place(k).map(PointSpec::At);
+            // Fusion's horizontal is along its sketch's x, which the cadrs plane may hold
+            // upright: by where the two points lie.
+            let along = |a: Vec2, b: Vec2| -> Option<bool> {
+                let d = b - a;
+                let l = d.length();
+                if l < 1e-9 {
+                    None
+                } else if d.y.abs() <= 1e-9 * l {
+                    Some(true)
+                } else if d.x.abs() <= 1e-9 * l {
+                    Some(false)
+                } else {
+                    None
+                }
+            };
+            let geometry = self.b.geometry(feature);
+            let ends = |k: &str| -> Option<(Vec2, Vec2)> {
+                let g = geometry.as_ref()?;
+                let CurveSpec::Id(id) = curve(k)? else {
+                    return None;
+                };
+                let (a, b) = g.curve_ends(id)?;
+                Some((g.pos(a), g.pos(b)))
+            };
+            let mut held = false;
+            let specs: Option<Vec<C>> = match kind.as_str() {
+                "CoincidentConstraint" => (|| {
+                    let p = place("point")?;
+                    match place("entity") {
+                        Some(q) if q.distance(p) < 1e-9 => {
+                            held = true;
+                            Some(Vec::new())
+                        }
+                        Some(q) => Some(vec![C::Coincident(PointSpec::At(p), PointSpec::At(q))]),
+                        None => Some(vec![C::PointOnCurve(PointSpec::At(p), curve("entity")?)]),
+                    }
+                })(),
+                "HorizontalConstraint" | "VerticalConstraint" => (|| {
+                    let (a, b) = ends("line")?;
+                    let line = Orient::Line(curve("line")?);
+                    Some(vec![if along(a, b)? {
+                        C::Horizontal(line)
+                    } else {
+                        C::Vertical(line)
+                    }])
+                })(),
+                "HorizontalPointsConstraint" | "VerticalPointsConstraint" => (|| {
+                    let (a, b) = (place("point_one")?, place("point_two")?);
+                    let both = Orient::Points(PointSpec::At(a), PointSpec::At(b));
+                    Some(vec![if along(a, b)? {
+                        C::Horizontal(both)
+                    } else {
+                        C::Vertical(both)
+                    }])
+                })(),
+                "ParallelConstraint" => {
+                    (|| Some(vec![C::Parallel(curve("line_one")?, curve("line_two")?)]))()
+                }
+                "PerpendicularConstraint" => (|| {
+                    Some(vec![C::Perpendicular(
+                        curve("line_one")?,
+                        curve("line_two")?,
+                    )])
+                })(),
+                // (cadrs: parallel, and an end of one on the other)
+                "CollinearConstraint" => (|| {
+                    let (one, two) = (curve("line_one")?, curve("line_two")?);
+                    let (a, _) = ends("line_two")?;
+                    Some(vec![
+                        C::Parallel(one, two),
+                        C::PointOnCurve(PointSpec::At(a), one),
+                    ])
+                })(),
+                "TangentConstraint" => {
+                    (|| Some(vec![C::Tangent(curve("curve_one")?, curve("curve_two")?)]))()
+                }
+                "EqualConstraint" => {
+                    (|| Some(vec![C::Equal(curve("curve_one")?, curve("curve_two")?)]))()
+                }
+                "ConcentricConstraint" => (|| {
+                    Some(vec![C::Concentric(
+                        curve("curve_one")?,
+                        curve("curve_two")?,
+                    )])
+                })(),
+                "MidPointConstraint" => (|| {
+                    Some(vec![C::Midpoint(
+                        point("point")?,
+                        curve("mid_point_curve")?,
+                    )])
+                })(),
+                "SymmetryConstraint" => (|| {
+                    let axis = curve("symmetry_line")?;
+                    Some(vec![match (point("entity_one"), point("entity_two")) {
+                        (Some(a), Some(b)) => C::SymmetricPoints(a, b, axis),
+                        _ => C::SymmetricCurves(curve("entity_one")?, curve("entity_two")?, axis),
+                    }])
+                })(),
+                _ => None,
+            };
+            let came = match specs {
+                None => Constrained::NotImported,
+                Some(_) if held => Constrained::Held,
+                Some(specs) => self.add_constraints(feature, geometry.as_ref(), specs),
+            };
+            *self.constraints.entry((kind, came)).or_default() += 1;
+        }
+    }
+
+    /// Adds `specs` to sketch `feature` (`before` it), unless a point then lies elsewhere.
+    fn add_constraints(
+        &mut self,
+        feature: FeatureId,
+        before: Option<&cadrs_sketch::Sketch>,
+        specs: Vec<cadrs_sketch::ConstraintSpec>,
+    ) -> Constrained {
+        let Some(before) = before else {
+            return Constrained::Unresolved;
+        };
+        let wanted = specs.len();
+        if self
+            .b
+            .add_curve(feature, SketchOp::AddConstraints(specs))
+            .is_err()
+        {
+            return Constrained::Unresolved;
+        }
+        let Some(after) = self.b.geometry(feature) else {
+            return Constrained::Unresolved;
+        };
+        let moved = before
+            .points
+            .iter()
+            .filter_map(|(id, p)| Some(after.points.get(id)?.pos.distance(p.pos)))
+            .fold(0.0, f64::max);
+        if moved > 1e-6 {
+            self.b.s.undo();
+            Constrained::Moves
+        } else if after.constraints.len() < before.constraints.len() + wanted {
+            Constrained::Unresolved
+        } else {
+            Constrained::Added
+        }
     }
 }
 

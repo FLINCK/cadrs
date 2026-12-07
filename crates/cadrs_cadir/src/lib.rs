@@ -53,6 +53,11 @@ impl Studio {
         self.history.execute(&mut self.doc, c)
     }
 
+    /// Takes the last command back; whether there was one.
+    pub fn undo(&mut self) -> bool {
+        self.history.undo(&mut self.doc).is_some()
+    }
+
     /// `element`'s features rebuilt, as the Part Studio shows them.
     pub fn build(&self, element: ElementId) -> Option<Arc<cadrs_core::rebuild::Build>> {
         let el = self.doc.element(element)?;

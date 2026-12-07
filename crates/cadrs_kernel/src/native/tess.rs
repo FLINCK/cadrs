@@ -1183,12 +1183,17 @@ fn seed_grid(
     }
     // Straight along v (cylinders, cones, extrusions): long triangles from one end to the other
     // are exact there and keep the rulings whole; only very long ones are cut.
+    let mut exact_v = false;
     if vs.is_empty() {
         // (The columns' mean spacing.)
         let du = wu / (us.len() + 1) as f64;
         // Rows no further apart than half the face's width, or Delaunay bridges a narrow
-        // strip from rail to rail across its curve.
-        let n = (wv / (du * 64.0).min(0.5 * wu)).ceil() as usize;
+        // strip from rail to rail across its curve. Where v is exactly straight the rows are
+        // drawn 32 times closer ([`mesh_face_split`]'s scale), so that is half the width as
+        // drawn: a fillet 1 mm wide along a 2 m beam took 2 500 rows, 61 000 triangles.
+        exact_v = !hv.is_finite();
+        let apart = if exact_v { 16.0 * wu } else { 0.5 * wu };
+        let n = (wv / (du * 64.0).min(apart)).ceil() as usize;
         vs = uniform(vbox.0, vbox.1, n.clamp(1, GRID_MAX));
     } else if us.is_empty() {
         let dv = wv / (vs.len() + 1) as f64;
@@ -1197,7 +1202,7 @@ fn seed_grid(
     }
     // Rows (columns) no further apart than half the face's width across them, or Delaunay
     // bridges a narrow curved strip from side to side.
-    if !us.is_empty() {
+    if !us.is_empty() && !exact_v {
         at_least(&mut vs, vbox.0, vbox.1, (wv / (0.5 * wu)).ceil() as usize);
     }
     if !vs.is_empty() {

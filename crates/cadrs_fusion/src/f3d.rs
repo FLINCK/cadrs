@@ -4,9 +4,10 @@
 //! distances, and its profile the sketch (by the entity id the sketch's own scope has). Fusion's
 //! lengths there are in cm.
 
+use crate::semantics::{Extent, Extrude};
 use std::collections::HashMap;
 
-use cadrs_core::document::{BooleanOp, EndCondition, EndType, ExtrudeFeature, FeatureKind};
+use cadrs_core::document::{BooleanOp, ExtrudeFeature, FeatureKind};
 use serde_json::Value;
 
 use cadrs_cadir::{Builder, Outcome, arr, fmt_num, num, s, st};
@@ -214,40 +215,15 @@ impl Cx<'_, '_> {
                 .map(|v| v * 10.0)
         };
         let mut partial = None;
-        // (its taper as the extrude's draft, its sign which way the sides lean)
         let taper = num(fixed, &["taper_angle", "value"])
             .or_else(|| num(fixed, &["taper_angle", "scalar", "value"]))
-            .filter(|a| a.abs() > 1e-12);
-        if fixed.get("side_one_offset").is_some() {
-            partial = Some("its start offset is not imported yet".into());
-        }
+            .unwrap_or(0.0);
         let op = match st(p, &["operation"]) {
             Some("join") => BooleanOp::Add,
             Some("cut") => BooleanOp::Remove,
             Some("intersect") => BooleanOp::Intersect,
             _ => BooleanOp::New,
         };
-        let mut x = ExtrudeFeature {
-            sketches: vec![sketch],
-            body: if s(p, &["solid_operation"]).and_then(|b| b.as_bool()) == Some(false) {
-                cadrs_core::document::BodyType::Surface
-            } else {
-                cadrs_core::document::BodyType::Solid
-            },
-            op,
-            flip: s(p, &["direction_reversed"]).and_then(|b| b.as_bool()) == Some(true),
-            end: EndType::Blind,
-            ..ExtrudeFeature::default()
-        };
-        if let Some(a) = taper {
-            let deg = a.abs().to_degrees();
-            x.draft = Some(cadrs_core::draft::ExtrudeDraft {
-                angle: deg,
-                expr: format!("{} deg", fmt_num(deg)),
-                flip: a < 0.0,
-                ..cadrs_core::draft::ExtrudeDraft::default()
-            });
-        }
         // (no fixed distances: parameter-driven ones; the last two lengths the feature owns are
         // its along and against distances, as a fixed one's parameters come)
         let owned = st(f, &["id"])
@@ -263,51 +239,29 @@ impl Cx<'_, '_> {
             partial = Some("its distances taken from the parameters it owns".into());
         }
         let d = along.ok_or("its distance is not read")?;
-        let base_flip = x.flip;
-        x.flip ^= d < 0.0;
-        x.depth = d.abs();
-        x.depth_expr = format!("{} mm", fmt_num(d.abs()));
-        match st(p, &["extent"]) {
-            Some("one_sided_distance") => {}
-            Some("symmetric_distance") => {
-                // (Fusion's symmetric distance is each side's: the whole is twice it)
-                x.symmetric = true;
-                x.depth = 2.0 * d.abs();
-                x.depth_expr = format!("{} mm", fmt_num(x.depth));
-            }
-            Some("two_sided_distance") => {
-                // (signed: it runs from −against to along on the normal; both on one side, a
-                // start offset and a depth, the far way flipped)
-                let d2 = against.ok_or("its second distance is not read")?;
-                let (a, b) = ((-d2).min(d), (-d2).max(d));
-                let mm = |v: f64| format!("{} mm", fmt_num(v));
-                x.flip = base_flip;
-                if a < 0.0 && b > 0.0 {
-                    x.depth = b;
-                    x.depth_expr = mm(b);
-                    x.second = Some(EndCondition {
-                        end: EndType::Blind,
-                        depth: -a,
-                        depth_expr: mm(-a),
-                        ..EndCondition::default()
-                    });
-                } else {
-                    let (start, far) = if a >= 0.0 { (a, b) } else { (-b, -a) };
-                    x.flip ^= a < 0.0;
-                    x.depth = far - start;
-                    x.depth_expr = mm(far - start);
-                    if start > 1e-9 {
-                        x.start_offset = Some(cadrs_core::document::Offset {
-                            value: start,
-                            expr: mm(start),
-                            flip: false,
-                        });
-                    }
-                }
-            }
+        let extent = match st(p, &["extent"]) {
+            Some("one_sided_distance") => Extent::OneSide { distance: d, taper },
+            // (Fusion's symmetric distance is each side's)
+            Some("symmetric_distance") => Extent::Symmetric { distance: d, taper },
+            Some("two_sided_distance") => Extent::TwoSides {
+                one: d,
+                two: against.ok_or("its second distance is not read")?,
+                taper_one: taper,
+                taper_two: taper,
+            },
             Some(e) => return Err(format!("an extent {e} is not imported yet")),
             None => return Err("its extent is not read".into()),
+        };
+        let mut x = Extrude {
+            op,
+            solid: s(p, &["solid_operation"]).and_then(|b| b.as_bool()) != Some(false),
+            reversed: s(p, &["direction_reversed"]).and_then(|b| b.as_bool()) == Some(true),
+            extent,
+            start_offset: cm("side_one_offset").unwrap_or(0.0),
         }
+        .feature();
+        x.sketches = vec![sketch];
+        x.merge_faces = true;
         // The regions it picks: each the cadrs region bounded by those curves.
         let picked = self.f3d_regions(sc, &sketch_id, sketch);
         if !picked.is_empty() {
