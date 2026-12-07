@@ -224,6 +224,10 @@ impl Surface {
         if let Surface::Nurbs(n) = self {
             return n.ders1(u, v);
         }
+        if let Surface::Extrusion { c, d } = self {
+            let (p, t) = c.d1(u);
+            return (p + d * v, t, *d);
+        }
         let d = self.d2(u, v);
         (P3::from(d[0]), d[1], d[2])
     }
