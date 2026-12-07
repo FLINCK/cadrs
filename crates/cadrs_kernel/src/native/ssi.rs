@@ -4113,8 +4113,11 @@ fn conic_on_round(c: &Curve, t0: f64, t1: f64, s: &Surface) -> Option<Vec<f64>> 
     // Where the conic touches the surface g's root is double (fourfold where it touches a
     // ruling's own tangent plane along the ruling), and rounding splits it into roots a
     // square root (a fourth root) of the rounding apart, or loses it: roots with the conic
-    // on the surface all the way between them are one contact.
-    let on = |a: f64, b: f64| (a - b).abs() < 0.1 && dist(0.5 * (a + b)).abs() <= tol::ROUNDOFF;
+    // on the surface all the way between them are one contact. (To the fine rounding: a
+    // circle crossing a torus at a thousandth of a degree is a nanometre off it between two
+    // crossings a tenth of a millimetre apart.)
+    let on =
+        |a: f64, b: f64| (a - b).abs() < 0.1 && dist(0.5 * (a + b)).abs() <= tol::ROUNDOFF_FINE;
     let mut contacts: Vec<f64> = Vec::new();
     let mut i = 0;
     while i < ts.len() {

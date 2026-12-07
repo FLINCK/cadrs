@@ -1243,6 +1243,11 @@ fn branch_on_side(ctx: &Ctx, from: &Pt, at: &Pt, coord: usize) -> Option<Pt> {
                 b: (u, v),
             }
         };
+        // (A side the surfaces only come within the tolerance of each other along, crossing
+        // at a small angle, is not one they touch along: the curve crosses it where they do.)
+        if transversal(ctx, &pt) {
+            return None;
+        }
         let (n, nf) = (own.normal(u, v), foreign.normal(fuv.0, fuv.1));
         let tangent = if coord % 2 == 0 { d[2] } else { d[1] };
         let across = n.cross(&tangent).try_normalize(tol::TINY)?;

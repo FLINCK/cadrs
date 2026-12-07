@@ -184,6 +184,9 @@ thread_local! {
     /// The result a run on this thread just refused for crossing faces (and nothing else),
     /// for [`ladder`] to fall back on.
     static REFUSED: std::cell::RefCell<Option<BoolOut>> = const { std::cell::RefCell::new(None) };
+    /// The middles of the cuts the runs on this thread made between faces that graze, on
+    /// different kinds of surface, for [`ladder`]: a retry keeps what its first run cut along.
+    static CUTS: std::cell::RefCell<Vec<P3>> = const { std::cell::RefCell::new(Vec::new()) };
     /// Booleans on this thread that handed back a result with crossing faces (no run of the
     /// ladder gave one without): see [`take_invalid_results`].
     static INVALID_RESULTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -1849,7 +1852,39 @@ fn ladder(a: &Body, b: &Body, op: BoolOp, mut opts: BoolOptions) -> Result<BoolO
         // (The first run's, as its faces' boxes are grown: it traces as before.)
         trace_margin: Some(opts.tol.point * 10.0),
     };
-    let first = match attempt(run(a, b, Mode::Bool(op), at(opts.tol.point))) {
+    CUTS.with(|c| c.borrow_mut().clear());
+    let first = attempt(run(a, b, Mode::Bool(op), at(opts.tol.point)));
+    // A retry merges what lies within a coarser tolerance: faces all but on one surface become
+    // one face. Surfaces of different kinds are never one: where the first run cut two that
+    // graze, what lies between them may be thinner than a retry's tolerance (a crescent
+    // between a torus and the cylinder touching it), and a retry that leaves it in place or
+    // half cut is refused: the curve is on an edge of its result, and the edges between
+    // surfaces of different kinds end at their vertices as closely as the first run's.
+    let seen = CUTS.with(|c| c.take());
+    let exact = opts.tol.point.max(fuzzy);
+    let retried = |r: Result<BoolOut>| {
+        attempt(r).ok().filter(|(r, _)| {
+            let b = &r.body;
+            // (Each edge's first face's kind of surface, and whether another's differs.)
+            let mut kinds: Vec<Option<(SurfaceKind, bool)>> = vec![None; b.edges.len()];
+            for f in &b.faces {
+                for c in f.loops.iter().flatten() {
+                    let k = kinds[c.edge].get_or_insert((f.surf.kind(), false));
+                    k.1 |= k.0 != f.surf.kind();
+                }
+            }
+            let on = |e: &Edge, p: &P3| on_curve(&e.curve, e.t[0], e.t[1], p, exact).is_some();
+            seen.is_empty()
+                || b.edges.iter().zip(&kinds).all(|(e, k)| {
+                    e.degenerate
+                        || !k.is_some_and(|k| k.1)
+                        || (0..2).all(|k| (e.point(e.t[k]) - b.verts[e.v[k]].p).norm() <= exact)
+                }) && seen
+                    .iter()
+                    .all(|p| b.edges.iter().any(|e| !e.degenerate && on(e, p)))
+        })
+    };
+    let first = match first {
         Ok((r, true)) => Ok(r),
         // Refused only for crossing faces: no retry has been seen to do better (on the
         // documents, the soak), and the whole ladder costs as much again: handed back now.
@@ -1946,7 +1981,7 @@ fn ladder(a: &Body, b: &Body, op: BoolOp, mut opts: BoolOptions) -> Result<BoolO
             .take(rungs)
             .filter(|_| !super::env_flag!("CADRS_DEBUG_NO_RETRY"));
         for t in std::iter::once(opts.tol.point).chain(retries) {
-            if let Ok((mut r, clean)) = attempt(run(a2, b2, Mode::Bool(op), at(t))) {
+            if let Some((mut r, clean)) = retried(run(a2, b2, Mode::Bool(op), at(t))) {
                 if t > opts.tol.point {
                     cover_absorbed_faces(&mut r, a2, b2, t);
                 }
@@ -1972,7 +2007,7 @@ fn ladder(a: &Body, b: &Body, op: BoolOp, mut opts: BoolOptions) -> Result<BoolO
         .take(rungs)
         .filter(|_| !super::env_flag!("CADRS_DEBUG_NO_RETRY"))
     {
-        if let Ok((mut r, clean)) = attempt(run(a, b, Mode::Bool(op), at(t))) {
+        if let Some((mut r, clean)) = retried(run(a, b, Mode::Bool(op), at(t))) {
             cover_absorbed_faces(&mut r, a, b, t);
             if clean {
                 return Ok(r);
@@ -1994,7 +2029,7 @@ fn ladder(a: &Body, b: &Body, op: BoolOp, mut opts: BoolOptions) -> Result<BoolO
         };
         // (At the ladder's largest tolerance only: the moved faces lie within it of the others.)
         let t = opts.tol.retries[1];
-        if let Ok((mut r, clean)) = attempt(run(&fa, &fb, Mode::Bool(op), at(t))) {
+        if let Some((mut r, clean)) = retried(run(&fa, &fb, Mode::Bool(op), at(t))) {
             for srcs in &mut r.from {
                 for (o, f) in srcs.iter_mut() {
                     *f = if *o == 0 { keep_a[*f] } else { keep_b[*f] };
@@ -5360,6 +5395,16 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                             pcs: ic.pcs.clone(),
                         });
                         new_edges.push(pool.edges.len() - 1);
+                        let normal = |f: usize| {
+                            let (u, v) = faces[f].surf.project(&pm, None);
+                            faces[f].surf.normal(u, v)
+                        };
+                        if faces[fa].surf.kind() != faces[fb].surf.kind()
+                            && normal(fa).cross(&normal(fb)).norm()
+                                < super::ssi_numeric::TRANSVERSAL_SIN
+                        {
+                            CUTS.with(|c| c.borrow_mut().push(pm));
+                        }
                         pool.edges.len() - 1
                     }
                 };
