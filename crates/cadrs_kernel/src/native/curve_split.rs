@@ -631,7 +631,7 @@ pub(crate) fn unpinch(b: &Body) -> Option<Body> {
                         }
                         normals.push(face.surf.normal(u, v));
                     }
-                    normals[0].cross(&normals[1]).norm() < tol::ANGULAR
+                    normals[0].cross(&normals[1]).norm() < tol::TANGENT
                 });
                 if touches {
                     lines.push((*f, *g, va, vb));

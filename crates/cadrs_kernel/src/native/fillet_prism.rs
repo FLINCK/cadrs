@@ -21,7 +21,7 @@ use super::topo::{Body, CheckLevel, Coedge, Edge, Face, TOL_MIN, Vertex};
 use crate::{BodyId, EdgeId, Origin};
 
 /// Angles (radians) within this of 0 or π are too flat or too folded to round.
-const FOLD: f64 = 1e-3;
+const FOLD: f64 = tol::TANGENT;
 
 /// The outward unit normal of face `fi` of `b` at `p` (a point on it).
 fn outward(b: &Body, fi: usize, p: &P3) -> V3 {

@@ -143,9 +143,6 @@ pub const DEFAULT_WORK_BUDGET: u64 = 20_000_000;
 /// [`tol::CONFUSION`] as a fraction of the size it multiplies.
 const REL_CONFUSION: f64 = 1e-7;
 
-/// Surfaces whose unit normals' cross product is shorter than this are tangent at a point.
-const TANGENT_SIN: f64 = 1e-3;
-
 /// The shortest boundary edge (mm) that counts as one face's edge lying on the other face's
 /// surface, for faces whose boxes are `size` across: a micron, less on a part under a millimetre.
 fn shortest_contact(size: f64) -> f64 {
@@ -809,7 +806,7 @@ fn tangent_along_shared_edge(
     // intersection finds along such an edge again.)
     let tangent_at = |f: &WFace, g: &WFace, p: &P3| {
         let ((fu, fv), (gu, gv)) = (f.surf.project(p, None), g.surf.project(p, None));
-        f.surf.normal(fu, fv).cross(&g.surf.normal(gu, gv)).norm() < TANGENT_SIN
+        f.surf.normal(fu, fv).cross(&g.surf.normal(gu, gv)).norm() < tol::TANGENT
     };
     let tangent_on = |edges: &[usize], f: &WFace, g: &WFace, bound: Option<&SurfaceBound>| {
         edges.iter().any(|&x| {
@@ -5131,7 +5128,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                 let tangent_at = |p: &P3| {
                     let (sa, sb) = (&faces[fa].surf, &faces[fb].surf);
                     let ((ua, va_), (ub, vb_)) = (sa.project(p, None), sb.project(p, None));
-                    sa.normal(ua, va_).cross(&sb.normal(ub, vb_)).norm() < TANGENT_SIN
+                    sa.normal(ua, va_).cross(&sb.normal(ub, vb_)).norm() < tol::TANGENT
                 };
                 // (Also where they cross along it, the edge lying on the other surface: the edge
                 // stages imprint it.)

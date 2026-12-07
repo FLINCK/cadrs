@@ -51,6 +51,9 @@
 //! - [`ANGULAR_POINT`]: directions taken as parallel or square, angles (radians) taken as 0 or π;
 //! - [`DIFF_STEP`]: the step of a finite difference, or of a nudge off a point into a face or
 //!   along a curve (a parameter step, or a fraction of the span it multiplies).
+//!
+//! [`TANGENT`] (1e-3 rad) is where two faces or edges meet tangentially rather than at an
+//! angle: a contact, not a crossing; a smooth joint, not a corner; faces too flat to round.
 
 /// Exact geometry: points closer than this are one point (mm). See the module docs.
 pub const CONFUSION: f64 = 1e-7;
@@ -117,6 +120,11 @@ pub const REL_POINT: f64 = 1e-6;
 pub const ANGULAR_POINT: f64 = 1e-6;
 /// The step of a finite difference, or of a nudge off a point. See the module docs.
 pub const DIFF_STEP: f64 = 1e-6;
+
+/// Faces or edges meeting at an angle under this (radians, or the sine of it for unit vectors)
+/// meet tangentially: a contact and not a crossing, a smooth joint and not a corner, too flat to
+/// round. See the module docs.
+pub const TANGENT: f64 = 1e-3;
 
 /// What a length that is absolute for a part of a millimetre or more is scaled by for a
 /// smaller part: 1 from a millimetre up, the part's size in mm below. A nudge of 1e-5 mm, a

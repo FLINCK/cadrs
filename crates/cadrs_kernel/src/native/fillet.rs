@@ -55,8 +55,11 @@ const SOLVED_FINE: f64 = 1e-11;
 const BRACKET: f64 = 1e-3;
 /// A mitre ending short of its rail (u = 1) by more than this fraction doesn't reach it.
 const RAIL_SHORT: f64 = 1e-4;
-/// Unit tangents whose dot product is within this of 1 meet smoothly.
-const SMOOTH: f64 = 1e-7;
+/// Whether unit tangents `a` (arriving) and `b` (leaving) meet smoothly: at an angle under
+/// [`tol::TANGENT`].
+fn meet_smoothly(a: &V3, b: &V3) -> bool {
+    a.dot(b) > 0.0 && a.cross(b).norm() < tol::TANGENT
+}
 /// A step in the mitre's (t1, u1) plane this short is none.
 const NO_STEP: f64 = 1e-15;
 
@@ -6186,7 +6189,7 @@ fn pieces_of(
             ed.curve.tangent(ed.t[0]).normalize(),
             ed.curve.tangent(ed.t[1]).normalize(),
         );
-        if d0.dot(&d1) < 1.0 - SMOOTH && base.law.is_none() {
+        if !meet_smoothly(&d0, &d1) && base.law.is_none() {
             debug(|| format!("edge {e}: closed with a corner at its vertex: opened there"));
             // (Its spine open too: running straight on past the corner each way, not round.)
             return Ok(vec![(
@@ -6821,7 +6824,7 @@ fn plan(
                 let (da, db) = (away(ea.e, ja), away(eb.e, jb));
                 if (ea.k[0] < 0.0) != (eb.k[0] < 0.0) {
                     // At an angle at a vertex of three edges: a mixed corner.
-                    if all.len() != 3 || da.dot(&-db) > 1.0 - SMOOTH {
+                    if all.len() != 3 || meet_smoothly(&da, &-db) {
                         return Err(unsupported("a convex and a concave fillet meeting"));
                     }
                     let third = all
@@ -6860,7 +6863,7 @@ fn plan(
                     knees.push(kn);
                     continue;
                 }
-                if da.dot(&-db) < 1.0 - SMOOTH {
+                if !meet_smoothly(&da, &-db) {
                     if ends_here != 3 {
                         debug(|| {
                             format!(

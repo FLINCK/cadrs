@@ -54,8 +54,7 @@ fn turns(s: &Surface) -> bool {
         } => {
             let (a, z) = n.range();
             let (t0, t1) = (c.tangent(a), c.tangent(z));
-            crate::native::pcurve::closed_periods(s)[0].is_some()
-                && t0.angle(&t1) < tol::ANGULAR_POINT
+            crate::native::pcurve::closed_periods(s)[0].is_some() && t0.angle(&t1) < tol::TANGENT
         }
         Surface::Extrusion { c, .. } => c.is_periodic(),
         _ => false,
