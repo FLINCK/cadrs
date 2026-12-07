@@ -1819,6 +1819,12 @@ pub struct ExtrudeFeature {
     /// (an Add then makes a new part), and no longer the parts found by themselves.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub merge_scope_set: bool,
+    /// Faces of the result that lie on one surface across an edge are one face, as Fusion 360
+    /// makes them: two lines drawn end to end along one line sweep one wall, and arcs of one
+    /// circle one cylinder. Off (Onshape's way), each sketch curve keeps its own face. Set by
+    /// the import of a Fusion design.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub merge_faces: bool,
     /// The first end: its type...
     #[serde(default)]
     pub end: EndType,
@@ -1906,6 +1912,7 @@ impl Default for ExtrudeFeature {
             merge_all: false,
             merge_scope: Vec::new(),
             merge_scope_set: false,
+            merge_faces: false,
             end: EndType::Blind,
             depth: DEFAULT_DEPTH,
             depth_expr: "25 mm".into(),

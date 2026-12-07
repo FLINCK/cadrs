@@ -380,7 +380,7 @@ fn loop_curves(ring: &[(Piece, CurveId)], stops: Option<&[Vec2]>) -> Vec<kernel:
     let first = (0..n).find(|&i| !joins(i)).unwrap_or(0);
     let mut out = Vec::new();
     let mut run: Vec<BezierGeom> = Vec::new();
-    let mut flush = |run: &mut Vec<BezierGeom>, c: CurveId, out: &mut Vec<kernel::Curve2>| {
+    let flush = |run: &mut Vec<BezierGeom>, c: CurveId, out: &mut Vec<kernel::Curve2>| {
         match run.len() {
             0 => {}
             1 => out.push(to_curve(&Piece::Bezier(run[0]), c)),

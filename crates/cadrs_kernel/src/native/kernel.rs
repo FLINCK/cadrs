@@ -164,6 +164,19 @@ const FORK_IDS: u64 = 1 << 32;
 static FORK_RANGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 impl NativeKernel {
+    /// [`crate::Kernel::simplify`] as Fusion 360 merges the faces of what it builds: planes and
+    /// cylinders only within [`super::surfacing::FUSION_ANGULAR`] of one direction.
+    ///
+    /// # Errors
+    /// As [`crate::Kernel::simplify`].
+    pub fn simplify_as_fusion(&mut self, body: BodyId) -> Result<OpResult> {
+        let r =
+            super::surfacing::simplify_within(self, body, Some(super::surfacing::FUSION_ANGULAR));
+        self.colored(r)
+    }
+}
+
+impl NativeKernel {
     /// An empty session at the default tolerances.
     /// A session at the tolerances of the process's rules ([`super::tol::use_rules`]).
     pub fn new() -> Self {

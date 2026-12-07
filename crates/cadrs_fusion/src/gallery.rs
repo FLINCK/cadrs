@@ -576,6 +576,7 @@ impl<'a> Replay<'a, '_> {
         // Fusion cuts every body the extrude runs into. (Named so, a boolean that fails says
         // why: left to find what it overlaps, cadrs takes a failed test as no overlap.)
         x.merge_all = matches!(op, BooleanOp::Remove | BooleanOp::Intersect);
+        x.merge_faces = true;
         let f = self
             .b
             .add(&Value::Null, name, "Extrude", FeatureKind::Extrude(x))?;

@@ -4002,10 +4002,58 @@ mod kernel_ops {
                 scope_set: e.merge_scope_set,
                 surface: e.body == BodyType::Surface,
             };
-            self.combine(id, &merge, tool, state, geoms).map(|mut o| {
-                o.warning = o.warning.or(missing_error);
-                o.axis = along;
-                o
+            let mut o = self.combine(id, &merge, tool, state, geoms)?;
+            if e.merge_faces {
+                o = self.faces_merged(id, state, o)?;
+            }
+            o.warning = o.warning.or(missing_error);
+            o.axis = along;
+            Ok(o)
+        }
+
+        /// [`ExtrudeFeature::merge_faces`]: the parts feature `id` made or changed (`made`
+        /// against the parts `before` it) with their faces on one surface merged. A part the
+        /// kernel can't simplify stays as it is.
+        fn faces_merged(
+            &mut self,
+            id: FeatureId,
+            before: &State,
+            made: Output,
+        ) -> Result<Output, String> {
+            let groups: Vec<(PartId, BodyId)> = made
+                .state
+                .parts
+                .iter()
+                .filter(|p| p.part.kind == PartKind::Solid)
+                .filter_map(|p| Some((p.part.id, p.body?)))
+                .filter(|(pid, body)| before.part(*pid).and_then(|q| q.body) != Some(*body))
+                .collect();
+            if groups.is_empty() {
+                return Ok(made);
+            }
+            let state = made.state.clone();
+            let Ok(merged) = self.per_part(id, "Extrude", &state, groups, |k, _, body| {
+                k.simplify_as_fusion(body)
+            }) else {
+                return Ok(made);
+            };
+            // (The bodies it replaced are this feature's no longer.)
+            for b in &made.owned {
+                if !merged.state.parts.iter().any(|p| p.body == Some(*b)) {
+                    self.kernel.release(*b);
+                }
+            }
+            let mut owned = merged.owned.clone();
+            owned.extend(
+                made.owned
+                    .iter()
+                    .filter(|b| merged.state.parts.iter().any(|p| p.body == Some(**b))),
+            );
+            owned.dedup();
+            Ok(Output {
+                state: merged.state,
+                owned,
+                ..made
             })
         }
 
