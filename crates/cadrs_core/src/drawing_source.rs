@@ -129,6 +129,9 @@ pub fn part_hash(parts: &[Part], state: &StudioState, part: Option<PartId>) -> O
                     format!("{:?}", crate::views::hole_info(&h.spec)).as_bytes(),
                 );
             }
+            if let crate::document::FeatureKind::Thread(x) = &f.kind {
+                bytes.extend_from_slice(format!("{x:?}").as_bytes());
+            }
             if p.features.contains(&f.id)
                 && let Some((_, a)) = state.appearances.iter().find(|(id, _)| *id == f.id)
             {

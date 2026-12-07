@@ -960,6 +960,7 @@ fn item_bundle(
     );
     let small = theme.font(theme.font_sm, FontWeight::NORMAL);
     let has_submenu = item.submenu.is_some();
+    let show_shortcuts = theme.show_shortcuts;
     let MenuItem {
         name,
         label,
@@ -1118,6 +1119,7 @@ fn item_bundle(
                     ..default()
                 },
             ));
+            let shortcut = shortcut.filter(|_| show_shortcuts);
             if let Some(s) = shortcut.as_ref().filter(|_| look.keycaps) {
                 p.spawn((
                     Node {
@@ -1293,6 +1295,34 @@ pub struct HoverMenuAnchor {
     engaged: bool,
 }
 
+/// What a finger on a touch screen points at ([`crate::gesture::SwipeRole::Point`]): the
+/// buttons whose menu opens under the pointer, and menus' items.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct FingerTargets<'w, 's> {
+    buttons: Query<'w, 's, &'static Hovered, With<HoverMenu>>,
+    items: Query<'w, 's, (&'static Hovered, &'static ChildOf), With<MenuItemState>>,
+    popups: Query<'w, 's, &'static Node, With<MenuPopup>>,
+}
+
+impl FingerTargets<'_, '_> {
+    /// Whether the pointer is on a button whose menu opens under it.
+    pub fn on_button(&self) -> bool {
+        self.buttons.iter().any(|h| h.get())
+    }
+
+    /// Whether the pointer is on a menu's item: `landing`, not one of a menu that scrolls,
+    /// where a finger dragged scrolls it.
+    pub fn on_item(&self, landing: bool) -> bool {
+        self.items.iter().any(|(h, parent)| {
+            let scrolls = self
+                .popups
+                .get(parent.parent())
+                .is_ok_and(|n| n.max_height != Val::Auto);
+            h.get() && !(landing && scrolls)
+        })
+    }
+}
+
 /// How many frames the pointer may be off a hover menu and its button before the menu closes
 /// (it crosses the gap between them, and cuts corners).
 const HOVER_MENU_GRACE: u8 = 10;
@@ -1357,8 +1387,17 @@ fn request_hover_menus(
     q: Query<(Entity, &Hovered, Has<InteractionDisabled>), (With<HoverMenu>, Changed<Hovered>)>,
     open: Query<&HoverMenuAnchor>,
     other: Query<(), With<MenuDismissLayer>>,
+    (finger, touching): (
+        Option<Res<crate::gesture::FingerPointer>>,
+        Option<Res<crate::gesture::Touching>>,
+    ),
     mut commands: Commands,
 ) {
+    // A pointer a finger left behind opens nothing: a toolbar rebuilt after a tap puts a new
+    // button under it.
+    if finger.is_some_and(|f| f.0) && !touching.is_some_and(|t| t.fingers.any()) {
+        return;
+    }
     for (entity, hovered, disabled) in &q {
         // (Another menu's layer is over the button while that menu is open.)
         if hovered.get()

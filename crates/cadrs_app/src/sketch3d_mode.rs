@@ -156,6 +156,21 @@ impl Mode {
     pub fn typing(&self) -> bool {
         self.op.is_some()
     }
+
+    /// The icon beside the cursor while a 3D sketch is edited: the tool's, or the 3D sketch's
+    /// with none (#547).
+    pub fn badge(&self) -> Option<&'static str> {
+        self.feature?;
+        Some(match self.tool {
+            Tool::Select => "sketch-3d",
+            Tool::Pen => "pen-path",
+            Tool::Line => "line-3d",
+            Tool::Arc => "arc-3d",
+            Tool::Spline => "spline-3d",
+            Tool::Curve => "control-curve",
+            Tool::Insert => "insert-point",
+        })
+    }
 }
 
 fn v(p: [f64; 3]) -> Vec3 {

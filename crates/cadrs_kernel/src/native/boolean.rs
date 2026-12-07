@@ -1577,7 +1577,44 @@ fn boolean_bodies_unscaled(a: &Body, b: &Body, op: BoolOp, opts: BoolOptions) ->
     if ra.is_some() || rb.is_some() {
         return ladder(ra.as_ref().unwrap_or(a), rb.as_ref().unwrap_or(b), op, opts);
     }
-    ladder(a, b, op, opts)
+    let first = ladder(a, b, op, opts);
+    if first.is_ok() {
+        return first;
+    }
+    // A whole ball cut through a pole (set on a corner it is tangent to the floor of): the
+    // same ball with its poles elsewhere.
+    for (ball, is_a) in [(a, true), (b, false)] {
+        let [face] = ball.faces.as_slice() else {
+            continue;
+        };
+        let Surface::Sphere { f, r } = &face.surf else {
+            continue;
+        };
+        if ball.solids.len() != 1 || face.loops.len() != 1 {
+            continue;
+        }
+        for (z, x) in [
+            (f.x, f.y),
+            (f.y, f.z),
+            ((f.x + f.y * 0.7 + f.z * 0.4).normalize(), f.z),
+        ] {
+            let x = (x - z * x.dot(&z)).normalize();
+            let Ok(turned) = super::blend::ball_frame(f.o, *r, z, x) else {
+                continue;
+            };
+            let out = if is_a {
+                ladder(&turned, b, op, opts)
+            } else {
+                ladder(a, &turned, op, opts)
+            };
+            if let Ok(out) = out
+                && out.body.check().is_empty()
+            {
+                return Ok(out);
+            }
+        }
+    }
+    first
 }
 
 /// `x` with its B-spline faces that are exactly an analytic surface (`recognize::surface`) on
@@ -4974,6 +5011,47 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                     prev = cur;
                 }
             }
+            // An edge of one face lying on the other's surface crosses no face, so the edge
+            // stages make no vertex where a curve leaves it, the faces tangent there (#574).
+            if missed && ps.len() < 2 {
+                let span = (ic.t1 - ic.t0).abs();
+                let mut ends: Vec<(f64, P3)> = Vec::new();
+                for t in [ic.t0, ic.t1] {
+                    let p = ic.c.point(t);
+                    if ps.iter().any(|&(pt, v)| {
+                        (pt - t).abs() < tol::REL * (1.0 + span)
+                            || (pool.verts[v] - p).norm() < tf * 10.0
+                    }) {
+                        continue;
+                    }
+                    let end = [(fa, fb), (fb, fa)].into_iter().find_map(|(f, g)| {
+                        face_edges[f].iter().find_map(|&e| {
+                            let ed = &pool.edges[e];
+                            if ed.degenerate || !ebox[e].grow(tf).contains(&p) {
+                                return None;
+                            }
+                            let s =
+                                ed.curve
+                                    .closest(&p, ed.t[0].min(ed.t[1]), ed.t[0].max(ed.t[1]));
+                            let q = ed.curve.point(s);
+                            ((q - p).norm() < tf && edge_on_surface(ed, &faces[g].surf, run_tol))
+                                .then_some((t, q))
+                        })
+                    });
+                    ends.extend(end);
+                }
+                // (One end alone makes no edge: nothing is split for it.)
+                if ps.len() + ends.len() >= 2 {
+                    for (t, q) in ends {
+                        if super::env_flag!("CADRS_BOOL_DEBUG") {
+                            eprintln!(
+                                "curve of faces {fa}×{fb} leaves an edge lying on the other face at {q:?}"
+                            );
+                        }
+                        ps.push((t, pool.vertex_tol(q, ft)));
+                    }
+                }
+            }
             if sectioning && !ic.closed {
                 for t in [ic.t0, ic.t1] {
                     if !ps
@@ -4987,6 +5065,29 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
             }
             ps.sort_by(|a, b| a.0.total_cmp(&b.0));
             ps.dedup_by(|a, b| (a.0 - b.0).abs() < tol::ROUNDOFF_FINE && a.1 == b.1);
+            // A vertex of the curve inside a boundary edge splits it: an edge lying on the other
+            // surface (a bore's rim, where a second branch leaves it) crosses no face there.
+            if !sectioning {
+                for &(_, v) in &ps {
+                    let p = pool.verts[v];
+                    for &e in face_edges[fa].iter().chain(&face_edges[fb]) {
+                        let ed = &pool.edges[e];
+                        if ed.degenerate
+                            || ed.v.contains(&v)
+                            || ed.splits.iter().any(|s| s.1 == v)
+                            || !ebox[e].grow(tf).contains(&p)
+                        {
+                            continue;
+                        }
+                        let s = ed
+                            .curve
+                            .closest(&p, ed.t[0].min(ed.t[1]), ed.t[0].max(ed.t[1]));
+                        if (ed.curve.point(s) - p).norm() < tf {
+                            pool.split(e, s, v);
+                        }
+                    }
+                }
+            }
             // Intervals.
             let mut ivs: Vec<(f64, f64, Option<usize>, Option<usize>)> = Vec::new();
             if ic.closed {

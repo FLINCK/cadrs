@@ -1954,6 +1954,11 @@ pub(crate) fn replace_surfaces_checked(
                     .max((f.surf.eval(uv.x, uv.y) - p).norm())
                     .max(f.surf.distance(&p));
             }
+            // (Between those samples too, where the check measures it.)
+            let gap = super::topo::pcurve_gap(e, &c.pc, &f.surf);
+            if gap.is_finite() {
+                stray[c.edge] = stray[c.edge].max(gap);
+            }
         }
     }
     for (e, x) in stray.iter().enumerate() {

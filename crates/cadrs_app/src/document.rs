@@ -1461,6 +1461,10 @@ fn rebuild_element_ui(
     q_tab_row: Query<Entity, With<ToolbarTabRow>>,
     q_strip: Query<&ChildOf, With<ToolbarRow>>,
     q_panel: Query<Entity, With<PanelContent>>,
+    (labels, q_search): (
+        Res<cadrs_ui::ToolbarLabels>,
+        Query<Entity, With<SearchToolsPlace>>,
+    ),
     theme: Res<Theme>,
     split: Res<FeatureSplit>,
     areas: Res<crate::areas::Areas>,
@@ -1501,7 +1505,8 @@ fn rebuild_element_ui(
         };
         (*id, *kind, set)
     });
-    if new_toolbar != snapshot.toolbar {
+    let rebuilt = new_toolbar != snapshot.toolbar;
+    if rebuilt {
         // The studio the toolbar was last built for.
         let studio = snapshot.toolbar.map(|(id, ..)| id);
         snapshot.toolbar = new_toolbar;
@@ -1574,15 +1579,6 @@ fn rebuild_element_ui(
         } else {
             commands.entity(toolbar).remove::<cadrs_ui::ToolbarTabs>();
         }
-        // The search box, after the tabs of a Part Studio (its sketches too) and an Assembly.
-        if let Some((_, kind, _)) = new_toolbar
-            && area_of(kind).is_none()
-            && matches!(kind, TabKind::PartStudio | TabKind::Assembly)
-        {
-            commands
-                .entity(tab_row)
-                .with_children(|tb| search_tools(tb, &t));
-        }
         match new_toolbar {
             Some((_, kind, _)) if area_of(kind).is_some() => {
                 if let Some(area) = area_of(kind) {
@@ -1618,6 +1614,22 @@ fn rebuild_element_ui(
                 });
             }
             None => {}
+        }
+    }
+    // The search box of a Part Studio (its sketches too) and an Assembly: a tab after the
+    // toolbar's tabs, or in a toolbar without tabs (no labels) at its right end (#537).
+    if rebuilt || labels.is_changed() {
+        for e in &q_search {
+            commands.entity(e).try_despawn();
+        }
+        if let Some((_, kind, _)) = new_toolbar
+            && area_of(kind).is_none()
+            && matches!(kind, TabKind::PartStudio | TabKind::Assembly)
+        {
+            let place = if labels.0 { tab_row } else { strip.parent() };
+            commands
+                .entity(place)
+                .with_children(|tb| search_tools(tb, &t, !labels.0));
         }
     }
     if new == snapshot.element {
@@ -1699,6 +1711,10 @@ pub(crate) fn redo_step(world: &mut World) {
 #[derive(Component)]
 struct SearchTools;
 
+/// What [`search_tools`] spawned: the box, or the tab it is in.
+#[derive(Component)]
+struct SearchToolsPlace;
+
 /// A text or border colour of the search box as built, restored when it is enabled again.
 #[derive(Component, Clone, Copy)]
 struct EnabledColor(Color);
@@ -1759,37 +1775,25 @@ fn sync_search_tools(
     }
 }
 
-fn search_tools(tb: &mut ChildSpawnerCommands, t: &Theme) {
-    // A tab of its own at the row's right end, as the toolbar's tabs are: glass, open below.
-    tb.spawn((
-        Name::new("search-tools-tab"),
-        Node {
-            margin: UiRect::left(Val::Auto),
-            padding: UiRect::new(Val::Px(2.0), Val::Px(2.0), Val::Px(2.0), Val::ZERO),
-            border: UiRect::new(Val::Px(1.0), Val::Px(1.0), Val::Px(1.0), Val::ZERO),
-            border_radius: BorderRadius::top(Val::Px(t.radius_panel)),
-            flex_shrink: 0.0,
-            ..default()
-        },
-        cadrs_ui::glass::Glass::panel(),
-    ))
-    .with_children(|tab| {
-        tab.spawn((
+/// The search box: `inline` in the toolbar at its right end, or a tab of its own at the right
+/// end of the row of the toolbar's tabs.
+fn search_tools(tb: &mut ChildSpawnerCommands, t: &Theme, inline: bool) {
+    let search = |parent: &mut ChildSpawnerCommands, node: Node| {
+        let mut e = parent.spawn((
             Name::new("search-tools"),
             Node {
-                height: Val::Px(22.0),
                 width: Val::Px(166.0),
                 padding: UiRect::horizontal(Val::Px(8.0)),
                 align_items: AlignItems::Center,
                 column_gap: Val::Px(3.0),
                 border_radius: BorderRadius::all(Val::Px(t.radius)),
-                ..default()
+                ..node
             },
             BackgroundColor(t.search_background),
             SearchTools,
             Tooltip::new(tr("shell-doc-search-tools-tooltip")),
-        ))
-        .with_children(|s| {
+        ));
+        e.with_children(|s| {
             s.spawn((
                 t.text(
                     tr("shell-search-placeholder"),
@@ -1804,9 +1808,49 @@ fn search_tools(tb: &mut ChildSpawnerCommands, t: &Theme) {
                 },
                 Pickable::IGNORE,
             ));
-            s.spawn(Kbd::new("alt/⌥").build(t));
-            s.spawn(Kbd::new("c").build(t));
+            s.spawn((Kbd::new("alt/⌥").build(t), cadrs_ui::ShortcutHint));
+            s.spawn((Kbd::new("c").build(t), cadrs_ui::ShortcutHint));
         });
+        e.id()
+    };
+    if inline {
+        let node = Node {
+            height: Val::Px(26.0),
+            margin: UiRect::left(Val::Auto),
+            flex_shrink: 0.0,
+            ..default()
+        };
+        let e = search(tb, node);
+        let toolbar = tb.target_entity();
+        // Right after the tools: under a read-only document's veil, which is added after them.
+        tb.commands()
+            .entity(e)
+            .insert(SearchToolsPlace)
+            .commands()
+            .entity(toolbar)
+            .insert_children(1, &[e]);
+        return;
+    }
+    // As the toolbar's tabs are: glass, open below.
+    tb.spawn((
+        Name::new("search-tools-tab"),
+        SearchToolsPlace,
+        Node {
+            margin: UiRect::left(Val::Auto),
+            padding: UiRect::new(Val::Px(2.0), Val::Px(2.0), Val::Px(2.0), Val::ZERO),
+            border: UiRect::new(Val::Px(1.0), Val::Px(1.0), Val::Px(1.0), Val::ZERO),
+            border_radius: BorderRadius::top(Val::Px(t.radius_panel)),
+            flex_shrink: 0.0,
+            ..default()
+        },
+        cadrs_ui::glass::Glass::panel(),
+    ))
+    .with_children(|tab| {
+        let node = Node {
+            height: Val::Px(22.0),
+            ..default()
+        };
+        search(tab, node);
     });
 }
 
@@ -3043,6 +3087,8 @@ fn studio_panel(
             });
             // P3.9: Show dependencies' legend (hidden until used).
             crate::feature_list::dependency_legend(pane, t);
+            // The configuration inputs, pinned above the list as Onshape's are.
+            crate::configuration_tree::section(pane);
             pane.spawn((
                 Name::new("feature-scroll-frame"),
                 Node {

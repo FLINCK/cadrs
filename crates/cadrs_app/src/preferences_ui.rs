@@ -164,12 +164,31 @@ fn apply_toolbar_rows(
     prefs: Res<LocalPreferences>,
     mut rows: ResMut<cadrs_ui::ToolbarRows>,
     mut labels: ResMut<cadrs_ui::ToolbarLabels>,
+    mut theme: ResMut<cadrs_ui::Theme>,
 ) {
+    if theme.show_shortcuts != prefs.0.show_shortcuts {
+        theme.show_shortcuts = prefs.0.show_shortcuts;
+    }
     use cadrs_core::preferences::ToolbarStyle;
     rows.set_if_neq(cadrs_ui::ToolbarRows(prefs.0.toolbar_row_count()));
     labels.set_if_neq(cadrs_ui::ToolbarLabels(
         prefs.0.toolbar_style == ToolbarStyle::Labels,
     ));
+}
+
+/// A window narrower than this (logical px at the display's own scale: a phone held upright)
+/// draws the interface at [`NARROW_SCALE`] of the preferred size, so more of the toolbar fits
+/// across it (issue #545).
+const NARROW_WIDTH: f32 = 480.0;
+const NARROW_SCALE: f32 = 0.85;
+
+/// [`NARROW_SCALE`] for a window `physical` pixels wide on a display of scale `base`, else 1.
+fn narrow_scale(physical: u32, base: f32) -> f32 {
+    if physical > 0 && (physical as f32) / base.max(0.1) < NARROW_WIDTH {
+        NARROW_SCALE
+    } else {
+        1.0
+    }
 }
 
 /// Draws the interface at the preferred size (issue #12): the window's scale factor is the
@@ -181,24 +200,21 @@ fn apply_ui_scale(
     mut applied: Local<Option<f32>>,
     mut original: Local<Option<Option<f32>>>,
 ) {
-    let k = prefs.0.ui_scale_factor();
-    if *applied == Some(k) {
-        return;
-    }
     let Ok(mut w) = windows.single_mut() else {
         return;
     };
     // The window's own override (a scenario replay's 1.0) is what 100% puts back.
     let own = *original.get_or_insert(w.resolution.scale_factor_override());
+    let base = own.unwrap_or(w.resolution.base_scale_factor());
+    let k = prefs.0.ui_scale_factor() * narrow_scale(w.resolution.physical_width(), base);
+    if *applied == Some(k) {
+        return;
+    }
     if applied.is_none() && k == 1.0 {
         *applied = Some(k);
         return;
     }
-    let want = if k == 1.0 {
-        own
-    } else {
-        Some(own.unwrap_or(w.resolution.base_scale_factor()) * k)
-    };
+    let want = if k == 1.0 { own } else { Some(base * k) };
     w.resolution.set_scale_factor_override(want);
     *applied = Some(k);
 }

@@ -403,6 +403,9 @@ pub struct ConfigInput {
     /// Its configured parameters: the configuration table's columns (a List's, a Checkbox's).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub params: Vec<ConfiguredParam>,
+    /// A Checkbox whose own `#name` was removed: it sets its columns only, as Onshape's do.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_variable: bool,
 }
 
 impl ConfigInput {
@@ -422,6 +425,7 @@ impl ConfigInput {
                 default: 0,
             },
             params: Vec::new(),
+            no_variable: false,
         }
     }
 
@@ -432,6 +436,7 @@ impl ConfigInput {
             name: name.into(),
             kind: InputKind::Checkbox { default },
             params: Vec::new(),
+            no_variable: false,
         }
     }
 
@@ -442,13 +447,18 @@ impl ConfigInput {
             name: name.into(),
             kind: InputKind::Value { kind, default },
             params: Vec::new(),
+            no_variable: false,
         }
     }
 
-    /// Whether `#name` is a variable (a Checkbox's 1 or 0, a Value's value; a List's name is
-    /// its title, its columns the variables).
+    /// Whether `#name` is a variable (a Checkbox's 1 or 0 unless removed, a Value's value; a
+    /// List's name is its title, its columns the variables).
     pub fn defines_variable(&self) -> bool {
-        !matches!(self.kind, InputKind::List { .. })
+        match self.kind {
+            InputKind::List { .. } => false,
+            InputKind::Checkbox { .. } => !self.no_variable,
+            InputKind::Value { .. } => true,
+        }
     }
 
     /// The id of the Variable feature a rebuild sees for its `#name` ([`input_features`]):
@@ -1274,7 +1284,7 @@ pub fn input_features(
     };
     for (input, r) in cfg.inputs.iter().zip(cfg.resolve(values)) {
         match (&input.kind, r) {
-            (InputKind::Checkbox { .. }, Resolved::Checked(c)) => push(
+            (InputKind::Checkbox { .. }, Resolved::Checked(c)) if input.defines_variable() => push(
                 &input.name,
                 VariableKind::Number,
                 if c { 1.0 } else { 0.0 },

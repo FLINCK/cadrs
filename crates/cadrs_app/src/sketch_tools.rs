@@ -95,9 +95,37 @@ impl Plugin for SketchToolsPlugin {
                     .before(crate::sketch::sync_sketch_toolbar)
                     .run_if(in_state(AppState::Document)),
             )
+            .add_systems(
+                PreUpdate,
+                right_click_escape.before(bevy::input::InputSystems),
+            )
             .add_systems(OnExit(PartStudioMode::Sketching), reset_tools)
             .add_observer(on_quick_dim_commit)
             .add_observer(on_quick_dim_cancel);
+    }
+}
+
+/// Presses Esc for a right-click (#535) before the frame's systems read the keys, so each tool
+/// steps back exactly as it does for the key.
+fn right_click_escape(
+    mut draw: ResMut<SketchDraw>,
+    q_window: Query<Entity, With<bevy::window::PrimaryWindow>>,
+    mut keys: MessageWriter<KeyboardInput>,
+) {
+    if !draw.right_escape {
+        return;
+    }
+    draw.right_escape = false;
+    let window = q_window.iter().next().unwrap_or(Entity::PLACEHOLDER);
+    for state in [ButtonState::Pressed, ButtonState::Released] {
+        keys.write(KeyboardInput {
+            key_code: KeyCode::Escape,
+            logical_key: bevy::input::keyboard::Key::Escape,
+            state,
+            text: None,
+            repeat: false,
+            window,
+        });
     }
 }
 
@@ -589,6 +617,8 @@ pub struct SketchDraw {
     pub drag: Option<crate::sketch_constrain::DragInfo>,
     /// Where the secondary button went down (a right-click opens a glyph's menu).
     right_press: Option<Vec2>,
+    /// A right-click asked for Esc (#535); [`right_click_escape`] presses it.
+    right_escape: bool,
     /// A dimension label being dragged: the dimension, its new `offset` and `along`, and its
     /// value there (an angle's label dragged outside its angle measures it round the outside,
     /// 360° less, #96).
@@ -669,7 +699,7 @@ fn spline_handle_at(
     spline_handles(s, selection)
         .into_iter()
         .map(|(h, _)| (h, map.to_screen(h.pos).distance(pos)))
-        .filter(|(_, d)| *d <= cadrs_sketch::hit::POINT_TOLERANCE_PX as f32)
+        .filter(|(_, d)| *d <= cadrs_sketch::hit::point_tolerance_px() as f32)
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(h, _)| h)
 }
@@ -1223,7 +1253,7 @@ pub(crate) fn sketch_pointer(
                         value,
                         ..*d
                     };
-                    let text = crate::sketch_dimension::dimension_text(&moved, false, &units.0);
+                    let text = crate::sketch_dimension::dimension_text(&moved, &units.0);
                     let moved = crate::sketch_draw::clear_of_arrows(sketch, &map, moved, &text);
                     draw.label_drag = Some((id, moved.offset, moved.along, value));
                     continue;
@@ -1575,6 +1605,9 @@ pub(crate) fn sketch_pointer(
                         commands.queue(move |world: &mut World| {
                             crate::sketch_text::open_text_menu(world, id, pos)
                         });
+                    } else if tool.tool != SketchTool::Select {
+                        // #535: with a tool, a right-click is Esc, for a hand that stays on the mouse.
+                        draw.right_escape = true;
                     } else if !draw.state.is_drawing() {
                         // S1.5: the sketch's own menu (Confirm, View normal to sketch plane…).
                         commands.queue(move |world: &mut World| {

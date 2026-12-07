@@ -56,6 +56,32 @@ pub struct ToolCaption;
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct ToolKey;
 
+/// A node that only says a keyboard shortcut (a tab's ⇧1, the keys beside a search box): not
+/// shown without [`Theme::show_shortcuts`].
+#[derive(Component, Debug, Clone, Copy, Default)]
+pub struct ShortcutHint;
+
+/// Hides the [`ShortcutHint`]s while shortcuts aren't shown, and whenever something else
+/// shows one again (a tab renamed in place).
+pub(crate) fn show_shortcut_hints(
+    theme: Res<Theme>,
+    mut hints: Query<&mut Node, With<ShortcutHint>>,
+) {
+    if !theme.is_changed() && theme.show_shortcuts {
+        return;
+    }
+    let want = if theme.show_shortcuts {
+        Display::Flex
+    } else {
+        Display::None
+    };
+    for mut node in &mut hints {
+        if node.display != want {
+            node.display = want;
+        }
+    }
+}
+
 /// The size of a [`ToolKey`]'s text.
 const KEY_FONT: f32 = 10.0;
 
@@ -568,6 +594,7 @@ pub fn toolbar_tabs(
                             TextColor(key_color),
                             TextLayout::no_wrap(),
                             crate::inline_edit::InlineEditHide,
+                            ShortcutHint,
                             Pickable::IGNORE,
                         ));
                     }
@@ -1270,9 +1297,15 @@ pub(crate) fn layout_toolbars(
                     if face.is_some() {
                         want.flex_direction = FlexDirection::Column;
                         want.height = Val::Px(LABELLED_HEIGHT);
-                        // (Room for the shortcut beside the icon.)
-                        want.min_width = Val::Px(56.0);
-                        want.padding = UiRect::horizontal(Val::Px(6.0));
+                        // (Room for the shortcut beside the icon; without one, as narrow
+                        // as its name lets it be, for a phone's screen: #545.)
+                        let (least, pad) = if theme.show_shortcuts {
+                            (56.0, 6.0)
+                        } else {
+                            (40.0, 3.0)
+                        };
+                        want.min_width = Val::Px(least);
+                        want.padding = UiRect::horizontal(Val::Px(pad));
                         want.row_gap = Val::Px(2.0);
                         show_caption = true;
                     }
@@ -1285,6 +1318,7 @@ pub(crate) fn layout_toolbars(
             // With labels a tool is a key of its own: a faint fill and rim, and its shortcut
             // in its corner.
             let keyed = labels.0 && face.is_some();
+            let key_shown = keyed && theme.show_shortcuts;
             let rim = Val::Px(if keyed { 1.0 } else { 0.0 });
             if face.is_some() && want.border != UiRect::all(rim) {
                 want.border = UiRect::all(rim);
@@ -1312,7 +1346,7 @@ pub(crate) fn layout_toolbars(
                 }
             }
             let show = |key: bool| {
-                if if key { keyed } else { show_caption } {
+                if if key { key_shown } else { show_caption } {
                     Display::Flex
                 } else {
                     Display::None
