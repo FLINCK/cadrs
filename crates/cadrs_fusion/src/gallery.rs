@@ -24,9 +24,11 @@ const CM: f64 = 10.0;
 
 /// A sketch drawn in cadrs.
 struct Drawn {
-    /// Each Fusion profile's cadrs region, where one was found.
-    /// The cadrs regions of each of Fusion's profiles: one, or the several it spans.
-    profiles: HashMap<String, Vec<RegionRef>>,
+    /// The sketch feature.
+    feature: FeatureId,
+    /// The cadrs regions of each of Fusion's profiles: one, or the several it spans. (Not
+    /// references yet: one costs a triangulation, and few profiles are extruded.)
+    profiles: HashMap<String, Vec<Region>>,
     /// How many regions cadrs finds in it.
     regions: usize,
     /// The cadrs plane faces against the sketch's normal.
@@ -577,15 +579,15 @@ impl<'a> Replay<'a, '_> {
                 );
             }
             if let Some((_, region)) = found {
-                profiles.insert(pid.clone(), vec![RegionRef::new(feature, region)]);
+                profiles.insert(pid.clone(), vec![(*region).clone()]);
             } else if let Some(parts) = spanned(&regions, area, c) {
-                let parts = parts.into_iter().map(|r| RegionRef::new(feature, r));
-                profiles.insert(pid.clone(), parts.collect());
+                profiles.insert(pid.clone(), parts.into_iter().cloned().collect());
             }
         }
         self.drawn.insert(
             id,
             Drawn {
+                feature,
                 profiles,
                 regions: regions.len(),
                 reversed,
@@ -638,7 +640,7 @@ impl<'a> Replay<'a, '_> {
                     d.regions
                 )
             })?;
-            regions.extend(region.iter().cloned());
+            regions.extend(region.iter().map(|r| RegionRef::new(d.feature, r)));
             reversed.get_or_insert(d.reversed);
             // A Fusion sketch holds geometry off its plane (projected edges): the extrude
             // starts where its profile lies.
