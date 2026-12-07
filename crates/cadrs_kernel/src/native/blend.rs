@@ -206,7 +206,7 @@ pub fn section_loop(c: &Corner2, kind: SectionKind, src: Src) -> Result<(Vec<Pie
     let cos = c.u1.dot(&c.u2).clamp(-1.0, 1.0);
     let theta = cos.acos();
     if theta < tol::ANGULAR_POINT || theta > PI - tol::ANGULAR_POINT {
-        return Err(KernelError::InvalidGeometry {
+        return Err(KernelError::TangentFaces {
             op: "blend",
             why: "the faces at the edge are tangent: nothing to blend".into(),
         });
@@ -651,9 +651,10 @@ pub fn edge_tool_range(
     if let SectionKind::Chamfer { d1, d2 } = section
         && !(d1 > 0.0 && d2 > 0.0 && d2.is_finite())
     {
-        return Err(KernelError::InvalidParameter(
-            "The chamfer's angle is too wide for the angle its faces meet at".into(),
-        ));
+        return Err(KernelError::AngleTooWide {
+            op: "chamfer",
+            why: "The chamfer's angle is too wide for the angle its faces meet at".into(),
+        });
     }
     let src = Src::Edge {
         body: input.0,
@@ -1331,7 +1332,7 @@ fn sharp_edges(b: &Body, edges: &[EdgeId]) -> Result<Vec<EdgeId>> {
         .filter(|e| (e.0 as usize) >= b.edges.len() || !smooth_edge(b, e.0 as usize))
         .collect();
     if kept.is_empty() && !edges.is_empty() {
-        return Err(KernelError::InvalidGeometry {
+        return Err(KernelError::TangentFaces {
             op: "blend",
             why: "the faces at the edge are tangent: nothing to blend".into(),
         });
