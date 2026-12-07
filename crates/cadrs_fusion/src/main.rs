@@ -49,9 +49,14 @@ fn main() -> ExitCode {
             line(cadrs_fusion::sweep::item(std::path::Path::new(file), steps))
         }
         Some((c, rest)) if c == "replay" => cadrs_fusion::replay::run(rest),
-        Some((c, [file, ..])) if c == "replay-item" => {
-            line(cadrs_fusion::replay::item(std::path::Path::new(file)))
-        }
+        Some((c, [file, ..])) if c == "replay-item" => line(
+            cadrs_fusion::replay::item(std::path::Path::new(file)).map(|mut v| {
+                if let Some(cpu) = cpu_seconds() {
+                    v["cpu_seconds"] = cpu.into();
+                }
+                v
+            }),
+        ),
         Some((c, rest)) if c == "gallery" => gallery(rest),
         Some((c, [file])) if c == "summary" => match lines(file) {
             Ok(results) => {
@@ -138,6 +143,16 @@ fn fail(e: String) -> ExitCode {
 }
 
 /// A child's result line.
+/// This process's CPU time so far, all its threads' (Linux: `/proc/self/stat`, in ticks of
+/// a hundredth of a second). Load stretches a design's wall time, not this.
+fn cpu_seconds() -> Option<f64> {
+    let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
+    // (after the command's name, which may hold spaces: state, then the 11th and 12th on)
+    let mut rest = stat.rsplit_once(')')?.1.split_whitespace().skip(11);
+    let ticks = rest.next()?.parse::<f64>().ok()? + rest.next()?.parse::<f64>().ok()?;
+    Some(ticks / 100.0)
+}
+
 fn line(r: Result<serde_json::Value, String>) -> ExitCode {
     match r {
         Ok(v) => {

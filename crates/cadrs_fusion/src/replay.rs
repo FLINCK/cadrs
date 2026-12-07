@@ -151,8 +151,39 @@ fn normalised(s: &str) -> String {
 
 /// Replay results as a summary: how the designs ended, why features were left out, and the
 /// kinds of difference at the first extrude that goes wrong.
+/// The time of the designs whose history builds the part with the same faces: CPU time
+/// where it was recorded (`cpu_seconds`), else wall time; the total, the spread and the slowest.
+fn times(results: &[Value]) -> String {
+    let mut all: Vec<(f64, &str)> = results
+        .iter()
+        .filter(|r| r["result"] == "pass")
+        .filter_map(|r| {
+            let t = r["cpu_seconds"].as_f64().or(r["seconds"].as_f64())?;
+            Some((t, r["id"].as_str()?))
+        })
+        .collect();
+    if all.is_empty() {
+        return String::new();
+    }
+    all.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let at = |q: f64| all[((all.len() - 1) as f64 * q) as usize].0;
+    let total: f64 = all.iter().map(|t| t.0).sum();
+    let mut s = format!(
+        "  time of the {} that pass: {total:.0} s; median {:.2} s, 90% under {:.2} s, 99% under {:.2} s\n",
+        all.len(),
+        at(0.5),
+        at(0.9),
+        at(0.99)
+    );
+    for (t, id) in all.iter().rev().take(10) {
+        s.push_str(&format!("    {t:>7.2} s  {id}\n"));
+    }
+    s
+}
+
 pub fn summary(results: &[Value]) -> String {
     let mut s = format!("{} designs\n", results.len());
+    s.push_str(&times(results));
     let few = |ids: &[&str]| ids.iter().take(4).copied().collect::<Vec<_>>().join(", ");
     let mut ends: BTreeMap<String, Vec<&str>> = BTreeMap::new();
     let mut whys: BTreeMap<String, Vec<&str>> = BTreeMap::new();
