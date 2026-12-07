@@ -3061,7 +3061,7 @@ pub struct PlacedOnly;
 #[derive(Component)]
 pub struct PlacedExtras;
 
-/// The feature list's pane, which fills the panel of a studio with no parts of its own.
+/// The feature list's pane, over the parts list.
 #[derive(Component)]
 pub struct FeaturesPane;
 
@@ -3082,6 +3082,8 @@ fn studio_panel(
             FeaturesPane,
             Node {
                 height: height.map_or(Val::Percent(65.0), Val::Px),
+                // The parts list under it keeps a quarter of the panel.
+                max_height: Val::Percent(75.0),
                 flex_shrink: 0.0,
                 flex_direction: FlexDirection::Column,
                 overflow: Overflow::clip(),
@@ -3348,7 +3350,8 @@ fn sync_studio_sections(
     };
     let legacy = matches!(el.kind, cadrs_core::ElementKind::Assembly);
     let instances = legacy || asm.instances.iter().any(|i| !i.own) || !ghosts.ghosts.is_empty();
-    let own = el.has_own_parts() || !instances;
+    // The parts list is always there: a studio of instances alone lists their parts in it.
+    let own = true;
     let placed_only = instances && !el.has_own_parts();
     let extras = placed_only || !asm.items.is_empty();
     for (mut n, is_own, is_root, is_extras, pane, splitter) in &mut q {
