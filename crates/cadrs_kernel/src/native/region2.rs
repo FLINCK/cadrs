@@ -199,8 +199,9 @@ pub(crate) fn disc_less(c: P2, r: f64, lp: &[Curve2]) -> Option<Vec<Vec<Curve2>>
         }
     }
     // Chained end to start into loops.
-    // Ends within a ten-millionth of the radius are one point.
-    let near = 1e-7 * r;
+    // Ends as near as a profile's loop joins them are one point (a ten-millionth of the radius
+    // for a rod over 100 m).
+    let near = super::profile::JOIN.max(1e-7 * r);
     let mut used = vec![false; pieces.len()];
     let mut loops: Vec<Vec<Curve2>> = Vec::new();
     for start in 0..pieces.len() {
@@ -236,4 +237,29 @@ pub(crate) fn disc_less(c: P2, r: f64, lp: &[Curve2]) -> Option<Vec<Vec<Curve2>>
         return None;
     }
     Some(loops)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A loop whose curves meet a micron apart, as a profile joins them, is cut by a disc
+    /// into loops: its pieces chain at the profile's joining distance, not a tighter one.
+    #[test]
+    fn a_loop_joined_within_the_profile_s_gap_is_cut() {
+        let line = |a: (f64, f64), b: (f64, f64)| Curve2::Line {
+            a: P2::new(a.0, a.1),
+            b: P2::new(b.0, b.1),
+            source: None,
+        };
+        let gap = 2e-6;
+        let lp = [
+            line((0.5, -0.5), (2.0, -0.5)),
+            line((2.0, -0.5), (2.0, 0.5)),
+            line((2.0, 0.5), (0.5, 0.5)),
+            line((0.5, 0.5 - gap), (0.5, -0.5)),
+        ];
+        let loops = disc_less(P2::origin(), 1.0, &lp).expect("the disc less the loop");
+        assert_eq!(loops.len(), 1);
+    }
 }

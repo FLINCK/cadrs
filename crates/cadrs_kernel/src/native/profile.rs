@@ -465,12 +465,7 @@ pub fn piece_of(c: &Curve2, src: Src) -> Result<Piece> {
                         curve_point(knots, poles, weights, degree, 0.0),
                         curve_point(knots, poles, weights, degree, 1.0),
                     );
-                    match crate::native::xbuild::edge_range(
-                        other,
-                        &a,
-                        &b,
-                        (a - b).norm() < tol::ROUNDOFF_FINE,
-                    ) {
+                    match crate::native::xbuild::edge_range(other, &a, &b, (a - b).norm() < JOIN) {
                         Some(r) => r,
                         None => (t0, t1),
                     }
@@ -1547,4 +1542,38 @@ pub fn regions_overlap(regions: &[Region2]) -> bool {
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A spline that is a whole circle but for a gap narrower than a loop's joints is the whole
+    /// circle, as a loop would close it: not an arc of almost nothing from one end to the other.
+    #[test]
+    fn a_spline_circle_closed_within_the_join_is_whole() {
+        let n = Curve::Circle {
+            c: P3::origin(),
+            x: V3::x(),
+            y: V3::y(),
+            r: 2.0,
+        }
+        .to_nurbs(0.0, TAU);
+        let mut c = super::super::region2::sketch_spline(&n, None);
+        let Curve2::Spline { poles, .. } = &mut c else {
+            unreachable!()
+        };
+        let last = poles.len() - 1;
+        poles[last].y += 1e-8;
+        let p = piece_of(
+            &c,
+            Src::Curve {
+                region: 0,
+                curve: 0,
+            },
+        )
+        .unwrap();
+        assert!(matches!(p.c, Curve::Circle { .. }), "{:?}", p.c);
+        assert!((p.t1 - p.t0 - TAU).abs() < 1e-6, "{} to {}", p.t0, p.t1);
+    }
 }
