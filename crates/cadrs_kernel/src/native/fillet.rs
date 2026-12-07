@@ -8039,7 +8039,14 @@ fn quick_fit(s: &Surface, c: &Curve, t0: f64, t1: f64, pieces: &[f64], k: usize)
             if d.is_nan() { f64::INFINITY } else { d }
         })
         .fold(0.0, f64::max);
-    (gap <= 1.5 * off + tol::REL_POINT * (1.0 + size)).then_some(pc)
+    pcurve_close_enough(gap, off, size).then_some(pc)
+}
+
+/// Whether a p-curve whose image misses its curve by `gap` at most is kept, the curve lying
+/// `off` off the surface itself and `size` from the origin: as close as the curve allows, to the
+/// merge level of the size. One rule for fitted and given p-curves.
+fn pcurve_close_enough(gap: f64, off: f64, size: f64) -> bool {
+    gap <= 1.5 * off + tol::REL_POINT * (1.0 + size)
 }
 
 /// A p-curve the strip gives for curve `c` on [t0, t1] on `s`, brought into the face's chart
@@ -8061,16 +8068,16 @@ fn given_pcurve(
         .abs()
         .max()
         .max(c.point(t1).coords.abs().max());
-    let gap = (0..=N)
-        .map(|i| {
-            let t = t0 + (t1 - t0) * i as f64 / N as f64;
-            let uv = pc.point(t);
-            let d = (s.eval(uv.x, uv.y) - c.point(t)).norm();
-            if d.is_nan() { f64::INFINITY } else { d }
-        })
-        .fold(0.0, f64::max);
-    // A given p-curve may miss its curve by ten times the merge level of the size.
-    (gap <= 1e-5 * (1.0 + size)).then_some(pc)
+    let (mut gap, mut off) = (0.0f64, 0.0f64);
+    for i in 0..=N {
+        let t = t0 + (t1 - t0) * i as f64 / N as f64;
+        let (uv, p) = (pc.point(t), c.point(t));
+        let d = (s.eval(uv.x, uv.y) - p).norm();
+        gap = gap.max(if d.is_nan() { f64::INFINITY } else { d });
+        let (u, v) = s.project(&p, Some((uv.x, uv.y)));
+        off = off.max((s.eval(u, v) - p).norm());
+    }
+    pcurve_close_enough(gap, off, size).then_some(pc)
 }
 
 /// The arcs of a face's loops (for [`split_face`]).
@@ -16440,6 +16447,20 @@ fn mitre_past_turn(marched: &[MitrePt], span: f64, eval: &MitreEval) -> Option<V
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A p-curve the strip gives is kept on the same terms as a fitted one: one missing its
+    /// curve by more than the merge level of the size goes (to be fitted instead).
+    #[test]
+    fn given_pcurves_are_kept_as_fitted_ones_are() {
+        let s = Surface::Plane { f: Frame::world() };
+        let (c, l) = Curve::line(P3::origin(), P3::new(10.0, 0.0, 0.0));
+        let off_by = |v: f64| Curve::Line {
+            o: P3::new(0.0, v, 0.0),
+            d: V3::x(),
+        };
+        assert!(given_pcurve(&s, &c, 0.0, l, off_by(1e-6), None).is_some());
+        assert!(given_pcurve(&s, &c, 0.0, l, off_by(5e-5), None).is_none());
+    }
     use crate::Kernel;
     use crate::native::kernel::NativeKernel;
 
