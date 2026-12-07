@@ -197,6 +197,15 @@ pub(crate) struct Cx<'b, 'a> {
     pub b: &'b mut Builder<'a>,
     pub f3d: &'b Scopes<'a>,
     pub vars: &'b Vars,
+    pub axes: &'b mut Vec<WorkAxis>,
+}
+
+/// A work axis as drawn: a construction line (`curve` of `sketch`) from `origin` along `dir`.
+pub(crate) struct WorkAxis {
+    origin: [f64; 3],
+    dir: [f64; 3],
+    sketch: cadrs_core::ids::FeatureId,
+    curve: cadrs_sketch::CurveId,
 }
 
 impl<'a> std::ops::Deref for Cx<'_, 'a> {
@@ -267,6 +276,7 @@ impl Cx<'_, '_> {
             Some("Extrude") => self.f3d_extrude(f, name, sc),
             Some("Combine") => self.f3d_combine(f, name, sc),
             Some("WorkPlane") => self.f3d_work_plane(f, name, sc),
+            Some("WorkAxis") => self.f3d_work_axis(name, sc),
             Some("Fillet") => self.f3d_fillet(f, name),
             Some("Chamfer") => self.f3d_chamfer(f, name),
             Some("Component Insert") => Ok(Outcome::Partial(
@@ -1116,6 +1126,107 @@ impl Cx<'_, '_> {
 }
 
 impl Cx<'_, '_> {
+    /// A sketch `name` on a plane through the axis, holding one construction line from `o`
+    /// along `d`.
+    fn axis_line(
+        &mut self,
+        name: &str,
+        o: [f64; 3],
+        d: [f64; 3],
+    ) -> Result<(cadrs_core::ids::FeatureId, cadrs_sketch::CurveId), String> {
+        use cadrs_sketch::{SketchOp, Vec2};
+        let t = if d[2].abs() < 0.9 {
+            [0.0, 0.0, 1.0]
+        } else {
+            [1.0, 0.0, 0.0]
+        };
+        let y = cadrs_cadir::cross(t, d);
+        let n = cadrs_cadir::dot(y, y).sqrt();
+        let y = [y[0] / n, y[1] / n, y[2] / n];
+        let frame = cadrs_cadir::Frame { origin: o, x: d, y };
+        let plane = self.plane_for(&frame, name)?;
+        let sketch = cadrs_core::ids::FeatureId::new();
+        let element = self.el;
+        self.exec(&cadrs_core::commands::AddSketch {
+            element,
+            feature: sketch,
+            plane: Some(plane),
+        })?;
+        self.rename(sketch, name);
+        let pf = plane.frame();
+        let to2 = |p: [f64; 3]| {
+            let w = cadrs_cadir::sub(p, pf.origin);
+            Vec2::new(cadrs_cadir::dot(w, pf.u), cadrs_cadir::dot(w, pf.v))
+        };
+        let b = [o[0] + d[0] * 10.0, o[1] + d[1] * 10.0, o[2] + d[2] * 10.0];
+        let curve = self
+            .add_curve(
+                sketch,
+                SketchOp::AddPolyline {
+                    points: vec![to2(o), to2(b)],
+                    closed: false,
+                    construction: true,
+                    label: "Add line",
+                },
+            )?
+            .ok_or("its axis line was not drawn")?;
+        Ok((sketch, curve))
+    }
+
+    /// The work axis drawn along the line through `o` with direction `d`, if any.
+    fn work_axis_along(
+        &self,
+        o: [f64; 3],
+        d: [f64; 3],
+    ) -> Option<(cadrs_core::ids::FeatureId, cadrs_sketch::CurveId)> {
+        self.axes
+            .iter()
+            .find(|a| {
+                let w = cadrs_cadir::sub(o, a.origin);
+                let off = cadrs_cadir::cross(w, a.dir);
+                cadrs_cadir::dot(a.dir, d) > 1.0 - 1e-9 && cadrs_cadir::norm3(off) < 1e-6
+            })
+            .map(|a| (a.sketch, a.curve))
+    }
+
+    /// A work axis: cadrs has no axis feature, so a sketch of its name with a construction line
+    /// along it, which a later pattern about that line takes as its axis.
+    fn f3d_work_axis(&mut self, name: &str, sc: &Value) -> Result<Outcome, String> {
+        let c = arr(sc, &["work_axis_construction", "candidates"])
+            .first()
+            .ok_or("its axis is not read")?;
+        let v3 = |k: &str| -> Option<[f64; 3]> {
+            let a: Vec<f64> = arr(c, &[k])
+                .iter()
+                .filter_map(|x| num(x, &["value"]))
+                .collect();
+            (a.len() == 3).then(|| [a[0], a[1], a[2]])
+        };
+        let (o, d) = (
+            v3("origin").ok_or("its axis is not read")?,
+            v3("displacement").ok_or("its axis is not read")?,
+        );
+        let n = cadrs_cadir::norm3(d);
+        if n < 1e-12 {
+            return Err("its axis has no direction".into());
+        }
+        let origin = self.f3d_vec(o, true).ok_or("bad axis")?;
+        let dir = self
+            .f3d_vec([d[0] / n, d[1] / n, d[2] / n], false)
+            .ok_or("bad axis")?;
+        let (sketch, curve) = self.axis_line(name, origin, dir)?;
+        self.axes.push(WorkAxis {
+            origin,
+            dir,
+            sketch,
+            curve,
+        });
+        Ok(self.outcome(
+            sketch,
+            Some("a construction line along it: cadrs has no axis feature".into()),
+        ))
+    }
+
     /// A circular pattern of features: its axis (inline in the record: an origin axis, else a
     /// construction line drawn along it), its count and angle (the instances spread evenly over
     /// a whole turn); the feature it patterns, and any suppressed instances, chosen against the
@@ -1123,7 +1234,6 @@ impl Cx<'_, '_> {
     fn f3d_circ_pattern(&mut self, f: &Value, name: &str, sc: &Value) -> Result<Outcome, String> {
         use cadrs_core::document::{AxisRef, OriginAxis};
         use cadrs_core::pattern::{LinearDirection, PatternFeature, PatternKind, PatternType};
-        use cadrs_sketch::{SketchOp, Vec2};
         let c = s(sc, &["circular_pattern_construction"]).ok_or("its pattern data is not read")?;
         let count = s(c, &["count"])
             .and_then(|v| v.as_u64())
@@ -1153,43 +1263,10 @@ impl Cx<'_, '_> {
             (true, Some(1)) if d[1] > 0.0 => AxisRef::Origin(OriginAxis::Y),
             (true, Some(2)) if d[2] > 0.0 => AxisRef::Origin(OriginAxis::Z),
             _ => {
-                // a plane through the axis, the axis its x
-                let t = if d[2].abs() < 0.9 {
-                    [0.0, 0.0, 1.0]
-                } else {
-                    [1.0, 0.0, 0.0]
+                let (sketch, curve) = match self.work_axis_along(o, d) {
+                    Some(a) => a,
+                    None => self.axis_line(&format!("{name} axis"), o, d)?,
                 };
-                let y = cadrs_cadir::cross(t, d);
-                let n = cadrs_cadir::dot(y, y).sqrt();
-                let y = [y[0] / n, y[1] / n, y[2] / n];
-                let frame = cadrs_cadir::Frame { origin: o, x: d, y };
-                let sk_name = format!("{name} axis");
-                let plane = self.plane_for(&frame, &sk_name)?;
-                let sketch = cadrs_core::ids::FeatureId::new();
-                let element = self.el;
-                self.exec(&cadrs_core::commands::AddSketch {
-                    element,
-                    feature: sketch,
-                    plane: Some(plane),
-                })?;
-                self.rename(sketch, &sk_name);
-                let pf = plane.frame();
-                let to2 = |p: [f64; 3]| {
-                    let w = cadrs_cadir::sub(p, pf.origin);
-                    Vec2::new(cadrs_cadir::dot(w, pf.u), cadrs_cadir::dot(w, pf.v))
-                };
-                let b = [o[0] + d[0] * 10.0, o[1] + d[1] * 10.0, o[2] + d[2] * 10.0];
-                let curve = self
-                    .add_curve(
-                        sketch,
-                        SketchOp::AddPolyline {
-                            points: vec![to2(o), to2(b)],
-                            closed: false,
-                            construction: true,
-                            label: "Add line",
-                        },
-                    )?
-                    .ok_or("its axis line was not drawn")?;
                 AxisRef::SketchCurve { sketch, curve }
             }
         };

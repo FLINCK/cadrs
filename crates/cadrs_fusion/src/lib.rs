@@ -24,6 +24,8 @@ struct Fusion<'a> {
     scopes: f3d::Scopes<'a>,
     /// The variables made of the user parameters, by the parameter's CADIR id.
     vars: f3d::Vars,
+    /// The work axes drawn so far.
+    axes: Vec<f3d::WorkAxis>,
 }
 
 impl<'a> Native<'a> for Fusion<'a> {
@@ -60,6 +62,7 @@ impl<'a> Native<'a> for Fusion<'a> {
             b,
             f3d: &self.scopes,
             vars: &self.vars,
+            axes: &mut self.axes,
         };
         match (kind, st(v, &["kind"])) {
             ("native", Some("f3d:NewComponent")) => Some(Ok(Outcome::Partial(
@@ -84,6 +87,7 @@ fn fusion<'a>(ir: &'a Value) -> Option<Box<dyn Native<'a> + 'a>> {
     Some(Box::new(Fusion {
         scopes: f3d::scopes(ir),
         vars: f3d::Vars::default(),
+        axes: Vec::new(),
     }))
 }
 
