@@ -70,6 +70,7 @@ fn main() -> ExitCode {
 
 fn import(files: &[String]) -> ExitCode {
     let (mut builds, mut built, mut total) = (0, 0, 0);
+    let mut reports = Vec::new();
     for path in files {
         let imported = std::fs::read(path)
             .map_err(|e| e.to_string())
@@ -82,9 +83,25 @@ fn import(files: &[String]) -> ExitCode {
                     .count(|o| !matches!(o, cadrs_fusion::Outcome::Skipped(_)));
                 total += i.report.rows.len();
                 builds += usize::from(i.report.matches());
+                if std::env::var_os("CADRS_FUSION_DEBUG").is_some() {
+                    let s = cadrs_cadir::Studio::new(i.doc.clone());
+                    for e in &s.doc.elements {
+                        for part in s.parts(e.id) {
+                            let m = cadrs_fusion::measure::measure(std::slice::from_ref(&part));
+                            eprintln!(
+                                "{}: {:.3} mm³, {} faces, box {:.3?}",
+                                e.name, m.volume, m.faces, m.bbox
+                            );
+                        }
+                    }
+                }
+                reports.push(i.report);
             }
             Err(e) => println!("{path}: {e}"),
         }
+    }
+    if files.len() > 1 {
+        print!("\n{}", cadrs_fusion::coverage(&reports));
     }
     println!(
         "{builds} of {} files: the history builds the part; {built} of {total} features built",

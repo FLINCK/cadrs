@@ -150,6 +150,8 @@ impl Cx<'_, '_> {
             Some("Combine") => self.f3d_combine(f, name, sc),
             Some("WorkPlane") => self.f3d_work_plane(f, name, sc),
             Some("Fillet") => self.f3d_fillet(f, name),
+            Some("Chamfer") => self.f3d_chamfer(f, name),
+            Some("Shell") => self.f3d_shell(f, name, sc),
             Some("R-Pattern") => self.f3d_rect_pattern(f, name, sc),
             Some("C-Pattern") => self.f3d_circ_pattern(f, name, sc),
             Some("Mirror") => self.f3d_mirror(f, name, sc),
@@ -238,30 +240,61 @@ impl Cx<'_, '_> {
         if from_params {
             partial = Some("its distances taken from the parameters it owns".into());
         }
-        let d = along.ok_or("its distance is not read")?;
+        let distance = || along.ok_or("its distance is not read");
         let extent = match st(p, &["extent"]) {
-            Some("one_sided_distance") => Extent::OneSide { distance: d, taper },
+            Some("one_sided_distance") => Extent::OneSide {
+                distance: distance()?,
+                taper,
+            },
             // (Fusion's symmetric distance is each side's)
-            Some("symmetric_distance") => Extent::Symmetric { distance: d, taper },
+            Some("symmetric_distance") => Extent::Symmetric {
+                distance: distance()?,
+                taper,
+            },
             Some("two_sided_distance") => Extent::TwoSides {
-                one: d,
+                one: distance()?,
                 two: against.ok_or("its second distance is not read")?,
                 taper_one: taper,
-                taper_two: taper,
+                taper_two: num(fixed, &["side_two_taper_angle", "value"])
+                    .or_else(|| num(fixed, &["side_two_taper_angle", "scalar", "value"]))
+                    .unwrap_or(taper),
             },
+            // (the face or body it runs to is not read)
+            Some("one_sided_to_face" | "one_sided_to_object") => {
+                partial = Some("the face it ends at is not read: up to the next one".into());
+                Extent::ToNext { taper }
+            }
+            Some("one_sided_through_all" | "one_sided_all") => Extent::All { taper },
             Some(e) => return Err(format!("an extent {e} is not imported yet")),
             None => return Err("its extent is not read".into()),
         };
-        let mut x = Extrude {
+        let fusion = Extrude {
             op,
             solid: s(p, &["solid_operation"]).and_then(|b| b.as_bool()) != Some(false),
             reversed: s(p, &["direction_reversed"]).and_then(|b| b.as_bool()) == Some(true),
             extent,
             start_offset: cm("side_one_offset").unwrap_or(0.0),
-        }
-        .feature();
+        };
+        // (two tapered sides on one side: the body, then the cut out of it)
+        let (mut x, cut) = match fusion.hollowed().filter(|_| op == BooleanOp::New) {
+            Some((body, cut)) => (body, Some(cut)),
+            None => (fusion.feature(), None),
+        };
         x.sketches = vec![sketch];
         x.merge_faces = true;
+        // (a thin extrude: no fixed distances, and two wall thicknesses before them)
+        let thin = from_params && fixed.is_null() && owned.len() == 4;
+        if thin {
+            x.body = cadrs_core::document::BodyType::Thin;
+            x.thin = cadrs_core::document::ThinWall {
+                thickness1: owned[0],
+                thickness1_expr: format!("{} mm", fmt_num(owned[0])),
+                thickness2: owned[1],
+                thickness2_expr: format!("{} mm", fmt_num(owned[1])),
+                ..Default::default()
+            };
+            partial = Some("a thin extrude: its wall's sides taken as its two thicknesses".into());
+        }
         // The regions it picks: each the cadrs region bounded by those curves.
         let picked = self.f3d_regions(sc, &sketch_id, sketch);
         if !picked.is_empty() {
@@ -273,6 +306,42 @@ impl Cx<'_, '_> {
         let regions_unfound =
             partial.as_deref() == Some("the regions it picks were not found: the whole sketch");
         let id = self.add(f, name, "Extrude", FeatureKind::Extrude(x.clone()))?;
+        // (a thin extrude names no curves: each chain of the sketch's, the wall on either side
+        // or both, the one whose part the saved body holds)
+        if thin && let Some(g) = self.geometry(sketch) {
+            let mut best: Option<(f64, ExtrudeFeature)> = None;
+            for chain in chains(&g) {
+                for (one, two, flip) in [
+                    (owned[0], 0.0, false),
+                    (owned[0], 0.0, true),
+                    (owned[0], owned[1], false),
+                ] {
+                    let mut y = x.clone();
+                    y.curves = chain.iter().map(|c| (sketch, *c)).collect();
+                    y.thin.thickness1 = one;
+                    y.thin.thickness2 = two;
+                    y.thin.thickness2_expr = format!("{} mm", fmt_num(two));
+                    y.thin.flip_wall = flip;
+                    self.set_kind(id, FeatureKind::Extrude(y.clone()));
+                    if self.error(id).is_none()
+                        && let Some(off) = self.off_saved(id)
+                        && best.as_ref().is_none_or(|(b, _)| off < *b)
+                    {
+                        best = Some((off, y));
+                    }
+                }
+            }
+            match best {
+                Some((off, y)) if off < 1e-3 => {
+                    self.set_kind(id, FeatureKind::Extrude(y));
+                    partial = Some(
+                        "a thin extrude: its curves and its wall's side chosen against the saved body"
+                            .into(),
+                    );
+                }
+                _ => self.set_kind(id, FeatureKind::Extrude(x.clone())),
+            }
+        }
         // (the regions it picks not found: each region alone, then all but one, the set that
         // builds the saved body)
         if regions_unfound
@@ -338,6 +407,27 @@ impl Cx<'_, '_> {
                 }
                 self.set_kind(id, FeatureKind::Extrude(x.clone()));
             }
+        }
+        if let Some(mut cut) = cut
+            && self.error(id).is_none()
+        {
+            cut.regions = x.regions.clone();
+            cut.sketches = x.sketches.clone();
+            cut.merge_faces = true;
+            cut.merge_scope = self
+                .s
+                .parts(self.el)
+                .iter()
+                .filter(|p| p.feature == id)
+                .map(|p| p.id)
+                .collect();
+            cut.merge_scope_set = true;
+            let side = format!("{name} (side two)");
+            let c = self.add(&Value::Null, &side, "Extrude", FeatureKind::Extrude(cut))?;
+            return Ok(match self.error(c) {
+                Some(e) => Outcome::Partial(format!("its second side's cut: {e}")),
+                None => self.outcome(id, partial),
+            });
         }
         if self.error(id).is_some() && !x.symmetric {
             let mut y = x.clone();
@@ -734,6 +824,83 @@ impl Cx<'_, '_> {
         Ok(self.outcome(id, Some(format!("its {n} edges found from the saved body"))))
     }
 
+    /// An equal-distance chamfer of the distance it owns; like a fillet's, its edges are the
+    /// ones off the saved body.
+    fn f3d_chamfer(&mut self, f: &Value, name: &str) -> Result<Outcome, String> {
+        use cadrs_core::applied::ChamferFeature;
+        let fid = st(f, &["id"]).ok_or("no id")?;
+        let lengths = self.owned_lengths(fid);
+        let d = *lengths.first().ok_or("its distance is not read")?;
+        if lengths.len() > 1 {
+            return Err("a chamfer of two distances is not imported yet".into());
+        }
+        let entities = self.edges_off_saved(d)?;
+        let n = entities.len();
+        let x = ChamferFeature {
+            entities,
+            distance: d,
+            distance_expr: format!("{} mm", fmt_num(d)),
+            tangent_propagation: true,
+            ..ChamferFeature::default()
+        };
+        let id = self.add(f, name, "Chamfer", FeatureKind::Chamfer(x))?;
+        Ok(self.outcome(id, Some(format!("its {n} edges found from the saved body"))))
+    }
+
+    /// A shell of its thickness; the faces it opens are the ones off the saved body.
+    fn f3d_shell(&mut self, f: &Value, name: &str, sc: &Value) -> Result<Outcome, String> {
+        use cadrs_core::applied::ShellFeature;
+        let o = s(sc, &["direct_face_operation"]).ok_or("its shell data is not read")?;
+        let t = num(o, &["thickness"]).ok_or("its thickness is not read")? * self.scale;
+        let faces = self.faces_off_saved(t)?;
+        let n = faces.len();
+        let x = ShellFeature {
+            faces,
+            thickness: t,
+            thickness_expr: format!("{} mm", fmt_num(t)),
+            outward: s(o, &["outward"]).and_then(|b| b.as_bool()) == Some(true),
+            ..ShellFeature::default()
+        };
+        let id = self.add(f, name, "Shell", FeatureKind::Shell(x.clone()))?;
+        let mut said = format!("the {n} faces it opens found from the saved body");
+        if self.error(id).is_some() {
+            // (the faces found may be more than it opens: the flat ones alone, then the largest)
+            let flat: Vec<_> = self.flat_faces(&x.faces);
+            let mut tries = vec![flat.clone()];
+            tries.extend(flat.first().map(|f| vec![*f]));
+            for faces in tries.into_iter().filter(|f| !f.is_empty()) {
+                let k = faces.len();
+                self.set_kind(id, FeatureKind::Shell(ShellFeature { faces, ..x.clone() }));
+                if self.error(id).is_none() {
+                    said = format!("{k} flat faces off the saved body taken as those it opens");
+                    break;
+                }
+            }
+            if self.error(id).is_some() {
+                self.set_kind(id, FeatureKind::Shell(x));
+            }
+        }
+        Ok(self.outcome(id, Some(said)))
+    }
+
+    /// Those of `faces` that are planar, the largest first.
+    fn flat_faces(
+        &self,
+        faces: &[cadrs_core::document::FaceRef],
+    ) -> Vec<cadrs_core::document::FaceRef> {
+        let parts = self.s.parts(self.el);
+        let mut flat: Vec<(f64, cadrs_core::document::FaceRef)> = faces
+            .iter()
+            .filter_map(|r| {
+                let part = parts.iter().find(|p| p.id == r.part)?;
+                let f = part.solid.faces.iter().find(|f| f.name == r.face)?;
+                f.plane.is_some().then(|| (f.area.unwrap_or(0.0), *r))
+            })
+            .collect();
+        flat.sort_by(|a, b| b.0.total_cmp(&a.0));
+        flat.into_iter().map(|(_, r)| r).collect()
+    }
+
     /// The length parameters (mm) feature `fid` owns, in order.
     fn owned_lengths(&self, fid: &str) -> Vec<f64> {
         arr(self.ir, &["design", "parameters"])
@@ -986,6 +1153,31 @@ impl Cx<'_, '_> {
             Some("the body it removes is not named: the first taken".into()),
         ))
     }
+}
+
+/// The sketch's drawn curves in chains: those joined end to end, a closed curve alone.
+fn chains(g: &cadrs_sketch::Sketch) -> Vec<Vec<cadrs_sketch::CurveId>> {
+    let ends = |c: cadrs_sketch::CurveId| -> Vec<cadrs_sketch::Vec2> {
+        g.curve_ends(c)
+            .map(|(a, b)| vec![g.points[a].pos, g.points[b].pos])
+            .unwrap_or_default()
+    };
+    let mut chains: Vec<Vec<cadrs_sketch::CurveId>> = Vec::new();
+    for (c, _) in g.curves.iter().filter(|(_, k)| !k.construction) {
+        let touching = |chain: &Vec<cadrs_sketch::CurveId>| {
+            chain.iter().any(|o| {
+                ends(*o)
+                    .iter()
+                    .any(|p| ends(c).iter().any(|q| (*p - *q).length() < 1e-6))
+            })
+        };
+        let (mut joined, apart): (Vec<_>, Vec<_>) = chains.into_iter().partition(touching);
+        let mut chain: Vec<_> = joined.drain(..).flatten().collect();
+        chain.push(c);
+        chains = apart;
+        chains.push(chain);
+    }
+    chains
 }
 
 impl Cx<'_, '_> {

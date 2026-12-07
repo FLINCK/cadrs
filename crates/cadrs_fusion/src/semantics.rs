@@ -18,6 +18,10 @@ pub enum Extent {
         taper_one: f64,
         taper_two: f64,
     },
+    /// Up to the next faces in its way (Fusion's "to object" with the object not read).
+    ToNext { taper: f64 },
+    /// Through everything in its way.
+    All { taper: f64 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -50,6 +54,43 @@ fn draft(taper: f64) -> Option<ExtrudeDraft> {
 }
 
 impl Extrude {
+    /// A tapered extrude of two sides that both lie on one side of the profile, as Fusion
+    /// builds it: the farther side's body from the profile plane (its taper measured from
+    /// there), and the nearer side's cut out of it. `None` for every other extrude, which is
+    /// one feature ([`Self::feature`]).
+    pub fn hollowed(&self) -> Option<(ExtrudeFeature, ExtrudeFeature)> {
+        let Extent::TwoSides {
+            one,
+            two,
+            taper_one,
+            taper_two,
+        } = self.extent
+        else {
+            return None;
+        };
+        let two = -two;
+        if one * two <= 0.0 || (taper_one.abs() < 1e-12 && taper_two.abs() < 1e-12) {
+            return None;
+        }
+        let ((far, far_taper), (near, near_taper)) = if one.abs() >= two.abs() {
+            ((one, taper_one), (two, taper_two))
+        } else {
+            ((two, taper_two), (one, taper_one))
+        };
+        let side = |distance, taper, op| {
+            Extrude {
+                op,
+                extent: Extent::OneSide { distance, taper },
+                ..*self
+            }
+            .feature()
+        };
+        Some((
+            side(far, far_taper, self.op),
+            side(near, near_taper, BooleanOp::Remove),
+        ))
+    }
+
     /// The extrude, its profile left to fill in.
     pub fn feature(&self) -> ExtrudeFeature {
         let mut x = ExtrudeFeature {
@@ -73,6 +114,14 @@ impl Extrude {
             Extent::Symmetric { distance, taper } => {
                 x.symmetric = true;
                 x.depth = 2.0 * distance.abs();
+                x.draft = draft(taper);
+            }
+            Extent::ToNext { taper } => {
+                x.end = EndType::UpToNext;
+                x.draft = draft(taper);
+            }
+            Extent::All { taper } => {
+                x.end = EndType::ThroughAll;
                 x.draft = draft(taper);
             }
             Extent::TwoSides {
@@ -121,5 +170,45 @@ impl Extrude {
             });
         }
         x
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn two_sides(one: f64, two: f64, taper_one: f64) -> Extrude {
+        Extrude {
+            op: BooleanOp::New,
+            solid: true,
+            reversed: false,
+            extent: Extent::TwoSides {
+                one,
+                two,
+                taper_one,
+                taper_two: 0.0,
+            },
+            start_offset: 0.0,
+        }
+    }
+
+    #[test]
+    fn two_tapered_sides_on_one_side_are_a_body_and_a_cut() {
+        let (body, cut) = two_sides(-20.0, 5.0, 0.1).hollowed().unwrap();
+        assert!(body.flip && cut.flip);
+        assert_eq!((body.depth, cut.depth), (20.0, 5.0));
+        assert!(body.draft.is_some() && cut.draft.is_none());
+        assert_eq!((body.op, cut.op), (BooleanOp::New, BooleanOp::Remove));
+        assert!(body.start_offset.is_none());
+    }
+
+    #[test]
+    fn sides_either_way_or_untapered_are_one_extrude() {
+        assert!(two_sides(20.0, 5.0, 0.1).hollowed().is_none());
+        assert!(two_sides(-20.0, 5.0, 0.0).hollowed().is_none());
+        // (untapered, the start offset says the same)
+        let x = two_sides(-20.0, 5.0, 0.0).feature();
+        assert_eq!(x.depth, 15.0);
+        assert_eq!(x.start_offset.map(|o| o.value), Some(5.0));
     }
 }

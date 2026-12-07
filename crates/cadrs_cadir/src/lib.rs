@@ -239,7 +239,8 @@ pub enum Outcome {
 #[derive(Debug, Clone)]
 pub struct Row {
     pub name: String,
-    /// The CADIR operation's kind ("sketch", "extrude", "unresolved", …).
+    /// The CADIR operation's kind ("sketch", "extrude", "unresolved", …), or the format's
+    /// own name for it ([`Native::kind`]).
     pub kind: String,
     pub outcome: Outcome,
 }
@@ -325,6 +326,12 @@ pub fn y_up(format: &str) -> bool {
 pub trait Native<'a> {
     /// Why feature `f` is not in the saved state (after Fusion's timeline marker), if it isn't.
     fn left_out(&self, _f: &Value) -> Option<String> {
+        None
+    }
+
+    /// The format's own name for feature `f`'s kind (Fusion's "Extrude", "C-Pattern"), for
+    /// the report; `None` keeps CADIR's.
+    fn kind(&self, _f: &Value) -> Option<String> {
         None
     }
 
@@ -1111,6 +1118,68 @@ impl<'a> Builder<'a> {
         Ok(entities)
     }
 
+    /// How far the parts `feature` made stand off the saved body's surface (the farthest of
+    /// their mesh's points, mm): about nothing for a part the saved body holds as it is.
+    pub fn off_saved(&self, feature: FeatureId) -> Option<f64> {
+        if self.saved_tris.is_empty() {
+            return None;
+        }
+        let parts = self.s.parts(self.el);
+        let mut made = parts.iter().filter(|p| p.feature == feature).peekable();
+        made.peek()?;
+        Some(
+            made.flat_map(|p| p.solid.positions.iter())
+                .map(|m| {
+                    self.saved_tris
+                        .iter()
+                        .map(|t| point_triangle_distance(*m, t))
+                        .fold(f64::INFINITY, f64::min)
+                })
+                .fold(0.0, f64::max),
+        )
+    }
+
+    /// The faces of the parts so far that the saved body lacks (a shell's openings): those
+    /// whose middle is further than a tenth of `t` from it.
+    pub fn faces_off_saved(&self, t: f64) -> Result<Vec<cadrs_core::document::FaceRef>, String> {
+        if self.saved_tris.is_empty() {
+            return Err("no saved body to find its faces on".into());
+        }
+        let away = (0.1 * t).max(1e-3);
+        let mut faces = Vec::new();
+        for part in self.s.parts(self.el) {
+            for f in &part.solid.faces {
+                // (its exact centroid, else the mean of its outline)
+                let outline: Vec<Vec3> = f.loops.iter().flatten().copied().collect();
+                let Some(m) = f.center.or_else(|| {
+                    let n = outline.len() as f64;
+                    (n > 0.0).then(|| {
+                        let s = outline.iter().fold([0.0; 3], |a, p| add(a, *p));
+                        [s[0] / n, s[1] / n, s[2] / n]
+                    })
+                }) else {
+                    continue;
+                };
+                let d = self
+                    .saved_tris
+                    .iter()
+                    .map(|t| point_triangle_distance(m, t))
+                    .fold(f64::INFINITY, f64::min);
+                if d > away {
+                    faces.push(cadrs_core::document::FaceRef {
+                        part: part.id,
+                        face: f.name,
+                        seed: m,
+                    });
+                }
+            }
+        }
+        if faces.is_empty() {
+            return Err("none of its faces was found off the saved body".into());
+        }
+        Ok(faces)
+    }
+
     /// Runs `c` on the document, through its undo layer.
     pub fn exec(&mut self, c: &dyn Command) -> Result<(), String> {
         run(self.s, c)
@@ -1134,6 +1203,7 @@ impl<'a> Builder<'a> {
                     Err(e) => Outcome::Skipped(e),
                 }
             };
+            let kind = self.format.as_ref().and_then(|h| h.kind(f)).unwrap_or(kind);
             report.rows.push(Row {
                 name,
                 kind,

@@ -23,9 +23,6 @@ const CM: f64 = 10.0;
 
 /// A sketch drawn in cadrs.
 struct Drawn {
-    feature: FeatureId,
-    /// Each Fusion curve's cadrs curves (a spline is several Bézier pieces).
-    curves: HashMap<String, Vec<CurveId>>,
     /// Each Fusion profile's cadrs region, where one was found.
     profiles: HashMap<String, RegionRef>,
     /// How many regions cadrs finds in it.
@@ -484,8 +481,6 @@ impl<'a> Replay<'a, '_> {
         self.drawn.insert(
             id,
             Drawn {
-                feature,
-                curves,
                 profiles,
                 regions: regions.len(),
                 reversed,
@@ -818,13 +813,5 @@ impl Replay<'_, '_> {
         } else {
             Constrained::Added
         }
-    }
-}
-
-impl Drawn {
-    /// How many of the sketch's Fusion curves were drawn.
-    #[allow(dead_code)]
-    fn drawn_curves(&self) -> usize {
-        self.curves.len()
     }
 }

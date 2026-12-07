@@ -31,6 +31,15 @@ impl<'a> Native<'a> for Fusion<'a> {
             .then(|| "rolled back (after the timeline marker)".into())
     }
 
+    fn kind(&self, f: &Value) -> Option<String> {
+        let op = s(f, &["definition", "operation"])?;
+        let native = st(op, &["value", "kind"]).and_then(|k| k.strip_prefix("f3d:"));
+        let scoped = st(f, &["native_ref"])
+            .and_then(|n| self.scopes.by_id.get(n))
+            .and_then(|sc| st(sc, &["kind"]));
+        scoped.or(native).map(str::to_string)
+    }
+
     fn feature(
         &mut self,
         b: &mut Builder<'a>,
@@ -73,4 +82,25 @@ fn fusion<'a>(ir: &'a Value) -> Option<Box<dyn Native<'a> + 'a>> {
 /// Imports the Fusion file `bytes` (named `file_name`) with its design history.
 pub fn import(file_name: &str, bytes: &[u8]) -> Result<Imported, String> {
     cadrs_cadir::import_with(file_name, bytes, fusion)
+}
+
+/// How the features of `reports` came out, by kind: the importer's coverage table.
+pub fn coverage<'a>(reports: impl IntoIterator<Item = &'a Report>) -> String {
+    let mut by_kind: std::collections::BTreeMap<&str, [usize; 3]> = Default::default();
+    for row in reports.into_iter().flat_map(|r| &r.rows) {
+        let n = by_kind.entry(row.kind.as_str()).or_default();
+        match row.outcome {
+            Outcome::Built => n[0] += 1,
+            Outcome::Partial(_) => n[1] += 1,
+            Outcome::Skipped(_) => n[2] += 1,
+        }
+    }
+    let mut out = format!(
+        "{:<22} {:>6} {:>6} {:>12}\n",
+        "feature", "built", "partly", "not imported"
+    );
+    for (kind, [built, partly, skipped]) in by_kind {
+        out += &format!("{kind:<22} {built:>6} {partly:>6} {skipped:>12}\n");
+    }
+    out
 }

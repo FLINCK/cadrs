@@ -173,7 +173,7 @@ pub fn differences(got: &Measured, want: &Measured) -> Vec<(&'static str, String
     let db = (0..6)
         .map(|k| (got.bbox[k] - want.bbox[k]).abs())
         .fold(0.0, f64::max);
-    if !(db <= tol.max(0.05)) {
+    if db.is_nan() || db > tol.max(0.05) {
         out.push(("extent", format!("{db:.6} mm off")));
     }
     if got.faces != want.faces {
