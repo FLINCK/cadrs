@@ -35,12 +35,9 @@ fn corpus() -> Option<PathBuf> {
 }
 
 /// The files whose history does not build the saved body yet.
-const NOT_YET: [&str; 3] = [
+const NOT_YET: [&str; 1] = [
     // (shell openings, splits, a sweep and a face deletion)
     "1WireRGBWController.f3d",
-    // (patterns of Fusion's Identical and Optimized computing: cadrs computes each instance)
-    "compute_identical.f3d",
-    "compute_optimized.f3d",
 ];
 
 #[test]

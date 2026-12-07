@@ -2718,6 +2718,8 @@ model-pattern-scale-instances = Scale instances
 model-pattern-scale = Scale of the last
 model-pattern-scale-runs = Runs
 model-reapply-features = Reapply features
+model-pattern-open-extend = Extend open ends
+model-pattern-open-skip = Skip copies that don't fit
 model-mirror-plane = Mirror plane
 
 ## crates/cadrs_app/src/transform_ui.rs

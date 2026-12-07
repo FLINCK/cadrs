@@ -1836,6 +1836,8 @@ model-pattern-scale-instances = Instanzen skalieren
 model-pattern-scale = Maßstab der letzten
 model-pattern-scale-runs = Durchläufe
 model-reapply-features = Features erneut anwenden
+model-pattern-open-extend = Offene Enden verlängern
+model-pattern-open-skip = Nicht passende Kopien auslassen
 model-mirror-plane = Spiegelebene
 
 ## crates/cadrs_app/src/transform_ui.rs

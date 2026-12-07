@@ -1836,6 +1836,8 @@ model-pattern-scale-instances = Масштабировать копии
 model-pattern-scale = Масштаб последней
 model-pattern-scale-runs = Группы
 model-reapply-features = Применить элементы повторно
+model-pattern-open-extend = Продлевать открытые концы
+model-pattern-open-skip = Пропускать копии, которые не подходят
 model-mirror-plane = Плоскость отражения
 
 ## crates/cadrs_app/src/transform_ui.rs

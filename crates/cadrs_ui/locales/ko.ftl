@@ -1836,6 +1836,8 @@ model-pattern-scale-instances = 인스턴스 배율
 model-pattern-scale = 마지막 배율
 model-pattern-scale-runs = 단계 수
 model-reapply-features = 피처 다시 적용
+model-pattern-open-extend = 열린 끝 연장
+model-pattern-open-skip = 맞지 않는 복사본 건너뛰기
 model-mirror-plane = 대칭 평면
 
 ## crates/cadrs_app/src/transform_ui.rs

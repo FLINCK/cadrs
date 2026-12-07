@@ -1836,6 +1836,8 @@ model-pattern-scale-instances = インスタンスを拡大縮小
 model-pattern-scale = 最後の倍率
 model-pattern-scale-runs = 段階数
 model-reapply-features = フィーチャーを再適用
+model-pattern-open-extend = 開いた端を延長
+model-pattern-open-skip = 合わないコピーをスキップ
 model-mirror-plane = ミラー平面
 
 ## crates/cadrs_app/src/transform_ui.rs

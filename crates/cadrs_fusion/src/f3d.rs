@@ -908,6 +908,7 @@ impl Cx<'_, '_> {
             },
             parts: parts_seed,
             features: feature_seed,
+            open_ends: open_ends(c),
             first: LinearDirection {
                 direction: Some(d1),
                 distance: p1,
@@ -1122,6 +1123,17 @@ impl Cx<'_, '_> {
             .filter_map(|p| num(p, &["value", "value"]))
             .map(|v| v * self.scale)
             .collect()
+    }
+}
+
+/// A pattern's computing (of its record `c`): Optimized (0) runs each copy on to the part's
+/// boundary, Identical (1) leaves out the copies that would have to, Adjust (2) copies as is.
+fn open_ends(c: &Value) -> cadrs_core::pattern::OpenEnds {
+    use cadrs_core::pattern::OpenEnds;
+    match num(c, &["distribution", "compute_option", "value"]) {
+        Some(0.0) => OpenEnds::Extend,
+        Some(1.0) => OpenEnds::Skip,
+        _ => OpenEnds::AsSeed,
     }
 }
 

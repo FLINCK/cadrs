@@ -7,7 +7,10 @@ Imports Fusion designs as cadrs documents with their design history (issue #449)
   (Fusion's parameter scopes: extrudes, combines, work planes, fillets, chamfers, shells,
   patterns, mirrors, revolves, lofts, body removal, mesh features) and makes the user
   parameters variables. A work axis is a construction line, which cadrs has no axis feature
-  for. Components are placed by their occurrences, nested and rotated.
+  for. A rectangular pattern's computing is the cadrs pattern's *Open ends*
+  (`cadrs_core::pattern::OpenEnds`): Optimized runs each copy of a cut on to the part's
+  boundary, Identical leaves out the copies that would have to, Adjust copies the seed as it
+  is. Components are placed by their occurrences, nested and rotated.
 - The Fusion 360 Gallery's reconstruction JSON (`gallery::import`): sketches with their
   constraints, and extrudes of every extent, start and operation.
 - `src/semantics.rs`: what a Fusion extrude's settings mean as a cadrs extrude, shared by
@@ -22,7 +25,7 @@ curves, a pattern's seed) is chosen against that saved body, and the report says
 
 Not imported yet: sketch constraints and dimensions of a `.f3d` (cadmpeg does not type them),
 Split, Sweep, Delete Face, joints (components are bodies in one Part Studio, not
-an assembly), Fusion's Identical and Optimized pattern computing (each instance is computed).
+an assembly).
 
 ## Commands
 
