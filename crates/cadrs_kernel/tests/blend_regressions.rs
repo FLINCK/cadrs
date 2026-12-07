@@ -4251,3 +4251,64 @@ fn blends_ending_on_side_faces_take_their_section_only() {
         }
     }
 }
+
+/// A leaning tube's foot fillet by a drum, cut by the plate's side wall where its rail runs off
+/// the plate: wide enough, the wall cuts right across it, over the tube's own rail and back.
+#[test]
+fn a_fillet_cut_right_across_by_the_plate_s_side_is_in_two() {
+    use nalgebra::{Point3, Vector3};
+    let mut k = NativeKernel::new();
+    let mut solid = |p: Primitive| k.primitive(&p).unwrap().bodies[0];
+    let plate = solid(Primitive::block(
+        Point3::new(-30.0, -22.5, -8.0),
+        Point3::new(45.0, 22.5, 0.0),
+    ));
+    let drum = solid(Primitive::cylinder(
+        Point3::new(0.0, 0.0, -8.0),
+        Vector3::z(),
+        24.0,
+        45.0,
+    ));
+    // (From its top down: its seam is then away from the foot.)
+    let lean = Vector3::new(0.4, 0.3, 0.75_f64.sqrt());
+    let top = Point3::new(9.0, 10.0, 0.0) + lean * 38.0;
+    let tube = solid(Primitive::cylinder(top, -lean, 10.0, 40.0));
+    let body = k
+        .boolean(BoolOp::Union, plate, &[drum, tube])
+        .unwrap()
+        .bodies[0];
+    let foot = k
+        .edges(body)
+        .unwrap()
+        .iter()
+        .find(|e| e.curve == CurveKind::Ellipse && e.mid.z.abs() < 1e-9)
+        .unwrap()
+        .id;
+    // As built, and turned, moved and at half the size.
+    let turn = Transform::new(
+        Vector3::new(37.0, -12.5, 20.25),
+        Vector3::new(0.3, 0.6, -0.2),
+    );
+    let turned = k.transform(body, &turn).unwrap().bodies[0];
+    let half = k.scale(turned, Point3::origin(), 0.5).unwrap().bodies[0];
+    for (b, s) in [(body, 1.0), (half, 0.5)] {
+        let v0 = k.mass_properties(b).unwrap().volume;
+        let faces = k.get(b).unwrap().faces.len();
+        // (The tube's rail is past the wall for a stretch from 4.9.)
+        for r in [5.0, 8.0] {
+            let spec = FilletSpec {
+                propagate: false,
+                ..FilletSpec::radius(r * s)
+            };
+            let out = k
+                .fillet_with(b, &[foot], &spec)
+                .unwrap_or_else(|e| panic!("size {s}, r {r}: {e}"))
+                .bodies[0];
+            let result = k.get(out).unwrap();
+            assert!(result.check().is_empty(), "size {s}, r {r}");
+            assert_eq!(result.faces.len(), faces + 2, "size {s}, r {r}");
+            let gain = (k.mass_properties(out).unwrap().volume - v0) / (r * r * s.powi(3));
+            assert!((9.5..11.0).contains(&gain), "size {s}, r {r}: {gain}");
+        }
+    }
+}
