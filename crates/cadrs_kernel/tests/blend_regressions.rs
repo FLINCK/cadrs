@@ -3399,3 +3399,156 @@ fn a_fillet_that_runs_off_the_plate_s_side_is_cut_by_the_wall() {
         assert!((9.5 * r * r..13.0 * r * r).contains(&gain), "r {r}: {gain}");
     }
 }
+
+/// `b` turned about `axis` by `angle`, scaled by `scale` and moved by `shift`, so a case also
+/// runs off the axes, off the origin and at another size.
+fn moved(
+    k: &mut NativeKernel,
+    b: BodyId,
+    axis: [f64; 3],
+    angle: f64,
+    scale: f64,
+    shift: [f64; 3],
+) -> BodyId {
+    let turn = nalgebra::Rotation3::from_axis_angle(
+        &nalgebra::Unit::new_normalize(nalgebra::Vector3::from(axis)),
+        angle,
+    );
+    k.transform_affine(b, turn.matrix() * scale, nalgebra::Vector3::from(shift))
+        .unwrap()
+        .bodies[0]
+}
+
+/// Two bosses (radii 30 and 15, 48.58 high) on a plate, joined by a web 14.1 high whose side
+/// walls run tangent to both cylinders, the web's top filleted (3.5) where it meets each boss,
+/// shelled inward 3 mm with the bottom open. The shelled web's cavity opens straight into the
+/// bosses' bores: the offset fillet torus (tube 6.5) runs on to meet each bore tangentially.
+/// The moved wall and the torus touch at a saddle point (the wall is tangent to the bore, and
+/// the torus' inner circle touches it): their intersection is a loop through that point whose
+/// two ends leave it the same way, and the edge took the long way round the loop to its other
+/// end; and the corner where the wall, the torus and the moved web top meet is found from
+/// near-tangent faces (their gradients almost parallel), where a step divided by a singular
+/// value of 1e-11 could land on the wall's other crossing of the circle and turn the edge
+/// round. The cavity's walls then
+/// didn't close and the cavity was built slab by slab, leaving a partition of the bosses'
+/// outer cylinders between the cavities. Also turned about a skewed axis and moved, with the
+/// cylinders' seams elsewhere, at a tenth and ten times the size, sharp and rounded.
+#[test]
+fn shell_web_between_bosses_opens_into_their_bores() {
+    use nalgebra::{Point2, Point3, Vector3};
+    // Turned about a skew axis and moved, at a tenth of the size, and turned about Z (the
+    // cylinders' seams elsewhere) at ten times.
+    let cases: [([f64; 3], f64, f64, [f64; 3]); 4] = [
+        ([0.0, 0.0, 1.0], 0.0, 1.0, [0.0, 0.0, 0.0]),
+        ([-2.0, 1.0, 0.5], 2.4, 1.0, [-300.0, 5.0, 120.0]),
+        ([1.0, 2.0, 3.0], 0.7, 0.1, [1.3, -4.1, 7.7]),
+        (
+            [0.0, 0.0, 1.0],
+            137f64.to_radians(),
+            10.0,
+            [130.0, -410.0, 770.0],
+        ),
+    ];
+    for (axis, angle, scale, shift) in cases {
+        for sharp in [true, false] {
+            let what = format!("{axis:?} {angle} x{scale} sharp {sharp}");
+            let mut k = NativeKernel::new();
+            let cylinder = |k: &mut NativeKernel, y: f64, radius: f64| {
+                k.primitive(&Primitive::Cylinder {
+                    base: Point3::new(0.0, y, 0.0),
+                    axis: Vector3::z_axis(),
+                    radius,
+                    height: 48.58,
+                })
+                .unwrap()
+                .bodies[0]
+            };
+            let boss = cylinder(&mut k, 0.0, 30.0);
+            let small = cylinder(&mut k, 80.0, 15.0);
+            // The web's sides, tangent to both bosses.
+            let phi = (15.0f64 / 80.0).asin();
+            let (c, s) = (phi.cos(), phi.sin());
+            let p = |x: f64, y: f64| Point2::new(x, y);
+            let pts = [
+                p(30.0 * c, 30.0 * s),
+                p(15.0 * c, 80.0 + 15.0 * s),
+                p(-15.0 * c, 80.0 + 15.0 * s),
+                p(-30.0 * c, 30.0 * s),
+            ];
+            let curves = (0..4)
+                .map(|i| Curve2::Line {
+                    a: pts[i],
+                    b: pts[(i + 1) % 4],
+                    source: None,
+                })
+                .collect();
+            let xy = Plane {
+                origin: Point3::origin(),
+                x_dir: Vector3::x_axis(),
+                normal: Vector3::z_axis(),
+            };
+            let profile = Profile::new(
+                xy,
+                vec![Region {
+                    outer: Loop { curves },
+                    holes: vec![],
+                    source: None,
+                }],
+            );
+            let web = k.extrude(&profile, Extent::Blind(14.1)).unwrap().bodies[0];
+            let b = k
+                .boolean(BoolOp::Union, boss, &[web, small])
+                .unwrap()
+                .bodies[0];
+            // The concave edges where the web's top meets the bosses.
+            let rims: Vec<EdgeId> = k
+                .edges(b)
+                .unwrap()
+                .iter()
+                .filter(|e| (e.mid.z - 14.1).abs() < 1e-6 && matches!(e.curve, CurveKind::Circle))
+                .map(|e| e.id)
+                .collect();
+            assert_eq!(rims.len(), 3, "{what}");
+            let b = k.fillet(b, &rims, 3.5).unwrap().bodies[0];
+            let bottom = k
+                .faces(b)
+                .unwrap()
+                .iter()
+                .find(|f| f.kind == SurfaceKind::Plane && f.center.z.abs() < 1e-9)
+                .map(|f| f.id)
+                .unwrap();
+            let b = moved(&mut k, b, axis, angle, scale, shift);
+            let spec = ShellSpec {
+                remove: vec![bottom],
+                thickness: 3.0 * scale,
+                outward: false,
+                hollow: false,
+                sharp,
+                nothing_hollowed: NothingHollowed::Refuse,
+            };
+            let out = k
+                .shell_with(b, &spec)
+                .unwrap_or_else(|e| panic!("{what}: {e}"))
+                .bodies[0];
+            let body = k.get(out).unwrap();
+            assert!(body.check().is_empty(), "{what}: {:?}", body.check());
+            // Only the bosses' own outer walls lie on their outer cylinders: no partition
+            // between the web's cavity and a boss's.
+            for radius in [30.0, 15.0] {
+                let on = body
+                    .faces
+                    .iter()
+                    .filter(|f| {
+                        matches!(&f.surf, Surface::Cylinder { r, .. }
+                            if (r - radius * scale).abs() < 1e-6 * scale)
+                    })
+                    .count();
+                assert_eq!(on, 1, "{what}: faces on the r {radius} cylinder");
+            }
+            // The 198746 mm³ body less its cavity: 52832 with the cavity open into the bores,
+            // 56827 with the partitions left.
+            let volume = k.mass_properties(out).unwrap().volume / scale.powi(3);
+            assert!((52700.0..52960.0).contains(&volume), "{what}: {volume}");
+        }
+    }
+}
