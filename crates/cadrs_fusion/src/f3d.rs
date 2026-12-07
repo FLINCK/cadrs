@@ -568,7 +568,8 @@ impl Cx<'_, '_> {
 
 impl Cx<'_, '_> {
     /// The cadrs regions of `sketch` (CADIR sketch `sketch_id`) an extrude's region selection
-    /// names: each Fusion region's curves, the cadrs region bounded by exactly those.
+    /// names: each Fusion region's curves, the cadrs region bounded by exactly those, else the
+    /// regions within their outline.
     fn f3d_regions(
         &self,
         sc: &Value,
@@ -584,8 +585,8 @@ impl Cx<'_, '_> {
         };
         let regs = cadrs_sketch::region::regions(&g);
         let mut out = Vec::new();
-        for r in arr(sc, &["extrude_profile", "region_selection", "regions"]) {
-            let want: BTreeSet<cadrs_sketch::CurveId> = arr(r, &["members"])
+        let curves_of = |r: &Value| -> BTreeSet<cadrs_sketch::CurveId> {
+            arr(r, &["members"])
                 .iter()
                 .filter_map(|m| s(m, &["curve_primary_id"]).and_then(|v| v.as_i64()))
                 .flat_map(|p| {
@@ -596,11 +597,30 @@ impl Cx<'_, '_> {
                         .unwrap_or_default()
                 })
                 .filter_map(|e| drawn.curves.get(e).copied())
-                .collect();
+                .collect()
+        };
+        let picked = arr(sc, &["extrude_profile", "region_selection", "regions"]);
+        // (several loops may be one region's: its outline and its holes)
+        if picked.len() > 1 {
+            let all: BTreeSet<cadrs_sketch::CurveId> = picked.iter().flat_map(curves_of).collect();
+            let one = regs.iter().find(|reg| {
+                reg.outer_curves
+                    .iter()
+                    .chain(reg.hole_curves.iter().flatten())
+                    .copied()
+                    .collect::<BTreeSet<_>>()
+                    == all
+            });
+            if let Some(reg) = one {
+                return vec![cadrs_core::document::RegionRef::new(sketch, reg)];
+            }
+        }
+        for r in picked {
+            let want = curves_of(r);
             if want.is_empty() {
                 return Vec::new();
             }
-            let found = regs.iter().find(|reg| {
+            let bounded = |reg: &&cadrs_sketch::region::Region| {
                 let have: BTreeSet<cadrs_sketch::CurveId> = reg
                     .outer_curves
                     .iter()
@@ -608,12 +628,35 @@ impl Cx<'_, '_> {
                     .copied()
                     .collect();
                 have == want
-            });
+            };
+            let found = regs.iter().find(bounded);
             match found {
                 Some(reg) => out.push(cadrs_core::document::RegionRef::new(sketch, reg)),
-                None => return Vec::new(),
+                None => {
+                    // (cut up by the sketch's other curves, as projected edges do: the
+                    // regions within the outline its own curves draw)
+                    let mut only = g.clone();
+                    let others: Vec<_> = g.curves.keys().filter(|c| !want.contains(c)).collect();
+                    for c in others {
+                        only.remove_curve(c);
+                    }
+                    let outlines = cadrs_sketch::region::regions(&only);
+                    let Some(outline) = outlines.iter().find(bounded) else {
+                        return Vec::new();
+                    };
+                    let n = out.len();
+                    out.extend(
+                        regs.iter()
+                            .map(|reg| cadrs_core::document::RegionRef::new(sketch, reg))
+                            .filter(|r| outline.contains(r.seed)),
+                    );
+                    if out.len() == n {
+                        return Vec::new();
+                    }
+                }
             }
         }
+        out.dedup();
         out
     }
 }
