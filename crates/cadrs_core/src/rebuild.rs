@@ -4328,20 +4328,23 @@ mod kernel_ops {
             use rayon::prelude::*;
             let t0 = web_time::Instant::now();
             let kernel = &self.kernel;
-            let results: Vec<Result<Prepared, (BodyId, String)>> = placed
-                .into_par_iter()
-                .map(|(pid, piece)| {
-                    let solid =
-                        crate::brep::solid_of(kernel, piece.body, &piece.names, &geoms, Some(op));
-                    let mass = kernel
-                        .mass_properties(piece.body)
-                        .map_err(|e| e.to_string());
-                    match (solid, mass) {
-                        (Ok(s), Ok(m)) => Ok((pid, piece, s, m)),
-                        (Err(err), _) | (_, Err(err)) => Err((piece.body, err)),
-                    }
-                })
-                .collect();
+            let one = |(pid, piece): (PartId, kernel_ops::Piece)| {
+                let solid =
+                    crate::brep::solid_of(kernel, piece.body, &piece.names, &geoms, Some(op));
+                let mass = kernel
+                    .mass_properties(piece.body)
+                    .map_err(|e| e.to_string());
+                match (solid, mass) {
+                    (Ok(s), Ok(m)) => Ok((pid, piece, s, m)),
+                    (Err(err), _) | (_, Err(err)) => Err((piece.body, err)),
+                }
+            };
+            // (One piece is the caller's own: handing it to the pool wakes every thread.)
+            let results: Vec<Result<Prepared, (BodyId, String)>> = if placed.len() < 2 {
+                placed.into_iter().map(one).collect()
+            } else {
+                placed.into_par_iter().map(one).collect()
+            };
             let mut built = Vec::with_capacity(results.len());
             let mut failed: Option<String> = None;
             for r in results {
