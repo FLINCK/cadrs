@@ -1983,7 +1983,8 @@ impl Rebuilder {
             if computed {
                 out.computed += 1;
                 // Only the last feature's stage is kept (the one a dialog edits).
-                self.stage_for = (Some(i) == last).then_some(f.id);
+                self.stage_for =
+                    (Some(i) == last && STAGES.load(Ordering::Relaxed)).then_some(f.id);
                 let t0 = Instant::now();
                 let mut time = None;
                 // (Computed: not failing uncomputed, as below its parent.)
@@ -6802,6 +6803,16 @@ fn request_with(features: Arc<[Feature]>, persist: bool) -> Pending {
         pending.awaited.arrived();
     }
     pending
+}
+
+/// Whether a rebuild makes its last feature's [`Stage`] as it computes it.
+static STAGES: AtomicBool = AtomicBool::new(true);
+
+/// Whether rebuilds make the last feature's [`Stage`] for its dialog (they do unless told not
+/// to): a tool with no dialogs, replaying a history feature by feature, would pay a second
+/// boolean and a mesh for every cut. [`request_stage`] still makes one when asked.
+pub fn stages(on: bool) {
+    STAGES.store(on, Ordering::Relaxed);
 }
 
 /// Rebuilds `features` and waits for the result (fast when the features before the first
