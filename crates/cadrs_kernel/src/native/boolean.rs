@@ -5548,6 +5548,42 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
             from: Vec::new(),
         });
     }
+    // Two vertices an edge is split at side by side, within tolerance of each other, are one: a
+    // body touching itself at a point has a vertex there for each side, and an edge of the
+    // other body through the point would get a piece of no length between them.
+    let mut same: Vec<usize> = (0..pool.verts.len()).collect();
+    let find = |same: &[usize], mut v: usize| {
+        while same[v] != v {
+            v = same[v];
+        }
+        v
+    };
+    for ed in pool.edges.iter().filter(|ed| !ed.splits.is_empty()) {
+        let mut bounds = vec![(ed.t[0], ed.v[0])];
+        bounds.extend(&ed.splits);
+        bounds.push((ed.t[1], ed.v[1]));
+        bounds.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for w in bounds.windows(2) {
+            let (a, b) = (find(&same, w[0].1), find(&same, w[1].1));
+            let tol = run_tol.max(pool.vtols[a]).max(pool.vtols[b]);
+            if a != b && (pool.verts[a] - pool.verts[b]).norm() <= tol {
+                same[a.max(b)] = a.min(b);
+            }
+        }
+    }
+    if (0..same.len()).any(|v| same[v] != v) {
+        for ed in &mut pool.edges {
+            ed.v = ed.v.map(|v| find(&same, v));
+            let mut splits = Vec::new();
+            for &(t, v) in &ed.splits {
+                let v = find(&same, v);
+                if !ed.v.contains(&v) && !splits.iter().any(|s: &(f64, usize)| s.1 == v) {
+                    splits.push((t, v));
+                }
+            }
+            ed.splits = splits;
+        }
+    }
     // Pieces of the split edges.
     let mut pieces: Vec<Vec<usize>> = Vec::with_capacity(pool.edges.len());
     let n_all = pool.edges.len();
@@ -6368,6 +6404,8 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
     }
     let mut from: Vec<Vec<(usize, usize)>> = from.into_iter().map(|x| vec![x]).collect();
     if !imprinting && merge_coplanar {
+        // Twins first: faces on one surface meeting along two such edges share neither yet.
+        join_twin_edges(&mut out);
         from = super::unify::unify_boolean(&mut out, from, flush);
     }
     prof.mark("assemble");
