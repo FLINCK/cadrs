@@ -3829,6 +3829,9 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
         }
     }
     // 2b. Edge–edge intersections (A × B).
+    // Pairs of edges that touch along a stretch from a vertex they share (each way round, with
+    // the vertex): one contact, at the vertex.
+    let mut one_contact: Vec<(usize, usize, usize)> = Vec::new();
     let btree = super::bvh::Bvh::new(ebox[na_edges..ne].to_vec());
     for ea in 0..na_edges {
         if pool.edges[ea].degenerate {
@@ -3894,6 +3897,38 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
             }
             for (ta, tb) in meets {
                 let p = ca.curve.point(ta);
+                // A touch a hair along from a vertex the two edges share, the edges one curve
+                // (within the tolerance) from there to it, is their contact at that vertex found
+                // again: an arc leaving a line's end tangent to it touches the line all along
+                // that stretch, and its nearest point is no corner of either. (A touch: edges
+                // that cross there at an angle, however near the vertex, cross.)
+                let touch = {
+                    let (da, db) = (ca.curve.tangent(ta), cb.curve.tangent(tb));
+                    da.cross(&db).norm() <= tol::ANGULAR_POINT * da.norm() * db.norm()
+                };
+                let (lo, hi) = (cb.t[0].min(cb.t[1]), cb.t[0].max(cb.t[1]));
+                let one_curve_to = |s: f64| {
+                    (0..=8).all(|k| {
+                        let q = ca.curve.point(ta + (s - ta) * k as f64 / 8.0);
+                        (cb.curve.point(cb.curve.closest(&q, lo, hi)) - q).norm() <= run_tol.max(et)
+                    })
+                };
+                let (a_now, b_now) = (&pool.edges[ea], &pool.edges[eb]);
+                if touch
+                    && pool.find_tol(&p, et).is_none()
+                    && let Some(&(_, w)) = a_now
+                        .splits
+                        .iter()
+                        .chain(&[(ca.t[0], ca.v[0]), (ca.t[1], ca.v[1])])
+                        .find(|&&(s, w)| {
+                            (b_now.v.contains(&w) || b_now.splits.iter().any(|x| x.1 == w))
+                                && one_curve_to(s)
+                        })
+                {
+                    one_contact.push((ea, eb, w));
+                    one_contact.push((eb, ea, w));
+                    continue;
+                }
                 let v = pool.vertex_tol(p, et);
                 // The parameters of the (possibly merged) vertex itself.
                 let q = pool.verts[v];
@@ -4206,7 +4241,13 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                         };
                         (pool.verts[w] - p).norm() <= et.max(run_tol) * 1e5 && {
                             let (a, b) = (side(t - h), side(t + h));
-                            let rests = a * b < 0.0;
+                            // (An edge through the surface a hair along from a vertex where it
+                            // touches an edge of the face, the two one curve between: the same
+                            // contact, the sliver between thinner than the tolerance.)
+                            let rests = a * b < 0.0
+                                && !one_contact.iter().any(|&(x, g, v)| {
+                                    x == e && v == w && face_edges[fi].contains(&g)
+                                });
                             (!rests || (a.abs().max(b.abs()) <= noise && !along()))
                                 && (0..=8).all(|k| {
                                     surf.distance(&ed.curve.point(t + (s - t) * k as f64 / 8.0))
