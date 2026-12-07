@@ -1,4 +1,4 @@
-# Literal 1e-N per source file of cadrs_kernel (tests/tolerance_literals.rs); 2016 in all.
+# Literal 1e-N per source file of cadrs_kernel (tests/tolerance_literals.rs); 2017 in all.
 5 src/cadquery/geom.rs
 33 src/cadquery/make.rs
 1 src/cadquery/mod.rs
@@ -14,7 +14,7 @@
 8 src/native/blend.rs
 4 src/native/blend_chain.rs
 1 src/native/blend_setback.rs
-43 src/native/boolean.rs
+44 src/native/boolean.rs
 14 src/native/boolean_kinds.rs
 35 src/native/brep_occt.rs
 7 src/native/brep_write.rs

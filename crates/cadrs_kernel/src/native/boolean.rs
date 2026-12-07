@@ -6148,7 +6148,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
     if splitting {
         return Ok(BoolOut { body: out, from });
     }
-    assemble_shells(&mut out)?;
+    assemble_shells_at(&mut out, None, run_tol)?;
     prof.mark("shells");
     touch_voids(&mut out, run_tol * 10.0);
     prof.mark("voids");
@@ -6965,11 +6965,17 @@ pub fn assemble_shells(b: &mut Body) -> Result<()> {
 /// ([`super::mass::faces_volume_terms`]): a shell's volume, which tells an outer shell from a
 /// void, is then their sum and not integrated again.
 pub(crate) fn assemble_shells_with(b: &mut Body, terms: Option<&[f64]>) -> Result<()> {
+    assemble_shells_at(b, terms, tol::point())
+}
+
+/// [`assemble_shells_with`] for a body a run merged at `merge` (mm): its open edges split and
+/// its slivers dropped within that, not the default merge distance.
+fn assemble_shells_at(b: &mut Body, terms: Option<&[f64]>, merge: f64) -> Result<()> {
     join_twin_edges(b);
-    if split_at_open_vertices(b) {
+    if split_at_open_vertices(b, merge) {
         join_twin_edges(b);
     }
-    drop_open_slivers(b);
+    drop_open_slivers(b, merge);
     // (By springrep's rules a contact stays: the pieces touching along an edge are one shell
     // through it, the edge used by four faces, and those touching at a vertex are joined below.)
     let springrep = super::tol::rules() == super::tol::KernelRules::Springrep;
@@ -7809,7 +7815,7 @@ fn boolean_opts(
 /// (within its other ends): where one side of a seam was cut at a point and the other wasn't
 /// (a rounded corner's sphere against the cylinders and planes beside it), so the pieces pair
 /// with the other side's edges. Whether any was split.
-fn split_at_open_vertices(b: &mut Body) -> bool {
+fn split_at_open_vertices(b: &mut Body, merge: f64) -> bool {
     let mut count = vec![0usize; b.edges.len()];
     for f in &b.faces {
         for l in &f.loops {
@@ -7838,7 +7844,7 @@ fn split_at_open_vertices(b: &mut Body) -> bool {
                 continue;
             }
             let p = b.verts[w].p;
-            let tol = ed.tol.max(b.verts[w].tol).max(super::tol::point());
+            let tol = ed.tol.max(b.verts[w].tol).max(merge);
             let t = ed.curve.closest(&p, ed.t[0], ed.t[1]);
             if t > ed.t[0] + tol::REL_POINT * span
                 && t < ed.t[1] - tol::REL_POINT * span
@@ -7860,10 +7866,10 @@ fn split_at_open_vertices(b: &mut Body) -> bool {
 }
 
 /// Takes out of the face loops an edge used by one side only whose ends (and middle) are
-/// within a millionth of a millimetre: a sliver a split leaves at a near-tangent crossing,
+/// within `merge` (or its own tolerance): a sliver a split leaves at a near-tangent crossing,
 /// which the faces either side don't share, and no gap. (Its neighbours in the loop then meet
 /// within that distance.)
-fn drop_open_slivers(b: &mut Body) {
+fn drop_open_slivers(b: &mut Body, merge: f64) {
     let mut uses: HashMap<usize, i32> = HashMap::default();
     for f in &b.faces {
         for l in &f.loops {
@@ -7876,11 +7882,12 @@ fn drop_open_slivers(b: &mut Body) {
         .iter()
         .filter(|&(&e, &u)| {
             let ed = &b.edges[e];
+            let tol = ed.tol.max(merge);
             u != 0
                 && !ed.degenerate
-                && (ed.curve.point(ed.t[0]) - ed.curve.point(ed.t[1])).norm() < tol::point()
+                && (ed.curve.point(ed.t[0]) - ed.curve.point(ed.t[1])).norm() < tol
                 && (ed.curve.point(0.5 * (ed.t[0] + ed.t[1])) - ed.curve.point(ed.t[0])).norm()
-                    < tol::point()
+                    < tol
         })
         .map(|(&e, _)| e)
         .collect();
@@ -8406,5 +8413,51 @@ mod tests {
         .unwrap()
         .body;
         assert_eq!(apart.faces.len(), 10);
+    }
+
+    /// A sliver edge shorter than a run's merge distance but longer than the default one is
+    /// dropped when the run merged at its own (a retry's), as the run took its ends as one point.
+    #[test]
+    fn slivers_are_dropped_at_the_run_s_merge_distance() {
+        let pts = [
+            P3::new(0.0, 0.0, 0.0),
+            P3::new(1.0, 0.0, 0.0),
+            P3::new(1.0, 5e-6, 0.0),
+            P3::new(0.0, 1.0, 0.0),
+        ];
+        let mut b = Body::default();
+        for p in pts {
+            b.verts.push(super::super::topo::Vertex {
+                p,
+                tol: tol::CONFUSION,
+            });
+        }
+        let mut lp = Vec::new();
+        for i in 0..4 {
+            let (curve, l) = Curve::line(pts[i], pts[(i + 1) % 4]);
+            b.edges.push(Edge {
+                curve: curve.clone(),
+                t: [0.0, l],
+                v: [i, (i + 1) % 4],
+                degenerate: false,
+                tol: tol::CONFUSION,
+            });
+            lp.push(Coedge {
+                edge: i,
+                fwd: true,
+                pc: curve,
+            });
+        }
+        b.faces.push(Face {
+            surf: Surface::Plane { f: Frame::world() },
+            sense: true,
+            loops: vec![lp],
+        });
+        let mut at_default = b.clone();
+        drop_open_slivers(&mut at_default, tol::point());
+        assert_eq!(at_default.faces[0].loops[0].len(), 4);
+        drop_open_slivers(&mut b, tol::Tolerances::default().retries[0]);
+        assert_eq!(b.faces[0].loops[0].len(), 3);
+        assert!(b.faces[0].loops[0].iter().all(|c| c.edge != 1));
     }
 }
