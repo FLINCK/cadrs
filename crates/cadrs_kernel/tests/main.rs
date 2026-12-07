@@ -9,6 +9,7 @@ mod springrep_port;
 mod analytic_blocks;
 mod ball_pass;
 mod basics;
+mod blend_refusals;
 mod blend_regressions;
 mod blends_past_ball;
 mod boolean_docs;

@@ -56,6 +56,25 @@ fn extrude(k: &mut NativeKernel, outer: Loop, holes: Vec<Loop>, h: f64) -> BodyI
         .bodies[0]
 }
 
+/// `b` turned about `axis` by `angle`, scaled by `scale` and moved by `shift`, so a case also
+/// runs off the axes, off the origin and at another size.
+fn moved(
+    k: &mut NativeKernel,
+    b: BodyId,
+    axis: [f64; 3],
+    angle: f64,
+    scale: f64,
+    shift: [f64; 3],
+) -> BodyId {
+    let turn = nalgebra::Rotation3::from_axis_angle(
+        &nalgebra::Unit::new_normalize(nalgebra::Vector3::from(axis)),
+        angle,
+    );
+    k.transform_affine(b, turn.matrix() * scale, nalgebra::Vector3::from(shift))
+        .unwrap()
+        .bodies[0]
+}
+
 /// The cube [0, A]³.
 fn cube(k: &mut NativeKernel) -> BodyId {
     extrude(k, rect(0.0, 0.0, A, A), vec![], A)
@@ -1107,6 +1126,91 @@ fn two_overlapping_cubes_united() {
             centroid: Some([(A + h) / 2.0; 3]),
         },
     );
+}
+
+/// Two pads of one thickness side by side on a plane. The first's outline has a corner of no
+/// angle: an arc (r 20) leaves the end of its straight side tangent to it, the corner a hair
+/// past the point of tangency as a sketch solver leaves it (0.04 µm along, so the side is a
+/// chord of the arc 4·10⁻¹¹ deep). The second lies against that side and runs on past the
+/// corner. They only touch, so the union's volume is the sum of the two.
+#[test]
+fn a_pad_against_the_side_an_arc_leaves_tangent_to_it() {
+    let (r, hair) = (20.0_f64, 2e-6_f64);
+    // The arc from the corner, a `hair` past the lowest point of the circle about (0, r), up
+    // to the left as far as y = r/2 (a sixth of a turn).
+    let on_arc = |a: f64| Point2::new(r * a.cos(), r + r * a.sin());
+    let (corner, end) = (on_arc(hair - PI / 2.0), on_arc(-5.0 * PI / 6.0));
+    let line = |a: Point2<f64>, b: Point2<f64>| Curve2::Line { a, b, source: None };
+    let arched = || {
+        let low = Point2::new(-25.0, 0.0);
+        let high = Point2::new(-25.0, r / 2.0);
+        Loop {
+            curves: vec![
+                line(low, corner),
+                Curve2::Arc {
+                    center: Point2::new(0.0, r),
+                    radius: r,
+                    start_angle: hair - PI / 2.0,
+                    sweep: -(PI / 3.0 + hair),
+                    source: None,
+                },
+                line(end, high),
+                line(high, low),
+            ],
+        }
+    };
+    // The second pad, under the side: its top edge in one piece, or in two with a vertex at
+    // the corner.
+    let under = |with_corner: bool| {
+        let c = [
+            Point2::new(-25.0, 0.0),
+            Point2::new(-25.0, -10.0),
+            Point2::new(30.0, -10.0),
+            Point2::new(30.0, corner.y),
+        ];
+        let mut curves: Vec<Curve2> = (0..3).map(|i| line(c[i], c[i + 1])).collect();
+        if with_corner {
+            curves.push(line(c[3], corner));
+            curves.push(line(corner, c[0]));
+        } else {
+            curves.push(line(c[3], c[0]));
+        }
+        Loop { curves }
+    };
+    // The first pad is the 25 × 10 rectangle less the half of the circle's segment under
+    // y = r/2 (angle 2π/3) left of x = 0; the second is 55 × 10; both 1 thick.
+    let want = 250.0 - r * r / 4.0 * (2.0 * PI / 3.0 - (2.0 * PI / 3.0).sin()) + 550.0;
+    let cases: [([f64; 3], f64, f64, [f64; 3]); 5] = [
+        ([0.0, 0.0, 1.0], 0.0, 1.0, [0.0, 0.0, 0.0]),
+        ([1.0, 2.0, 3.0], 0.7, 1.0, [13.0, -41.0, 77.0]),
+        ([-2.0, 1.0, 0.5], 2.4, 1.0, [-300.0, 5.0, 120.0]),
+        ([1.0, 2.0, 3.0], 0.7, 0.1, [1.3, -4.1, 7.7]),
+        ([-2.0, 1.0, 0.5], 2.4, 10.0, [130.0, -410.0, 770.0]),
+    ];
+    for with_corner in [true, false] {
+        for (axis, angle, scale, shift) in cases {
+            let mut k = NativeKernel::new();
+            let a = extrude(&mut k, arched(), vec![], 1.0);
+            let b = extrude(&mut k, under(with_corner), vec![], 1.0);
+            let [a, b] = [a, b].map(|x| moved(&mut k, x, axis, angle, scale, shift));
+            let what = format!("corner {with_corner}, {axis:?} {angle} x{scale}");
+            let u = k
+                .boolean(BoolOp::Union, a, &[b])
+                .unwrap_or_else(|e| panic!("{what}: {e}"))
+                .bodies[0];
+            let issues = k.get(u).unwrap().check_with(CheckLevel::Full);
+            assert!(issues.is_empty(), "{what}: {issues:?}");
+            let v = k.mass_properties(u).unwrap().volume / scale.powi(3);
+            assert!(
+                (v - want).abs() <= REL * want,
+                "{what}: volume {v}, want {want}"
+            );
+            // (The two caps, the second pad's three other sides and what is left of its top,
+            // the arc's face and the first pad's two other sides, the left ones as one: no
+            // sliver along the side by the corner.)
+            assert_eq!(k.faces(u).unwrap().len(), 8, "{what}");
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -206,7 +206,7 @@ pub fn section_loop(c: &Corner2, kind: SectionKind, src: Src) -> Result<(Vec<Pie
     let cos = c.u1.dot(&c.u2).clamp(-1.0, 1.0);
     let theta = cos.acos();
     if theta < tol::ANGULAR_POINT || theta > PI - tol::ANGULAR_POINT {
-        return Err(KernelError::InvalidGeometry {
+        return Err(KernelError::TangentFaces {
             op: "blend",
             why: "the faces at the edge are tangent: nothing to blend".into(),
         });
@@ -651,9 +651,10 @@ pub fn edge_tool_range(
     if let SectionKind::Chamfer { d1, d2 } = section
         && !(d1 > 0.0 && d2 > 0.0 && d2.is_finite())
     {
-        return Err(KernelError::InvalidParameter(
-            "The chamfer's angle is too wide for the angle its faces meet at".into(),
-        ));
+        return Err(KernelError::AngleTooWide {
+            op: "chamfer",
+            why: "The chamfer's angle is too wide for the angle its faces meet at".into(),
+        });
     }
     let src = Src::Edge {
         body: input.0,
@@ -1331,7 +1332,7 @@ fn sharp_edges(b: &Body, edges: &[EdgeId]) -> Result<Vec<EdgeId>> {
         .filter(|e| (e.0 as usize) >= b.edges.len() || !smooth_edge(b, e.0 as usize))
         .collect();
     if kept.is_empty() && !edges.is_empty() {
-        return Err(KernelError::InvalidGeometry {
+        return Err(KernelError::TangentFaces {
             op: "blend",
             why: "the faces at the edge are tangent: nothing to blend".into(),
         });
@@ -1428,6 +1429,67 @@ fn end_cut(b: &Body, v: usize, out: V3, sides: &[usize], convex: bool) -> Option
     }
 }
 
+/// The tool with its extension past vertex `v` cut at the end face there (see [`end_cut`]). A
+/// tool removing material is also cut flush with a curved end face it would dig into: what lies
+/// behind the face's surface goes, the surface continued under the tool's section. (The solid
+/// runs on behind such a face, and the tool run on through it took a notch out of the solid.)
+fn trim_end(
+    b: &Body,
+    tool: Body,
+    src: Vec<Vec<FaceSrc>>,
+    v: usize,
+    out: V3,
+    sides: &[usize],
+    convex: bool,
+) -> Result<(Body, Vec<Vec<FaceSrc>>)> {
+    if let Some((o, n)) = end_cut(b, v, out, sides, convex) {
+        return trim_tool(&tool, &src, o, n);
+    }
+    let p = b.verts[v].p;
+    let digs = |(fi, f): &(usize, &Face)| {
+        convex
+            && !sides.contains(fi)
+            && !matches!(f.surf, Surface::Plane { .. })
+            && f.loops
+                .iter()
+                .flatten()
+                .any(|c| b.edges[c.edge].v.contains(&v))
+            && out_dist(f, &p).1.dot(&out) < -tol::ANGULAR_POINT
+    };
+    let Some((_, f)) = b.faces.iter().enumerate().find(digs) else {
+        return Ok((tool, src));
+    };
+    // How far the tool runs on past the vertex, and how far its end's corners lie from the
+    // edge's line: the surface about the vertex over half as much again, swept on past the
+    // tool's end, is the solid behind the face there.
+    let (mut reach, mut size) = (0.0f64, 0.0f64);
+    for q in &tool.verts {
+        let d = (q.p - p).dot(&out);
+        if d > tol::point() {
+            reach = reach.max(d);
+            size = size.max((q.p - out * d - p).norm());
+        }
+    }
+    let fr = Frame::from_z(p, out_dist(f, &p).1);
+    let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+    for (x, y) in [(-1.5, -1.5), (1.5, -1.5), (1.5, 1.5), (-1.5, 1.5)] {
+        let (u, w) = f
+            .surf
+            .project_extended(&(p + (fr.x * x + fr.y * y) * size), None);
+        lo = [lo[0].min(u), lo[1].min(w)];
+        hi = [hi[0].max(u), hi[1].max(w)];
+    }
+    let domain = ((lo[0], hi[0]), (lo[1], hi[1]));
+    // (A surface that doesn't go on that far, a B-spline of several spans, leaves the tool as
+    // it is.)
+    match super::face_build::face_from_surface(&f.surf, Some(domain))
+        .and_then(|sheet| super::curve_loft::extruded(&sheet, out, 0.0, 2.0 * reach))
+    {
+        Ok(behind) => cut_tool(&tool, &src, &behind),
+        Err(_) => Ok((tool, src)),
+    }
+}
+
 /// Whether two curves are arcs of one circle.
 fn same_circle(a: &Curve, b: &Curve) -> bool {
     let (
@@ -1517,11 +1579,16 @@ fn trim_tool(tool: &Body, src: &[Vec<FaceSrc>], o: P3, n: V3) -> Result<(Body, V
     let mf = super::profile::merge_regions(&regions)?;
     let kind = Prism { plane, dir: n };
     let hs = sweep::sweep(&plane, &mf, &kind, 0.0, size, false)?.body;
+    cut_tool(tool, src, &hs)
+}
+
+/// The tool less solid `cut`.
+fn cut_tool(tool: &Body, src: &[Vec<FaceSrc>], cut: &Body) -> Result<(Body, Vec<Vec<FaceSrc>>)> {
     let t = Tracked {
         body: tool.clone(),
         src: src.to_vec(),
     };
-    let r = t.apply(&hs, &vec![Vec::new(); hs.faces.len()], BoolOp::Subtract)?;
+    let r = t.apply(cut, &vec![Vec::new(); cut.faces.len()], BoolOp::Subtract)?;
     Ok((r.body, r.src))
 }
 
@@ -1777,11 +1844,7 @@ pub fn blend(
                             .unwrap_or([usize::MAX; 2])
                     })
                     .collect();
-                if let Some((o, n)) = end_cut(&b, v, out, &sides, tool.convex) {
-                    let (nb, ns) = trim_tool(&tb, &ts, o, n)?;
-                    tb = nb;
-                    ts = ns;
-                }
+                (tb, ts) = trim_end(&b, tb, ts, v, out, &sides, tool.convex)?;
             }
         }
         let op = if tool.convex {
@@ -2051,11 +2114,7 @@ pub fn blend(
             }
             let tv = ed.curve.tangent(ed.t[end]).normalize();
             let out = if end == 0 { -tv } else { tv };
-            if let Some((o, n)) = end_cut(&b, *v, out, &[s1.0, s2.0], tool.convex) {
-                let (nb, ns) = trim_tool(&tb, &ts, o, n)?;
-                tb = nb;
-                ts = ns;
-            }
+            (tb, ts) = trim_end(&b, tb, ts, *v, out, &[s1.0, s2.0], tool.convex)?;
         }
         for (o, n) in walls {
             (tb, ts) = trim_tool(&tb, &ts, o, n)?;
@@ -5242,7 +5301,7 @@ fn is_arc_face(b: &Body, f: usize) -> bool {
 
 /// The outward signed distance of a point from a face's surface.
 pub(crate) fn out_dist(f: &Face, p: &P3) -> (f64, V3, P3) {
-    let (u, v) = f.surf.project(p, None);
+    let (u, v) = f.surf.project_extended(p, None);
     let q = f.surf.eval(u, v);
     let n = f.surf.normal(u, v) * if f.sense { 1.0 } else { -1.0 };
     ((p - q).dot(&n), n, q)
@@ -5261,7 +5320,7 @@ pub(crate) fn along_face(f: &Face, p: &P3, t: &V3, w: &V3, dist: f64) -> P3 {
         let mut x = q + dir * h;
         // Back onto the surface and into the plane.
         for _ in 0..4 {
-            let (u, v) = f.surf.project(&x, foot);
+            let (u, v) = f.surf.project_extended(&x, foot);
             foot = Some((u, v));
             x = f.surf.eval(u, v);
             x -= t * (x - p).dot(t);
