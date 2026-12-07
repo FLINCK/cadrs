@@ -4312,3 +4312,111 @@ fn a_fillet_cut_right_across_by_the_plate_s_side_is_in_two() {
         }
     }
 }
+
+/// A shell between balls of radii 7 and 10 (seams at `seam` round z), cut flat above z = 6 and
+/// notched to z = 2 beside the plane y = 0, moved by `to` and scaled: alike either side of x = 0.
+fn notched_ball_shell(k: &mut NativeKernel, seam: f64, to: &Motion, scale: f64) -> BodyId {
+    use nalgebra::{Point3, Unit, Vector3};
+    let mut ball = |radius: f64| {
+        k.primitive(&Primitive::Sphere {
+            center: Point3::origin(),
+            radius,
+            axis: Vector3::z_axis(),
+            seam: Unit::new_normalize(Vector3::new(seam.cos(), seam.sin(), 0.0)),
+        })
+        .unwrap()
+        .bodies[0]
+    };
+    let (outer, inner) = (ball(10.0), ball(7.0));
+    let mut block = |min: [f64; 3]| {
+        k.primitive(&Primitive::Box {
+            min: min.into(),
+            max: [20.0; 3].into(),
+        })
+        .unwrap()
+        .bodies[0]
+    };
+    let (notch, top) = (block([-20.0, 0.0, 2.0]), block([-20.0, -20.0, 6.0]));
+    let cut = k
+        .boolean(BoolOp::Subtract, outer, &[inner, notch, top])
+        .unwrap()
+        .bodies[0];
+    let moved = k.transform_motion(cut, to).unwrap().bodies[0];
+    k.scale(moved, Point3::origin(), scale).unwrap().bodies[0]
+}
+
+/// The frames [`notched_ball_shell`] is tried in: the seam's angle, the motion and the scale.
+fn notched_ball_shell_frames() -> Vec<(f64, Motion, f64)> {
+    use nalgebra::{Point3, Vector3};
+    let turned = Motion::rotation(
+        &Axis::new(Point3::new(1.0, 2.0, 3.0), Vector3::new(1.0, -2.0, 4.0)),
+        0.7,
+    );
+    vec![
+        (0.0, Motion::identity(), 1.0),
+        (std::f64::consts::FRAC_PI_2, Motion::identity(), 1.0),
+        (std::f64::consts::PI, turned, 3.0),
+    ]
+}
+
+/// Tangent propagation from a wall's edge on a ball stops where the ball's seam runs on.
+#[test]
+fn a_tangent_chain_stops_at_a_seam() {
+    use nalgebra::Point3;
+    for (seam, to, scale) in notched_ball_shell_frames() {
+        let mut k = NativeKernel::new();
+        let b = notched_ball_shell(&mut k, seam, &to, scale);
+        for x in [84f64.sqrt(), -(84f64.sqrt())] {
+            let edge = k
+                .edge_at(b, to.point(&Point3::new(x, 0.0, 4.0)) * scale)
+                .unwrap();
+            assert_eq!(k.tangent_chain(b, edge).unwrap(), [edge], "seam {seam}");
+        }
+    }
+}
+
+/// The volume a fillet of the edge through `at` takes off `b`, the result valid with one face
+/// more.
+fn fillet_takes(k: &mut NativeKernel, b: BodyId, at: nalgebra::Point3<f64>, r: f64) -> f64 {
+    let edge = k.edge_at(b, at).unwrap();
+    let out = k
+        .fillet_with(b, &[edge], &FilletSpec::radius(r))
+        .unwrap_or_else(|e| panic!("{at:?}, r {r}: {e}"))
+        .bodies[0];
+    let (was, is) = (k.get(b).unwrap(), k.get(out).unwrap());
+    assert!(is.check().is_empty(), "{at:?}, r {r}");
+    assert_eq!(is.faces.len(), was.faces.len() + 1, "{at:?}, r {r}");
+    k.mass_properties(b).unwrap().volume - k.mass_properties(out).unwrap().volume
+}
+
+/// Asserts the fillets of the edges through `p` and its mirror image in x = 0 of a
+/// [`notched_ball_shell`] take the same volume, in every frame and at each of `radii`.
+fn assert_notched_ball_shell_twins(p: [f64; 3], radii: &[f64]) {
+    use nalgebra::Point3;
+    for (seam, to, scale) in notched_ball_shell_frames() {
+        let mut k = NativeKernel::new();
+        let b = notched_ball_shell(&mut k, seam, &to, scale);
+        for r in radii {
+            let [one, twin] = [1.0, -1.0].map(|side| {
+                let at = to.point(&Point3::new(side * p[0], p[1], p[2])) * scale;
+                fillet_takes(&mut k, b, at, r * scale)
+            });
+            assert!(
+                one > 0.0 && (one - twin).abs() < 1e-6 * one,
+                "seam {seam}, scale {scale}, r {r}: {one} and {twin}"
+            );
+        }
+    }
+}
+
+/// A fillet of a wall's edge on a ball ends on the floor where the ball's seam runs on from it.
+#[test]
+fn a_fillet_ending_where_a_seam_runs_on_ends_on_the_face_beyond() {
+    assert_notched_ball_shell_twins([84f64.sqrt(), 0.0, 4.0], &[1.0, 2.0]);
+}
+
+/// A fillet's end cut on a ball that starts on the line of the ball's seam isn't split there.
+#[test]
+fn a_fillet_end_starting_on_a_seams_line_is_not_split_there() {
+    assert_notched_ball_shell_twins([6.0, 0.0, 6.0], &[3.0]);
+}
