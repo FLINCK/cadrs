@@ -44,10 +44,11 @@ need to open it yourself, but it's the folder to back up, and it can live elsewh
 You need Git and [rustup](https://rustup.rs/). The repository names the Rust version it builds
 with (in `rust-toolchain.toml`), and rustup installs it on the first build. On Linux you also
 need clang and mold, and on Debian or Ubuntu these packages:
-`cmake g++ pkg-config libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev`.
+`cmake g++ pkg-config libasound2-dev libfontconfig1-dev libudev-dev libwayland-dev
+libxkbcommon-dev`.
 
 ```sh
-git clone https://github.com/rvdende/cadrs
+git clone https://github.com/netrondev/cadrs
 cd cadrs
 cargo run -r
 ```
