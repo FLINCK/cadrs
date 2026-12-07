@@ -1268,7 +1268,7 @@ fn grown_round(b: &Body, d: f64) -> Option<Body> {
     let (mut g, problems) = out.finish();
     // (A spline tube is a fit: the curves it is trimmed along lie off it by the fit's error,
     // which the edges record, as a union's would: up to a part in 10⁵ of the size.)
-    g.fit_tolerances_searched(1e-5 * g.bbox().diagonal());
+    g.fit_tolerances_searched(tol::fit_cap(g.bbox().diagonal()));
     let checked = g.check_with(CheckLevel::Full);
     if crate::native::env_flag!("CADRS_OFFSET_DEBUG") {
         eprintln!(

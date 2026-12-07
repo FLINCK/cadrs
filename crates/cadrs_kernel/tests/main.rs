@@ -6,6 +6,7 @@ mod meta_common;
 mod smlib_common;
 mod springrep_port;
 
+mod affine_maps;
 mod analytic_blocks;
 mod ball_pass;
 mod basics;

@@ -16613,7 +16613,7 @@ fn assemble(
         nb.faces[fi].loops = loops;
     }
     // The largest tolerance the search may give an entity, of the size.
-    nb.fit_tolerances_searched(1e-4 * (1.0 + size));
+    nb.fit_tolerances_searched(tol::fit_cap_fitted(size));
     debug(|| {
         let mut o = String::new();
         for (fi, f) in nb.faces.iter().enumerate() {

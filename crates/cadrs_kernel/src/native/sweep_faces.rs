@@ -153,9 +153,6 @@ enum Stand {
 /// size (not the sections' own fit in `sweep::frames`, which is per mm of the profile's reach).
 const SCREW_TOL: f64 = super::tol::CONFUSION;
 
-/// The largest gap (mm) a split or glued body's tolerances are raised to cover.
-const FIT_CAP: f64 = 1e-3;
-
 /// A screw's piece with its faces cut so none wraps more than a quarter turn about the axis
 /// (the faces a screw of several turns sweeps wind round it, which a boolean then traces whole):
 /// its turned faces across their angle, its skinned sides (v the screw's turn, from 0 to `s1`)
@@ -1287,7 +1284,7 @@ fn prepared_rising(
                 }
                 let mut nb = body.clone();
                 if super::curve_split::split_face_curve(&mut nb, fi, c, t0, t1).is_some() {
-                    nb.fit_tolerances(FIT_CAP);
+                    nb.fit_tolerances(tol::fit_cap_fitted(size));
                     next = Some(nb);
                     by_curve = true;
                     break;
@@ -2334,7 +2331,7 @@ pub(super) fn glued_with(
             }
             b.faces[fi].loops = loops;
         }
-        b.fit_tolerances(FIT_CAP);
+        b.fit_tolerances(tol::fit_cap_fitted(size));
         k.release(id);
         let nid = k.insert(b);
         glued_checked(k, nid, debug)

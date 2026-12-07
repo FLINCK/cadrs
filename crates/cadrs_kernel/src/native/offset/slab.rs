@@ -118,9 +118,6 @@ fn end_normal(normal: &dyn Fn(f64) -> V3, t: f64, t0: f64, t1: f64) -> V3 {
 /// at least: a tenth of the edge's tolerance is close enough.
 const FIT: f64 = 1e-9;
 
-/// The largest gap a built body's tolerances are fitted to, as a fraction of `1 + size`.
-const GAP_CAP: f64 = 1e-5;
-
 /// How far the curve strays from the surface over [t0, t1] (sampled).
 fn stray(s: &Surface, c: &Curve, t0: f64, t1: f64) -> f64 {
     (0..=64)
@@ -764,7 +761,7 @@ pub fn face_slab(b: &Body, fi: usize, d: f64) -> Result<Body> {
     // Tolerances to the gaps the fits leave (an offset surface's fit against the offset
     // vertices and curves), as a full check measures them.
     let size = body.bbox().diagonal();
-    body.fit_tolerances_searched(GAP_CAP * (1.0 + size));
+    body.fit_tolerances_searched(tol::fit_cap(size));
     if crate::native::env_flag!("CADRS_SLAB_DEBUG") {
         eprintln!(
             "slab of face {fi} ({:?}) by {d}: {warnings:?}",
@@ -1233,7 +1230,7 @@ fn wedge_slab(
     let shell = xb.shell(ids, true);
     xb.solid(vec![shell]);
     let (mut body, warnings) = xb.finish();
-    body.fit_tolerances_searched(GAP_CAP * (1.0 + size));
+    body.fit_tolerances_searched(tol::fit_cap(size));
     if crate::native::env_flag!("CADRS_SLAB_DEBUG") {
         eprintln!(
             "wedge of face {fi} ({:?}) by {d}: {warnings:?}",

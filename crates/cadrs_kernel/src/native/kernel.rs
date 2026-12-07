@@ -1618,8 +1618,7 @@ fn wire_of_segments(segs: Vec<super::sweep::path::Seg>) -> Result<Body> {
         at = next;
     }
     b.wires.push(w);
-    // (Records the gaps between the path's pieces, up to a tenth of a micron.)
-    b.fit_tolerances(1e-4);
+    b.fit_tolerances(super::sweep::path::PATH_JOIN);
     if let Some(why) = b
         .check()
         .into_iter()

@@ -1093,7 +1093,7 @@ fn solve(sa: &Surface, sb: &Surface, tol: f64, mut s: Pt, extra: &Extra<'_>) -> 
             // (No step longer than the last, or than the tolerance over the sine: the system is
             // then too flat to solve.)
             let step = (au * dx[0] + av * dx[1]).norm();
-            if step >= 0.5 * polished.unwrap_or(2.0 * tol * 1e-3 / sine)
+            if step >= 0.5 * polished.unwrap_or(2.0 * tol * RESIDUAL / sine)
                 || step <= f64::EPSILON * (1.0 + pa.coords.amax())
             {
                 return Some(s);

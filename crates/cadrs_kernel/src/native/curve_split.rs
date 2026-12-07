@@ -345,8 +345,7 @@ pub fn split_faces_by_curves(
     if !cut {
         return Err(invalid("The split curve doesn't run across the faces"));
     }
-    // Gaps up to a micron are recorded on the entities.
-    b.fit_tolerances(1e-3);
+    b.fit_tolerances(tol::fit_cap_fitted(b.bbox().diagonal()));
     let history = History {
         modified: from
             .iter()

@@ -3110,8 +3110,8 @@ pub fn refine_point_uv(a: &Surface, b: &Surface, uv: P2) -> (P3, P2) {
     for _ in 0..30 {
         let p = a.eval(u, v);
         let g0 = sdist_hint(b, &p, &mut hint);
-        // (Converged: the distance at round-off.)
-        if g0.abs() < AT_ROUNDOFF {
+        // (Converged: the distance at round-off, which grows with the point's coordinates.)
+        if g0.abs() < AT_ROUNDOFF * (1.0 + p.coords.amax()) {
             break;
         }
         let (_, su, sv) = a.d1(u, v);

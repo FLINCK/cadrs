@@ -2526,7 +2526,7 @@ fn check_overlaps(b: &Body, edges: &[EdgeBlend]) -> Result<()> {
 fn merge_edges(b: &mut Body) {
     super::unify::merge_edges(b);
     // The largest gap the search sizes a tolerance to: a ten-thousandth of the body's size.
-    b.fit_tolerances_searched(1e-4 * (1.0 + b.bbox().diagonal()));
+    b.fit_tolerances_searched(tol::fit_cap_fitted(b.bbox().diagonal()));
 }
 
 /// The first defect of a local blend's result `out` of `input`: by the full check

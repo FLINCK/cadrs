@@ -4163,7 +4163,7 @@ pub(crate) fn boundary_of_some(
     )?;
     let t_tol = web_time::Instant::now();
     // The most an entity's tolerance may grow to.
-    solid.fit_tolerances_searched(1e-5 * size);
+    solid.fit_tolerances_searched(tol::fit_cap(size));
     if debug {
         eprintln!(
             "moving sweep: tolerances fitted in {:.0} ms",

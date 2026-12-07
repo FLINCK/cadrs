@@ -166,6 +166,18 @@ pub fn small(size: f64) -> f64 {
     }
 }
 
+/// The largest gap [`Body::fit_tolerances`](super::topo::Body::fit_tolerances) records on a body
+/// built from exact geometry, for a body of this size (mm).
+pub fn fit_cap(size: f64) -> f64 {
+    LOOP_GAP * (1.0 + size)
+}
+
+/// [`fit_cap`] for a body with fitted curves or surfaces (blends, splits along a traced curve),
+/// whose gaps are the fits' own.
+pub fn fit_cap_fitted(size: f64) -> f64 {
+    1e-4 * (1.0 + size)
+}
+
 /// Whose rules the kernel follows where kernels legitimately differ, for comparing with another
 /// kernel. One for the process, as [`point`] ([`super::NativeKernel::set_rules`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -385,5 +397,13 @@ mod tests {
         assert_eq!(k.tolerances().point, 2e-6);
         // (the process's default again for the other tests)
         k.set_tolerances(Tolerances::default()).unwrap();
+    }
+
+    #[test]
+    fn fit_caps_grow_with_the_part_and_a_fit_s_is_ten_times_an_exact_one_s() {
+        for size in [0.5, 10.0, 1000.0] {
+            assert!(fit_cap(size) >= LOOP_GAP && fit_cap(size) < fit_cap(2.0 * size));
+            assert!((fit_cap_fitted(size) / fit_cap(size) - 10.0).abs() < 1e-12);
+        }
     }
 }

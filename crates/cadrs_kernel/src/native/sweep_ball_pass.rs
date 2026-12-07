@@ -310,7 +310,7 @@ pub(crate) fn ball_pass(centres: &[P3], r: f64, up: &V3, top: f64) -> Option<Bod
         eprintln!("ball pass: {warnings:?}");
     }
     // The fitted curves' gaps are covered up to a part in 10⁵ of the size.
-    body.fit_tolerances_searched(1e-5 * (1.0 + size));
+    body.fit_tolerances_searched(tol::fit_cap(size));
     let sound = body.solids.len() == 1 && body.check().is_empty();
     if crate::native::env_flag!("CADRS_SWEEP_DEBUG") && !sound {
         eprintln!("ball pass: not sound: {:?}", body.check());

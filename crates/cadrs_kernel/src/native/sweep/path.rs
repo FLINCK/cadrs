@@ -77,7 +77,7 @@ impl Seg {
 }
 
 /// Path edges whose ends are closer than this (mm) join.
-const PATH_JOIN: f64 = 1e-5;
+pub(crate) const PATH_JOIN: f64 = 1e-5;
 /// Path edges shorter than this (mm) are dropped.
 const MIN_PATH_EDGE: f64 = 1e-4;
 

@@ -162,7 +162,9 @@ fn surface(b: &Body, fi: usize, m: &Affine) -> Surface {
 /// when the body built again isn't valid.
 pub fn affine_body(b: &Body, m: &Affine) -> Result<Body> {
     let det = m.det();
-    if !(det.is_finite() && det.abs() > 1e-15) {
+    // (The map's least stretch against its greatest: scale-free, unlike the determinant.)
+    let sv = m.m.singular_values();
+    if !(det.is_finite() && sv.min() > tol::REL_CONFUSION * sv.max()) {
         return Err(KernelError::InvalidParameter(
             "The transform must not flatten the part".into(),
         ));
@@ -217,7 +219,7 @@ pub fn affine_body(b: &Body, m: &Affine) -> Result<Body> {
     let (mut body, warnings) = xb.finish();
     let size = body.bbox().diagonal();
     // The mapped curves' gaps are covered up to a part in 10⁵ of the size.
-    body.fit_tolerances_searched(1e-5 * (1.0 + size));
+    body.fit_tolerances_searched(tol::fit_cap(size));
     let issues = body.check();
     if !issues.is_empty() || body.faces.len() != b.faces.len() {
         return Err(KernelError::InvalidResult {

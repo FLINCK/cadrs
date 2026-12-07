@@ -125,7 +125,7 @@ fn one(before: &Body, b: &mut Body, fi: usize, spec: &DomeSpec) -> Result<()> {
         loops: vec![lp2],
     };
     let size = b.bbox().diagonal().max(tol::ROUNDOFF);
-    b.fit_tolerances(tol::REL_POINT * size);
+    b.fit_tolerances(tol::fit_cap(size));
     keeps_clear(before, fi, &b.faces[fi].surf, domain, &n, h)
 }
 

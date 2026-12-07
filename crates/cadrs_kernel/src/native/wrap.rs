@@ -128,7 +128,7 @@ pub fn wrap_sheet(k: &mut NativeKernel, spec: &WrapSheetSpec) -> Result<OpResult
         closed: false,
     });
     // The most an edge's or vertex's tolerance may grow to hold the fitted curves' gaps.
-    sheet.fit_tolerances(1e-4 * size);
+    sheet.fit_tolerances(tol::fit_cap_fitted(size));
     let issues = sheet.check();
     if !issues.is_empty() {
         return Err(KernelError::InvalidResult {
