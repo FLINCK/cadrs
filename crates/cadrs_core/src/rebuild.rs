@@ -4081,6 +4081,7 @@ mod kernel_ops {
                     state,
                     e.op == BooleanOp::New,
                     matches!(e.op, BooleanOp::Add | BooleanOp::New),
+                    e.op == BooleanOp::Remove,
                 )
             } else {
                 Contacts::default()
@@ -4670,7 +4671,15 @@ mod kernel_ops {
         /// The parts a new body touches and overlaps. `adds`: a body that adds (or may: a New),
         /// whose overlaps only show: asked whether it touches first, the union that answers is
         /// the one its Add makes next, and says whether it overlaps too.
-        fn contacts(&mut self, tool: BodyId, state: &State, only_ui: bool, adds: bool) -> Contacts {
+        /// `removes`: asked for a Remove, whose subtraction answers and is the cut made next.
+        fn contacts(
+            &mut self,
+            tool: BodyId,
+            state: &State,
+            only_ui: bool,
+            adds: bool,
+            removes: bool,
+        ) -> Contacts {
             let mut out = Contacts::default();
             let Ok(tb) = self.kernel.bounding_box(tool) else {
                 return out;
@@ -4717,6 +4726,8 @@ mod kernel_ops {
             let overlaps = |k: &mut cadrs_kernel::DefaultKernel, b: BodyId| {
                 if only_ui {
                     k.overlaps_once(b, tool)
+                } else if removes {
+                    k.cuts(b, tool)
                 } else {
                     k.overlaps(b, tool)
                 }

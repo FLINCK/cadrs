@@ -1643,6 +1643,12 @@ pub trait Kernel {
         Ok(v > tol::ROUNDOFF)
     }
 
+    /// [`Kernel::overlaps`] asked for a Remove of `b` from `a`: a backend may answer with the
+    /// subtraction and keep it for the cut that follows.
+    fn cuts(&mut self, a: BodyId, b: BodyId) -> Result<bool> {
+        self.overlaps(a, b)
+    }
+
     /// A tight axis-aligned bounding box of the body's exact geometry.
     fn bounding_box(&self, body: BodyId) -> Result<Aabb>;
 

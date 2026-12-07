@@ -132,6 +132,9 @@ pub struct NativeKernel {
     /// much as the first (6 s each by pi7zoll-gehäuse's foot). The oldest past
     /// [`JOINED_KEPT`] is released.
     joined: Vec<(BodyId, BodyId, OpResult)>,
+    /// The subtractions [`Kernel::cuts`] answered with, for the Remove asked for next, kept and
+    /// released as [`Self::joined`].
+    cut: Vec<(BodyId, BodyId, OpResult)>,
     /// The swept tori this session built exactly, by their bodies: the torus and its motion,
     /// which a boolean of two of them is made from again ([`super::sweep_tube::boolean`]: by
     /// what each motion holds, where their surfaces' crossing in space wanders).
@@ -556,6 +559,7 @@ impl NativeKernel {
             // (Not the unions kept for a union to come: a boolean takes its result out of them,
             // and two sessions mustn't hand out the same body.)
             joined: Vec::new(),
+            cut: Vec::new(),
             swept_tori: self.swept_tori.clone(),
             pipes: self.pipes.clone(),
             placed: self.placed.clone(),
@@ -594,6 +598,19 @@ impl NativeKernel {
                 for x in old.bodies {
                     self.release(x);
                 }
+            }
+        }
+        for (a, b, r) in fork.cut {
+            self.keep_cut(a, b, r);
+        }
+    }
+
+    fn keep_cut(&mut self, a: BodyId, b: BodyId, r: OpResult) {
+        self.cut.push((a, b, r));
+        if self.cut.len() > JOINED_KEPT {
+            let (_, _, old) = self.cut.remove(0);
+            for x in old.bodies {
+                self.release(x);
             }
         }
     }
@@ -2151,6 +2168,15 @@ impl Kernel for NativeKernel {
         {
             return Ok(r);
         }
+        // The subtraction [`Kernel::cuts`] just made of the same two bodies.
+        if let (BoolOp::Subtract, [tool]) = (op, tools)
+            && let Some(i) = self
+                .cut
+                .iter()
+                .position(|(a, b, _)| *a == target && b == tool)
+        {
+            return Ok(self.cut.remove(i).2);
+        }
         // The union [`Kernel::joins`] just made of the same two bodies.
         if let (BoolOp::Union, [tool]) = (op, tools)
             && let Some(i) = self
@@ -3488,6 +3514,44 @@ impl Kernel for NativeKernel {
             .unwrap_or(0.0);
         self.release(r.bodies[0]);
         Ok(v > tol::ROUNDOFF)
+    }
+
+    fn cuts(&mut self, a: BodyId, b: BodyId) -> Result<bool> {
+        if self.cut.iter().any(|(x, y, _)| *x == a && *y == b) {
+            return Ok(true);
+        }
+        if self.surely_apart(a, b)? {
+            return Ok(false);
+        }
+        let r = match self.boolean(BoolOp::Subtract, a, &[b]) {
+            Ok(r) => r,
+            Err(KernelError::EmptyResult(_)) => return Ok(true),
+            Err(_) => return self.overlaps(a, b),
+        };
+        // (volume, and faces, edges and vertices)
+        let size = |ids: &[BodyId]| {
+            ids.iter()
+                .filter_map(|id| self.get(*id).ok())
+                .fold((0.0, [0; 3]), |(v, n), x| {
+                    let m = [x.faces.len(), x.edges.len(), x.verts.len()];
+                    (
+                        v + super::mass::body_volume(x),
+                        [n[0] + m[0], n[1] + m[1], n[2] + m[2]],
+                    )
+                })
+        };
+        let ((va, na), (vr, nr)) = (size(&[a]), size(&r.bodies));
+        // Less of it by a volume no rounding makes; else, where its faces changed, by what the
+        // two share (a shallow mark), and as it was they don't overlap.
+        let cuts = va - vr > tol::REL_POINT * va.abs() || (na != nr && self.overlaps(a, b)?);
+        if cuts {
+            self.keep_cut(a, b, r);
+        } else {
+            for x in r.bodies {
+                self.release(x);
+            }
+        }
+        Ok(cuts)
     }
 
     fn tangent_chain(&self, body: BodyId, edge: EdgeId) -> Result<Vec<EdgeId>> {
