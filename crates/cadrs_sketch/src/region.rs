@@ -530,12 +530,35 @@ impl Carrier {
         const N: usize = 512;
         let mut out = Vec::new();
         if let Carrier::Bezier(h) = o {
+            let boxed = |p: &[Vec2]| {
+                let lo = p.iter().fold(p[0], |a, b| a.min(*b));
+                (lo, p.iter().fold(p[0], |a, b| a.max(*b)))
+            };
+            let apart = |a: (Vec2, Vec2), b: (Vec2, Vec2)| {
+                b.1.x < a.0.x || b.0.x > a.1.x || b.1.y < a.0.y || b.0.y > a.1.y
+            };
+            // (A curve lies within its control points' box.)
+            if apart(boxed(&g.p), boxed(&h.p)) {
+                return out;
+            }
             let pa: Vec<Vec2> = (0..=N).map(|i| g.point_at(i as f64 / N as f64)).collect();
             let pb: Vec<Vec2> = (0..=N).map(|i| h.point_at(i as f64 / N as f64)).collect();
+            // The other's polyline in runs of segments, each with its box.
+            const RUN: usize = 32;
+            let runs: Vec<(Vec2, Vec2)> = (0..N / RUN)
+                .map(|k| boxed(&pb[k * RUN..=(k + 1) * RUN]))
+                .collect();
+            let all = boxed(&pb);
             for i in 0..N {
                 let (a0, a1) = (pa[i], pa[i + 1]);
                 let (lo, hi) = (a0.min(a1), a0.max(a1));
-                for j in 0..N {
+                if apart((lo, hi), all) {
+                    continue;
+                }
+                for j in (0..N / RUN)
+                    .filter(|k| !apart((lo, hi), runs[*k]))
+                    .flat_map(|k| k * RUN..(k + 1) * RUN)
+                {
                     let (b0, b1) = (pb[j], pb[j + 1]);
                     if b0.max(b1).x < lo.x
                         || b0.min(b1).x > hi.x
