@@ -16,7 +16,6 @@
 //!   up, cadrs +Z up: their `(x, y, z)` is cadrs's `(x, −z, y)`, which puts their Front, Top
 //!   and Right planes on cadrs's (as the SolidWorks import does).
 
-mod f3d;
 mod fcstd;
 
 use std::collections::HashMap;
@@ -309,15 +308,44 @@ pub struct Imported {
 }
 
 /// Whether a format models +Y up.
-fn y_up(format: &str) -> bool {
+pub fn y_up(format: &str) -> bool {
     matches!(
         format,
         "sldprt" | "f3d" | "inventor" | "solidedge" | "alibre"
     )
 }
 
-/// Imports the file `bytes` (named `file_name`) with its design history.
+/// A format's own reading of the records cadmpeg leaves untyped (CADIR's native layer), built
+/// through the [`Builder`]: `cadrs_fusion` is Fusion's.
+pub trait Native<'a> {
+    /// Why feature `f` is not in the saved state (after Fusion's timeline marker), if it isn't.
+    fn left_out(&self, _f: &Value) -> Option<String> {
+        None
+    }
+
+    /// Builds feature `f` (CADIR operation `op` of `kind`); `None` leaves it to CADIR's own
+    /// reading.
+    fn feature(
+        &mut self,
+        b: &mut Builder<'a>,
+        f: &Value,
+        name: &str,
+        kind: &str,
+        op: &Value,
+    ) -> Option<Result<Outcome, String>>;
+}
+
+/// Imports the file `bytes` (named `file_name`) with its design history, as CADIR types it.
 pub fn import(file_name: &str, bytes: &[u8]) -> Result<Imported, String> {
+    import_with(file_name, bytes, |_| None)
+}
+
+/// [`import`], with `native` (made from the CADIR document) reading the format's own records.
+pub fn import_with(
+    file_name: &str,
+    bytes: &[u8],
+    native: impl for<'a> FnOnce(&'a Value) -> Option<Box<dyn Native<'a> + 'a>>,
+) -> Result<Imported, String> {
     let d = cadrs_cadmpeg::to_design(file_name, bytes)?;
     let ir: Value =
         serde_json::from_slice(&d.cadir).map_err(|e| format!("{file_name}: CADIR: {e}"))?;
@@ -386,17 +414,19 @@ pub fn import(file_name: &str, bytes: &[u8]) -> Result<Imported, String> {
     b.saved_tris = saved_tris;
     b.exact = report.exact;
     b.archive = bytes;
+    b.format = native(&ir);
     b.run(&mut report);
+    drop(b);
     report.replayed = Shape::of(&s.parts(el));
     Ok(Imported { doc: s.doc, report })
 }
 
-fn run(s: &mut Studio, c: &dyn Command) -> Result<(), String> {
+pub fn run(s: &mut Studio, c: &dyn Command) -> Result<(), String> {
     s.run(c).map_err(|e| e.to_string())
 }
 
 /// A file name without its folders and extension.
-fn stem_of(file_name: &str) -> String {
+pub fn stem_of(file_name: &str) -> String {
     let leaf = file_name.rsplit(['/', '\\']).next().unwrap_or(file_name);
     std::path::Path::new(leaf)
         .file_stem()
@@ -408,44 +438,120 @@ fn stem_of(file_name: &str) -> String {
 
 // Geometry ---------------------------------------------------------------------------------
 
-fn sub(a: Vec3, b: Vec3) -> Vec3 {
+pub fn sub(a: Vec3, b: Vec3) -> Vec3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
-fn dot(a: Vec3, b: Vec3) -> f64 {
+pub fn dot(a: Vec3, b: Vec3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
-fn cross(a: Vec3, b: Vec3) -> Vec3 {
+pub fn cross(a: Vec3, b: Vec3) -> Vec3 {
     [
         a[1] * b[2] - a[2] * b[1],
         a[2] * b[0] - a[0] * b[2],
         a[0] * b[1] - a[1] * b[0],
     ]
 }
-fn add_scaled(a: Vec3, b: Vec3, k: f64) -> Vec3 {
+pub fn add_scaled(a: Vec3, b: Vec3, k: f64) -> Vec3 {
     [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k]
 }
 
 /// A sketch's frame in cadrs's model space: its origin and in-plane axes.
 #[derive(Debug, Clone, Copy)]
-struct Frame {
-    origin: Vec3,
-    x: Vec3,
-    y: Vec3,
+pub struct Frame {
+    pub origin: Vec3,
+    pub x: Vec3,
+    pub y: Vec3,
 }
 
 impl Frame {
-    fn normal(&self) -> Vec3 {
+    pub fn normal(&self) -> Vec3 {
         cross(self.x, self.y)
     }
-    fn world(&self, u: f64, v: f64) -> Vec3 {
+    pub fn world(&self, u: f64, v: f64) -> Vec3 {
         add_scaled(add_scaled(self.origin, self.x, u), self.y, v)
     }
+}
+
+/// The point at `u` of a B-spline of any degree (`knots` of length `pts.len() + deg + 1`),
+/// rational with `weights` (one per point; none: polynomial). De Boor's algorithm on the
+/// points times their weights.
+fn nurbs_point(deg: usize, knots: &[f64], pts: &[Vec2], weights: &[f64], u: f64) -> Vec2 {
+    let n = pts.len();
+    let k = (deg..n)
+        .rev()
+        .find(|&k| knots[k] <= u)
+        .unwrap_or(deg)
+        .min(n - 1);
+    let w = |i: usize| weights.get(i).copied().unwrap_or(1.0);
+    let mut d: Vec<[f64; 3]> = (k - deg..=k)
+        .map(|i| [pts[i].x * w(i), pts[i].y * w(i), w(i)])
+        .collect();
+    for r in 1..=deg {
+        for j in (r..=deg).rev() {
+            let i = k - deg + j;
+            let span = knots[i + deg + 1 - r] - knots[i];
+            let al = if span.abs() < 1e-300 {
+                0.0
+            } else {
+                (u - knots[i]) / span
+            };
+            for c in 0..3 {
+                d[j][c] = (1.0 - al) * d[j - 1][c] + al * d[j][c];
+            }
+        }
+    }
+    Vec2::new(d[deg][0] / d[deg][2], d[deg][1] / d[deg][2])
+}
+
+/// Points along a B-spline of any degree, rational or not ([`nurbs_point`]'s arguments), for a
+/// sketch spline through them: `per_span` to each stretch between two knots (fewer for a curve
+/// of many stretches), its ends included. cadrs has no sketch curve for a spline over degree 3
+/// or with weights, and one spline through close points is one curve where the exact Bézier
+/// pieces ([`bezier_pieces`]) are one curve each. `None` for a spline that is not well formed.
+pub fn nurbs_samples(
+    deg: usize,
+    knots: &[f64],
+    pts: &[Vec2],
+    weights: &[f64],
+    per_span: usize,
+) -> Option<Vec<Vec2>> {
+    let n = pts.len();
+    if deg == 0 || n <= deg || knots.len() != n + deg + 1 {
+        return None;
+    }
+    if knots.windows(2).any(|w| w[1] < w[0]) || (!weights.is_empty() && weights.len() != n) {
+        return None;
+    }
+    if weights.iter().any(|w| *w <= 0.0) {
+        return None;
+    }
+    let (a, b) = (knots[deg], knots[n]);
+    if b <= a {
+        return None;
+    }
+    let eps = 1e-12 * (b - a);
+    let mut breaks: Vec<f64> = Vec::new();
+    for &u in &knots[deg..=n] {
+        if breaks.last().is_none_or(|&l| u - l > eps) {
+            breaks.push(u);
+        }
+    }
+    let per_span = per_span.min(400 / (breaks.len() - 1).max(1)).max(2);
+    let mut out = Vec::with_capacity((breaks.len() - 1) * per_span + 1);
+    for w in breaks.windows(2) {
+        for i in 0..per_span {
+            let u = w[0] + (w[1] - w[0]) * i as f64 / per_span as f64;
+            out.push(nurbs_point(deg, knots, pts, weights, u));
+        }
+    }
+    out.push(nurbs_point(deg, knots, pts, weights, b));
+    Some(out)
 }
 
 /// A polynomial B-spline (degree 1 to 3, `knots` of length `pts.len() + deg + 1`, clamped or
 /// not, a periodic one written out) as cubic Bézier pieces: each knot in its domain inserted up
 /// to the degree (Boehm), each span then a Bézier, raised to cubic.
-fn bezier_pieces(deg: usize, knots: &[f64], pts: &[Vec2]) -> Option<Vec<[Vec2; 4]>> {
+pub fn bezier_pieces(deg: usize, knots: &[f64], pts: &[Vec2]) -> Option<Vec<[Vec2; 4]>> {
     let n = pts.len();
     if !(1..=3).contains(&deg) || n <= deg || knots.len() != n + deg + 1 {
         return None;
@@ -523,7 +629,7 @@ fn bezier_pieces(deg: usize, knots: &[f64], pts: &[Vec2]) -> Option<Vec<[Vec2; 4
 }
 
 /// The triangles of `parts`' meshes.
-fn triangles(parts: &[Part]) -> Vec<[Vec3; 3]> {
+pub fn triangles(parts: &[Part]) -> Vec<[Vec3; 3]> {
     parts
         .iter()
         .flat_map(|p| {
@@ -544,7 +650,7 @@ fn triangles(parts: &[Part]) -> Vec<[Vec3; 3]> {
         .collect()
 }
 
-pub(crate) fn point_triangle_distance(p: Vec3, t: &[Vec3; 3]) -> f64 {
+pub fn point_triangle_distance(p: Vec3, t: &[Vec3; 3]) -> f64 {
     let [a, b, c] = *t;
     let (ab, ac, ap) = (sub(b, a), sub(c, a), sub(p, a));
     let (d1, d2) = (dot(ab, ap), dot(ac, ap));
@@ -582,19 +688,19 @@ pub(crate) fn point_triangle_distance(p: Vec3, t: &[Vec3; 3]) -> f64 {
     closest(add(a, add(scale3(ab, v), scale3(ac, w))))
 }
 
-fn add(a: Vec3, b: Vec3) -> Vec3 {
+pub fn add(a: Vec3, b: Vec3) -> Vec3 {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 }
 
-fn scale3(a: Vec3, k: f64) -> Vec3 {
+pub fn scale3(a: Vec3, k: f64) -> Vec3 {
     [a[0] * k, a[1] * k, a[2] * k]
 }
 
-fn norm3(a: Vec3) -> f64 {
+pub fn norm3(a: Vec3) -> f64 {
     dot(a, a).sqrt()
 }
 
-fn fmt_num(x: f64) -> String {
+pub fn fmt_num(x: f64) -> String {
     let r = (x * 1e9).round() / 1e9;
     let s = format!("{r}");
     if s == "-0" { "0".into() } else { s }
@@ -603,74 +709,74 @@ fn fmt_num(x: f64) -> String {
 // The builder ------------------------------------------------------------------------------
 
 /// A sketch drawn in cadrs: its feature, plane, frame and each CADIR entity's curve.
-struct Drawn {
-    feature: FeatureId,
-    curves: HashMap<String, CurveId>,
+pub struct Drawn {
+    pub feature: FeatureId,
+    pub curves: HashMap<String, CurveId>,
 }
 
-struct Builder<'a> {
-    s: &'a mut Studio,
-    el: ElementId,
-    up: bool,
+pub struct Builder<'a> {
+    pub s: &'a mut Studio,
+    pub el: ElementId,
+    pub up: bool,
     /// mm per CADIR length unit.
-    scale: f64,
-    features: Vec<&'a Value>,
-    sketches: HashMap<&'a str, &'a Value>,
+    pub scale: f64,
+    pub features: Vec<&'a Value>,
+    pub sketches: HashMap<&'a str, &'a Value>,
     /// Each sketch's entities.
-    entities: HashMap<&'a str, Vec<&'a Value>>,
+    pub entities: HashMap<&'a str, Vec<&'a Value>>,
     /// Each parameter's value (in CADIR units: lengths in its length unit, angles in radians).
-    params: HashMap<&'a str, f64>,
-    drawn: HashMap<String, Drawn>,
+    pub params: HashMap<&'a str, f64>,
+    pub drawn: HashMap<String, Drawn>,
     /// Each built CADIR feature's cadrs feature.
-    built: HashMap<String, FeatureId>,
+    pub built: HashMap<String, FeatureId>,
     /// FreeCAD's objects (CADIR's native layer), by id.
-    native: HashMap<&'a str, fcstd::NativeObject<'a>>,
+    pub native: HashMap<&'a str, fcstd::NativeObject<'a>>,
     /// Each native sketch object's CADIR sketch.
-    native_sketches: HashMap<&'a str, &'a str>,
-    /// Fusion's parameter scopes (CADIR's native layer).
-    f3d: f3d::Scopes<'a>,
+    pub native_sketches: HashMap<&'a str, &'a str>,
+    /// The format's own reading of what cadmpeg leaves untyped.
+    pub format: Option<Box<dyn Native<'a> + 'a>>,
     /// The cadrs features added, in order.
-    order: Vec<FeatureId>,
+    pub order: Vec<FeatureId>,
     /// The saved body (STEP), for a stored shape that is the part's only body.
-    saved_step: &'a [u8],
+    pub saved_step: &'a [u8],
     /// The CADIR document.
-    ir: &'a Value,
+    pub ir: &'a Value,
     /// The saved body's shape, to choose among readings of what the records don't settle.
-    exact: Option<Shape>,
+    pub exact: Option<Shape>,
     /// The file itself (a FreeCAD archive's stored shapes are read from it).
-    archive: &'a [u8],
+    pub archive: &'a [u8],
     /// The bodies tessellated into meshes (none in cadrs, nor in the saved body) until a
     /// conversion makes them solids.
-    meshed: Vec<cadrs_core::ids::PartId>,
+    pub meshed: Vec<cadrs_core::ids::PartId>,
     /// The saved body's triangles, to find the edges a feature rounded off it.
-    saved_tris: Vec<[Vec3; 3]>,
+    pub saved_tris: Vec<[Vec3; 3]>,
     /// Each cadrs feature's component (CADIR's `component` of the feature it was built for).
-    component_of: HashMap<FeatureId, String>,
+    pub component_of: HashMap<FeatureId, String>,
     /// The occurrences: their component and transform (3 rows of rotation and translation).
-    occurrences: Vec<(&'a str, &'a Value)>,
+    pub occurrences: Vec<(&'a str, &'a Value)>,
 }
 
-fn s<'v>(v: &'v Value, path: &[&str]) -> Option<&'v Value> {
+pub fn s<'v>(v: &'v Value, path: &[&str]) -> Option<&'v Value> {
     let mut v = v;
     for k in path {
         v = v.get(*k)?;
     }
     Some(v)
 }
-fn st<'v>(v: &'v Value, path: &[&str]) -> Option<&'v str> {
+pub fn st<'v>(v: &'v Value, path: &[&str]) -> Option<&'v str> {
     s(v, path)?.as_str()
 }
-fn num(v: &Value, path: &[&str]) -> Option<f64> {
+pub fn num(v: &Value, path: &[&str]) -> Option<f64> {
     s(v, path)?.as_f64()
 }
-fn arr<'v>(v: &'v Value, path: &[&str]) -> &'v [Value] {
+pub fn arr<'v>(v: &'v Value, path: &[&str]) -> &'v [Value] {
     s(v, path)
         .and_then(|x| x.as_array())
         .map_or(&[], |a| a.as_slice())
 }
 
 impl<'a> Builder<'a> {
-    fn new(s: &'a mut Studio, el: ElementId, ir: &'a Value, up: bool) -> Self {
+    pub fn new(s: &'a mut Studio, el: ElementId, ir: &'a Value, up: bool) -> Self {
         let scale = match st(ir, &["units", "length"]) {
             Some("meter") => 1000.0,
             Some("centimeter") => 10.0,
@@ -786,7 +892,7 @@ impl<'a> Builder<'a> {
             built: HashMap::new(),
             native: fcstd::objects(ir),
             native_sketches,
-            f3d: f3d::scopes(ir),
+            format: None,
             order: Vec::new(),
             saved_step: &[],
             saved_tris: Vec::new(),
@@ -803,7 +909,7 @@ impl<'a> Builder<'a> {
     }
 
     /// A CADIR point (its units, its axes) in cadrs's model space.
-    fn point(&self, p: &Value) -> Option<Vec3> {
+    pub fn point(&self, p: &Value) -> Option<Vec3> {
         let (x, y, z) = (num(p, &["x"])?, num(p, &["y"])?, num(p, &["z"])?);
         let k = self.scale;
         Some(if self.up {
@@ -814,12 +920,12 @@ impl<'a> Builder<'a> {
     }
 
     /// A CADIR direction in cadrs's model space.
-    fn dir(&self, p: &Value) -> Option<Vec3> {
+    pub fn dir(&self, p: &Value) -> Option<Vec3> {
         let (x, y, z) = (num(p, &["x"])?, num(p, &["y"])?, num(p, &["z"])?);
         Some(if self.up { [x, -z, y] } else { [x, y, z] })
     }
 
-    fn run(&mut self, report: &mut Report) {
+    pub fn run(&mut self, report: &mut Report) {
         self.run_features(report);
         // (where the parts already are the saved body, its occurrences hold them in place)
         let now = Shape::of(&self.s.parts(self.el));
@@ -840,7 +946,7 @@ impl<'a> Builder<'a> {
     }
 
     /// The parts the features of component `c` made.
-    fn parts_of(&self, c: &str) -> Vec<cadrs_core::ids::PartId> {
+    pub fn parts_of(&self, c: &str) -> Vec<cadrs_core::ids::PartId> {
         self.s
             .parts(self.el)
             .iter()
@@ -850,7 +956,7 @@ impl<'a> Builder<'a> {
     }
 
     /// A translation (mm, cadrs's axes) of `t`'s 3×4 transform, when it doesn't rotate.
-    fn translation(&self, t: &Value) -> Option<Vec3> {
+    pub fn translation(&self, t: &Value) -> Option<Vec3> {
         let rows: Vec<Vec<f64>> = t
             .as_array()?
             .iter()
@@ -873,7 +979,7 @@ impl<'a> Builder<'a> {
 
     /// Each component's bodies placed as its occurrences place it: moved by the first one's
     /// translation, copied for each further one (Fusion's components, made in their own space).
-    fn place_occurrences(&mut self, report: &mut Report) {
+    pub fn place_occurrences(&mut self, report: &mut Report) {
         use cadrs_core::transform::{TransformFeature, TransformType};
         let mut by_component: Vec<(&str, Vec<&Value>)> = Vec::new();
         for (c, t) in &self.occurrences {
@@ -946,64 +1052,58 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// Fusion's copy of bodies into a component (Copy/Paste, a Base Feature): the bodies the
-    /// other components' features made, copied in place, now this feature's component's.
-    fn insert_bodies(&mut self, f: &Value, name: &str) -> Result<Outcome, String> {
-        use cadrs_core::transform::{TransformFeature, TransformType};
-        let here = st(f, &["component"]).ok_or("its component is not named")?;
-        // (the copies keep their bodies' place in the assembly: each source component's copied
-        // as one of its own features, so its placement moves them with it)
-        let mut by_source: Vec<(String, Vec<cadrs_core::ids::PartId>)> = Vec::new();
-        for p in self.s.parts(self.el) {
-            let Some(c) = self.component_of.get(&p.feature).filter(|c| *c != here) else {
-                continue;
-            };
-            match by_source.iter_mut().find(|(x, _)| x == c) {
-                Some((_, v)) => v.push(p.id),
-                None => by_source.push((c.clone(), vec![p.id])),
+    /// The edges of the bodies there now that lie off the saved body (a blend of `r` takes
+    /// them away): what a fillet or chamfer the file names by its own topology rounds.
+    pub fn edges_off_saved(&self, r: f64) -> Result<Vec<cadrs_core::applied::EdgeOrFace>, String> {
+        use cadrs_core::applied::EdgeOrFace;
+        if self.saved_tris.is_empty() {
+            return Err("no saved body to find its edges on".into());
+        }
+        let away = (0.1 * r).max(1e-3);
+        let mut entities = Vec::new();
+        for part in self.s.parts(self.el) {
+            for e in &part.solid.edges {
+                if e.points.is_empty() {
+                    continue;
+                }
+                let m = e.midpoint();
+                let d = self
+                    .saved_tris
+                    .iter()
+                    .map(|t| point_triangle_distance(m, t))
+                    .fold(f64::INFINITY, f64::min);
+                if d > away {
+                    entities.push(EdgeOrFace::Edge(cadrs_core::document::EdgeRef {
+                        part: part.id,
+                        edge: e.name,
+                        seed: m,
+                    }));
+                }
             }
         }
-        if by_source.is_empty() {
-            return Err("no bodies to copy".into());
+        if entities.is_empty() {
+            return Err("none of its edges was found off the saved body".into());
         }
-        let mut last = None;
-        for (c, parts) in by_source {
-            let x = TransformFeature {
-                transform_type: TransformType::TranslateXyz,
-                parts,
-                copy: true,
-                dx_expr: "0 mm".into(),
-                dy_expr: "0 mm".into(),
-                dz_expr: "0 mm".into(),
-                ..TransformFeature::default()
-            };
-            let id = self.add(f, name, "Transform", FeatureKind::Transform(x))?;
-            self.component_of.insert(id, c);
-            last = Some(id);
-        }
-        Ok(self.outcome(
-            last.expect("one copy at least"),
-            Some("the bodies of the other components taken as those it copies".into()),
-        ))
+        Ok(entities)
     }
 
-    fn run_features(&mut self, report: &mut Report) {
+    /// Runs `c` on the document, through its undo layer.
+    pub fn exec(&mut self, c: &dyn Command) -> Result<(), String> {
+        run(self.s, c)
+    }
+
+    pub fn run_features(&mut self, report: &mut Report) {
         let features = self.features.clone();
         for f in features {
             let name = st(f, &["name"]).unwrap_or("").to_string();
             let op = s(f, &["definition", "operation"]).unwrap_or(&Value::Null);
             let kind = st(op, &["kind"]).unwrap_or("?").to_string();
             let suppressed = s(f, &["suppressed", "value"]).and_then(|v| v.as_bool()) == Some(true);
-            // (a Fusion feature after the timeline marker: not in the saved state)
-            let rolled_back = st(f, &["native_ref"])
-                .and_then(|n| self.f3d.by_id.get(n))
-                .and_then(|sc| s(sc, &["tail_flags", "rolled_back"]))
-                .and_then(|b| b.as_bool())
-                == Some(true);
+            let left_out = self.format.as_ref().and_then(|h| h.left_out(f));
             let outcome = if suppressed {
                 Outcome::Skipped("suppressed".into())
-            } else if rolled_back {
-                Outcome::Skipped("rolled back (after the timeline marker)".into())
+            } else if let Some(why) = left_out {
+                Outcome::Skipped(why)
             } else {
                 match self.feature(f, &name, &kind, op) {
                     Ok(o) => o,
@@ -1018,7 +1118,7 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn feature(
+    pub fn feature(
         &mut self,
         f: &Value,
         name: &str,
@@ -1026,6 +1126,14 @@ impl<'a> Builder<'a> {
         op: &Value,
     ) -> Result<Outcome, String> {
         let v = s(op, &["value"]).unwrap_or(&Value::Null);
+        // (taken out while it runs: it builds through this builder)
+        if let Some(mut h) = self.format.take() {
+            let r = h.feature(self, f, name, kind, op);
+            self.format = Some(h);
+            if let Some(r) = r {
+                return r;
+            }
+        }
         match kind {
             "sketch" => {
                 let id = v.as_str().ok_or("its sketch is not named")?;
@@ -1036,25 +1144,6 @@ impl<'a> Builder<'a> {
             "revolve" => self.revolve(f, name, v),
             "pattern" => self.pattern(f, name, v),
             "stored" => self.stored(f, name),
-            // (a component begun: its features follow, placed by its occurrence)
-            "native" if st(v, &["kind"]) == Some("f3d:NewComponent") => Ok(Outcome::Partial(
-                "a component begun: its features follow, placed by its occurrence".into(),
-            )),
-            // (Fusion records cadmpeg leaves untyped, read from the record itself)
-            "native"
-                if matches!(st(v, &["kind"]), Some("f3d:Extrude" | "f3d:MeshTessellate"))
-                    && st(f, &["native_ref"]).is_some_and(|n| self.f3d.by_id.contains_key(n)) =>
-            {
-                let n = st(f, &["native_ref"]).unwrap_or_default().to_string();
-                self.f3d(f, name, &n)
-            }
-            // (a surface's normals turned: nothing changes in cadrs' geometry)
-            "native" if st(v, &["kind"]) == Some("f3d:reverse_shape") => Ok(Outcome::Partial(
-                "it turns a surface's normals, which changes nothing in cadrs".into(),
-            )),
-            "native" if st(v, &["kind"]) == Some("f3d:insert_bodies") => {
-                self.insert_bodies(f, name)
-            }
             "native" => Err(format!(
                 "{} (not typed by cadmpeg)",
                 st(v, &["kind"]).unwrap_or("a native feature")
@@ -1063,10 +1152,6 @@ impl<'a> Builder<'a> {
                 Some(n) if n.starts_with("fcstd:native:object#") => {
                     let n = n.to_string();
                     self.fcstd(f, name, &n)
-                }
-                Some(n) if n.starts_with("f3d:") && n.contains(":design-parameter-scope#") => {
-                    let n = n.to_string();
-                    self.f3d(f, name, &n)
                 }
                 _ => Err("not typed by cadmpeg".into()),
             },
@@ -1078,7 +1163,7 @@ impl<'a> Builder<'a> {
 
     /// The plane a sketch in `frame` is drawn on: a default plane through it, else a fixed
     /// plane feature (named after the sketch).
-    fn plane_for(&mut self, frame: &Frame, name: &str) -> Result<PlaneRef, String> {
+    pub fn plane_for(&mut self, frame: &Frame, name: &str) -> Result<PlaneRef, String> {
         let n = frame.normal();
         if let Some(d) = PlaneRef::ALL.into_iter().find(|p| {
             let pn = p.frame().normal();
@@ -1110,7 +1195,7 @@ impl<'a> Builder<'a> {
         Ok(PlaneRef::Feature(cadrs_sketch::FeaturePlane::new(id.0, pf)))
     }
 
-    fn rename(&mut self, id: FeatureId, name: &str) {
+    pub fn rename(&mut self, id: FeatureId, name: &str) {
         if !name.is_empty() {
             let _ = self.s.run(&RenameFeature {
                 element: self.el,
@@ -1120,7 +1205,7 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn geometry(&self, sketch: FeatureId) -> Option<Sketch> {
+    pub fn geometry(&self, sketch: FeatureId) -> Option<Sketch> {
         self.s
             .doc
             .element(self.el)?
@@ -1129,7 +1214,11 @@ impl<'a> Builder<'a> {
             .map(|s| s.geometry.clone())
     }
 
-    fn add_curve(&mut self, sketch: FeatureId, op: SketchOp) -> Result<Option<CurveId>, String> {
+    pub fn add_curve(
+        &mut self,
+        sketch: FeatureId,
+        op: SketchOp,
+    ) -> Result<Option<CurveId>, String> {
         let before: std::collections::HashSet<CurveId> = self
             .geometry(sketch)
             .map(|g| g.curves.keys().collect())
@@ -1148,7 +1237,7 @@ impl<'a> Builder<'a> {
     }
 
     /// Draws CADIR sketch `id` (once).
-    fn sketch(&mut self, id: &str, name: &str) -> Result<Outcome, String> {
+    pub fn sketch(&mut self, id: &str, name: &str) -> Result<Outcome, String> {
         if self.drawn.contains_key(id) {
             return Ok(Outcome::Built);
         }
@@ -1351,7 +1440,7 @@ impl<'a> Builder<'a> {
     }
 
     /// The sketches a profile names, drawn (once): their cadrs features.
-    fn profile_sketches(&mut self, v: &Value) -> Result<Vec<FeatureId>, String> {
+    pub fn profile_sketches(&mut self, v: &Value) -> Result<Vec<FeatureId>, String> {
         let mut out = Vec::new();
         for p in arr(v, &["profile", "picks", "value"]) {
             match (st(p, &["target", "kind"]), st(p, &["target", "value"])) {
@@ -1374,7 +1463,7 @@ impl<'a> Builder<'a> {
     }
 
     /// A length or angle as CADIR gives it: a literal, or a parameter's value.
-    fn amount(&self, a: &Value) -> Option<f64> {
+    pub fn amount(&self, a: &Value) -> Option<f64> {
         match st(a, &["kind"]) {
             Some("parameter") => self.params.get(st(a, &["value"])?).copied(),
             Some("literal") | Some("number") => num(a, &["value"]),
@@ -1382,7 +1471,7 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn boolean(v: &Value) -> BooleanOp {
+    pub fn boolean(v: &Value) -> BooleanOp {
         match st(v, &["output", "boolean", "op", "kind"]) {
             Some("join") | Some("add") | Some("union") => BooleanOp::Add,
             Some("cut") | Some("subtract") | Some("remove") => BooleanOp::Remove,
@@ -1391,7 +1480,7 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn add(
+    pub fn add(
         &mut self,
         f: &Value,
         name: &str,
@@ -1419,11 +1508,11 @@ impl<'a> Builder<'a> {
         Ok(id)
     }
 
-    fn error(&self, id: FeatureId) -> Option<String> {
+    pub fn error(&self, id: FeatureId) -> Option<String> {
         self.s.error(self.el, id)
     }
 
-    fn outcome(&self, id: FeatureId, partial: Option<String>) -> Outcome {
+    pub fn outcome(&self, id: FeatureId, partial: Option<String>) -> Outcome {
         match (self.error(id), partial) {
             (Some(e), _) => Outcome::Partial(format!("rebuild error: {e}")),
             (None, Some(p)) => Outcome::Partial(p),
@@ -1433,7 +1522,7 @@ impl<'a> Builder<'a> {
 
     // Features -------------------------------------------------------------------------------
 
-    fn datum(&mut self, _f: &Value, _name: &str, v: &Value) -> Result<Outcome, String> {
+    pub fn datum(&mut self, _f: &Value, _name: &str, v: &Value) -> Result<Outcome, String> {
         let el = s(v, &["element"]).ok_or("no datum element")?;
         match st(el, &["kind"]) {
             // The origin and the default planes and axes are cadrs's own.
@@ -1443,7 +1532,7 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn extrude(&mut self, f: &Value, name: &str, v: &Value) -> Result<Outcome, String> {
+    pub fn extrude(&mut self, f: &Value, name: &str, v: &Value) -> Result<Outcome, String> {
         let sketches = self.profile_sketches(v)?;
         let span = s(v, &["span"]).ok_or("no span")?;
         let mut partial = None;
@@ -1519,7 +1608,7 @@ impl<'a> Builder<'a> {
     /// A linear pattern of bodies: each direction (its resolved vector, as the default plane
     /// facing that way), count and pitch. The seed bodies a format names natively (Fusion's
     /// operand groups) are taken as the only body there is.
-    fn pattern(&mut self, f: &Value, name: &str, v: &Value) -> Result<Outcome, String> {
+    pub fn pattern(&mut self, f: &Value, name: &str, v: &Value) -> Result<Outcome, String> {
         use cadrs_core::document::DirectionRef;
         use cadrs_core::pattern::{LinearDirection, PatternFeature, PatternKind, PatternType};
         let seeds_kind = st(v, &["seeds", "kind"]);
@@ -1685,7 +1774,7 @@ impl<'a> Builder<'a> {
 
     /// A shape stored as it is (no history of its own): where it's the part's only feature that
     /// makes a body, the saved body (an Import).
-    fn stored(&mut self, f: &Value, name: &str) -> Result<Outcome, String> {
+    pub fn stored(&mut self, f: &Value, name: &str) -> Result<Outcome, String> {
         let n = self
             .features
             .iter()
@@ -1723,7 +1812,7 @@ impl<'a> Builder<'a> {
         Ok(self.outcome(id, Some("a stored shape: the saved body".into())))
     }
 
-    fn set_kind(&mut self, id: FeatureId, kind: FeatureKind) {
+    pub fn set_kind(&mut self, id: FeatureId, kind: FeatureKind) {
         let Some(mut feature) = self
             .s
             .doc
@@ -1741,7 +1830,7 @@ impl<'a> Builder<'a> {
         });
     }
 
-    fn revolve(&mut self, f: &Value, name: &str, v: &Value) -> Result<Outcome, String> {
+    pub fn revolve(&mut self, f: &Value, name: &str, v: &Value) -> Result<Outcome, String> {
         let sketches = self.profile_sketches(v)?;
         let mut partial = None;
         // Its axis: a sketch line of the profile's, else its resolved line.

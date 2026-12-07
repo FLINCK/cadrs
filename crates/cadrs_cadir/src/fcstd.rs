@@ -16,7 +16,7 @@ use serde_json::Value;
 use crate::{Builder, Frame, Outcome, arr, cross, fmt_num, st};
 
 /// A FreeCAD object: its type and its properties by name.
-pub(crate) struct NativeObject<'a> {
+pub struct NativeObject<'a> {
     pub type_name: &'a str,
     pub props: HashMap<&'a str, &'a Value>,
 }

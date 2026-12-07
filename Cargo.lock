@@ -3082,6 +3082,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadrs_fusion"
+version = "0.2.11"
+dependencies = [
+ "cadrs_cadir",
+ "cadrs_cadmpeg",
+ "cadrs_core",
+ "cadrs_kernel",
+ "cadrs_sketch",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "cadrs_gpu"
 version = "0.2.11"
 dependencies = [

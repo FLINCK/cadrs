@@ -9,11 +9,11 @@ use std::collections::HashMap;
 use cadrs_core::document::{BooleanOp, EndCondition, EndType, ExtrudeFeature, FeatureKind};
 use serde_json::Value;
 
-use crate::{Builder, Outcome, arr, fmt_num, num, s, st};
+use cadrs_cadir::{Builder, Outcome, arr, fmt_num, num, s, st};
 
 /// Fusion's parameter scopes by id, each sketch scope's id by its entity id, and each sketch
 /// curve's CADIR entity by Fusion's curve id (its identity's primary id).
-pub(crate) struct Scopes<'a> {
+pub struct Scopes<'a> {
     pub by_id: HashMap<&'a str, &'a Value>,
     pub sketch_by_entity: HashMap<&'a str, &'a str>,
     pub entity_by_curve: HashMap<i64, Vec<&'a str>>,
@@ -22,7 +22,7 @@ pub(crate) struct Scopes<'a> {
     pub feature_by_record: HashMap<i64, &'a str>,
 }
 
-pub(crate) fn scopes(ir: &Value) -> Scopes<'_> {
+pub fn scopes(ir: &Value) -> Scopes<'_> {
     let mut by_id = HashMap::new();
     let mut sketch_by_entity = HashMap::new();
     for sc in arr(ir, &["native", "f3d", "design_parameter_scopes"]) {
@@ -74,7 +74,69 @@ pub(crate) fn scopes(ir: &Value) -> Scopes<'_> {
     }
 }
 
-impl Builder<'_> {
+/// The builder with Fusion's scopes beside it: what every reading below works on.
+pub(crate) struct Cx<'b, 'a> {
+    pub b: &'b mut Builder<'a>,
+    pub f3d: &'b Scopes<'a>,
+}
+
+impl<'a> std::ops::Deref for Cx<'_, 'a> {
+    type Target = Builder<'a>;
+    fn deref(&self) -> &Builder<'a> {
+        self.b
+    }
+}
+
+impl std::ops::DerefMut for Cx<'_, '_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.b
+    }
+}
+
+impl Cx<'_, '_> {
+    /// Fusion's copy of bodies into a component (Copy/Paste, a Base Feature): the bodies the
+    /// other components' features made, copied in place, now this feature's component's.
+    pub(crate) fn insert_bodies(&mut self, f: &Value, name: &str) -> Result<Outcome, String> {
+        use cadrs_core::transform::{TransformFeature, TransformType};
+        let here = st(f, &["component"]).ok_or("its component is not named")?;
+        // (the copies keep their bodies' place in the assembly: each source component's copied
+        // as one of its own features, so its placement moves them with it)
+        let mut by_source: Vec<(String, Vec<cadrs_core::ids::PartId>)> = Vec::new();
+        for p in self.s.parts(self.el) {
+            let Some(c) = self.component_of.get(&p.feature).filter(|c| *c != here) else {
+                continue;
+            };
+            match by_source.iter_mut().find(|(x, _)| x == c) {
+                Some((_, v)) => v.push(p.id),
+                None => by_source.push((c.clone(), vec![p.id])),
+            }
+        }
+        if by_source.is_empty() {
+            return Err("no bodies to copy".into());
+        }
+        let mut last = None;
+        for (c, parts) in by_source {
+            let x = TransformFeature {
+                transform_type: TransformType::TranslateXyz,
+                parts,
+                copy: true,
+                dx_expr: "0 mm".into(),
+                dy_expr: "0 mm".into(),
+                dz_expr: "0 mm".into(),
+                ..TransformFeature::default()
+            };
+            let id = self.add(f, name, "Transform", FeatureKind::Transform(x))?;
+            self.component_of.insert(id, c);
+            last = Some(id);
+        }
+        Ok(self.outcome(
+            last.expect("one copy at least"),
+            Some("the bodies of the other components taken as those it copies".into()),
+        ))
+    }
+}
+
+impl Cx<'_, '_> {
     /// A Fusion feature cadmpeg didn't type, from its parameter scope `scope`.
     pub(crate) fn f3d(&mut self, f: &Value, name: &str, scope: &str) -> Result<Outcome, String> {
         let sc = *self
@@ -335,7 +397,7 @@ impl Builder<'_> {
     }
 }
 
-impl Builder<'_> {
+impl Cx<'_, '_> {
     /// The cadrs regions of `sketch` (CADIR sketch `sketch_id`) an extrude's region selection
     /// names: each Fusion region's curves, the cadrs region bounded by exactly those.
     fn f3d_regions(
@@ -387,7 +449,7 @@ impl Builder<'_> {
     }
 }
 
-impl Builder<'_> {
+impl Cx<'_, '_> {
     /// The part the Fusion feature recorded at `record` made (the first of its parts now).
     fn f3d_body(&self, record: i64) -> Option<cadrs_core::ids::PartId> {
         let f = self.f3d.feature_by_record.get(&record)?;
@@ -479,7 +541,7 @@ impl Builder<'_> {
     }
 }
 
-impl Builder<'_> {
+impl Cx<'_, '_> {
     /// A Fusion point or direction (cm, Fusion's axes) in cadrs's model space (mm).
     fn f3d_vec(&self, v: [f64; 3], point: bool) -> Option<[f64; 3]> {
         let k = if point { 10.0 / self.scale } else { 1.0 };
@@ -583,7 +645,7 @@ impl Builder<'_> {
             let n = plane.frame().normal();
             Some((
                 DirectionRef::PlaneNormal(plane),
-                crate::dot(n, r) < 0.0,
+                cadrs_cadir::dot(n, r) < 0.0,
                 len * 10.0,
             ))
         };
@@ -675,7 +737,8 @@ impl Builder<'_> {
                 y.skip_on = true;
                 y.skipped = set;
                 self.set_kind(id, FeatureKind::Pattern(y));
-                if crate::Shape::of(&self.s.parts(self.el)).is_some_and(|g| want.matches(&g)) {
+                if cadrs_cadir::Shape::of(&self.s.parts(self.el)).is_some_and(|g| want.matches(&g))
+                {
                     found = true;
                     break;
                 }
@@ -693,7 +756,7 @@ impl Builder<'_> {
     }
 }
 
-impl Builder<'_> {
+impl Cx<'_, '_> {
     /// A constant fillet: its radius the length parameter it owns; its edges those of the parts
     /// now that the saved body no longer has (Fusion names them by faces of the saved body).
     fn f3d_fillet(&mut self, f: &Value, name: &str) -> Result<Outcome, String> {
@@ -717,44 +780,6 @@ impl Builder<'_> {
         Ok(self.outcome(id, Some(format!("its {n} edges found from the saved body"))))
     }
 
-    /// The edges of the bodies there now that lie off the saved body (a blend of `r` takes
-    /// them away): what a fillet or chamfer the file names by its own topology rounds.
-    pub(crate) fn edges_off_saved(
-        &self,
-        r: f64,
-    ) -> Result<Vec<cadrs_core::applied::EdgeOrFace>, String> {
-        use cadrs_core::applied::EdgeOrFace;
-        if self.saved_tris.is_empty() {
-            return Err("no saved body to find its edges on".into());
-        }
-        let away = (0.1 * r).max(1e-3);
-        let mut entities = Vec::new();
-        for part in self.s.parts(self.el) {
-            for e in &part.solid.edges {
-                if e.points.is_empty() {
-                    continue;
-                }
-                let m = e.midpoint();
-                let d = self
-                    .saved_tris
-                    .iter()
-                    .map(|t| crate::point_triangle_distance(m, t))
-                    .fold(f64::INFINITY, f64::min);
-                if d > away {
-                    entities.push(EdgeOrFace::Edge(cadrs_core::document::EdgeRef {
-                        part: part.id,
-                        edge: e.name,
-                        seed: m,
-                    }));
-                }
-            }
-        }
-        if entities.is_empty() {
-            return Err("none of its edges was found off the saved body".into());
-        }
-        Ok(entities)
-    }
-
     /// The length parameters (mm) feature `fid` owns, in order.
     fn owned_lengths(&self, fid: &str) -> Vec<f64> {
         arr(self.ir, &["design", "parameters"])
@@ -767,7 +792,7 @@ impl Builder<'_> {
     }
 }
 
-impl Builder<'_> {
+impl Cx<'_, '_> {
     /// A circular pattern of features: its axis (inline in the record: an origin axis, else a
     /// construction line drawn along it), its count and angle (the instances spread evenly over
     /// a whole turn); the feature it patterns, and any suppressed instances, chosen against the
@@ -811,26 +836,24 @@ impl Builder<'_> {
                 } else {
                     [1.0, 0.0, 0.0]
                 };
-                let y = crate::cross(t, d);
-                let n = crate::dot(y, y).sqrt();
+                let y = cadrs_cadir::cross(t, d);
+                let n = cadrs_cadir::dot(y, y).sqrt();
                 let y = [y[0] / n, y[1] / n, y[2] / n];
-                let frame = crate::Frame { origin: o, x: d, y };
+                let frame = cadrs_cadir::Frame { origin: o, x: d, y };
                 let sk_name = format!("{name} axis");
                 let plane = self.plane_for(&frame, &sk_name)?;
                 let sketch = cadrs_core::ids::FeatureId::new();
-                crate::run(
-                    self.s,
-                    &cadrs_core::commands::AddSketch {
-                        element: self.el,
-                        feature: sketch,
-                        plane: Some(plane),
-                    },
-                )?;
+                let element = self.el;
+                self.exec(&cadrs_core::commands::AddSketch {
+                    element,
+                    feature: sketch,
+                    plane: Some(plane),
+                })?;
                 self.rename(sketch, &sk_name);
                 let pf = plane.frame();
                 let to2 = |p: [f64; 3]| {
-                    let w = crate::sub(p, pf.origin);
-                    Vec2::new(crate::dot(w, pf.u), crate::dot(w, pf.v))
+                    let w = cadrs_cadir::sub(p, pf.origin);
+                    Vec2::new(cadrs_cadir::dot(w, pf.u), cadrs_cadir::dot(w, pf.v))
                 };
                 let b = [o[0] + d[0] * 10.0, o[1] + d[1] * 10.0, o[2] + d[2] * 10.0];
                 let curve = self
@@ -901,7 +924,9 @@ impl Builder<'_> {
                     y.skip_on = !set.is_empty();
                     y.skipped = set.clone();
                     self.set_kind(id, FeatureKind::Pattern(y));
-                    if crate::Shape::of(&self.s.parts(self.el)).is_some_and(|g| want.matches(&g)) {
+                    if cadrs_cadir::Shape::of(&self.s.parts(self.el))
+                        .is_some_and(|g| want.matches(&g))
+                    {
                         found = true;
                         break 'seeds;
                     }
@@ -917,7 +942,7 @@ impl Builder<'_> {
     }
 }
 
-impl Builder<'_> {
+impl Cx<'_, '_> {
     /// A mirror of bodies about its plane (origin and normal in the record; a plane through the
     /// origin along an axis as that default plane, else a fixed plane), each body there now
     /// mirrored as a new one (its seeds are named natively).
@@ -939,12 +964,12 @@ impl Builder<'_> {
         } else {
             [1.0, 0.0, 0.0]
         };
-        let u = crate::cross(t, n);
-        let l = crate::dot(u, u).sqrt();
+        let u = cadrs_cadir::cross(t, n);
+        let l = cadrs_cadir::dot(u, u).sqrt();
         let u = [u[0] / l, u[1] / l, u[2] / l];
-        let v = crate::cross(n, u);
+        let v = cadrs_cadir::cross(n, u);
         let plane = self.plane_for(
-            &crate::Frame {
+            &cadrs_cadir::Frame {
                 origin: o,
                 x: u,
                 y: v,
@@ -991,7 +1016,7 @@ impl Builder<'_> {
                 id,
                 FeatureKind::DeletePart(DeletePartFeature { parts: vec![*p] }),
             );
-            if crate::Shape::of(&self.s.parts(self.el)).is_some_and(|g| want.matches(&g)) {
+            if cadrs_cadir::Shape::of(&self.s.parts(self.el)).is_some_and(|g| want.matches(&g)) {
                 return Ok(self.outcome(
                     id,
                     Some("the body it removes chosen against the saved body".into()),
@@ -1009,7 +1034,7 @@ impl Builder<'_> {
     }
 }
 
-impl Builder<'_> {
+impl Cx<'_, '_> {
     /// A revolve: the latest sketch before it (the record names no profile), its angles (one
     /// side, or symmetric), solid or surface; its axis (not in the record) the one of the
     /// model's axes or the sketch's lines that builds the saved body, else the model's Z.
@@ -1086,7 +1111,7 @@ impl Builder<'_> {
                     y.flip = flip;
                     self.set_kind(id, FeatureKind::Revolve(y));
                     if self.error(id).is_none()
-                        && crate::Shape::of(&self.s.parts(self.el))
+                        && cadrs_cadir::Shape::of(&self.s.parts(self.el))
                             .is_some_and(|g| want.matches(&g))
                     {
                         return Ok(
@@ -1107,7 +1132,7 @@ impl Builder<'_> {
                     if self.error(id).is_some() {
                         continue;
                     }
-                    let Some(g) = crate::Shape::of(&self.s.parts(self.el)) else {
+                    let Some(g) = cadrs_cadir::Shape::of(&self.s.parts(self.el)) else {
                         continue;
                     };
                     let inside = (0..3).all(|k| {
@@ -1140,7 +1165,7 @@ impl Builder<'_> {
     }
 }
 
-impl Builder<'_> {
+impl Cx<'_, '_> {
     /// A loft through its sections (the record numbers them, not mapped yet: the latest that
     /// many sketches, in order), no rails; solid or surface (not read) the one that builds the
     /// saved body, else solid.
@@ -1191,7 +1216,8 @@ impl Builder<'_> {
                 y.body = body;
                 self.set_kind(id, FeatureKind::Loft(y));
                 if self.error(id).is_none()
-                    && crate::Shape::of(&self.s.parts(self.el)).is_some_and(|g| want.matches(&g))
+                    && cadrs_cadir::Shape::of(&self.s.parts(self.el))
+                        .is_some_and(|g| want.matches(&g))
                 {
                     return Ok(self.outcome(id, Some("its sections the latest sketches; solid or surface chosen against the saved body".into())));
                 }
@@ -1202,7 +1228,7 @@ impl Builder<'_> {
     }
 }
 
-impl Builder<'_> {
+impl Cx<'_, '_> {
     /// Meshes converted into solids: an exact copy of each body tessellated (the converted
     /// mesh's faces are its triangles; the copy is the more accurate).
     fn f3d_mesh_copy(&mut self, f: &Value, name: &str) -> Result<Outcome, String> {
@@ -1228,7 +1254,7 @@ impl Builder<'_> {
     }
 }
 
-impl Builder<'_> {
+impl Cx<'_, '_> {
     /// Extrude `id` (`x`) of `set` of `regs` instead: whether it builds `want`, and what it
     /// builds.
     fn f3d_try_regions(
@@ -1238,8 +1264,8 @@ impl Builder<'_> {
         sketch: cadrs_core::ids::FeatureId,
         regs: &[cadrs_sketch::region::Region],
         set: &[usize],
-        want: &crate::Shape,
-    ) -> (bool, Option<crate::Shape>) {
+        want: &cadrs_cadir::Shape,
+    ) -> (bool, Option<cadrs_cadir::Shape>) {
         let mut y = x.clone();
         y.sketches.clear();
         y.regions = set
@@ -1250,7 +1276,7 @@ impl Builder<'_> {
         if self.error(id).is_some() {
             return (false, None);
         }
-        let g = crate::Shape::of(&self.s.parts(self.el));
+        let g = cadrs_cadir::Shape::of(&self.s.parts(self.el));
         (g.is_some_and(|g| want.matches(&g)), g)
     }
 }

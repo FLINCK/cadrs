@@ -727,6 +727,58 @@ struct Cycle {
     component: usize,
 }
 
+/// For each edge of the graph, whether it is a bridge: on no cycle, so taking it away parts
+/// its ends (a tail's edges are). Tarjan's low-link search, without recursion (a sketch of text
+/// has thousands of edges in a chain).
+fn bridges(vertices: usize, edges: &[Edge]) -> Vec<bool> {
+    let mut adjacent: Vec<Vec<(usize, usize)>> = vec![Vec::new(); vertices];
+    for (i, e) in edges.iter().enumerate() {
+        adjacent[e.from].push((e.to, i));
+        adjacent[e.to].push((e.from, i));
+    }
+    const UNSEEN: usize = usize::MAX;
+    let mut found = vec![UNSEEN; vertices];
+    let mut low = vec![UNSEEN; vertices];
+    let mut bridge = vec![false; edges.len()];
+    let mut clock = 0;
+    for root in 0..vertices {
+        if found[root] != UNSEEN || adjacent[root].is_empty() {
+            continue;
+        }
+        // (vertex, the edge it was reached along, the next of its edges to follow)
+        let mut stack: Vec<(usize, usize, usize)> = vec![(root, UNSEEN, 0)];
+        found[root] = clock;
+        low[root] = clock;
+        clock += 1;
+        while let Some(&mut (v, via, ref mut next)) = stack.last_mut() {
+            if let Some(&(w, e)) = adjacent[v].get(*next) {
+                *next += 1;
+                // (only the edge it came along: another edge between the same two is a loop)
+                if e == via {
+                    continue;
+                }
+                if found[w] == UNSEEN {
+                    found[w] = clock;
+                    low[w] = clock;
+                    clock += 1;
+                    stack.push((w, e, 0));
+                } else {
+                    low[v] = low[v].min(found[w]);
+                }
+            } else {
+                stack.pop();
+                if let Some(&(parent, _, _)) = stack.last() {
+                    low[parent] = low[parent].min(low[v]);
+                    if low[v] > found[parent] {
+                        bridge[via] = true;
+                    }
+                }
+            }
+        }
+    }
+    bridge
+}
+
 /// Adds a sketch curve's carrier unless the same one is there already: a curve drawn twice
 /// (two lines between the same points, a circle or arc on top of another, as some DXF files
 /// have them) is one edge. Kept twice, each copy closed a loop of its own, and a hole drawn
@@ -769,7 +821,18 @@ fn same_carrier(k: &Carrier, c: &Carrier, tol: f64) -> bool {
         (Carrier::Ellipse(g), Carrier::Ellipse(h)) => {
             g.center.distance(h.center) < tol
                 && (g.minor - h.minor).abs() < tol
+                && (g.offset - h.offset).abs() < tol
                 && (g.a.distance(h.a) < tol || g.a.distance(-h.a) < tol)
+        }
+        (Carrier::Bezier(g), Carrier::Bezier(h)) => {
+            (0..4).all(|i| g.p[i].distance(h.p[i]) < tol)
+                || (0..4).all(|i| g.p[i].distance(h.p[3 - i]) < tol)
+        }
+        (Carrier::EllipseArc(g), Carrier::EllipseArc(h)) => {
+            same_carrier(&Carrier::Ellipse(g.e), &Carrier::Ellipse(h.e), tol)
+                && g.start().distance(h.start()) < tol
+                && g.end().distance(h.end()) < tol
+                && g.mid().distance(h.mid()) < tol
         }
         _ => false,
     }
@@ -833,14 +896,14 @@ fn carriers_and_duplicates(s: &Sketch) -> (Vec<(CurveId, Carrier)>, Duplicates) 
                     && g.minor.abs() > 1e-12
                     && g.offset_is_smooth()
                 {
-                    srcs.push((id, Carrier::Ellipse(g)));
+                    push_unique(&mut srcs, &mut dups, id, Carrier::Ellipse(g));
                 }
             }
             CurveKind::Bezier { a, b, .. } => {
                 if let Some(g) = s.bezier_geom(id)
                     && (a != b || g.length() > 1e-9)
                 {
-                    srcs.push((id, Carrier::Bezier(g)));
+                    push_unique(&mut srcs, &mut dups, id, Carrier::Bezier(g));
                 }
             }
             CurveKind::EllipseArc { .. } => {
@@ -848,7 +911,7 @@ fn carriers_and_duplicates(s: &Sketch) -> (Vec<(CurveId, Carrier)>, Duplicates) 
                     && g.e.major() > 1e-12
                     && g.e.minor.abs() > 1e-12
                 {
-                    srcs.push((id, Carrier::EllipseArc(g)));
+                    push_unique(&mut srcs, &mut dups, id, Carrier::EllipseArc(g));
                 }
             }
         }
@@ -1103,18 +1166,16 @@ pub fn regions(s: &Sketch) -> Vec<Region> {
         edges = keep;
     }
 
-    // 3. Prune dangling edges until every vertex has degree ≥ 2.
-    loop {
-        let mut degree: HashMap<usize, usize> = HashMap::new();
-        for e in &edges {
-            *degree.entry(e.from).or_default() += 1;
-            *degree.entry(e.to).or_default() += 1;
-        }
-        let before = edges.len();
-        edges.retain(|e| degree[&e.from] >= 2 && degree[&e.to] >= 2);
-        if edges.len() == before {
-            break;
-        }
+    // 3. Drop every edge on no loop: a tail, and a bridge between two loops (a line from one
+    //    hole to another, or to the outline). A face walked along a bridge both ways had it in
+    //    its boundary twice, which an extrude made into a wall of no thickness.
+    {
+        let on_no_loop = bridges(verts.len(), &edges);
+        let mut i = 0;
+        edges.retain(|_| {
+            i += 1;
+            !on_no_loop[i - 1]
+        });
     }
 
     // 4. Connected components (union-find over vertices).
@@ -1784,6 +1845,69 @@ mod tests {
         let r = regions(&s);
         assert_eq!(r.len(), 2);
         assert!(r.iter().all(|r| close(r.area(), 100.0)));
+    }
+
+    /// A line from one hole to another (Fusion 360 Gallery 112376_edba6451_0004) is on no
+    /// loop: the region keeps its two holes, each a loop of its own, and no boundary runs along
+    /// the line.
+    #[test]
+    fn a_line_between_two_holes_bounds_nothing() {
+        let mut s = Sketch::default();
+        rect(&mut s, 0.0, 0.0, 40.0, 10.0);
+        circle(&mut s, 10.0, 5.0, 2.0);
+        circle(&mut s, 30.0, 5.0, 2.0);
+        poly(&mut s, &[(12.0, 5.0), (28.0, 5.0)], false);
+        let r = regions(&s);
+        assert_eq!(r.len(), 3);
+        let plate = r.iter().find(|r| r.holes.len() == 2).expect("the plate");
+        let disc = PI * 4.0;
+        assert!(close(plate.area(), 400.0 - 2.0 * disc), "{}", plate.area());
+        assert!(plate.hole_pieces.iter().all(|h| h.len() == 1));
+        assert_eq!(plate.outer_pieces.len(), 4);
+    }
+
+    /// The same from the outline to a hole.
+    #[test]
+    fn a_line_from_the_outline_to_a_hole_bounds_nothing() {
+        let mut s = Sketch::default();
+        rect(&mut s, 0.0, 0.0, 40.0, 10.0);
+        circle(&mut s, 20.0, 5.0, 2.0);
+        poly(&mut s, &[(0.0, 5.0), (18.0, 5.0)], false);
+        let r = regions(&s);
+        assert_eq!(r.len(), 2);
+        let plate = r.iter().find(|r| r.holes.len() == 1).expect("the plate");
+        assert!(close(plate.area(), 400.0 - PI * 4.0));
+        assert_eq!(plate.outer_pieces.len(), 5);
+    }
+
+    /// An ellipse drawn three times (Fusion 360 Gallery 111773_ab926952_0000) is one hole.
+    #[test]
+    fn an_ellipse_drawn_three_times_is_one_hole() {
+        let mut s = Sketch::default();
+        rect(&mut s, -50.0, -50.0, 100.0, 100.0);
+        for _ in 0..3 {
+            SketchOp::AddEllipse {
+                center: Vec2::new(0.0, 0.0),
+                major: Vec2::new(37.5, 0.0),
+                minor: 25.0,
+                construction: false,
+            }
+            .apply(&mut s)
+            .unwrap();
+        }
+        let r = regions(&s);
+        assert_eq!(
+            r.len(),
+            2,
+            "{:?}",
+            r.iter().map(Region::area).collect::<Vec<_>>()
+        );
+        let ellipse = PI * 37.5 * 25.0;
+        assert!(r.iter().any(|r| close(r.area(), ellipse)));
+        assert!(
+            r.iter()
+                .any(|r| close(r.area(), 10000.0 - ellipse) && r.holes.len() == 1)
+        );
     }
 
     #[test]

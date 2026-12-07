@@ -244,6 +244,7 @@ cadrs_kernel = { path = "crates/cadrs_kernel" }
 cadrs_cadmpeg = { path = "crates/cadrs_cadmpeg" }
 cadrs_cadir = { path = "crates/cadrs_cadir" }
 cadrs_freecad = { path = "crates/cadrs_freecad" }
+cadrs_fusion = { path = "crates/cadrs_fusion" }
 cadrs_drawing = { path = "crates/cadrs_drawing" }
 cadrs_eda = { path = "crates/cadrs_eda" }
 cadrs_router = { path = "crates/cadrs_router" }
