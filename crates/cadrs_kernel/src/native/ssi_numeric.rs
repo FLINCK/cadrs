@@ -1739,7 +1739,7 @@ fn march(ctx: &Ctx, seed: Pt, traced: &[(Traced, Bbox)]) -> Option<Traced> {
                 h_far
             };
             if turn < 0.03 {
-                h = h * 1.5;
+                h *= 1.5;
             }
             h = h.min(cap.max(h_min));
         }
