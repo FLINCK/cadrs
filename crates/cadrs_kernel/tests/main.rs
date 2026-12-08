@@ -41,6 +41,7 @@ mod native_debug;
 mod offset_local;
 mod one_call_constructors;
 mod onshape_step;
+mod procedural_measures;
 mod profile_gaps;
 mod profile_slit;
 mod publish;
