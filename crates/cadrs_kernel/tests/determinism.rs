@@ -316,11 +316,6 @@ fn run() -> Run {
         .map(|f| k.insert(subset(&whole, &[f], false)))
         .collect();
     cases.push(("box's faces sewn", k.sew_solid(&sheets, 1e-6).unwrap()));
-    let rounded = cases
-        .iter()
-        .find(|c| c.0 == "box's vertical edges filleted")
-        .map(|c| c.1.bodies[0])
-        .unwrap();
     let heal = [
         HealOp::Fix {
             precision: 1e-7,

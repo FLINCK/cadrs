@@ -4649,8 +4649,7 @@ fn a_round_at_a_boss_s_foot_ends_at_the_rim_the_boss_touches() {
 
 /// The blend tool round the foot of a pie-shaped boss on a plate: its rail on the boss's round
 /// face stays on that face within the merge distance (away from the arc's ends, where the tool
-/// runs on straight). The steps along the arc are even: uneven ones took the rail 4·10⁻⁵ off
-/// the face, and the union of the tool intersected its tangent contact as noise (an open shell).
+/// runs on straight), where uneven steps along the arc took it 4·10⁻⁵ off.
 #[test]
 fn chain_tool_rail_stays_on_a_round_face() {
     use nalgebra::{Point2, Point3};
