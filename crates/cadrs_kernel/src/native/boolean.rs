@@ -3748,10 +3748,14 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
         .collect();
     // Edges of each face, and faces of each edge.
     let mut face_edges: Vec<Vec<usize>> = vec![Vec::new(); faces.len()];
+    // (Which face has which edge, and below which cut: a face of thousands of holes is asked
+    // once for each.)
+    let mut has_edge: HashSet<(usize, usize)> = HashSet::default();
+    let mut has_cut: HashSet<(usize, usize)> = HashSet::default();
     for (fi, f) in faces.iter().enumerate() {
         for l in &f.loops {
             for (e, _, _) in l {
-                if !face_edges[fi].contains(e) {
+                if has_edge.insert((fi, *e)) {
                     face_edges[fi].push(*e);
                 }
             }
@@ -3819,12 +3823,24 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
     // 2a'. Closed edges (whole circles) are split at every vertex lying on them, of either body:
     // coincident circles with their seams at different places then share their pieces.
     let all_verts: Vec<usize> = verts_of(0..ne, &pool);
+    // (Found by box: a plate of ten thousand holes has as many closed edges as vertices.)
+    let all_tree = std::cell::OnceCell::new();
     for e in 0..ne {
         let ed = pool.edges[e].clone();
         if ed.degenerate || ed.v[0] != ed.v[1] {
             continue;
         }
-        for &v in &all_verts {
+        let tree = all_tree.get_or_init(|| {
+            super::bvh::Bvh::new(
+                all_verts
+                    .iter()
+                    .map(|&v| point_box(&pool.verts[v]))
+                    .collect(),
+            )
+        });
+        let mut near = tree.query(&ebox[e].grow(reach));
+        near.sort_unstable();
+        for v in near.into_iter().map(|i| all_verts[i]) {
             if v == ed.v[0] {
                 continue;
             }
@@ -5523,7 +5539,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                     }
                 };
                 for f in [fa, fb] {
-                    if !face_edges[f].contains(&e) && !cuts[f].contains(&e) {
+                    if !has_edge.contains(&(f, e)) && has_cut.insert((f, e)) {
                         cuts[f].push(e);
                     }
                 }
@@ -5735,8 +5751,9 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                         point_in_face(&faces[fi], &pm, run_tol)
                     );
                 }
-                if point_in_face(&faces[fi], &pm, run_tol) == InFace::Inside
-                    && !cuts[fi].contains(&pe)
+                if !has_cut.contains(&(fi, pe))
+                    && point_in_face(&faces[fi], &pm, run_tol) == InFace::Inside
+                    && has_cut.insert((fi, pe))
                 {
                     cuts[fi].push(pe);
                 }
@@ -5770,7 +5787,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                             "imprint {fb} on {fa}: piece {pe} of edge {e} middle {pm:?}: {where_:?}"
                         );
                     }
-                    if where_ == InFace::Inside && !cuts[fa].contains(&pe) {
+                    if where_ == InFace::Inside && has_cut.insert((fa, pe)) {
                         cuts[fa].push(pe);
                     }
                 }
