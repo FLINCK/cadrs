@@ -933,18 +933,19 @@ fn steps_at(dom: &Domain, u: f64, v: f64, span: (f64, f64), defl: f64, ang: f64)
     let (cu, cv) = (d[3].dot(&nn).abs(), d[5].dot(&nn).abs());
     let ku = cu / d[1].norm().max(tol::DEGENERATE);
     let kv = cv / d[2].norm().max(tol::DEGENERATE);
+    // The same angular step as the edges (`curve::arc_step`): half of `ang`.
+    let by_ang = |c: f64, k: f64| -> f64 {
+        if c < tol::DEGENERATE || k <= tol::DEGENERATE {
+            f64::INFINITY
+        } else {
+            0.5 * ang / k
+        }
+    };
     let step = |c: f64, k: f64| -> f64 {
         if c < tol::DEGENERATE {
             return f64::INFINITY;
         }
-        let by_defl = (8.0 * defl / c).sqrt();
-        // The same angular step as the edges (`curve::arc_step`): half of `ang`.
-        let by_ang = if k > tol::DEGENERATE {
-            0.5 * ang / k
-        } else {
-            f64::INFINITY
-        };
-        by_defl.min(by_ang)
+        (8.0 * defl / c).sqrt().min(by_ang(c, k))
     };
     let (mut su, mut sv) = (step(cu, ku), step(cv, kv));
     // Straight one way (or both) and yet twisted, S_uv·n not nil: a hyperboloid along its
@@ -983,15 +984,22 @@ fn steps_at(dom: &Domain, u: f64, v: f64, span: (f64, f64), defl: f64, ang: f64)
     // blend run out to a point, a pole), the surface moves next to nothing a unit of the
     // parameter there and its bend per unit of it is huge: the step it asks is 10⁻⁵ of the
     // range and nothing on the face (a face blend's sheet took a million-point grid, 23 s).
+    // The angle still holds there: the edges keep it, so a thin rod's rim meshed at a chord
+    // longer than its girth has its 72 points round, and columns half the chord apart (41° round
+    // a rod 0.4 across at a chord of 0.29) left the refinement to split by angle, to 20 000
+    // triangles.
     if lu > tol::DEGENERATE {
-        su = su.max(0.5 * defl / lu);
+        su = su.max((0.5 * defl / lu).min(by_ang(cu, ku)));
     }
     if lv > tol::DEGENERATE {
-        sv = sv.max(0.5 * defl / lv);
+        sv = sv.max((0.5 * defl / lv).min(by_ang(cv, kv)));
     }
     let _ = span;
     (su, sv)
 }
+
+/// How many times shorter the triangulation draws a face straight along v than it is.
+const STRAIGHT_SQUEEZE: f64 = 32.0;
 
 /// The most grid lines a [`crate::TessQuality::Fast`] mesh seeds a face with each way
 /// ([`seed_grid`]).
@@ -1182,14 +1190,23 @@ fn seed_grid(
     if wu <= p.chord {
         us.clear();
     }
+    // Half the face's width, as far apart as rows may be. The triangulation draws a face straight
+    // along v [`STRAIGHT_SQUEEZE`] times shorter, so there half its width is that much longer
+    // along v (a fillet strip 0.47 mm round and 290 mm long took a row every 0.24 mm, 27 000
+    // triangles).
+    let across_v = 0.5
+        * wu
+        * if hv.is_finite() {
+            1.0
+        } else {
+            STRAIGHT_SQUEEZE
+        };
     // Straight along v (cylinders, cones, extrusions): long triangles from one end to the other
     // are exact there and keep the rulings whole; only very long ones are cut.
     if vs.is_empty() {
-        // (The columns' mean spacing.)
-        let du = wu / (us.len() + 1) as f64;
         // Rows no further apart than half the face's width, or Delaunay bridges a narrow
         // strip from rail to rail across its curve.
-        let n = (wv / (du * 64.0).min(0.5 * wu)).ceil() as usize;
+        let n = (wv / across_v).ceil() as usize;
         vs = uniform(vbox.0, vbox.1, n.clamp(1, GRID_MAX));
     } else if us.is_empty() {
         let dv = wv / (vs.len() + 1) as f64;
@@ -1199,7 +1216,7 @@ fn seed_grid(
     // Rows (columns) no further apart than half the face's width across them, or Delaunay
     // bridges a narrow curved strip from side to side.
     if !us.is_empty() {
-        at_least(&mut vs, vbox.0, vbox.1, (wv / (0.5 * wu)).ceil() as usize);
+        at_least(&mut vs, vbox.0, vbox.1, (wv / across_v).ceil() as usize);
     }
     if !vs.is_empty() {
         at_least(&mut us, ubox.0, ubox.1, (wu / (0.5 * wv)).ceil() as usize);
@@ -1775,7 +1792,7 @@ fn mesh_face_split(
             // ([`seed_grid`]) drawn 2 apart, so Delaunay joins points along the rulings, which
             // are exact, and not a ruling's two ends the boundary pinches to a point many columns
             // over (between two equal cylinders' ellipses: millimetres of sag a metre out).
-            (scale.0, scale.1 / 32.0)
+            (scale.0, scale.1 / STRAIGHT_SQUEEZE)
         } else {
             scale
         }
