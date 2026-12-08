@@ -983,9 +983,9 @@ fn update_tooltips(
                 ),
                 Node {
                     margin: UiRect::right(Val::Px(if caps.is_empty() { 0.0 } else { 3.0 })),
-                    // (May be narrower than its text: it wraps.)
-                    flex_shrink: 1.0,
-                    min_width: Val::Px(0.0),
+                    // (Wraps at its own limit: left to shrink, it took a few words' width.)
+                    max_width: Val::Px(LABEL_MAX_WIDTH - 14.0),
+                    flex_shrink: 0.0,
                     ..default()
                 },
                 Pickable::IGNORE,

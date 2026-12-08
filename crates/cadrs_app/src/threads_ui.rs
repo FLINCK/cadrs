@@ -23,7 +23,7 @@ use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerD
 use bevy::mesh::PrimitiveTopology;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use cadrs_core::{ElementKind, Feature, FeatureKind, Part};
+use cadrs_core::{Feature, FeatureKind, Part};
 
 use crate::parts::PartCache;
 use crate::{ActiveDocument, AppState};
@@ -79,6 +79,10 @@ pub struct CosmeticThreads {
 /// A thread's texture on one of the view's parts (hidden with it).
 #[derive(Component)]
 pub struct ThreadTexture(pub cadrs_core::PartId);
+
+/// Where a thread's texture sits while its part is at rest (a placed part's placement).
+#[derive(Component)]
+struct ThreadAt(Mat4);
 
 /// Each tapped hole's and cosmetic Thread feature's thread.
 pub fn threads_of(parts: &[&Part], features: &[Feature]) -> Vec<ViewThread> {
@@ -364,7 +368,7 @@ fn update_threads(
     let el = doc
         .as_ref()
         .and_then(|d| d.active_element())
-        .filter(|el| matches!(el.kind, ElementKind::PartStudio { .. }));
+        .filter(|el| el.is_studio());
     let key = el.map(|el| (el.id, cache.generation, cache.parts.len()));
     if threads.key == key {
         return;
@@ -382,18 +386,63 @@ fn update_threads(
     let features = el.active_features();
     let parts: Vec<&Part> = cache.parts.iter().collect();
     let found = threads_of(&parts, &features);
-    if found.is_empty() {
+    // The threads of the parts placed here from other studios: worked out on each part as its
+    // own studio built it, and shown where the placement puts it.
+    let mut placed: Vec<(cadrs_core::PartId, Vec<[f32; 3]>, Vec<[f32; 2]>, Mat4, bool)> =
+        Vec::new();
+    if let (Some(d), Some(asm)) = (doc.as_deref(), el.studio_assembly()) {
+        let mut features_of: std::collections::HashMap<cadrs_core::ElementId, Vec<Feature>> =
+            std::collections::HashMap::new();
+        for o in cadrs_core::assembly::structure::occurrences(&d.doc, asm) {
+            if o.own {
+                continue;
+            }
+            let Some(part) = cache.part(o.view_part) else {
+                continue;
+            };
+            let Some((seed, pose)) = part.solid.placed_seed() else {
+                continue;
+            };
+            let source = features_of.entry(o.element).or_insert_with(|| {
+                d.doc
+                    .element(o.element)
+                    .map(|e| e.active_features())
+                    .unwrap_or_default()
+            });
+            if !source
+                .iter()
+                .any(|f| f.hole().is_some() || matches!(f.kind, FeatureKind::Thread(_)))
+            {
+                continue;
+            }
+            let as_built = Part {
+                solid: seed.clone().into(),
+                ..part.clone()
+            };
+            let at = crate::parts::pose_matrix(pose);
+            for t in threads_of(&[&as_built], source) {
+                let (pos, uv) = thread_triangles(&as_built, &t);
+                if !pos.is_empty() {
+                    placed.push((part.id, pos, uv, at, t.info.external));
+                }
+            }
+        }
+    }
+    if found.is_empty() && placed.is_empty() {
         return;
     }
     let textures = threads
         .textures
         .get_or_insert_with(|| [images.add(tile(7.0 / 16.0)), images.add(tile(3.0 / 8.0))])
         .clone();
-    for (t, part) in found
+    let own = found
         .iter()
         .flat_map(|t| parts.iter().map(move |p| (t, *p)))
-    {
-        let (pos, uv) = thread_triangles(part, t);
+        .filter_map(|(t, part)| {
+            let (pos, uv) = thread_triangles(part, t);
+            Some((part.id, pos, uv, Mat4::IDENTITY, t.info.external))
+        });
+    for (id, pos, uv, at, external) in own.chain(placed) {
         if pos.is_empty() {
             continue;
         }
@@ -405,7 +454,7 @@ fn update_threads(
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv);
         let material = materials.add(StandardMaterial {
             base_color: Color::WHITE,
-            base_color_texture: Some(textures[usize::from(!t.info.external)].clone()),
+            base_color_texture: Some(textures[usize::from(!external)].clone()),
             unlit: true,
             alpha_mode: AlphaMode::Blend,
             cull_mode: None,
@@ -416,19 +465,26 @@ fn update_threads(
         });
         commands.spawn((
             Name::new("thread-texture"),
-            ThreadTexture(part.id),
+            ThreadTexture(id),
+            ThreadAt(at),
             Mesh3d(meshes.add(mesh)),
             MeshMaterial3d(material),
-            Transform::IDENTITY,
+            Transform::from_matrix(at),
             DespawnOnExit(AppState::Document),
         ));
         threads.shown += 1;
     }
 }
 
-/// Hides a thread's texture with its part (Hide, isolation).
-fn show_threads(cache: Res<PartCache>, mut q: Query<(&ThreadTexture, &mut Visibility)>) {
-    for (t, mut v) in &mut q {
+/// Hides a thread's texture with its part (Hide, isolation) and moves it with a part drawn
+/// moved (a drag).
+fn show_threads(
+    cache: Res<PartCache>,
+    mut q: Query<(&ThreadTexture, &ThreadAt, &mut Transform, &mut Visibility)>,
+) {
+    for (t, at, mut tf, mut v) in &mut q {
+        let now = Transform::from_matrix(cache.moved.get(&t.0).map_or(at.0, |m| *m * at.0));
+        tf.set_if_neq(now);
         let want = if cache.is_hidden(t.0) {
             Visibility::Hidden
         } else {

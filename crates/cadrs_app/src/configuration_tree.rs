@@ -98,7 +98,7 @@ fn fill(world: &mut World) {
     let open = world.resource::<ConfigTreeOpen>().0;
     let studio = world.get_resource::<ActiveDocument>().and_then(|d| {
         d.active_element()
-            .filter(|e| matches!(e.kind, cadrs_core::ElementKind::PartStudio { .. }))
+            .filter(|e| e.is_studio())
             .filter(|e| !e.configuration.is_empty())
             .map(|e| (key_of(e, open), e.id, e.configuration.clone()))
     });

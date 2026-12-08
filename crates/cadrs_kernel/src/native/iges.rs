@@ -205,7 +205,10 @@ impl Writer {
         let ((u0, u1), (v0, v1)) = n.range();
         let rational = {
             let w0 = n.cps[0][0].w;
-            n.cps.iter().flatten().any(|h| (h.w - w0).abs() > 1e-14)
+            n.cps
+                .iter()
+                .flatten()
+                .any(|h| (h.w - w0).abs() > tol::EXACT)
         };
         let mut p = vec![
             k1.to_string(),
@@ -1463,6 +1466,7 @@ fn read_trimmed(f: &File, out: &mut ReadModel) {
             )
         })
         .fold(0.0, f64::max)
+        // A size of a micrometre at least.
         .max(1e-3);
     let tol = (f.resolution * 10.0)
         .clamp(tol::REL * size, 1e-4 * size)

@@ -104,6 +104,7 @@ pub fn cells(
         }
         a
     };
+    // (A thousandth: the area is a midpoint-rule estimate.)
     let filled =
         face.loops.len() == 1 && (box_area - area).abs() <= 1e-3 * area.max(tol::DEGENERATE);
     // OCCT widens a bounded direction by 1% within the surface before measuring and cutting.

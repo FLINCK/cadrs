@@ -18,7 +18,7 @@ create-missing = false
 
 [output.html]
 site-url = "/docs/"
-git-repository-url = "https://github.com/rvdende/cadrs"
+git-repository-url = "https://github.com/netrondev/cadrs"
 no-section-label = true
 
 [output.html.search]

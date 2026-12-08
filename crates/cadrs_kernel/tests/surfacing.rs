@@ -296,7 +296,8 @@ fn thicken_fills_a_crease_round_an_ellipse() {
             .first()
             .unwrap();
         let want = k.mass_properties(grown).unwrap().volume - solid;
-        close(got, want, 1e-6);
+        // (1e-7: the round's strip is fitted to 1e-8 of the size, the reference's tube too.)
+        close(got, want, 1e-7);
     }
 }
 

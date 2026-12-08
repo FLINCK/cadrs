@@ -105,7 +105,7 @@ fn turn(n: &V3, d: &V3, e: &V3) -> f64 {
 /// path that came in from `back`, which keeps the cell on its left (right).
 fn right_of(n: &V3, back: &V3, e: &V3, side: f64) -> f64 {
     let a = (-side * turn(n, back, e)).rem_euclid(TAU);
-    if a < 1e-9 { TAU } else { a }
+    if a < tol::ANGULAR { TAU } else { a }
 }
 
 /// Where the tracer is: on candidate `ci` at `t`, travelling up (`up`) or down its parameter.
@@ -398,7 +398,7 @@ fn cancel(mut l: Vec<Piece>, tol: f64) -> Result<Option<Vec<Piece>>> {
             if (p.b - q.a).norm() > tol * 8.0 {
                 return Err(failed("a face's new boundary has a gap"));
             }
-            if p.pole || p.dir(p.tb).dot(&q.dir(q.ta)) > -1.0 + 1e-9 {
+            if p.pole || p.dir(p.tb).dot(&q.dir(q.ta)) > -1.0 + tol::ANGULAR {
                 continue;
             }
             // `q` runs back along `p`'s curve? Where its end falls on `p`.
@@ -804,7 +804,7 @@ pub fn delete_faces(b: &Body, gone: &[usize]) -> Result<(Body, Vec<Vec<usize>>)>
                     let Some((along, ray, t)) = ray else {
                         return Err(failed("no way across a face from a deleted loop"));
                     };
-                    if along.abs() < 1e-3 {
+                    if along.abs() < tol::TANGENT {
                         return Err(failed("no way across a face from a deleted loop"));
                     }
                     let mut found = None;

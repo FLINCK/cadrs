@@ -893,7 +893,9 @@ pub fn glyph_groups(s: &Sketch) -> Vec<(Host, Vec<GroupGlyph>)> {
             | ConstraintOf::TextAspect(..)
             // A sketch pattern's ties (#346) are drawn as no glyph.
             | ConstraintOf::Patterned(..)
-            | ConstraintOf::PatternedRadius(..) => {}
+            | ConstraintOf::PatternedRadius(..)
+            // A curvature-continuous corner's hold on its spline (#578) neither.
+            | ConstraintOf::Corner(..) => {}
         }
     }
     // A pattern's marker, a group of its own beside the seed (after the constraints' glyphs,

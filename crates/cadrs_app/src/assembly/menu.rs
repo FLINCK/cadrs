@@ -115,7 +115,36 @@ fn names(world: &World, instance: InstanceId) -> (String, String, String) {
 
 /// The instance menu. `handle` is where it was opened: the list (`None`), the view (`View`),
 /// or a triad handle (its own items first).
+/// The instance menu's items left out since a studio's instances are entries of its feature
+/// list (suppressed, put in folders and found there), and the view's own that every menu
+/// repeated: one comes back by leaving this list.
+const RETIRED: &[&str] = &[
+    "asm-suppress",
+    "asm-unsuppress",
+    "asm-folder",
+    "asm-hide-all",
+    "asm-clear-selection",
+    "asm-zoom-fit",
+    "asm-isometric",
+    "asm-show-all",
+    "asm-show-all-instances",
+    "asm-select-other",
+    "asm-view-normal-to",
+];
+
 pub fn open_instance_menu(world: &mut World, at: Vec2, instance: InstanceId, handle: TriadHandle) {
+    open_instance_menu_for(world, at, instance, handle, None);
+}
+
+/// [`open_instance_menu`]; for the instance's row of the feature list (`row`) the entries
+/// every feature's row has come first.
+pub fn open_instance_menu_for(
+    world: &mut World,
+    at: Vec2,
+    instance: InstanceId,
+    handle: TriadHandle,
+    row: Option<cadrs_core::FeatureId>,
+) {
     let Some(element) = world
         .get_resource::<ActiveDocument>()
         .and_then(super::active_assembly)
@@ -179,6 +208,18 @@ pub fn open_instance_menu(world: &mut World, at: Vec2, instance: InstanceId, han
         MenuItem::new("asm-unsuppress", tr("common-unsuppress"))
     } else {
         MenuItem::new("asm-suppress", tr("common-suppress"))
+    };
+    // #490: its suppression and its source's inputs as columns of the studio's table.
+    let configure = {
+        let doc = &world.resource::<ActiveDocument>().doc;
+        let targets =
+            cadrs_core::configuration::assembly_targets::configurable_instance(doc, &inst);
+        match doc.element(element) {
+            Some(el) => {
+                crate::configuration_ui::configure_assembly_entries(doc, el, &targets, "asm")
+            }
+            None => MenuItem::new("asm-configure", tr("config-configure")).disabled(true),
+        }
     };
     // P3G.1: a linked instance's source is a frozen copy: no tab to switch to or edit in context.
     let is_linked = inst.link.is_some();
@@ -408,6 +449,25 @@ pub fn open_instance_menu(world: &mut World, at: Vec2, instance: InstanceId, han
     let mut menu = Menu::new("assembly-context-menu")
         .min_width(210.0)
         .item_height(20.0);
+    if row.is_some() {
+        let suppress = if inst.suppressed {
+            MenuItem::new("feature-unsuppress", tr("common-unsuppress"))
+        } else {
+            MenuItem::new("feature-suppress", tr("common-suppress"))
+        };
+        menu = menu
+            .item(MenuItem::new("feature-edit", tr("common-edit-ellipsis")))
+            .item(MenuItem::new(
+                "feature-add-to-folder",
+                tr("shell-doc-add-to-folder"),
+            ))
+            .item(suppress)
+            .item(MenuItem::new(
+                "feature-roll-here",
+                tr("shell-doc-roll-here"),
+            ))
+            .separator();
+    }
     match handle {
         TriadHandle::Origin => {
             menu = menu.item(MenuItem::new(
@@ -440,6 +500,7 @@ pub fn open_instance_menu(world: &mut World, at: Vec2, instance: InstanceId, han
             .item(MenuItem::new("asm-isolate", tr("asm-isolate-ellipsis")))
             .item(transparent_item)
             .item(suppress)
+            .item(configure)
             .item(fix)
             .item(MenuItem::new("asm-show-mates", tr("asm-menu-show-mates")))
             .item(MenuItem::new("asm-hide-mates", tr("asm-menu-hide-mates")))
@@ -768,6 +829,7 @@ pub fn open_instance_menu(world: &mut World, at: Vec2, instance: InstanceId, han
     }
     let theme = world.resource::<Theme>().clone();
     let mut commands = world.commands();
+    let menu = menu.without(RETIRED);
     let anchor = open_context_menu(&mut commands, at, menu.build(&theme));
     commands.entity(anchor).insert((
         AsmMenu {
@@ -779,6 +841,11 @@ pub fn open_instance_menu(world: &mut World, at: Vec2, instance: InstanceId, han
         MenuHandle(handle),
         DespawnOnExit(AppState::Document),
     ));
+    if let Some(row) = row {
+        commands
+            .entity(anchor)
+            .insert(crate::document::FeatureMenuFor(row));
+    }
     world.flush();
 }
 
@@ -917,6 +984,15 @@ fn act(world: &mut World, menu: &AsmMenu, handle: TriadHandle, item: &str) {
     let parts: Vec<cadrs_core::PartId> = super::view_parts(world.resource::<PartCache>(), &targets);
     match item {
         // P3B.6: the instance's part or subassembly properties.
+        s if s.starts_with("asm-configure-") => {
+            let doc = &world.resource::<ActiveDocument>().doc;
+            let targets = menu
+                .instance
+                .and_then(|i| doc.element(element)?.studio_assembly()?.instance(i))
+                .map(|i| cadrs_core::configuration::assembly_targets::configurable_instance(doc, i))
+                .unwrap_or_default();
+            crate::configuration_ui::configure_assembly_action(world, &targets, s);
+        }
         s if s.starts_with("asm-config-") => {
             crate::configuration_ui::instance_menu_action(world, element, targets, s);
         }
@@ -1322,8 +1398,22 @@ fn act(world: &mut World, menu: &AsmMenu, handle: TriadHandle, item: &str) {
             }
         }
         "asm-find" => {
-            if let Some(i) = menu.instance {
-                super::list::reveal_instance(world, i);
+            // Its entry of the feature list, scrolled to and selected.
+            let entry = menu.instance.and_then(|i| {
+                world
+                    .resource::<ActiveDocument>()
+                    .active_element()?
+                    .features()
+                    .iter()
+                    .find(|f| {
+                        matches!(&f.kind, cadrs_core::FeatureKind::Placed(p)
+                            if p.target == cadrs_core::assembly::placed::Placed::Instance(i))
+                    })
+                    .map(|f| f.id)
+            });
+            if let (Some(i), Some(f)) = (menu.instance, entry) {
+                world.resource_mut::<Selection>().0 = vec![Pick::Part(i.part_id())];
+                crate::document::reveal_feature(world, f);
             }
         }
         "asm-clear-selection" => world.resource_mut::<Selection>().0.clear(),
@@ -1483,6 +1573,28 @@ fn show_preset(world: &mut World, element: ElementId) -> ElementId {
 
 /// **Switch to** (A4.6, X11): the instance's Part Studio becomes the active tab with its part
 /// selected (highlighted); a subassembly's tab opens.
+/// **Go to part**: where an instance comes from, opened: its tab of this document, or the
+/// document it is linked from.
+pub fn go_to_part(world: &mut World, instance: InstanceId) {
+    let doc = world.resource::<ActiveDocument>();
+    let Some(el) = doc.active_element() else {
+        return;
+    };
+    let linked = el
+        .studio_assembly()
+        .and_then(|a| a.instance(instance))
+        .is_some_and(|i| i.link.is_some());
+    if linked {
+        let element = el.id;
+        crate::linked_session::open_site(
+            world,
+            cadrs_core::link_update::RefSite::Instance { element, instance },
+        );
+    } else {
+        switch_to(world, instance);
+    }
+}
+
 pub fn switch_to(world: &mut World, instance: InstanceId) {
     let Some(source) = world
         .resource::<ActiveDocument>()

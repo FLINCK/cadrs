@@ -2301,7 +2301,418 @@
             (
                 id: ("3b020000-0000-0000-0000-000000000201"),
                 name: "Cylinder assembly",
-                kind: Assembly,
+                kind: PartStudio(
+                    features: [
+                        (
+                            id: ("4b6e6163-6564-0000-0000-000000001000"),
+                            name: "Barrel <1>",
+                            kind: Placed((
+                                target: Instance(("3b020000-0000-0000-0000-000000001001")),
+                                name: "Barrel <1>",
+                            )),
+                        ),
+                        (
+                            id: ("2d071963-6564-0000-0000-000000001002"),
+                            name: "Fix 1",
+                            kind: Placed((
+                                target: Mate(("5d6b7800-0000-0000-0000-000000001003")),
+                                name: "Fix 1",
+                            )),
+                        ),
+                        (
+                            id: ("4b6e6163-6564-0000-0000-000000002000"),
+                            name: "Group 1",
+                            kind: Placed((
+                                target: Mate(("3b020000-0000-0000-0000-000000002001")),
+                                name: "Group 1",
+                            )),
+                        ),
+                        (
+                            id: ("4b6e6163-6564-0000-0000-00000000100b"),
+                            name: "Structural Rod <1>",
+                            kind: Placed((
+                                target: Instance(("3b020000-0000-0000-0000-00000000100a")),
+                                name: "Structural Rod <1>",
+                            )),
+                        ),
+                        (
+                            id: ("4b6e6163-6564-0000-0000-000000002006"),
+                            name: "Fastened 5",
+                            kind: Placed((
+                                target: Mate(("3b020000-0000-0000-0000-000000002007")),
+                                name: "Fastened 5",
+                            )),
+                        ),
+                        (
+                            id: ("4b6e6163-6564-0000-0000-00000000100a"),
+                            name: "Structural Rod <2>",
+                            kind: Placed((
+                                target: Instance(("3b020000-0000-0000-0000-00000000100b")),
+                                name: "Structural Rod <2>",
+                            )),
+                        ),
+                        (
+                            id: ("4b6e6163-6564-0000-0000-000000002009"),
+                            name: "Fastened 6",
+                            kind: Placed((
+                                target: Mate(("3b020000-0000-0000-0000-000000002008")),
+                                name: "Fastened 6",
+                            )),
+                        ),
+                        (
+                            id: ("4b6e6163-6564-0000-0000-00000000100d"),
+                            name: "Structural Rod <3>",
+                            kind: Placed((
+                                target: Instance(("3b020000-0000-0000-0000-00000000100c")),
+                                name: "Structural Rod <3>",
+                            )),
+                        ),
+                        (
+                            id: ("4b6e6163-6564-0000-0000-000000002008"),
+                            name: "Fastened 7",
+                            kind: Placed((
+                                target: Mate(("3b020000-0000-0000-0000-000000002009")),
+                                name: "Fastened 7",
+                            )),
+                        ),
+                        (
+                            id: ("4b6e6163-6564-0000-0000-00000000100c"),
+                            name: "Structural Rod <4>",
+                            kind: Placed((
+                                target: Instance(("3b020000-0000-0000-0000-00000000100d")),
+                                name: "Structural Rod <4>",
+                            )),
+                        ),
+                        (
+                            id: ("4b6e6163-6564-0000-0000-00000000200b"),
+                            name: "Fastened 8",
+                            kind: Placed((
+                                target: Mate(("3b020000-0000-0000-0000-00000000200a")),
+                                name: "Fastened 8",
+                            )),
+                        ),
+                        (
+                            id: ("4b6e6163-6564-0000-0000-000000002015"),
+                            name: "Slider 1",
+                            kind: Placed((
+                                target: Mate(("3b020000-0000-0000-0000-000000002014")),
+                                name: "Slider 1",
+                            )),
+                        ),
+                        (
+                            id: ("4b686163-6564-0000-0000-000000005001"),
+                            name: "Hex cap screw 1/4-28 x 0.75 <1>",
+                            kind: Placed((
+                                target: Instance(("3b040000-0000-0000-0000-000000005000")),
+                                name: "Hex cap screw 1/4-28 x 0.75 <1>",
+                            )),
+                        ),
+                        (
+                            id: ("4b686163-6564-0000-0000-000000005000"),
+                            name: "Hex cap screw 1/4-28 x 0.75 <2>",
+                            kind: Placed((
+                                target: Instance(("3b040000-0000-0000-0000-000000005001")),
+                                name: "Hex cap screw 1/4-28 x 0.75 <2>",
+                            )),
+                        ),
+                        (
+                            id: ("4b686163-6564-0000-0000-000000005003"),
+                            name: "Hex cap screw 1/4-28 x 0.75 <3>",
+                            kind: Placed((
+                                target: Instance(("3b040000-0000-0000-0000-000000005002")),
+                                name: "Hex cap screw 1/4-28 x 0.75 <3>",
+                            )),
+                        ),
+                        (
+                            id: ("4b686163-6564-0000-0000-000000005002"),
+                            name: "Hex cap screw 1/4-28 x 0.75 <4>",
+                            kind: Placed((
+                                target: Instance(("3b040000-0000-0000-0000-000000005003")),
+                                name: "Hex cap screw 1/4-28 x 0.75 <4>",
+                            )),
+                        ),
+                        (
+                            id: ("4b686163-6564-0000-0000-000000005005"),
+                            name: "Hex cap screw 1/4-28 x 0.75 <5>",
+                            kind: Placed((
+                                target: Instance(("3b040000-0000-0000-0000-000000005004")),
+                                name: "Hex cap screw 1/4-28 x 0.75 <5>",
+                            )),
+                        ),
+                        (
+                            id: ("4b686163-6564-0000-0000-000000005004"),
+                            name: "Hex cap screw 1/4-28 x 0.75 <6>",
+                            kind: Placed((
+                                target: Instance(("3b040000-0000-0000-0000-000000005005")),
+                                name: "Hex cap screw 1/4-28 x 0.75 <6>",
+                            )),
+                        ),
+                        (
+                            id: ("4b686163-6564-0000-0000-000000007001"),
+                            name: "Fastened 12",
+                            kind: Placed((
+                                target: Mate(("3b040000-0000-0000-0000-000000007000")),
+                                name: "Fastened 12",
+                            )),
+                        ),
+                        (
+                            id: ("4b686163-6564-0000-0000-000000007000"),
+                            name: "Fastened 13",
+                            kind: Placed((
+                                target: Mate(("3b040000-0000-0000-0000-000000007001")),
+                                name: "Fastened 13",
+                            )),
+                        ),
+                        (
+                            id: ("4b686163-6564-0000-0000-000000007003"),
+                            name: "Fastened 14",
+                            kind: Placed((
+                                target: Mate(("3b040000-0000-0000-0000-000000007002")),
+                                name: "Fastened 14",
+                            )),
+                        ),
+                        (
+                            id: ("4b686163-6564-0000-0000-000000007002"),
+                            name: "Fastened 15",
+                            kind: Placed((
+                                target: Mate(("3b040000-0000-0000-0000-000000007003")),
+                                name: "Fastened 15",
+                            )),
+                        ),
+                        (
+                            id: ("4b686163-6564-0000-0000-000000007005"),
+                            name: "Fastened 16",
+                            kind: Placed((
+                                target: Mate(("3b040000-0000-0000-0000-000000007004")),
+                                name: "Fastened 16",
+                            )),
+                        ),
+                        (
+                            id: ("4b686163-6564-0000-0000-000000007004"),
+                            name: "Fastened 17",
+                            kind: Placed((
+                                target: Mate(("3b040000-0000-0000-0000-000000007005")),
+                                name: "Fastened 17",
+                            )),
+                        ),
+                        (
+                            id: ("4b686163-6564-0000-0000-000000003000"),
+                            name: "Top Cap subassembly <1>",
+                            kind: Placed((
+                                target: Instance(("3b040000-0000-0000-0000-000000003001")),
+                                name: "Top Cap subassembly <1>",
+                            )),
+                        ),
+                        (
+                            id: ("4b686163-6564-0000-0000-000000003003"),
+                            name: "Rear Cap subassembly <1>",
+                            kind: Placed((
+                                target: Instance(("3b040000-0000-0000-0000-000000003002")),
+                                name: "Rear Cap subassembly <1>",
+                            )),
+                        ),
+                        (
+                            id: ("4b6e6163-6564-0000-0000-000000001004"),
+                            name: "Rear Cap mount <1>",
+                            kind: Placed((
+                                target: Instance(("3b020000-0000-0000-0000-000000001005")),
+                                name: "Rear Cap mount <1>",
+                            )),
+                        ),
+                        (
+                            id: ("4b6e6163-6564-0000-0000-000000002003"),
+                            name: "Revolute 1",
+                            kind: Placed((
+                                target: Mate(("3b020000-0000-0000-0000-000000002002")),
+                                name: "Revolute 1",
+                            )),
+                        ),
+                        (
+                            id: ("4b6e6163-6564-0000-0000-00000000100f"),
+                            name: "Piston & Rod <1>",
+                            kind: Placed((
+                                target: Instance(("3b020000-0000-0000-0000-00000000100e")),
+                                name: "Piston & Rod <1>",
+                            )),
+                        ),
+                        (
+                            id: ("4b6e6163-6564-0000-0000-00000000100e"),
+                            name: "O-Ring 0.185 <1>",
+                            kind: Placed((
+                                target: Instance(("3b020000-0000-0000-0000-00000000100f")),
+                                name: "O-Ring 0.185 <1>",
+                            )),
+                        ),
+                        (
+                            id: ("4b6e6163-6564-0000-0000-000000001011"),
+                            name: "O-Ring 0.185 <2>",
+                            kind: Placed((
+                                target: Instance(("3b020000-0000-0000-0000-000000001010")),
+                                name: "O-Ring 0.185 <2>",
+                            )),
+                        ),
+                        (
+                            id: ("4b6e6163-6564-0000-0000-000000001010"),
+                            name: "O-Ring 0.185 <3>",
+                            kind: Placed((
+                                target: Instance(("3b020000-0000-0000-0000-000000001011")),
+                                name: "O-Ring 0.185 <3>",
+                            )),
+                        ),
+                        (
+                            id: ("4b6e6163-6564-0000-0000-000000002014"),
+                            name: "Fastened 9",
+                            kind: Placed((
+                                target: Mate(("3b020000-0000-0000-0000-000000002015")),
+                                name: "Fastened 9",
+                            )),
+                        ),
+                        (
+                            id: ("4b6e6163-6564-0000-0000-000000002017"),
+                            name: "Fastened 10",
+                            kind: Placed((
+                                target: Mate(("3b020000-0000-0000-0000-000000002016")),
+                                name: "Fastened 10",
+                            )),
+                        ),
+                        (
+                            id: ("4b6e6163-6564-0000-0000-000000002016"),
+                            name: "Fastened 11",
+                            kind: Placed((
+                                target: Mate(("3b020000-0000-0000-0000-000000002017")),
+                                name: "Fastened 11",
+                            )),
+                        ),
+                        (
+                            id: ("4b686163-6564-0000-0000-000000006001"),
+                            name: "Hex nut 3/8-16 <1>",
+                            kind: Placed((
+                                target: Instance(("3b040000-0000-0000-0000-000000006000")),
+                                name: "Hex nut 3/8-16 <1>",
+                            )),
+                        ),
+                        (
+                            id: ("4b686163-6564-0000-0000-000000006000"),
+                            name: "Hex nut 3/8-16 <2>",
+                            kind: Placed((
+                                target: Instance(("3b040000-0000-0000-0000-000000006001")),
+                                name: "Hex nut 3/8-16 <2>",
+                            )),
+                        ),
+                        (
+                            id: ("4b686163-6564-0000-0000-000000006003"),
+                            name: "Hex nut 3/8-16 <3>",
+                            kind: Placed((
+                                target: Instance(("3b040000-0000-0000-0000-000000006002")),
+                                name: "Hex nut 3/8-16 <3>",
+                            )),
+                        ),
+                        (
+                            id: ("4b686163-6564-0000-0000-000000006002"),
+                            name: "Hex nut 3/8-16 <4>",
+                            kind: Placed((
+                                target: Instance(("3b040000-0000-0000-0000-000000006003")),
+                                name: "Hex nut 3/8-16 <4>",
+                            )),
+                        ),
+                        (
+                            id: ("4b686163-6564-0000-0000-000000006005"),
+                            name: "Hex nut 3/8-16 <5>",
+                            kind: Placed((
+                                target: Instance(("3b040000-0000-0000-0000-000000006004")),
+                                name: "Hex nut 3/8-16 <5>",
+                            )),
+                        ),
+                        (
+                            id: ("4b686163-6564-0000-0000-000000006004"),
+                            name: "Hex nut 3/8-16 <6>",
+                            kind: Placed((
+                                target: Instance(("3b040000-0000-0000-0000-000000006005")),
+                                name: "Hex nut 3/8-16 <6>",
+                            )),
+                        ),
+                        (
+                            id: ("4b686163-6564-0000-0000-000000006007"),
+                            name: "Hex nut 3/8-16 <7>",
+                            kind: Placed((
+                                target: Instance(("3b040000-0000-0000-0000-000000006006")),
+                                name: "Hex nut 3/8-16 <7>",
+                            )),
+                        ),
+                        (
+                            id: ("4b686163-6564-0000-0000-000000006006"),
+                            name: "Hex nut 3/8-16 <8>",
+                            kind: Placed((
+                                target: Instance(("3b040000-0000-0000-0000-000000006007")),
+                                name: "Hex nut 3/8-16 <8>",
+                            )),
+                        ),
+                        (
+                            id: ("4b686163-6564-0000-0000-00000000700b"),
+                            name: "Fastened 18",
+                            kind: Placed((
+                                target: Mate(("3b040000-0000-0000-0000-00000000700a")),
+                                name: "Fastened 18",
+                            )),
+                        ),
+                        (
+                            id: ("4b686163-6564-0000-0000-00000000700a"),
+                            name: "Fastened 19",
+                            kind: Placed((
+                                target: Mate(("3b040000-0000-0000-0000-00000000700b")),
+                                name: "Fastened 19",
+                            )),
+                        ),
+                        (
+                            id: ("4b686163-6564-0000-0000-00000000700d"),
+                            name: "Fastened 20",
+                            kind: Placed((
+                                target: Mate(("3b040000-0000-0000-0000-00000000700c")),
+                                name: "Fastened 20",
+                            )),
+                        ),
+                        (
+                            id: ("4b686163-6564-0000-0000-00000000700c"),
+                            name: "Fastened 21",
+                            kind: Placed((
+                                target: Mate(("3b040000-0000-0000-0000-00000000700d")),
+                                name: "Fastened 21",
+                            )),
+                        ),
+                        (
+                            id: ("4b686163-6564-0000-0000-00000000700f"),
+                            name: "Fastened 22",
+                            kind: Placed((
+                                target: Mate(("3b040000-0000-0000-0000-00000000700e")),
+                                name: "Fastened 22",
+                            )),
+                        ),
+                        (
+                            id: ("4b686163-6564-0000-0000-00000000700e"),
+                            name: "Fastened 23",
+                            kind: Placed((
+                                target: Mate(("3b040000-0000-0000-0000-00000000700f")),
+                                name: "Fastened 23",
+                            )),
+                        ),
+                        (
+                            id: ("4b686163-6564-0000-0000-000000007011"),
+                            name: "Fastened 24",
+                            kind: Placed((
+                                target: Mate(("3b040000-0000-0000-0000-000000007010")),
+                                name: "Fastened 24",
+                            )),
+                        ),
+                        (
+                            id: ("4b686163-6564-0000-0000-000000007010"),
+                            name: "Fastened 25",
+                            kind: Placed((
+                                target: Mate(("3b040000-0000-0000-0000-000000007011")),
+                                name: "Fastened 25",
+                            )),
+                        ),
+                    ],
+                ),
                 assembly: (
                     instances: [
                         (
@@ -2689,6 +3100,14 @@
                         ),
                     ],
                     mates: [
+                        (
+                            id: ("5d6b7800-0000-0000-0000-000000001003"),
+                            name: "Fix 1",
+                            kind: Fix(
+                                instance: ("3b020000-0000-0000-0000-000000001001"),
+                                on: true,
+                            ),
+                        ),
                         (
                             id: ("3b020000-0000-0000-0000-000000002001"),
                             name: "Group 1",
@@ -4542,7 +4961,58 @@
             (
                 id: ("3b040000-0000-0000-0000-000000000302"),
                 name: "Rear Cap subassembly",
-                kind: Assembly,
+                kind: PartStudio(
+                    features: [
+                        (
+                            id: ("4b6e6163-6564-0000-0000-000000001003"),
+                            name: "Rear Cap <1>",
+                            kind: Placed((
+                                target: Instance(("3b020000-0000-0000-0000-000000001002")),
+                                name: "Rear Cap <1>",
+                            )),
+                        ),
+                        (
+                            id: ("4b6e6163-6564-0000-0000-000000001007"),
+                            name: "O-Ring 0.125 <1>",
+                            kind: Placed((
+                                target: Instance(("3b020000-0000-0000-0000-000000001006")),
+                                name: "O-Ring 0.125 <1>",
+                            )),
+                        ),
+                        (
+                            id: ("4b6e6163-6564-0000-0000-000000001006"),
+                            name: "O-Ring 0.125 <2>",
+                            kind: Placed((
+                                target: Instance(("3b020000-0000-0000-0000-000000001007")),
+                                name: "O-Ring 0.125 <2>",
+                            )),
+                        ),
+                        (
+                            id: ("4b6e6163-6564-0000-0000-000000002002"),
+                            name: "Fastened 1",
+                            kind: Placed((
+                                target: Mate(("3b020000-0000-0000-0000-000000002003")),
+                                name: "Fastened 1",
+                            )),
+                        ),
+                        (
+                            id: ("4b6e6163-6564-0000-0000-000000002005"),
+                            name: "Fastened 2",
+                            kind: Placed((
+                                target: Mate(("3b020000-0000-0000-0000-000000002004")),
+                                name: "Fastened 2",
+                            )),
+                        ),
+                        (
+                            id: ("2d071963-6564-0000-0000-000000001001"),
+                            name: "Fix 1",
+                            kind: Placed((
+                                target: Mate(("5d6b7800-0000-0000-0000-000000001000")),
+                                name: "Fix 1",
+                            )),
+                        ),
+                    ],
+                ),
                 assembly: (
                     instances: [
                         (
@@ -4799,13 +5269,88 @@
                                 limits: None,
                             )),
                         ),
+                        (
+                            id: ("5d6b7800-0000-0000-0000-000000001000"),
+                            name: "Fix 1",
+                            kind: Fix(
+                                instance: ("3b020000-0000-0000-0000-000000001002"),
+                                on: true,
+                            ),
+                        ),
                     ],
                 ),
             ),
             (
                 id: ("3b040000-0000-0000-0000-000000000301"),
                 name: "Top Cap subassembly",
-                kind: Assembly,
+                kind: PartStudio(
+                    features: [
+                        (
+                            id: ("4b6e6163-6564-0000-0000-000000001002"),
+                            name: "Retaining Plate <1>",
+                            kind: Placed((
+                                target: Instance(("3b020000-0000-0000-0000-000000001003")),
+                                name: "Retaining Plate <1>",
+                            )),
+                        ),
+                        (
+                            id: ("4b6e6163-6564-0000-0000-000000001005"),
+                            name: "Top Cap <1>",
+                            kind: Placed((
+                                target: Instance(("3b020000-0000-0000-0000-000000001004")),
+                                name: "Top Cap <1>",
+                            )),
+                        ),
+                        (
+                            id: ("4b6e6163-6564-0000-0000-000000001009"),
+                            name: "O-Ring 0.125 <1>",
+                            kind: Placed((
+                                target: Instance(("3b020000-0000-0000-0000-000000001008")),
+                                name: "O-Ring 0.125 <1>",
+                            )),
+                        ),
+                        (
+                            id: ("4b6e6163-6564-0000-0000-000000001008"),
+                            name: "O-Ring 0.125 <2>",
+                            kind: Placed((
+                                target: Instance(("3b020000-0000-0000-0000-000000001009")),
+                                name: "O-Ring 0.125 <2>",
+                            )),
+                        ),
+                        (
+                            id: ("4b6e6163-6564-0000-0000-000000002004"),
+                            name: "Fastened 3",
+                            kind: Placed((
+                                target: Mate(("3b020000-0000-0000-0000-000000002005")),
+                                name: "Fastened 3",
+                            )),
+                        ),
+                        (
+                            id: ("4b6e6163-6564-0000-0000-000000002007"),
+                            name: "Fastened 4",
+                            kind: Placed((
+                                target: Mate(("3b020000-0000-0000-0000-000000002006")),
+                                name: "Fastened 4",
+                            )),
+                        ),
+                        (
+                            id: ("ebe54032-fc95-d64f-62b9-4d13a2be106a"),
+                            name: "Fastened 18",
+                            kind: Placed((
+                                target: Mate(("9b892151-99f1-d64f-62b9-4d13a2be106b")),
+                                name: "Fastened 18",
+                            )),
+                        ),
+                        (
+                            id: ("2d071963-6564-0000-0000-000000001007"),
+                            name: "Fix 1",
+                            kind: Placed((
+                                target: Mate(("5d6b7800-0000-0000-0000-000000001006")),
+                                name: "Fix 1",
+                            )),
+                        ),
+                    ],
+                ),
                 assembly: (
                     instances: [
                         (
@@ -5102,6 +5647,14 @@
                                 offset: None,
                                 limits: None,
                             )),
+                        ),
+                        (
+                            id: ("5d6b7800-0000-0000-0000-000000001006"),
+                            name: "Fix 1",
+                            kind: Fix(
+                                instance: ("3b020000-0000-0000-0000-000000001004"),
+                                on: true,
+                            ),
                         ),
                     ],
                 ),

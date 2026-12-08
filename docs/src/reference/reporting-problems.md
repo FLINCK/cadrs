@@ -1,7 +1,7 @@
 # Reporting a problem
 
 If cadrs closes unexpectedly or does something wrong, a report on
-[GitHub](https://github.com/rvdende/cadrs/issues) helps us fix it, most of all with the files
+[GitHub](https://github.com/netrondev/cadrs/issues) helps us fix it, most of all with the files
 that show what happened.
 
 ## After a crash

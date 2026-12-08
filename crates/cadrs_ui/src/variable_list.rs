@@ -8,8 +8,9 @@
 //! - [`VariableList`] goes on the field (the entity with the `EditableText`): the variables
 //!   listed, whether New variable… is offered, and which of the field's ancestors the list opens
 //!   under. The owner's key handler gives the list its keys first ([`list_key`]).
-//! - New variable… triggers [`NewVariable`] on the field; the owner makes the variable and puts
-//!   its name in with [`complete_variable`].
+//! - New variable… triggers [`NewVariable`] on the field; the owner makes the variable (asking
+//!   for its value first, if it likes) and puts its name in with [`complete_variable`] or
+//!   [`set_variable_text`].
 //! - The list is a popover over everything (not clipped by a dialog's scroll area), open only
 //!   while a name is typed after a `#`.
 
@@ -44,6 +45,9 @@ pub struct NewVariable {
     pub entity: Entity,
     /// What follows the `#` being typed (may be empty or not a name yet).
     pub name: String,
+    /// The field's text, and where `name` is in it.
+    pub text: String,
+    pub token: Range<usize>,
 }
 
 /// A variable a `#` list offers: its name (without `#`) and its value as shown ("5 mm").
@@ -192,15 +196,16 @@ fn pick(list: &mut VariableList, text: &mut EditableText, field: Entity, command
         }
         None if list.new_variable => {
             let value = text.value().to_string();
-            let name = s
+            let token = s
                 .token
                 .clone()
-                .and_then(|r| value.get(r))
-                .unwrap_or_default()
-                .to_string();
+                .filter(|r| value.get(r.clone()).is_some())
+                .unwrap_or(value.len()..value.len());
             commands.trigger(NewVariable {
                 entity: field,
-                name,
+                name: value[token.clone()].to_string(),
+                text: value,
+                token,
             });
         }
         None => {}
@@ -214,6 +219,19 @@ fn pick(list: &mut VariableList, text: &mut EditableText, field: Entity, command
 pub fn complete_variable(world: &mut World, field: Entity, name: &str) {
     if let Some(mut text) = world.get_mut::<EditableText>(field) {
         replace_name(&mut text, name);
+    }
+    if let Some(mut list) = world.get_mut::<VariableList>(field) {
+        list.suggest.token = None;
+        list.suggest.closing = true;
+    }
+}
+
+/// Puts `text` in `field`, the caret after it, and keeps its `#` list closed on it: for an owner
+/// that made the variable after the field lost the keyboard (see [`NewVariable`]).
+pub fn set_variable_text(world: &mut World, field: Entity, text: &str) {
+    if let Some(mut t) = world.get_mut::<EditableText>(field) {
+        t.queue_edit(TextEdit::SelectAll);
+        t.queue_edit(TextEdit::Insert(text.into()));
     }
     if let Some(mut list) = world.get_mut::<VariableList>(field) {
         list.suggest.token = None;

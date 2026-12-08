@@ -9,8 +9,8 @@ Scenario(
     steps: [
         Custom("fixture mates_standin"),
         Click(ui("insert-tab")),
-        WaitFor("create-assembly"),
-        Click(ui("create-assembly")),
+        WaitFor("create-cad-studio"),
+        Click(ui("create-cad-studio")),
         Click(ui("insert")),
         WaitFor("insert-dialog"),
         Click(ui("insert-search-field")),

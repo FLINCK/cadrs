@@ -1,4 +1,4 @@
-Work the open issues of https://github.com/rvdende/cadrs down to none, one piece of work per run. When a run is done it runs the command again for the next piece (step 8), so the machine stays busy until nothing is left that it can work on.
+Work the open issues of https://github.com/netrondev/cadrs down to none, one piece of work per run. When a run is done it runs the command again for the next piece (step 8), so the machine stays busy until nothing is left that it can work on.
 
 if an issue/pr number is passed here -> $1 
   - Then only do this one issue/pr and stop when done.
@@ -197,8 +197,9 @@ merged or closed is given up here. Oldest first:
   force-push), run the tests of step 5, push, mark it ready again. That is this run's work: go
   to step 7.
 - Ready, checks still running: leave it.
-- Ready, green and mergeable: `gh pr merge --merge`, give up the claim, then
-  `git pull --ff-only` on main and go on.
+- Ready, green and mergeable: `gh pr merge --merge` (it joins main's merge queue, which runs
+  the checks on the merged result and then merges it), give up the claim and go on.
+- In the merge queue: leave it. Thrown out of the queue by a red check: as a red check above.
 
 A check that is red on main too is not the pull request's fault: note it and go on.
 
@@ -230,7 +231,7 @@ recorded. Then stop: don't run the command again (step 8), and if this is a loop
 ## 4. Understand it before writing code
 
 - Read the whole thread, and every issue or pull request it links: `gh api
-  repos/rvdende/cadrs/issues/<n>` and `…/issues/<n>/comments` (`gh issue view` fails here on a
+  repos/netrondev/cadrs/issues/<n>` and `…/issues/<n>/comments` (`gh issue view` fails here on a
   field GitHub retired), and `…/issues/<n>/timeline` for what refers to it.
   Download images and attachments into `issues/<n>/` and look at them.
 - Find out what main does today. Search the code, and for anything visible run it:
@@ -240,7 +241,7 @@ recorded. Then stop: don't run the command again (step 8), and if this is a loop
 - Always check whether the work, or part of it, has been done or started already. An issue
   left open does not mean nothing was done: a pull request that said `Refs #<n>` or `Part of
   #<n>` leaves it open, and work lands under other issues' numbers. Look at all of:
-  - what refers to the issue: `gh api repos/rvdende/cadrs/issues/<n>/timeline` (cross-references),
+  - what refers to the issue: `gh api repos/netrondev/cadrs/issues/<n>/timeline` (cross-references),
     and `git log --oneline origin/main --grep='#<n>'`;
   - pull requests, open, merged and closed, about the same thing by its words, not its number:
     `gh pr list --state all --search "<the feature's words> in:title,body"`. Read the body of
@@ -263,7 +264,7 @@ the tool output around it:
 ```
 ====================================================================================================
 #<n>  <title>
-<author> · opened <date> · <labels> · <k> comments · https://github.com/rvdende/cadrs/issues/<n>
+<author> · opened <date> · <labels> · <k> comments · https://github.com/netrondev/cadrs/issues/<n>
 ====================================================================================================
 What they ask     two or three sentences, in plain words, as someone who hasn't read the issue
                   would need them: what they were doing, what went wrong or is missing
@@ -357,7 +358,7 @@ step 4 with the branch's name in `docs/ISSUES.md`, return to main, and report it
 - Commit messages end with the co-author line CLAUDE.md gives. `git push`.
 - `gh pr edit <pr>`: the title says what changed; the body says what the issue asked, what was
   done, what was left out and why, how it was tested, and shows the proof image (link it from
-  the branch: `https://github.com/rvdende/cadrs/blob/<branch>/issues/<n>/fix/<file>?raw=true`).
+  the branch: `https://github.com/netrondev/cadrs/blob/<branch>/issues/<n>/fix/<file>?raw=true`).
   `Fixes #<n>` or `Part of #<n>` on a line of its own. For a feature or interface change the
   screenshots come first in the body, each with a line saying what it shows (and the one from
   before the change beside it, where there is one), since they are what I decide the merge by:
@@ -378,8 +379,8 @@ step 4 with the branch's name in `docs/ISSUES.md`, return to main, and report it
 - Wait for CI on the pushed head (`gh pr checks <pr> --watch`; the checks run on a draft
   too). Red on main too: not this pull request's fault, so leave it open and report it.
   - A bugfix. Red and its fault: back to draft, fix, run step 5's tests, push, mark it ready,
-    and wait again. Green: `gh pr merge --merge` (unless someone already has) and give up the
-    claim.
+    and wait again. Green: `gh pr merge --merge` (unless someone already has; it joins main's
+    merge queue, which merges it when its checks pass there) and give up the claim.
   - A feature or interface change (the draft with `needs-look`). Red and its fault: take the
     label off, fix, run step 5's tests, push, put the label back, and wait again. Green: one
     comment on the pull request, `gh pr comment <pr> --body "Ready for human review"`, and

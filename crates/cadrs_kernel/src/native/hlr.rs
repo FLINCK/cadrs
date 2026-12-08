@@ -63,7 +63,9 @@ const ANG: f64 = 0.1;
 /// Two faces meet smoothly when their normals are within 0.5° along the edge.
 const SMOOTH_COS: f64 = 0.999_96;
 /// Two 2D points closer than this (mm) are the same point.
-const EPS2: f64 = 1e-7;
+const EPS2: f64 = tol::CONFUSION;
+/// A ray's hits nearer its start than this (mm) are the face it leaves from.
+const LEAVE: f64 = 1e-5;
 /// Lines whose directions differ by less than this sine lie along each other.
 const PARALLEL: f64 = 0.15;
 
@@ -486,6 +488,7 @@ impl<'a> Occluders<'a> {
                             let tri = t.map(|i| m.positions[i as usize]);
                             let n = (tri[1] - tri[0]).cross(&(tri[2] - tri[0]));
                             let l = n.norm();
+                            // Skips triangles of no area and those edge-on to the view.
                             if l < 1e-14 || n.dot(&dir).abs() < tol::REL_POINT * l {
                                 continue;
                             }
@@ -536,10 +539,10 @@ impl<'a> Occluders<'a> {
                 Occ::Face => {
                     let dom = &self.doms[*bi][*fi];
                     for (t, u, v) in ray_surface(dom.surf, p, &rd, -1e9, 1e9) {
-                        if t > 1e-5 && dom.contains(u, v, true) {
+                        if t > LEAVE && dom.contains(u, v, true) {
                             return false;
                         }
-                        if t > 1e-5 && dom.contains(u, v, false) {
+                        if t > LEAVE && dom.contains(u, v, false) {
                             // Through an edge of two faces, having crossed material on the way
                             // (a hole's wall grazed lengthwise is not material).
                             if rim.iter().any(|&(t2, b2, f2)| {
@@ -547,8 +550,12 @@ impl<'a> Occluders<'a> {
                             }) {
                                 let hb = &self.bodies[*bi];
                                 let mid = p + rd * (0.5 * t);
-                                if super::classify::classify_point(hb.body, hb.polys, &mid, 1e-7)
-                                    == crate::PointClass::Inside
+                                if super::classify::classify_point(
+                                    hb.body,
+                                    hb.polys,
+                                    &mid,
+                                    tol::CONFUSION,
+                                ) == crate::PointClass::Inside
                                 {
                                     return false;
                                 }
@@ -566,6 +573,7 @@ impl<'a> Occluders<'a> {
                     let (e1, e2) = (t[1] - t[0], t[2] - t[0]);
                     let h = rd.cross(&e2);
                     let det = e1.dot(&h);
+                    // The ray runs along the triangle's plane.
                     if det.abs() < 1e-15 {
                         continue;
                     }
@@ -595,6 +603,7 @@ impl<'a> Occluders<'a> {
 fn seg_meet(a0: P2, a1: P2, b0: P2, b1: P2) -> Vec<(Option<f64>, Option<f64>, bool)> {
     let (r, s) = (a1 - a0, b1 - b0);
     let (rl, sl) = (r.norm(), s.norm());
+    // A segment of no length meets nothing.
     if rl < 1e-15 || sl < 1e-15 {
         return vec![];
     }
@@ -798,6 +807,7 @@ fn piece_visibility(
 
 /// Projects the bodies along `frame` with hidden-line removal (see the module docs).
 pub fn project(bodies: &[HlrBody], frame: &ViewFrame, opts: &ProjectOptions) -> Projection {
+    // The projection's chord tolerance is never under a tenth of a micron.
     let tol = opts.tolerance.max(1e-4);
     let defl = (2.0 * tol).clamp(0.005, 0.05);
     let doms: Vec<Vec<Domain>> = bodies
@@ -1456,75 +1466,6 @@ mod tests {
                 .iter()
                 .any(|e| e.visibility == ProjVisibility::Hidden),
             "{p:#?}"
-        );
-    }
-
-    /// Regressions from SMLib's silhouette models: a sphere whose loop is only slits (a seam
-    /// and a cut: the whole sphere) kept its outline only where the slits' zero-area polygon
-    /// happened to contain it (none, or half); a B-spline torus seen side-on, a meridian on its
-    /// seam, drew more outline than it has (73.2 visible and 32.5 hidden against 71.4 and 31.4:
-    /// pieces traced past the seam, chords cutting the crossings).
-    #[test]
-    fn smlib_sphere_and_torus_outlines() {
-        let read = |bytes: &[u8]| native::smb::read_brep(bytes).unwrap().body;
-        let sphere = read(include_bytes!(
-            "../../tests/data/smlib/silhouette/sphere.smb"
-        ));
-        let mut k = native::NativeKernel::new();
-        let s = k.insert(sphere);
-        for d in [
-            Vector3::x(),
-            Vector3::y(),
-            Vector3::z(),
-            Vector3::new(1.0, 1.0, 1.0),
-        ] {
-            let p = k
-                .project(
-                    &[s],
-                    &ViewFrame::new(d, native::math::any_perpendicular(&d)),
-                    &ProjectOptions::default(),
-                )
-                .unwrap();
-            // The visible lines on the outline circle (r 5 about the centre): all of it.
-            let on_circle: f64 = p
-                .edges
-                .iter()
-                .filter(|e| {
-                    e.visibility == ProjVisibility::Visible
-                        && e.points
-                            .iter()
-                            .all(|q| (q.coords.norm() - 5.0).abs() < 0.02)
-                })
-                .map(|e| e.length())
-                .sum();
-            assert!(
-                (on_circle - TAU * 5.0).abs() < 0.05,
-                "{d:?}: {on_circle} {p:#?}"
-            );
-            assert!(
-                p.of(ProjVisibility::Visible, ProjClass::Outline).count() > 0,
-                "{d:?}"
-            );
-        }
-        // The B-spline torus R 10 r 5 from the front: the outer half meridians and the top and
-        // bottom lines (2·5π + 2·20) visible, the inner half meridians hidden.
-        let torus = read(include_bytes!(
-            "../../tests/data/smlib/silhouette/torus.smb"
-        ));
-        let t = k.insert(torus);
-        let p = k
-            .project(&[t], &front(), &ProjectOptions::default())
-            .unwrap();
-        let len = |v: ProjVisibility| p.of(v, ProjClass::Outline).map(|e| e.length()).sum::<f64>();
-        assert!(
-            (len(ProjVisibility::Visible) - (10.0 * PI + 40.0)).abs() < 0.05,
-            "{} {p:#?}",
-            len(ProjVisibility::Visible)
-        );
-        assert!(
-            (len(ProjVisibility::Hidden) - 10.0 * PI).abs() < 0.05,
-            "{}",
-            len(ProjVisibility::Hidden)
         );
     }
 

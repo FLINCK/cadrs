@@ -256,6 +256,13 @@ const LOOSE_SHARE: f64 = 10.0;
 /// 1e-7 of their size; exporters' tolerances are often 1e-6 to 1e-5 mm).
 const JOIN: f64 = 1e-5;
 
+/// The precision files are written to, as a fraction of the size it multiplies (a radius, a
+/// period).
+const FILE_REL: f64 = tol::REL_CONFUSION;
+
+/// The least distance (mm) off its surface at which [`project`] retries a point from afresh.
+const RETRY_OFF: f64 = 5e-4;
+
 /// The period of periodic surface coordinates.
 const P: f64 = TAU;
 
@@ -335,7 +342,8 @@ pub fn edge_range(c: &Curve, p0: &P3, p1: &P3, closed: bool) -> Option<(f64, f64
 /// plane, a revolved circle in a plane through the axis a torus or sphere; an extruded line is a
 /// plane and a circle extruded along its normal a cylinder. None when it is none of these.
 pub fn analytic(s: &Surface) -> Option<Surface> {
-    const EPS: f64 = 1e-9;
+    // Lengths, sines and cosines: all of order one.
+    const EPS: f64 = tol::ROUNDOFF;
     match s {
         // A B-spline that is exactly a plane, cylinder, cone or sphere.
         Surface::Nurbs(n) if std::env::var_os("CADRS_NO_RECOG_S").is_none() => {
@@ -615,7 +623,7 @@ fn pcurve_unsnapped_found(
     };
     let tol = Tol {
         fit: TOL.max(1e-11 * size),
-        off: 5e-4f64.max(1e-5 * size).max(2.0 * etol),
+        off: RETRY_OFF.max(1e-5 * size).max(2.0 * etol),
     };
     // An iso line of a spline surface (its seam, an offset's): the straight p-curve, exact where
     // a fit's ends at a pole would land anywhere along it.
@@ -693,8 +701,8 @@ fn torus_meridian(s: &Surface, c: &Curve) -> Option<Curve> {
         return None;
     };
     let l = f.local(cc);
-    if l.z.abs() > 1e-7
-        || (l.x.hypot(l.y) - rmaj).abs() > 1e-7
+    if l.z.abs() > tol::CONFUSION
+        || (l.x.hypot(l.y) - rmaj).abs() > tol::CONFUSION
         || x.cross(y).dot(&f.z).abs() > tol::ANGULAR
     {
         return None;
@@ -723,7 +731,7 @@ fn fit_pieces(s: &Surface, per: &Periods, c: &Curve, pieces: &[f64], tol: &Tol) 
     let mut hint: Option<(f64, f64)> = None;
     let mut segs: Vec<NurbsCurve> = Vec::new();
     for w in pieces.windows(2) {
-        if w[1] - w[0] > 1e-14 {
+        if w[1] - w[0] > tol::EXACT {
             fit_span(s, per, tol, c, w[0], w[1], &mut hint, 0, &mut segs);
         }
     }
@@ -839,7 +847,7 @@ fn settle_pole_samples(s: &Surface, mut pts: Vec<P3>) -> Vec<P3> {
     let collapsed = |q: &P3| -> (bool, bool) {
         let (_, su, sv) = s.d1(q.x, q.y);
         let (a, b) = (su.norm(), sv.norm());
-        (a <= 1e-7 * b, b <= 1e-7 * a)
+        (a <= tol::REL_CONFUSION * b, b <= tol::REL_CONFUSION * a)
     };
     let flags: Vec<(bool, bool)> = pts.iter().map(collapsed).collect();
     for dir in 0..2 {
@@ -1286,7 +1294,7 @@ impl XBuilder {
                 continue;
             }
             let q = pc.point(ed.t[k]);
-            let (u, v) = project(s, per, &vx.p, Some((q.x, q.y)), d.max(5e-4));
+            let (u, v) = project(s, per, &vx.p, Some((q.x, q.y)), d.max(RETRY_OFF));
             if (s.eval(u, v) - vx.p).norm() > d {
                 continue;
             }
@@ -1394,10 +1402,12 @@ impl XBuilder {
                     .map(|i| (ed.curve.point(ed.t[i]) - self.body.verts[ed.v[i]].p).norm())
                     .fold(ed.tol, f64::max)
             };
+            // (With a thousandth to spare.)
             JOIN.max(t(j)).max(t((j + n - 1) % n)) * (1.0 + 1e-3)
         };
-        let whole =
-            |d: f64, p: f64, m: f64, j: usize| d.abs() <= 1e-7 * p || d.abs() * m <= join_tol(j);
+        let whole = |d: f64, p: f64, m: f64, j: usize| {
+            d.abs() <= FILE_REL * p || d.abs() * m <= join_tol(j)
+        };
         if let Some(pu) = pu_dom {
             for j in 1..n {
                 base[j] = base[j - 1];
@@ -1746,7 +1756,7 @@ impl XBuilder {
                 if ed.degenerate {
                     continue;
                 }
-                let near = (r * 1e-7).max(ed.tol);
+                let near = (r * FILE_REL).max(ed.tol);
                 let (t0, t1) = (ed.t[0].min(ed.t[1]), ed.t[0].max(ed.t[1]));
                 let at = poles.iter().find_map(|p| {
                     let t = ed.curve.closest(p, t0, t1);
@@ -2386,8 +2396,8 @@ impl XBuilder {
             }
         }
         // A whole sphere or torus bounded only by slits (a seam and a cut, each edge used both
-        // ways: loops enclosing no area, as SMLib writes some spheres) is bounded by its seams
-        // instead, as SMLib reads it; the slits' edges are dropped.
+        // ways: loops enclosing no area, as some files write spheres) is bounded by its seams
+        // instead; the slits' edges are dropped.
         for fi in 0..nf {
             if dropped[fi]
                 || self.faces[fi].loops.is_empty()
@@ -2500,7 +2510,7 @@ impl XBuilder {
                         .fold(f64::INFINITY, f64::min);
                     // (A loop below the range by less than 10 JOIN on the surface, its p-curves a
                     // hair off at the seam, stays where it is.)
-                    let slack = (1e-7 * t.pu)
+                    let slack = (FILE_REL * t.pu)
                         .max(10.0 * JOIN / mu.max(f64::MIN_POSITIVE))
                         .min(0.01 * t.pu);
                     let c = ((u0 - lo - slack) / t.pu).ceil();
@@ -2672,7 +2682,7 @@ fn close_gaps(b: &Body, s: &Surface, l: &mut [Coedge]) {
         let [t0, t1] = b.edges[c.edge].t;
         let mut nc = nc.restricted(t0, t1);
         let (a, z) = nc.range();
-        let near = |x: f64, y: f64| (x - y).abs() <= 1e-12 * (1.0 + y.abs());
+        let near = |x: f64, y: f64| (x - y).abs() <= tol::REL_FINE * (1.0 + y.abs());
         if !clamped(&nc) || !near(a, t0) || !near(z, t1) {
             return None;
         }
@@ -2810,6 +2820,7 @@ pub fn orient_shells(b: &mut Body, always: bool) -> usize {
                 .then(|| super::mass::faces_volume(&super::kernel::subset(b, &faces, false)))
                 .filter(|v| v.is_finite() && *v != 0.0);
             let shift = bb.center().coords;
+            // A coarse mesh: a hundredth of the box.
             let defl = (bb.diagonal() * 1e-2).max(tol::point());
             let es = || super::tess::edge_samples(b, defl, 0.5);
             let vol: f64 = exact.unwrap_or_else(|| {
@@ -2917,7 +2928,9 @@ pub fn knot_mults(k: &[f64]) -> (Vec<f64>, Vec<usize>) {
     let mut mults: Vec<usize> = Vec::new();
     for &x in k {
         match vals.last() {
-            Some(&l) if (x - l).abs() <= 1e-14 * (1.0 + l.abs()) => *mults.last_mut().unwrap() += 1,
+            Some(&l) if (x - l).abs() <= tol::EXACT * (1.0 + l.abs()) => {
+                *mults.last_mut().unwrap() += 1
+            }
             _ => {
                 vals.push(x);
                 mults.push(1);

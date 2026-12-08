@@ -317,3 +317,28 @@ fn g2_fillets_of_three_edges_of_a_heptagonal_prism() {
     valid(&k, r);
     assert!(volume(&k, r) < volume(&k, b));
 }
+
+#[test]
+fn faces_meeting_within_the_tangent_angle_are_too_flat_to_round() {
+    // Two side faces of a prism meeting at half a milliradian, under the angle the kernel
+    // takes as tangent everywhere else (tol::TANGENT): nothing to round between them.
+    let rise = 10.0 * 5e-4f64.tan();
+    let pts = [
+        [0.0, 0.0],
+        [10.0, 0.0],
+        [20.0, rise],
+        [20.0, 5.0],
+        [0.0, 5.0],
+    ];
+    let mut k = NativeKernel::new();
+    let b = prism(&mut k, &pts, 3.0);
+    let (fa, fb) = (
+        face_at(&k, b, [5.0, 0.0, 1.5]),
+        face_at(&k, b, [15.0, 0.5 * rise, 1.5]),
+    );
+    assert_ne!(fa, fb);
+    match k.fillet_faces(b, fa, fb, 1.0) {
+        Err(KernelError::TangentFaces { .. }) => {}
+        other => panic!("{other:?}"),
+    }
+}

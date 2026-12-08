@@ -67,8 +67,8 @@ Extrude sweeps sketch regions or flat faces straight out of their plane.
 Revolve turns sketch regions or flat faces about an axis.
 
 - **Faces and sketch regions to revolve** (for a surface, **Sketch curves to revolve**).
-- **Revolve axis**: a sketch line, a straight edge or an axis. The mate connector button beside
-  it takes a mate connector's Z axis instead.
+- **Revolve axis**: a sketch line, a straight edge or an axis. The connector button beside
+  it takes a connector's Z axis instead.
 - The type: **Full** (360°), **Blind** (a **Revolve angle**, with an arrow to flip it),
   **Symmetric** (the angle split evenly both ways), or **Up to next**, **Up to face**, **Up to
   part** or **Up to vertex**, which have an **Offset angle** option.
@@ -185,7 +185,7 @@ rolled onto it.
 
 Draft tilts faces by an angle, for parts that are moulded or cast.
 
-- **Neutral plane**: a default plane, a Plane feature, a flat face or a mate connector. The
+- **Neutral plane**: a default plane, a Plane feature, a flat face or a connector. The
   faces turn about where they meet it, and its normal is the pull direction.
 - **Faces to draft**.
 - **Draft angle**, between 0 and 90°. The arrow beside it reverses the pull direction.
@@ -221,7 +221,7 @@ Hole drills standard holes at sketch points. The feature's name follows the hole
 ### Where the holes go
 
 - **Sketch points to place holes**: sketch points, or a whole sketch (a hole at each of its
-  points). The mate connector button beside it takes mate connectors instead; a hole is drilled
+  points). The connector button beside it takes connectors instead; a hole is drilled
   along each one's −Z axis.
 - **Merge scope**: the parts to cut. Left empty, a hole cuts every part it reaches.
 
@@ -244,7 +244,7 @@ Hole drills standard holes at sketch points. The feature's name follows the hole
 
 - **Start plane**: **Start from part** (where the part begins), **Start from sketch plane**, or
   **Start from selected plane**, which takes a **Hole start plane** (a plane, a flat face or a
-  mate connector).
+  connector).
 - **Termination**: **Through** (every part in the merge scope), **Blind** (a **Hole depth** of
   the full diameter; the drill point goes past it), **Up to next** (until the hole leaves the
   part it entered), or **Up to entity** (until the full diameter reaches a picked face or
@@ -324,7 +324,7 @@ Transform moves, turns, copies or scales **Parts to transform**. Its type:
 - **Translate by line**: along a **Line or axis** by its length (the arrow reverses it).
 - **Translate by distance**: along a **Direction** by a **Distance**.
 - **Translate by XYZ**: by **X**, **Y** and **Z** distances.
-- **Transform by mate connectors**: so that the **From mate connector** lands on the **To mate
+- **Transform by connectors**: so that the **From connector** lands on the **To
   connector**, with **Flip primary axis** and **Reorient secondary axis** to turn it.
 - **Rotate**: about an **Axis of rotation** by an **Angle**.
 - **Copy in place**: a copy, where the parts are.
@@ -342,7 +342,7 @@ Linear pattern copies along a direction.
 - The type: **Part pattern**, **Feature pattern** or **Face pattern**, with **Parts to
   pattern**, **Features to pattern** or **Faces to pattern**. A part pattern has the New, Add,
   Remove and Intersect tabs. The **+** beside the faces opens **Create selection**.
-- **Direction**: an edge, a sketch line, a face's or plane's normal, or a mate connector's Z axis.
+- **Direction**: an edge, a sketch line, a face's or plane's normal, or a connector's Z axis.
 - **Distance** between instances, and **Instance count**, which counts the original. The arrow
   reverses the direction.
 - **Centered** spreads the instances about the original.
@@ -358,7 +358,7 @@ Circular pattern copies around an axis. It has the same types, Reapply features 
 instances as the [linear pattern](#linear-pattern).
 
 - **Axis of pattern**: a circular edge, a cylindrical face, a sketch circle or line, or (with the
-  button beside it) a mate connector's Z axis.
+  button beside it) a connector's Z axis.
 - **Angle** and **Instance count**; the arrow turns the other way.
 - **Equal spacing** (on by default) spreads the instances evenly over the angle: a full turn by
   the count, otherwise with the first and last at the ends. Off, the angle is the step between
@@ -384,7 +384,7 @@ Mirror copies parts, features or faces to the other side of a plane.
   **Features to mirror** or **Faces to mirror**. A part mirror has the New, Add, Remove and
   Intersect tabs: Add joins each part and its image into one symmetric part.
 - **Mirror plane**: a default plane, a Plane feature or a flat face, or with the button beside
-  it, a mate connector's XY plane.
+  it, a connector's XY plane.
 - **Reapply features** (feature mirror): the features are rebuilt on the other side instead of
   their material copied.
 
@@ -407,9 +407,9 @@ then the type:
 **Flip alignment** (Line angle, Tangent and Mid plane) chooses the other of two possible
 planes. **Flip normal** turns the plane over.
 
-## Mate connector
+## Connector
 
-A mate connector is a point with axes, which assemblies use to place parts, and which features
+A connector (a mate connector) is a point with axes, which assemblies use to place parts, and which features
 such as Revolve, Hole and Transform can use as a point, an axis or a plane.
 
 - **Origin type**: **On entity** puts it on the **Origin entity**, at the point you click (such
@@ -428,7 +428,8 @@ such as Revolve, Hole and Transform can use as a point, an axis or a plane.
 Import brings the parts of a STEP, IGES, BREP, STL or GLB file into the Part Studio as an Import
 feature, which the features after it can build on. The file is stored with the document.
 
-- Click **Import** and choose the file; other CAD programs' files are converted to STEP first.
+- Click **Insert**, then **From file** at the top of its panel, and choose the file; other CAD programs' files are
+  converted to STEP first.
 - It comes in as "Import 1" and its dialog opens, with the file's name and the number of parts.
 - **Choose file** replaces the file with another.
 - **Y axis is up** turns a file whose Y axis points up so that Z is up.
@@ -447,7 +448,7 @@ file, or keep a STEP assembly's structure, see
 A custom feature is a Part Studio used as a feature in another one: a slot, a counterbored
 pocket or a boss you model once and place many times. Model it in a Part Studio of its own,
 with its parameters as configuration inputs (a Length "width", a List of sizes) and, if it goes
-somewhere other than the origin, mate connectors to place it by.
+somewhere other than the origin, connectors to place it by.
 
 Click **Add custom features**: the dialog (the Derived dialog's) asks for that Part Studio.
 Then set:
@@ -455,7 +456,7 @@ Then set:
 - **Merge with**: **Union** joins its parts to the parts you pick, **Subtract** cuts them out of
   them, **Intersect** keeps what of them is inside. Pick the parts in the view.
 - **Configuration**: the feature's parameters, one field per input.
-- **Locations**: mate connectors to place a copy at each (the origin when empty), and
+- **Locations**: connectors to place a copy at each (the origin when empty), and
   **Placement**, the definition's own point that goes there.
 
 It is listed as *Custom feature 1* and follows its definition: change the Part Studio that

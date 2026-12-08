@@ -94,6 +94,9 @@ pub struct IconAtlas {
     /// Rasters rendered at runtime, by (name, physical px, accent layer, dark artwork, mono
     /// drawing); `None` where rendering failed (the built-in raster is used).
     rendered: HashMap<RenderKey, Option<Handle<Image>>>,
+    /// Mono drawings rendered in a colour of their own ([`Inked`]), by (name, physical px,
+    /// colour).
+    inked: HashMap<(String, u32, [u8; 3]), Option<Handle<Image>>>,
 }
 
 impl IconAtlas {
@@ -162,6 +165,33 @@ impl IconAtlas {
             Some(h) => h,
             None => base(images),
         })
+    }
+
+    /// A solid or sketch icon's mono drawing in the colour `ink`, for `size` logical px at
+    /// `scale`; `None` for an icon with no mono drawing.
+    fn inked(
+        &mut self,
+        name: &str,
+        size: f32,
+        scale: f32,
+        ink: [u8; 3],
+        images: &mut Assets<Image>,
+    ) -> Option<Handle<Image>> {
+        let built = pick(self.images.get(name)?, size)?.size;
+        let px = (built as f32 * scale).round().clamp(1.0, 512.0) as u32;
+        self.inked
+            .entry((name.to_owned(), px, ink))
+            .or_insert_with(|| {
+                let (icon, _) = crate::icon_raster::source(name)?;
+                let svg = crate::icon_raster::mono(
+                    &icon,
+                    cadrs_icons::Rgb(ink[0], ink[1], ink[2]),
+                    built,
+                )?;
+                let rgba = crate::icon_raster::rasterize(&svg, px).ok()?;
+                Some(images.add(rgba_image(px, rgba)))
+            })
+            .clone()
     }
 
     /// All icon names, sorted.
@@ -315,6 +345,7 @@ impl IconAtlas {
             picked: Mutex::default(),
             full_colour: data::FULL_COLOUR.iter().copied().collect(),
             rendered: HashMap::default(),
+            inked: HashMap::default(),
         }
     }
 }
@@ -336,6 +367,11 @@ impl Icon {
         }
     }
 }
+
+/// An icon drawn as its mono drawing in this colour, except in [`IconStyle::Mono`]: a mate's
+/// icon in the green the view draws the mate in.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct Inked(pub Color);
 
 /// An icon drawn shaded in its own colours whatever the [`IconStyle`]: a mark that must look the
 /// same everywhere (the cadrs logo in the app menu's button).
@@ -411,6 +447,7 @@ pub fn resolve_icons(
         Option<&Children>,
         Has<SolidTint>,
         Has<AlwaysColoured>,
+        Option<&Inked>,
     )>,
     q_accent: Query<(), With<IconAccent>>,
 ) {
@@ -420,9 +457,24 @@ pub fn resolve_icons(
     let mono = *style == IconStyle::Mono;
     let rescaled = (scale, dark, *style) != *last;
     *last = (scale, dark, *style);
-    for (entity, icon, mut image, mut node, children, solid, coloured) in &mut q {
+    for (entity, icon, mut image, mut node, children, solid, coloured, inked) in &mut q {
         if !icon.is_changed() && !rescaled {
             continue;
+        }
+        // (In the mono style it is drawn in the line colour, as every icon is.)
+        if let Some(Inked(color)) = inked
+            && !mono
+        {
+            let c = color.to_srgba();
+            let ink = [c.red, c.green, c.blue].map(|v| (v * 255.0).round() as u8);
+            if let Some(handle) = atlas.inked(&icon.name, icon.size, scale, ink, &mut images) {
+                image.image = handle;
+                image.color = Color::WHITE;
+                node.width = Val::Px(icon.size);
+                node.height = Val::Px(icon.size);
+                commands.entity(entity).try_insert(FullColour);
+                continue;
+            }
         }
         let mono = mono && !coloured;
         match atlas.scaled(&icon.name, icon.size, scale, false, dark, mono, &mut images) {

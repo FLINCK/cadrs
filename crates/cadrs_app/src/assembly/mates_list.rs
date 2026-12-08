@@ -139,7 +139,7 @@ pub fn type_icon(t: Option<MateType>) -> &'static str {
 /// checks that need their solids wait for the rebuild instead of blocking a frame on it.
 fn parts_built(world: &World, element: ElementId) -> bool {
     let cache = world.resource::<PartCache>();
-    cache.assembly == Some(element) && !cache.rebuilding
+    cache.shows_instances_of(element) && !cache.rebuilding && !cache.instances_rebuilding
 }
 
 /// Up to this many instances every instance's degrees of freedom are counted; in a bigger
@@ -162,7 +162,7 @@ fn update_dofs(world: &mut World) {
     // (In a big assembly, also when the list builds other rows.)
     let big = world
         .get_resource::<ActiveDocument>()
-        .and_then(|d| d.active_element()?.assembly_model())
+        .and_then(|d| d.active_element()?.studio_assembly())
         .is_some_and(|m| m.instances.len() > DOFS_OF_ALL_UP_TO);
     let of: Vec<InstanceId> = if big {
         world
@@ -180,7 +180,7 @@ fn update_dofs(world: &mut World) {
     }
     let Some((element, model)) = world
         .get_resource::<ActiveDocument>()
-        .and_then(|d| Some((d.active?, d.active_element()?.assembly_model()?.clone())))
+        .and_then(|d| Some((d.active?, d.active_element()?.studio_assembly()?.clone())))
     else {
         return;
     };
@@ -251,7 +251,7 @@ pub struct MateErrors {
 fn update_mate_errors(world: &mut World) {
     let Some(element) = world
         .get_resource::<ActiveDocument>()
-        .and_then(|d| d.active_element()?.assembly_model().map(|_| d.active))
+        .and_then(|d| d.active_element()?.studio_assembly().map(|_| d.active))
         .flatten()
     else {
         let e = world.resource::<MateErrors>();
@@ -286,7 +286,7 @@ fn update_mate_errors(world: &mut World) {
     if let Some(moved) = moved {
         let near = world
             .get_resource::<ActiveDocument>()
-            .and_then(|d| d.active_element()?.assembly_model())
+            .and_then(|d| d.active_element()?.studio_assembly())
             .map(|m| cadrs_core::assembly::solver::coupled_with(m, &moved));
         if let Some((near, true)) = near
             && let Some((flat, solids)) =
@@ -318,13 +318,13 @@ fn update_mate_errors(world: &mut World) {
             && d.doc
                 .elements
                 .iter()
-                .filter_map(|e| e.assembly_model())
+                .filter_map(|e| e.studio_assembly())
                 .all(|a| a.mates.iter().all(|f| f.suppressed || f.mate().is_none()))
     });
     let any_mates = !none_at_all
         && world
             .get_resource::<ActiveDocument>()
-            .and_then(|d| d.active_element()?.assembly_model())
+            .and_then(|d| d.active_element()?.studio_assembly())
             .is_some_and(|a| {
                 cadrs_core::assembly::structure::solver_model(
                     &world.resource::<ActiveDocument>().doc,
@@ -549,6 +549,190 @@ struct RowKey {
     error: Option<String>,
 }
 
+/// A constraint's row of the feature list: whether its glyph shows, whether it is open (none
+/// when nothing is under it), and the rows under it: a mate's connectors, or the mates of a
+/// Replicate or a relation, each with its icon.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Under {
+    pub shown: bool,
+    pub open: Option<bool>,
+    pub connectors: bool,
+    pub rows: Vec<(String, &'static str)>,
+}
+
+/// [`Under`] of each constraint of the shown studio.
+pub(crate) fn rows_under(
+    doc: &ActiveDocument,
+    cache: &PartCache,
+    display: &MateDisplay,
+    expanded: &MatesExpanded,
+) -> HashMap<MateId, Under> {
+    let Some(model) = doc.active_element().and_then(|e| e.studio_assembly()) else {
+        return HashMap::new();
+    };
+    model
+        .mates
+        .iter()
+        .map(|f| {
+            let mut connectors = true;
+            let mut rows: Vec<(String, &'static str)> = f
+                .mate()
+                .map(|m| {
+                    m.all_connectors()
+                        .map(|c| {
+                            (
+                                super::connector_tool::connector_label(doc, cache, c),
+                                "mate-connector",
+                            )
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let Some(r) = f.replicate()
+                && let Some(seed) = model.mate(r.seed_mate)
+            {
+                connectors = false;
+                let icon = type_icon(seed.mate().map(|m| m.mate_type));
+                rows = r
+                    .instances
+                    .iter()
+                    .map(|i| {
+                        (
+                            format!(
+                                "{} → {}",
+                                seed.name,
+                                cache.part_name(i.part_id()).unwrap_or("instance")
+                            ),
+                            icon,
+                        )
+                    })
+                    .collect();
+            }
+            if let Some(r) = f.relation() {
+                connectors = false;
+                rows = r
+                    .mates
+                    .iter()
+                    .map(|id| {
+                        let x = model.mate(*id);
+                        (
+                            x.map(|x| x.name.clone()).unwrap_or_else(|| tr("asm-mate")),
+                            type_icon(x.and_then(|x| x.mate()).map(|m| m.mate_type)),
+                        )
+                    })
+                    .collect();
+            }
+            (
+                f.id,
+                Under {
+                    shown: display.shown.contains(&f.id),
+                    open: (!rows.is_empty()).then(|| expanded.0.contains(&f.id)),
+                    connectors,
+                    rows,
+                },
+            )
+        })
+        .collect()
+}
+
+/// The `j`th row under an open constraint ([`rows_under`]); `row_name` is the constraint's.
+pub(crate) fn spawn_under(
+    c: &mut ChildSpawnerCommands,
+    t: &Theme,
+    row_name: &str,
+    mate: MateId,
+    j: usize,
+    under: &Under,
+) {
+    let (label, icon) = &under.rows[j];
+    let what = if under.connectors {
+        "connector"
+    } else {
+        "mate"
+    };
+    let mut row = c.spawn((
+        TreeItem::new(format!("{row_name}-{what}-{}", j + 1), label.clone())
+            .icon(*icon, 13.0)
+            .icon_color(Color::srgb_u8(0x8a, 0x8f, 0x94))
+            .left(40.0)
+            .height(20.0)
+            .muted(true)
+            .build(t),
+        Tooltip::new(label.clone()),
+    ));
+    // A23.1: hovering a connector highlights it, right-click → Edit (A23.2).
+    if under.connectors {
+        row.insert((ConnectorRow(mate, j), ContextMenuTarget));
+    }
+    row.entry::<Node>()
+        .and_modify(|mut n| n.margin.right = Val::Px(10.0));
+}
+
+/// The assembly's own connectors (A22.2), each with its owner's name.
+pub(crate) fn local_connectors(
+    doc: &ActiveDocument,
+    cache: &PartCache,
+) -> Vec<(
+    cadrs_core::assembly::connector::LocalConnectorId,
+    String,
+    String,
+)> {
+    let Some(model) = doc.active_element().and_then(|e| e.studio_assembly()) else {
+        return Vec::new();
+    };
+    model
+        .connectors
+        .iter()
+        .map(|c| {
+            let owner = cache
+                .part_name(super::occurrence_part(c.connector.instance))
+                .map(str::to_string)
+                .unwrap_or_else(|| tr("asm-instance"));
+            (c.id, c.name.clone(), owner)
+        })
+        .collect()
+}
+
+/// A row of [`local_connectors`].
+pub(crate) fn spawn_local_connector(
+    c: &mut ChildSpawnerCommands,
+    t: &Theme,
+    id: cadrs_core::assembly::connector::LocalConnectorId,
+    name: &str,
+    owner: &str,
+) {
+    let slug = super::insert::slug(name);
+    let mut row = c.spawn((
+        TreeItem::new(format!("mate-connector-row-{slug}"), name.to_string())
+            .icon("mate-connector", 15.0)
+            .icon_color(t.muted_foreground)
+            .left(4.0)
+            .editable()
+            .build(t),
+        LocalConnectorRow(id),
+        ContextMenuTarget,
+        DoubleClickable,
+        Tooltip::new(format!(
+            "{name}\n{}",
+            tr_with("asm-mates-connector-on", &[("owner", owner)])
+        )),
+    ));
+    row.entry::<Node>()
+        .and_modify(|mut n| n.height = Val::Px(22.0));
+    row.insert(cadrs_ui::Visuals {
+        background: cadrs_ui::StateColors::new(
+            Color::NONE,
+            t.list_hover,
+            t.list_active,
+            Color::NONE,
+        )
+        .with_selected(t.list_selected),
+        border: cadrs_ui::StateColors::all(Color::NONE),
+        foreground: cadrs_ui::StateColors::all(t.foreground),
+        focus_ring: t.focus_ring,
+    });
+}
+
 /// A row of the list: a mate, a folder, or one of the assembly's own mate connectors.
 #[derive(Debug, Clone, PartialEq)]
 enum ListRow {
@@ -599,7 +783,7 @@ fn rebuild_mate_rows(
     mut commands: Commands,
 ) {
     let Some(doc) = doc else { return };
-    let Some(model) = doc.active_element().and_then(|e| e.assembly_model()) else {
+    let Some(model) = doc.active_element().and_then(|e| e.studio_assembly()) else {
         return;
     };
     let Some((container, added, mut window)) = q_rows
@@ -1218,7 +1402,7 @@ fn on_connector_menu(
             .get_resource::<ActiveDocument>()
             .and_then(|d| {
                 d.active_element()?
-                    .assembly_model()?
+                    .studio_assembly()?
                     .mate(row.0)?
                     .mate()?
                     .all_connectors()
@@ -1341,7 +1525,7 @@ fn on_local_menu_action(
                     .resource::<ActiveDocument>()
                     .active_element()
                     .and_then(|e| {
-                        e.assembly_model()?
+                        e.studio_assembly()?
                             .local_connector(m.0)
                             .map(|c| c.name.clone())
                     })
@@ -1384,7 +1568,7 @@ fn on_local_rename(ev: On<InlineEditCommit>, q: Query<&LocalConnectorRow>, mut c
         let Some(mut c) = world
             .resource::<ActiveDocument>()
             .active_element()
-            .and_then(|e| e.assembly_model()?.local_connector(row.0).cloned())
+            .and_then(|e| e.studio_assembly()?.local_connector(row.0).cloned())
         else {
             return;
         };
@@ -1434,7 +1618,7 @@ fn on_rename(ev: On<InlineEditCommit>, q: Query<&MateRow>, mut commands: Command
             .resource::<ActiveDocument>()
             .active_element()
             .and_then(|e| {
-                e.assembly_model()?
+                e.studio_assembly()?
                     .mate(mate)
                     .map(|f| f.name == name.trim())
             })
@@ -1456,7 +1640,7 @@ fn on_rename(ev: On<InlineEditCommit>, q: Query<&MateRow>, mut commands: Command
 pub fn rename_mate(world: &mut World, mate: MateId) {
     let Some(name) = world.get_resource::<ActiveDocument>().and_then(|d| {
         d.active_element()?
-            .assembly_model()?
+            .studio_assembly()?
             .mate(mate)
             .map(|f| f.name.clone())
     }) else {
@@ -1480,12 +1664,17 @@ pub fn rename_mate(world: &mut World, mate: MateId) {
 
 /// What an open mate menu is for.
 #[derive(Component, Debug, Clone, Copy)]
-struct MateMenu {
+pub(crate) struct MateMenu {
     element: ElementId,
     mate: MateId,
 }
 
-fn on_row_menu(ev: On<ContextMenuRequested>, q: Query<&MateRow>, mut commands: Commands) {
+fn on_row_menu(
+    ev: On<ContextMenuRequested>,
+    // (A feature list's row has the feature menu.)
+    q: Query<&MateRow, Without<crate::document::FeatureRow>>,
+    mut commands: Commands,
+) {
     let Ok(row) = q.get(ev.entity) else { return };
     let (mate, at, e) = (row.0, ev.position, ev.entity);
     commands.queue(move |world: &mut World| {
@@ -1517,28 +1706,14 @@ pub fn beside_row(world: &mut World, row: Entity, at: Vec2) -> Vec2 {
 }
 
 /// The mate menu (`lesson-mate-context-menu.png`, `ex2-step19.png`).
-pub fn open_mate_menu(world: &mut World, at: Vec2, mate: MateId) {
-    let Some(doc) = world.get_resource::<ActiveDocument>() else {
-        return;
-    };
-    let Some(element) = super::active_assembly(doc) else {
-        return;
-    };
-    let Some(f) = doc
-        .active_element()
-        .and_then(|e| e.assembly_model()?.mate(mate).cloned())
-    else {
-        return;
-    };
-    let units = world.resource::<crate::WorkspaceUnits>().0;
-    world.resource_mut::<MateSelection>().0 = Some(mate);
-    let shown = world.resource::<MateDisplay>().shown.contains(&mate);
-    let expanded = world.resource::<MatesExpanded>().0.contains(&mate);
-    let m = f.mate().cloned();
-    let limited = m.as_ref().is_some_and(|m| m.limits.is_some());
+/// **Apply limit position ▸** of a constraint's menu: each limit of each of its motions.
+fn apply_limit_item(
+    f: &cadrs_core::assembly::mate::MateFeature,
+    units: &cadrs_sketch::units::Units,
+) -> MenuItem {
     // Apply limit position ▸: each limit of each DOF.
     let mut limit_items: Vec<MenuEntry> = Vec::new();
-    if let Some(m) = &m {
+    if let Some(m) = f.mate() {
         for d in m.mate_type.limit_dofs() {
             let Some((lo, hi)) = m.limit(*d) else {
                 continue;
@@ -1555,7 +1730,7 @@ pub fn open_mate_menu(world: &mut World, at: Vec2, mate: MateId) {
                     format!("mate-limit-{key}-min"),
                     tr_with(
                         "asm-mates-limit-minimum",
-                        &[("dof", &label), ("value", &dof_text(&units, *d, lo))],
+                        &[("dof", &label), ("value", &dof_text(units, *d, lo))],
                     ),
                 )
                 .into(),
@@ -1565,14 +1740,13 @@ pub fn open_mate_menu(world: &mut World, at: Vec2, mate: MateId) {
                     format!("mate-limit-{key}-max"),
                     tr_with(
                         "asm-mates-limit-maximum",
-                        &[("dof", &label), ("value", &dof_text(&units, *d, hi))],
+                        &[("dof", &label), ("value", &dof_text(units, *d, hi))],
                     ),
                 )
                 .into(),
             );
         }
     }
-    let off = |id: &'static str, label: &str| MenuItem::new(id, label.to_string()).disabled(true);
     let mut apply = MenuItem::new("mate-apply-limit", tr("asm-mates-apply-limit-position"));
     // Always a submenu (▸), disabled when there are no limits.
     apply = if limit_items.is_empty() {
@@ -1580,6 +1754,65 @@ pub fn open_mate_menu(world: &mut World, at: Vec2, mate: MateId) {
     } else {
         apply.submenu(limit_items)
     };
+    apply
+}
+
+/// What a constraint's row of the feature list adds to the feature menu: its limits, Reset,
+/// Animate, its glyph in the view and Isolate, which [`MateMenu`] on the menu's anchor carries out.
+pub(crate) fn constraint_items(
+    doc: &ActiveDocument,
+    units: &cadrs_sketch::units::Units,
+    display: &MateDisplay,
+    expanded: &MatesExpanded,
+    mate: MateId,
+) -> Option<(Vec<MenuItem>, MateMenu)> {
+    let element = super::active_assembly(doc)?;
+    let f = doc.active_element()?.studio_assembly()?.mate(mate)?;
+    let m = f.mate()?;
+    let movable = !m.mate_type.dof().is_empty();
+    Some((
+        vec![
+            apply_limit_item(f, units),
+            MenuItem::new("mate-reset", tr("asm-mates-reset"))
+                .disabled(m.limits.is_none() && !movable),
+            MenuItem::new("mate-animate", tr("asm-animate-ellipsis")).disabled(!movable),
+            if display.shown.contains(&mate) {
+                MenuItem::new("mate-hide", tr("common-hide")).icon("hidden")
+            } else {
+                MenuItem::new("mate-show", tr("common-show")).icon("visible")
+            },
+            MenuItem::new("mate-isolate", tr("asm-isolate-ellipsis")),
+            if expanded.0.contains(&mate) {
+                MenuItem::new("mate-collapse", tr("asm-mates-collapse"))
+            } else {
+                MenuItem::new("mate-expand", tr("asm-mates-expand"))
+            },
+        ],
+        MateMenu { element, mate },
+    ))
+}
+
+pub fn open_mate_menu(world: &mut World, at: Vec2, mate: MateId) {
+    let Some(doc) = world.get_resource::<ActiveDocument>() else {
+        return;
+    };
+    let Some(element) = super::active_assembly(doc) else {
+        return;
+    };
+    let Some(f) = doc
+        .active_element()
+        .and_then(|e| e.studio_assembly()?.mate(mate).cloned())
+    else {
+        return;
+    };
+    let units = world.resource::<crate::WorkspaceUnits>().0;
+    world.resource_mut::<MateSelection>().0 = Some(mate);
+    let shown = world.resource::<MateDisplay>().shown.contains(&mate);
+    let expanded = world.resource::<MatesExpanded>().0.contains(&mate);
+    let m = f.mate().cloned();
+    let limited = m.as_ref().is_some_and(|m| m.limits.is_some());
+    let off = |id: &'static str, label: &str| MenuItem::new(id, label.to_string()).disabled(true);
+    let apply = apply_limit_item(&f, &units);
     let is_mate = m.is_some();
     let movable = m.as_ref().is_some_and(|m| !m.mate_type.dof().is_empty());
     let show = if shown {
@@ -1593,6 +1826,17 @@ pub fn open_mate_menu(world: &mut World, at: Vec2, mate: MateId) {
         MenuItem::new("mate-unsuppress", tr("common-unsuppress"))
     } else {
         MenuItem::new("mate-suppress", tr("common-suppress"))
+    };
+    // #490: its suppression and its offset as columns of the studio's table.
+    let configure = {
+        let doc = &world.resource::<ActiveDocument>().doc;
+        let targets = cadrs_core::configuration::assembly_targets::configurable_mate(&f);
+        match doc.element(element) {
+            Some(el) => {
+                crate::configuration_ui::configure_assembly_entries(doc, el, &targets, "mate")
+            }
+            None => MenuItem::new("mate-configure", tr("config-configure")).disabled(true),
+        }
     };
     // Expand ▸ / Collapse ▸: what to open or close (the mate's connectors).
     // (P3B.8 judge: a Replicate expands to its mates; P3B.9: a relation to its mates.)
@@ -1614,7 +1858,7 @@ pub fn open_mate_menu(world: &mut World, at: Vec2, mate: MateId) {
     let parts: Vec<cadrs_core::PartId> = world
         .resource::<ActiveDocument>()
         .active_element()
-        .and_then(|e| e.assembly_model())
+        .and_then(|e| e.studio_assembly())
         .map(|a| {
             a.feature_instances(&f)
                 .into_iter()
@@ -1650,6 +1894,7 @@ pub fn open_mate_menu(world: &mut World, at: Vec2, mate: MateId) {
             .disabled(!movable),
         )
         .item(suppress)
+        .item(configure)
         .separator()
         .item(MenuItem::new("mate-animate", tr("asm-animate-ellipsis")).disabled(!movable))
         .item(off("mate-comment", &tr("common-add-comment")).icon("comments"))
@@ -1697,7 +1942,7 @@ fn act(world: &mut World, menu: MateMenu, item: &str) {
         .resource::<ActiveDocument>()
         .doc
         .element(element)
-        .and_then(|e| e.assembly_model().cloned());
+        .and_then(|e| e.studio_assembly().cloned());
     match item {
         "mate-rename" => rename_mate(world, mate),
         "mate-edit" => super::mate_dialog::edit_mate(world, mate),
@@ -1757,6 +2002,14 @@ fn act(world: &mut World, menu: MateMenu, item: &str) {
                 world.resource_mut::<crate::viewport::Selection>().0.clear();
                 world.resource_mut::<super::triad::Triad>().frame = None;
             }
+        }
+        s if s.starts_with("mate-configure-") => {
+            let targets = model
+                .as_ref()
+                .and_then(|m| m.mate(mate))
+                .map(cadrs_core::configuration::assembly_targets::configurable_mate)
+                .unwrap_or_default();
+            crate::configuration_ui::configure_assembly_action(world, &targets, s);
         }
         "mate-suppress" | "mate-unsuppress" => {
             super::run(

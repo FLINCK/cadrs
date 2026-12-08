@@ -17,8 +17,8 @@ Scenario(
     steps: [
         Custom("fixture motor_mount_standin"),
         Click(ui("insert-tab")),
-        WaitFor("create-assembly"),
-        Click(ui("create-assembly")),
+        WaitFor("create-cad-studio"),
+        Click(ui("create-cad-studio")),
         Key("Numpad0"),
         Scroll(world(-5.2, -1.7), -3),
         Wait(20),

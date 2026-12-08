@@ -103,13 +103,32 @@ pub enum PathSegment {
         #[serde(default)]
         ccw: bool,
     },
+    /// A curvature-continuous corner to (x, y): from where the previous segment ended it runs
+    /// along the straight edge heading for `sharp` (where the two edges would meet), rounds it
+    /// and arrives at `to` along the edge leaving `sharp`. Its curvature is zero at both ends
+    /// and largest in the middle, so nothing shows where edge meets corner (an arc's curvature
+    /// starts at once). The lines before and after it should lie on those edges. The previous
+    /// end and `to` set its size: their distances from `sharp`, which may differ.
+    Corner { sharp: [f64; 2], to: [f64; 2] },
+    /// A smooth curve through the `through` points to (x, y). `start_tangent` and
+    /// `end_tangent` are the directions it leaves and arrives in; an end without one has no
+    /// curvature there.
+    Spline {
+        #[serde(default)]
+        through: Vec<[f64; 2]>,
+        to: [f64; 2],
+        #[serde(default)]
+        start_tangent: Option<[f64; 2]>,
+        #[serde(default)]
+        end_tangent: Option<[f64; 2]>,
+    },
 }
 
 /// A curve or shape of a sketch, in the sketch plane's 2D coordinates (mm).
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SketchEntity {
-    /// A closed loop of lines and arcs: from `start`, each segment runs on from where the previous
+    /// A closed loop of lines, arcs, corners and splines: from `start`, each segment runs on from where the previous
     /// one ended, and the last must end at `start`. For rounded corners and fillets: a corner
     /// rounded with radius r is an arc whose center lies r in from both edges, and its two ends are
     /// where it leaves each edge. Holes are circles inside the loop.
@@ -137,6 +156,18 @@ pub enum SketchEntity {
     },
     /// A sketch point.
     Point { x: f64, y: f64 },
+    /// A smooth curve through the points ([x, y] each, at least 2; closed: at least 3, and it
+    /// runs from the last back to the first). `start_tangent` and `end_tangent` are the
+    /// directions an open one leaves and arrives in; an end without one has no curvature there.
+    Spline {
+        points: Vec<[f64; 2]>,
+        #[serde(default)]
+        closed: bool,
+        #[serde(default)]
+        start_tangent: Option<[f64; 2]>,
+        #[serde(default)]
+        end_tangent: Option<[f64; 2]>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -447,7 +478,9 @@ pub struct EditSketch {
     /// width, equal_to?, construction}; text: add_text {origin, dir, height, style}, edit_text {id,
     /// style} (style: {text, font, bold, italic, mirror_h, mirror_v}).
     ///
-    /// Editing: fillet {corner (a point id), radius, equal_to?}; chamfer {corner, d1, d2, equal_to?};
+    /// Editing: fillet {corner (a point id), radius, equal_to?}; fillet_curvature {corner, d1, d2?}
+    /// (a curvature-continuous corner leaving its two lines d1 and d2 from the corner); chamfer
+    /// {corner, d1, d2, equal_to?};
     /// trim {picks: [[curve, pos]], points}; extend {curve, end (a point id), to, by?}; split {curve,
     /// at: [pos]}; mirror {axis (a curve id), curves}; scale {center, factor}; offset {chain: [[curve,
     /// runs_backwards]], distance, left, label: [x, y]}; delete {curves, points, dimensions,
@@ -784,8 +817,8 @@ pub struct InsertInstance {
     /// Fix the instance in place (the solver keeps it put, as ground); default false.
     #[serde(default)]
     pub fixed: bool,
-    /// For a configured Part Studio: the instance's configuration, input name → value (a
-    /// List's row name, a Checkbox's true or false); inputs
+    /// For a configured Part Studio (a part of it, or all of it placed whole): the instance's
+    /// configuration, input name → value (a List's row name, a Checkbox's true or false); inputs
     /// not given take the Part Studio's active values. Omitted: the active configuration.
     #[serde(default)]
     pub configuration: Option<BTreeMap<String, serde_json::Value>>,
@@ -931,7 +964,8 @@ pub struct ImportFile {
 /// Part Studio's, in mm).
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct MateFrame {
-    /// The instance's name ("link_1 <1>", as get_assembly lists it) or id.
+    /// The instance's name ("link_1 <1>", as get_assembly lists it) or id; or the name of a
+    /// part the studio's own features build ("Part 1"), which the mate makes ground.
     pub instance: String,
     /// The connector's origin, [x, y, z] in mm.
     #[serde(default)]
@@ -1477,5 +1511,36 @@ mod tests {
             panic!("not an outline")
         };
         assert!(matches!(segments[2], PathSegment::Arc { ccw: false, .. }));
+    }
+
+    #[test]
+    fn an_outline_takes_corners_and_splines() {
+        let e: SketchEntity = serde_json::from_value(json!({
+            "type": "outline",
+            "start": [16, 0],
+            "segments": [
+                { "type": "corner", "sharp": [0, 0], "to": [0, 16] },
+                { "type": "spline", "through": [[4, 20]], "to": [16, 0], "end_tangent": [1, 0] }
+            ]
+        }))
+        .unwrap();
+        let SketchEntity::Outline { segments, .. } = e else {
+            panic!("not an outline")
+        };
+        assert!(matches!(segments[0], PathSegment::Corner { .. }));
+        assert!(matches!(
+            segments[1],
+            PathSegment::Spline {
+                start_tangent: None,
+                end_tangent: Some(_),
+                ..
+            }
+        ));
+        let e: SketchEntity = serde_json::from_value(json!({
+            "type": "spline",
+            "points": [[0, 0], [5, 5], [10, 0]]
+        }))
+        .unwrap();
+        assert!(matches!(e, SketchEntity::Spline { closed: false, .. }));
     }
 }

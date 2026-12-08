@@ -443,7 +443,8 @@ impl Cadrs {
 
     #[tool(
         description = "Describe the open document: its tabs, and for the active Part Studio its features \
-        (with any rebuild errors) and parts (volume in mm³, bounding box in mm)."
+        (with any rebuild errors; `rolled_back` on those below the rollback bar, whose place is \
+        `rollback`) and parts (volume in mm³, bounding box in mm)."
     )]
     async fn get_document(&self) -> Result<CallToolResult, ErrorData> {
         self.call(Call::GetDocument).await
@@ -930,10 +931,10 @@ impl Cadrs {
 
     #[tool(
         description = "Add a sketch on a default plane (Top, Front or Right) of a Part Studio, with rectangles, \
-        circles, polygons, lines and arcs in the plane's 2D coordinates (mm). Top: x = world X, y = world Y \
+        circles, polygons, lines, arcs and splines in the plane's 2D coordinates (mm). Top: x = world X, y = world Y \
         (normal +Z). Front: x = world X, y = world Z (normal -Y). Right: x = world Y, y = world Z (normal +X). \
-        Outlines are closed loops of lines and arcs (rounded corners, fillets); circles inside a loop are \
-        holes. Returns the sketch's name and its closed regions, each with a point inside it to pass to extrude."
+        Outlines are closed loops of lines, arcs (rounded corners, fillets), curvature-continuous corners \
+        and splines; circles inside a loop are holes. Returns the sketch's name and its closed regions, each with a point inside it to pass to extrude."
     )]
     async fn add_sketch(
         &self,

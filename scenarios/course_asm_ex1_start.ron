@@ -24,9 +24,9 @@ Scenario(
         Screenshot("01-a5.1-motor-mount-studio"),
         // A5.2: + → Create Assembly, rename it "Mount Assembly".
         Click(ui("insert-tab")),
-        WaitFor("create-assembly"),
-        Click(ui("create-assembly")),
-        RightClick(ui("tab-assembly-1")),
+        WaitFor("create-cad-studio"),
+        Click(ui("create-cad-studio")),
+        RightClick(ui("tab-cad-studio-1")),
         WaitFor("tab-rename"),
         Click(ui("tab-rename")),
         Key("Ctrl+A"),

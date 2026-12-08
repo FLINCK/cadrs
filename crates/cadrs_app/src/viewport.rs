@@ -407,6 +407,13 @@ pub enum ActiveKind {
 }
 
 impl ActiveKind {
+    /// A tab of features, instances and mates, however it is worked now.
+    pub fn is_studio(self) -> bool {
+        matches!(self, Self::PartStudio | Self::Assembly)
+    }
+}
+
+impl ActiveKind {
     /// True for a tab with no 3D view (a drawing's sheet, a render).
     pub fn is_flat(self) -> bool {
         matches!(
@@ -1166,6 +1173,7 @@ fn track_active_element(
     mut selection: ResMut<Selection>,
     rect: Res<ViewportRect>,
     cache: Res<crate::parts::PartCache>,
+    mode: Option<Res<crate::assembly::AssemblyMode>>,
 ) {
     let Some(doc) = doc else {
         return;
@@ -1173,7 +1181,15 @@ fn track_active_element(
     let Some(el) = doc.active_element() else {
         return;
     };
+    let assembling = mode.is_some_and(|m| m.0);
     let k = match el.kind {
+        // A studio of instances alone is worked as an assembly; one that builds parts too as
+        // a Part Studio, or as an assembly while the toolbar shows its Assembly tab.
+        cadrs_core::ElementKind::PartStudio { .. }
+            if el.assembly_model().is_some() && (!el.has_own_parts() || assembling) =>
+        {
+            ActiveKind::Assembly
+        }
         cadrs_core::ElementKind::PartStudio { .. } => ActiveKind::PartStudio,
         cadrs_core::ElementKind::Assembly => ActiveKind::Assembly,
         cadrs_core::ElementKind::Drawing(_) => ActiveKind::Drawing,
@@ -1230,7 +1246,7 @@ fn built_points(
     kind: ActiveKind,
 ) -> Option<Vec<Vec3>> {
     if kind == ActiveKind::Assembly {
-        if cache.assembly != Some(element) || cache.rebuilding {
+        if !cache.shows_instances_of(element) || cache.rebuilding || cache.instances_rebuilding {
             return None;
         }
     } else if cache.rebuilding || cache.settled().map(|(id, ..)| id) != Some(element) {
@@ -1287,8 +1303,15 @@ fn track_viewport_rect(
     }
 }
 
+#[allow(clippy::type_complexity)]
 fn track_dialog_inset(
-    q: Query<(&ComputedNode, &UiGlobalTransform), With<cadrs_ui::FeatureDialogState>>,
+    q: Query<
+        (&ComputedNode, &UiGlobalTransform),
+        (
+            With<cadrs_ui::FeatureDialogState>,
+            Without<crate::variables_ui::UnderField>,
+        ),
+    >,
     rect: Res<ViewportRect>,
     session: Option<Res<crate::sketch::SketchSession>>,
     mut inset: ResMut<DialogInset>,
@@ -1336,6 +1359,31 @@ pub fn pointer_over_viewport(hover: &HoverMap, q_area: &Query<Entity, With<Viewp
         return false;
     };
     q_area.iter().any(|e| hits.contains_key(&e))
+}
+
+/// What a rotate drag starting at the screen offset `at` turns about: the part under it, else
+/// (a drag started on the background) the part at the middle of the view or nearest to it,
+/// `half` being half the viewport's size. A view zoomed in on a detail turns about the detail,
+/// not about a focus far behind it.
+pub(crate) fn orbit_point(
+    parts: &crate::parts::PartCache,
+    view: &ViewState,
+    at: Vec2,
+    half: Vec2,
+) -> Option<Vec3> {
+    part_point(parts, view, at).or_else(|| {
+        let ring = |r: f32| {
+            (0..8).map(move |k| {
+                let a = k as f32 * std::f32::consts::FRAC_PI_4;
+                Vec2::new(a.cos() * half.x, a.sin() * half.y) * r
+            })
+        };
+        std::iter::once(Vec2::ZERO)
+            .chain(ring(0.2))
+            .chain(ring(0.45))
+            .chain(ring(0.75))
+            .find_map(|o| part_point(parts, view, o))
+    })
 }
 
 /// The point on a part under the screen offset `at` (from the viewport's centre), if any: what
@@ -1465,7 +1513,7 @@ fn viewport_pointer(
                             prefs
                                 .0
                                 .orbit_about_pointer
-                                .then(|| part_point(&parts, &view.view, at))
+                                .then(|| orbit_point(&parts, &view.view, at, rect.0.size() / 2.0))
                                 .flatten(),
                         );
                     }
@@ -1804,10 +1852,9 @@ pub fn pick_filter(
         };
         return Some(match x.field {
             // Regions (a click through the translucent preview reaches the region under it) and
-            // planar faces.
+            // faces, flat or curved.
             ExtrudeField::Input => PickFilter {
                 faces: true,
-                planar_only: true,
                 regions: true,
                 ..none
             },
@@ -2550,7 +2597,7 @@ pub fn scene_points(
     };
     if kind == ActiveKind::Assembly {
         // The shown instances, so they fill the view; the origin only when there are none.
-        match cache.filter(|c| c.assembly.is_some() && c.assembly == active && !c.rebuilding) {
+        match cache.filter(|c| active.is_some_and(|a| c.shows_instances_of(a)) && !c.rebuilding) {
             Some(c) => pts.extend(c.shown_points()),
             None => {
                 if let Some(d) = doc {
@@ -2812,8 +2859,7 @@ fn sync_planes_with_document(
 ) {
     let studio = doc.as_ref().and_then(|d| {
         let el = d.active_element()?;
-        matches!(el.kind, cadrs_core::ElementKind::PartStudio { .. })
-            .then(|| (el.id, el.hidden_planes()))
+        el.is_studio().then(|| (el.id, el.hidden_planes()))
     });
     let (Some(mut doc), Some((element, mut hidden))) = (doc, studio) else {
         *seen = None;
@@ -3676,6 +3722,7 @@ fn flag_pending_work(
 ) {
     for (busy, what) in [
         (cache.rebuilding, "rebuild"),
+        (cache.instances_rebuilding, "instances' rebuild"),
         (view.animation.is_some(), "view animation"),
         (section.busy(), "section caps"),
     ] {

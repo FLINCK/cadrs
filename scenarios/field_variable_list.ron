@@ -4,8 +4,10 @@
 // 02 "#wa" typed: only #wall.
 // 03 Enter puts "#wall" in (the list closes); 04 Enter sets it: the extrude is 3 mm high.
 // 05 Extrude 1 edited, "#thick" typed in its Depth: no variable matches, New variable… only.
-// 06 Enter makes #thick (holding the depth, 3 mm) above Extrude 1 and puts "#thick" in.
-// 07 "#thick" set: the feature list has #thick above Extrude 1.
+// 06 Enter asks for it (issue #608): the Variable dialog under the field, named thick, the
+//    keyboard in its Value on the depth, 3 mm.
+// 07 "5" and Enter make #thick = 5 mm above Extrude 1 and put "#thick" in the Depth.
+// 08 Enter: the extrude is 5 mm high, the feature list has #thick above Extrude 1.
 Scenario(
     start: Some("document"),
     steps: [
@@ -61,12 +63,21 @@ Scenario(
         Wait(3),
         Screenshot("05-new-variable-only"),
         Key("Enter"),
+        WaitFor("variable-dialog"),
+        ExpectText("variable-name", "thick"),
+        ExpectText("variable-value", "3 mm"),
         Wait(3),
-        Screenshot("06-new-variable-made"),
+        Screenshot("06-new-variable-asked"),
+        Type("5"),
+        Key("Enter"),
+        ExpectText("extrude-depth", "#thick"),
+        Wait(3),
+        Screenshot("07-new-variable-made"),
         Key("Enter"),
         Wait(10),
+        ExpectValue("volume Part 1", 9000),
         Hover(world(148, -18)),
         Wait(3),
-        Screenshot("07-thick-above-extrude"),
+        Screenshot("08-thick-above-extrude"),
     ],
 )

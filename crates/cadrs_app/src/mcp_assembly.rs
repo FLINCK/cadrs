@@ -30,8 +30,8 @@ fn model<'a>(
     let asm = d
         .doc
         .element(element)
-        .and_then(|e| e.assembly_model())
-        .ok_or("not an Assembly")?;
+        .and_then(|e| e.studio_assembly())
+        .ok_or("not a studio")?;
     Ok((element, asm))
 }
 
@@ -133,12 +133,11 @@ pub fn drag_part(world: &mut World, p: &tools::DragPart) -> Result<Value, String
         },
         Some(name) => {
             let inst = asm.instance(top).ok_or("the instance is gone")?;
-            let child = d
-                .doc
-                .element(inst.source.element())
-                .and_then(|e| e.assembly_model())
+            let child = Some(inst.source)
+                .filter(|s| matches!(s, cadrs_core::assembly::InstanceSource::Assembly { .. }))
+                .and_then(|s| cadrs_core::assembly::structure::child_assembly(&d.doc, s.element()))
                 .ok_or("the instance is not a subassembly: leave part out")?;
-            let cid = instance_named(d, child, name)?;
+            let cid = instance_named(d, &child, name)?;
             cadrs_core::assembly::structure::occurrences(&d.doc, &one(inst))
                 .into_iter()
                 .find(|o| o.child == Some(cid))
@@ -586,9 +585,66 @@ mod tests {
         assert!(e.contains("Pedal <1>"), "{e}");
     }
 
+    /// A mate in a studio names a part the studio builds itself: the part is ground for it and
+    /// the instance moves onto it, in one undo step.
+    #[test]
+    fn a_mate_names_the_studios_own_part() {
+        let mut w = two_parts();
+        call(&mut w, Call::AddPartStudio(p(json!({ "name": "Pin" })))).unwrap();
+        let sketch = call(
+            &mut w,
+            Call::AddSketch(p(
+                json!({ "plane": "Top", "part_studio": "Pin", "entities": [
+                { "type": "circle", "cx": 0, "cy": 0, "r": 1 },
+            ] }),
+            )),
+        )
+        .unwrap();
+        call(
+            &mut w,
+            Call::Extrude(p(
+                json!({ "sketch": sketch["sketch"], "depth": 3, "part_studio": "Pin" }),
+            )),
+        )
+        .unwrap();
+        call(
+            &mut w,
+            Call::InsertInstance(p(json!({
+                "assembly": "Part Studio 1", "part_studio": "Pin", "part": "Part 1",
+                "translation": [50, 50, 0],
+            }))),
+        )
+        .unwrap();
+        let n = undo_len(&w);
+        let asm = call(
+            &mut w,
+            Call::AddMate(p(json!({
+                "assembly": "Part Studio 1", "mate_type": "Fastened",
+                "a": { "instance": "Pedal", "origin": [25, 5, 5] },
+                "b": { "instance": "Part 1 <1>", "origin": [0, 0, 0] },
+            }))),
+        )
+        .unwrap();
+        assert_eq!(undo_len(&w), n + 1);
+        assert_eq!(asm["mates"][0]["a"]["instance"], "Pedal");
+        assert_eq!(asm["mates"][0]["a"]["own_part"], true);
+        assert_eq!(asm["instances"].as_array().unwrap().len(), 1, "{asm}");
+        assert_eq!(
+            asm["instances"][0]["translation_mm"],
+            json!([25.0, 5.0, 5.0])
+        );
+    }
+
     /// A mate is listed with its connectors and limits, renamed, moved, suppressed and deleted.
     #[test]
     fn a_mate_is_listed_changed_and_deleted() {
+        // (The fixed plate's Fix is listed too.)
+        fn the_mate(asm: &serde_json::Value) -> &serde_json::Value {
+            asm["mates"]
+                .as_array()
+                .and_then(|m| m.iter().find(|m| m["a"]["instance"].is_string()))
+                .unwrap_or(&serde_json::Value::Null)
+        }
         let mut w = two_parts();
         let asm = call(
             &mut w,
@@ -600,7 +656,7 @@ mod tests {
             }))),
         )
         .unwrap();
-        let m = &asm["mates"][0];
+        let m = the_mate(&asm);
         assert_eq!(m["a"]["instance"], "Part 1 <1>");
         assert_eq!(m["a"]["origin"], json!([0.0, 0.0, 5.0]));
         assert_eq!(m["b"]["instance"], "Pedal <1>");
@@ -625,7 +681,7 @@ mod tests {
         .unwrap();
         assert_eq!(undo_len(&w), n + 1);
         assert_eq!(asm["solved"], true);
-        let m = &asm["mates"][0];
+        let m = the_mate(&asm);
         assert_eq!(m["name"], "Rail");
         assert_eq!(m["a"]["origin"], json!([0.0, 10.0, 5.0]));
         assert!(m.get("limits").is_none(), "{m}");
@@ -639,7 +695,7 @@ mod tests {
             &p(json!({ "assembly": "Assembly 1", "mate": "Rail", "suppressed": true })),
         )
         .unwrap();
-        assert_eq!(asm["mates"][0]["suppressed"], true);
+        assert_eq!(the_mate(&asm)["suppressed"], true);
         // What it refuses: both connectors on one instance, a name that isn't there, nothing.
         let e = set_mate(
             &mut w,
@@ -669,7 +725,7 @@ mod tests {
             &p(json!({ "assembly": "Assembly 1", "mates": ["Rail"] })),
         )
         .unwrap();
-        assert!(asm["mates"].as_array().unwrap().is_empty());
+        assert!(the_mate(&asm).is_null(), "{asm}");
         assert_eq!(asm["instances"].as_array().unwrap().len(), 2);
     }
 }

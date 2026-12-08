@@ -2066,6 +2066,7 @@ pub(crate) fn sync_batches(
     if last.is_none() || selection.is_changed() || faces.is_changed() || cache.is_changed() {
         *last = Some((
             selected_parts(&cache, &selection),
+            // (A part drawn through the others for its hovered row is an entity too.)
             faces.0.iter().filter_map(|p| p.part()).collect(),
         ));
         *marks += 1;

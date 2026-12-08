@@ -12,18 +12,16 @@ binaries when given; the target dir is $CARGO_TARGET_DIR), lists each binary's t
 them $RUST_TEST_THREADS at a time (3 by default): the ones that aren't ignored, and the ignored
 ones of every kind but two, which are listed, not run:
   - debugging tools (a bare `#[ignore]`) and tests that need an input from the environment
-    (`replays …`, `needs a usd-brep checkout`, `needs the data file …`, and smlib_oracle's
-    without $CADRS_SMLIB_ORACLE): they return early without it.
+    (`replays …`, `needs a usd-brep checkout`, `needs the data file …`): they return early without it.
 --known-only runs only the ignored known failures (`#[ignore = "known failure…"]`).
---sample smlib_booleans=8 runs every 8th of that binary's cases (by name, the same ones each run;
+--sample conformance=8 runs every 8th of that binary's cases (by name, the same ones each run;
 the others are "ignored", "not in the sample"): CI's per-push subset.
 
 A test that runs longer than --hang seconds is killed as a hang, and the binary goes on with the
 tests it hadn't finished; a binary that dies (a stack overflow, an abort) has the tests it was
 running retried one at a time to find the one that crashes. Each case is classified:
   pass        a case that passes
-  known       a known failure (tools/smlib_known_failures/) that
-              still fails
+  known       a known failure that still fails
   STALE       a known failure that now passes: take it off the list and regenerate the suite
   PANIC       a known failure that panicked (an index out of bounds, an unwrap) instead of
               returning its error: the generated wrappers turn the error a known failure is
@@ -75,7 +73,7 @@ BAD = ("STALE", "STALE-IGNORE", "PANIC", "REGRESSION", "HANG", "CRASH")
 INPUT_IGNORES = ("replays ", "needs a usd-brep checkout", "needs the data file")
 # Binaries whose tests return early without a program an environment variable names: their
 # ignored tests run only when it names one.
-NEEDS_ENV = {"smlib_oracle": "CADRS_SMLIB_ORACLE"}
+NEEDS_ENV = {}
 # SLOW-REGRESSION: more than RATIO times and more than MARGIN seconds over the scaled baseline.
 SLOW_RATIO, SLOW_MARGIN = 3.0, 5.0
 CURRENT = []  # the running test binaries, killed with the gate
@@ -164,20 +162,6 @@ def build(tree, profile, only=()):
             continue
         out["lib" if "lib" in t["kind"] else t["name"]] = m["executable"]
     return out
-
-
-def known_lists(tree):
-    """{binary: {test names}} of the known-failure lists in the tree."""
-    known = {}
-    d = os.path.join(tree, "tools/smlib_known_failures")
-    if os.path.isdir(d):
-        for f in sorted(os.listdir(d)):
-            if f.endswith(".txt"):
-                for line in open(os.path.join(d, f)):
-                    w = line.split()
-                    if w and not w[0].startswith("#"):
-                        known.setdefault("smlib_" + f[:-4], set()).add(w[0])
-    return known
 
 
 def split_modules(exes, crate, env):
@@ -341,7 +325,7 @@ def classify(rec, listed, kind):
     if listed:
         if o == "ok":
             return "known"
-        # The wrapper (draw::known_failure, smlib_common::known_failure) passes on the failure
+        # The wrapper (draw::known_failure) passes on the failure
         # the case is listed for: failing otherwise, it now passes (STALE) or it panicked.
         return "STALE" if STALE_MARK in rec.get("stdout", "") else "PANIC"
     if kind in ("known", "waiting"):
@@ -529,7 +513,6 @@ def main():
     if only - set(exes):
         log("no such test binary: " + ", ".join(sorted(only - set(exes))))
         sys.exit(2)
-    known = known_lists(tree)
     env = dict(os.environ, RUST_TEST_THREADS=str(threads), RUST_BACKTRACE="0")
     res = {
         "schema": 1,
@@ -563,7 +546,6 @@ def main():
                 res["binaries"][b] = {"wall": 0.0, "error": str(e)}
             log("  %s" % e)
             return
-        kn = known.get(b, set())
         kinds = {n: ignored_kind(b, why, a.known_only) for n, ign, why in listed if ign}
         run = [n for n, ign, why in listed if not ign or kinds[n]]
         if b in sample:
@@ -590,7 +572,7 @@ def main():
                 if n in run:
                     r = {"outcome": "crash", "duration": 0.0, "stdout": "no result from the test binary"}
             # A generated known failure: on a list (its wrapper asserts that it still fails).
-            listed_known = n.split("::")[-1] in kn or why.startswith("known failure, slow (tools/")
+            listed_known = why.startswith("known failure, slow (tools/")
             rec = {"binary": b, "name": n, "outcome": r["outcome"], "duration": round(r["duration"], 3), "known": listed_known, "ignore": why if ign else None}
             rec["class"] = classify(dict(r), listed_known, kinds.get(n))
             if rec["class"] in ("REGRESSION", "PANIC", "HANG", "CRASH", "known") and r["outcome"] != "ok":

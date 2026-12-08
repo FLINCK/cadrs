@@ -327,8 +327,8 @@ impl SweepKind for Revolve {
     }
 }
 
-/// A turn about any axis, also one off the profile's plane (SMLib's rotational sweep,
-/// `SmRotationalSweepGeometry`, turns whole solids about skew axes); s is the angle (radians,
+/// A turn about any axis, also one off the profile's plane (a rotational sweep turns whole
+/// solids about skew axes); s is the angle (radians,
 /// counter-clockwise about `f.z`, the frame orthonormal with `f.o` on the axis).
 ///
 /// A piece lying in a half plane through the axis sweeps the analytic face [`Revolve`] makes,
@@ -557,7 +557,7 @@ impl Turn {
                     }
                     if pts
                         .iter()
-                        .all(|q| q.y.abs() < std::f64::consts::FRAC_PI_2 - 1e-6)
+                        .all(|q| q.y.abs() < std::f64::consts::FRAC_PI_2 - tol::ANGULAR_POINT)
                     {
                         let pc =
                             crate::native::nurbs::NurbsCurve::interpolate(&pts, &ts, 3, None, None);

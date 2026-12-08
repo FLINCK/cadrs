@@ -229,7 +229,7 @@ fn sided_roots(e: &super::topo::Edge, t0: f64, t1: f64, s: &Surface) -> Vec<f64>
         *hint = Some((u, v));
         let q = s.eval(u, v);
         let n = s.normal(u, v);
-        let n = n / n.norm().max(1e-300);
+        let n = n / n.norm().max(tol::TINY);
         ((p - q).dot(&n), (p - q).norm())
     };
     let ts: Vec<f64> = (0..=N)
@@ -394,7 +394,7 @@ fn across(fa: &super::topo::Face, fb: &super::topo::Face, p: &P3) -> bool {
         f.surf.normal(u, v)
     };
     let (na, nb) = (normal(fa), normal(fb));
-    na.cross(&nb).norm() > 1e-3 * na.norm() * nb.norm()
+    na.cross(&nb).norm() > tol::TANGENT * na.norm() * nb.norm()
 }
 
 /// The point at `t` on edge `ei` if it pierces face `y` there: inside the region
@@ -421,7 +421,7 @@ fn pierces(
     let fy = &b.faces[y];
     let (u, v) = fy.surf.project(&p, None);
     let (n, d) = (fy.surf.normal(u, v), e.curve.tangent(t));
-    (n.dot(&d).abs() > 1e-3 * n.norm() * d.norm()).then_some(p)
+    (n.dot(&d).abs() > tol::TANGENT * n.norm() * d.norm()).then_some(p)
 }
 
 /// Whether `p` lies on face `fi`'s surface (within `margin`) and inside the face, farther than

@@ -13,14 +13,15 @@
 //!   in the rebuild, with why ([`cadrs_core::variables::check`]).
 //! - Typing `#` in a dialog's value field lists the variables the feature being edited can use,
 //!   then New variable… ([`cadrs_ui::FieldVariables`]; the sketch's dimension editor lists them
-//!   too, `crate::sketch_dimension`). New variable… inserts a Variable holding the field's value
-//!   above the feature and puts its name in the field.
+//!   too, `crate::sketch_dimension`). New variable… opens the Variable dialog under the field
+//!   (issue #608) on the name typed and the field's value, with the keyboard in Value; accepted,
+//!   the Variable goes above the feature and its name in the field ([`Draft`]).
 
 use bevy::input::ButtonState;
 use bevy::input::keyboard::KeyboardInput;
-use bevy::input_focus::InputFocus;
+use bevy::input_focus::{FocusCause, InputFocus};
 use bevy::prelude::*;
-use bevy::text::FontWeight;
+use bevy::text::{EditableText, FontWeight};
 use cadrs_core::assembly::commands::{AddMateFeature, SetMateFeature};
 use cadrs_core::assembly::mate::{MateFeature, MateId, MateKind};
 use cadrs_core::commands::{AddFeature, MoveFeature, ReplaceFeature, SetFeature};
@@ -31,9 +32,10 @@ use cadrs_ui::ShortcutKey;
 use cadrs_ui::i18n::tr;
 use cadrs_ui::{
     FeatureDialog, FeatureDialogAccept, FeatureDialogCancel, FeatureDialogState, FieldVariables,
-    ListedVariable, NewVariable, NumberField, NumberFieldCommit, NumberFieldEdit, NumberFieldState,
-    TabStrip, TabStripSelect, Theme,
+    ListedVariable, NewVariable, NumberField, NumberFieldCancel, NumberFieldCommit,
+    NumberFieldEdit, NumberFieldState, TabStrip, TabStripSelect, Theme,
 };
+use std::ops::Range;
 
 use crate::parts::PartCache;
 use crate::viewport::ViewportArea;
@@ -64,6 +66,7 @@ impl Plugin for VariablesPlugin {
             .add_observer(on_cancel)
             .add_observer(on_type)
             .add_observer(on_field)
+            .add_observer(on_field_cancel)
             .add_observer(on_field_new_variable)
             .add_observer(on_asm_variable_button);
     }
@@ -90,6 +93,7 @@ fn sync_active_variables(
     doc: Option<Res<ActiveDocument>>,
     units: Res<crate::WorkspaceUnits>,
     mut vars: ResMut<ActiveVariables>,
+    modelling: Option<Res<crate::assembly::Modelling>>,
 ) {
     let Some(doc) = doc else {
         if !vars.0.is_empty() {
@@ -97,12 +101,27 @@ fn sync_active_variables(
         }
         return;
     };
-    if !doc.is_changed() && !units.is_changed() {
+    if !doc.is_changed()
+        && !units.is_changed()
+        && !modelling.as_ref().is_some_and(|m| m.is_changed())
+    {
         return;
     }
+    let modelling = modelling.is_some_and(|m| m.0);
     let want = doc
         .active_element()
         .map(|e| match e.assembly_model() {
+            // A studio that builds parts too: its Variable features, then its mates' variables.
+            Some(asm) if e.has_own_parts() || !e.features().is_empty() => {
+                let own =
+                    variables::defined_with(&e.variable_base(), &e.active_features(), &units.0);
+                // (A feature's field doesn't read a mate's variable: its rebuild has none.)
+                if modelling {
+                    own
+                } else {
+                    cadrs_core::assembly::vars::defined(&own, asm, &units.0)
+                }
+            }
             // P3F.4 (A1.8): an assembly's own variables, for its mate offsets.
             Some(asm) => cadrs_core::assembly::vars::defined(&e.variable_base(), asm, &units.0),
             // The Variable Studios' variables first, all of them (the rebuild's list has only
@@ -231,16 +250,10 @@ fn sync_field_variables(
         Some((element, feature)) => defined_before(world, element, feature),
         None => world.resource::<ActiveVariables>().0.clone(),
     };
-    let u = world.resource::<crate::WorkspaceUnits>().0;
     let want = FieldVariables {
-        variables: vars
-            .into_iter()
-            .map(|(name, v)| ListedVariable {
-                name,
-                value: u.with_unit(v.value, v.quantity),
-            })
-            .collect(),
-        new_variable: edited.is_some(),
+        variables: listed(world, vars),
+        // (Not from the dialog of a Variable that is itself being asked for.)
+        new_variable: edited.is_some() && draft(world).is_none(),
     };
     let mut have = world.resource_mut::<FieldVariables>();
     if *have != want {
@@ -248,18 +261,28 @@ fn sync_field_variables(
     }
 }
 
-/// New variable… in a dialog's value field: a Variable holding the field's value, inserted above
-/// the feature being edited (so it can use it), and its name put in the field.
+/// `vars` as a `#` list shows them, each with its value.
+fn listed(world: &World, vars: Vec<(String, VarValue)>) -> Vec<ListedVariable> {
+    let u = world.resource::<crate::WorkspaceUnits>().0;
+    vars.into_iter()
+        .map(|(name, v)| ListedVariable {
+            name,
+            value: u.with_unit(v.value, v.quantity),
+        })
+        .collect()
+}
+
+/// New variable… in a dialog's value field: the Variable dialog on a Variable holding the
+/// field's value, to go above the feature being edited (so it can use it).
 fn on_field_new_variable(
     ev: On<NewVariable>,
     q_edit: Query<&NumberFieldEdit>,
     mut commands: Commands,
 ) {
-    let field = ev.entity;
-    let Ok(&NumberFieldEdit(root)) = q_edit.get(field) else {
+    let Ok(&NumberFieldEdit(root)) = q_edit.get(ev.entity) else {
         return;
     };
-    let wanted = ev.name.clone();
+    let ev = ev.event().clone();
     commands.queue(move |world: &mut World| {
         let Some((element, feature)) = edited_feature(world) else {
             return;
@@ -280,12 +303,97 @@ fn on_field_new_variable(
             Quantity::Angle => VariableType::Angle,
             Quantity::Count => VariableType::Number,
         };
-        let name = free_name(world, element, &wanted);
-        let var = VariableFeature::typed(var_type, &name, &u.with_unit(v.value, v.quantity));
-        if insert_variable_above(world, element, feature, var) {
-            cadrs_ui::complete_variable(world, field, &name);
-        }
+        let expr = u.with_unit(v.value, v.quantity);
+        begin_new_variable(world, (element, feature), &ev, var_type, &expr);
     });
+}
+
+/// New variable… picked in a value field of `feature`: opens the Variable dialog under the field
+/// on `#name = expr` (the name typed, if it is free), which stays out of the document until it
+/// is accepted ([`Draft`]).
+pub fn begin_new_variable(
+    world: &mut World,
+    (element, feature): (ElementId, FeatureId),
+    ev: &NewVariable,
+    var_type: VariableType,
+    expr: &str,
+) {
+    let name = free_name(world, element, &ev.name);
+    let var = VariableFeature::typed(var_type, &name, expr);
+    // From a Variable's own dialog there is no second one: made as it is.
+    if world.contains_resource::<VariableSession>() {
+        if insert_variable_above(world, element, feature, var) {
+            cadrs_ui::complete_variable(world, ev.entity, &name);
+        }
+        return;
+    }
+    // A dialog's field shows its value again, so that leaving it commits no unknown `#name`.
+    if let Some(&NumberFieldEdit(root)) = world.get::<NumberFieldEdit>(ev.entity)
+        && let Some(shown) = world.get::<NumberFieldState>(root).map(|s| s.text.clone())
+        && let Some(mut text) = world.get_mut::<EditableText>(ev.entity)
+    {
+        text.editor_mut().set_text(&shown);
+    }
+    let focus = if ev.name == name {
+        Field::Value
+    } else {
+        Field::Name
+    };
+    world.insert_resource(VariableSession {
+        element,
+        feature: FeatureId::new(),
+        is_new: true,
+        mark: 0,
+        before: None,
+        value_error: None,
+        name_error: None,
+        mate: None,
+        before_mate: None,
+        draft: Some(Draft {
+            var,
+            above: feature,
+            field: ev.entity,
+            text: ev.text.clone(),
+            token: ev.token.clone(),
+            focus: Some(focus),
+        }),
+    });
+}
+
+/// The Variable being asked for in a value field, if one is.
+fn draft(world: &World) -> Option<&Draft> {
+    world.get_resource::<VariableSession>()?.draft.as_ref()
+}
+
+/// Ends a [`Draft`]: the keyboard goes back to the field that asked, with the Variable's name in
+/// place of the one typed if it was `made`.
+fn leave_draft(world: &mut World, element: ElementId, d: &Draft, made: bool) {
+    if world.get_entity(d.field).is_err() {
+        return;
+    }
+    if made {
+        let before = d.text.get(..d.token.start).unwrap_or(&d.text);
+        let after = d.text.get(d.token.end..).unwrap_or_default();
+        let hash = if before.ends_with('#') { "" } else { "#" };
+        let text = format!("{before}{hash}{}{after}", d.var.name);
+        // (The sketch's value box lists what it was opened with.)
+        let vars = listed(world, defined_before(world, element, d.above));
+        if let Some(mut list) = world.get_mut::<cadrs_ui::VariableList>(d.field) {
+            list.variables = vars;
+        }
+        cadrs_ui::set_variable_text(world, d.field, &text);
+        // A dialog's field takes it at once: left as it was focused, it would commit nothing.
+        if let Some(&NumberFieldEdit(root)) = world.get::<NumberFieldEdit>(d.field) {
+            world.trigger(NumberFieldCommit {
+                entity: root,
+                text,
+                enter: false,
+            });
+        }
+    }
+    if let Some(mut focus) = world.get_resource_mut::<InputFocus>() {
+        focus.set(d.field, FocusCause::Pressed);
+    }
 }
 
 /// Whether a Variable of a Part Studio below `feature` defines `name` (so a feature above it
@@ -388,14 +496,35 @@ pub struct VariableSession {
     pub mate: Option<MateId>,
     /// The mate feature as it was (editing an assembly's Variable).
     pub before_mate: Option<MateFeature>,
+    /// The Variable is one a value field asked for: not in the document yet.
+    pub draft: Option<Draft>,
+}
+
+/// A Variable asked for with New variable… in a value field (issue #608): the dialog edits it
+/// here, and accepting it puts it in the document, one undo step.
+#[derive(Debug, Clone)]
+pub struct Draft {
+    pub var: VariableFeature,
+    /// The feature being edited: the Variable goes just above it.
+    pub above: FeatureId,
+    /// The field that asked, its text then and the name in it that the Variable's replaces.
+    pub field: Entity,
+    pub text: String,
+    pub token: Range<usize>,
+    /// The dialog's field still to be given the keyboard.
+    focus: Option<Field>,
 }
 
 #[derive(Component)]
 struct VariableDialog;
 
-/// The type the dialog was built for.
+/// The Variable dialog opened under the field that asked for it: the view makes it no room.
+#[derive(Component)]
+pub struct UnderField;
+
+/// The type the dialog was built for, and the field it was built under (a [`Draft`]'s).
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
-struct BuiltFor(VariableType);
+struct BuiltFor(VariableType, Option<Entity>);
 
 /// Which field a number field of the dialog is.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -430,10 +559,7 @@ pub fn begin_variable(world: &mut World) {
     let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() else {
         return;
     };
-    let Some(el) = doc
-        .active_element()
-        .filter(|e| matches!(e.kind, ElementKind::PartStudio { .. }))
-    else {
+    let Some(el) = doc.active_element().filter(|e| e.is_studio()) else {
         return;
     };
     let element = el.id;
@@ -510,6 +636,7 @@ fn start(
         name_error: None,
         mate: None,
         before_mate: None,
+        draft: None,
     });
 }
 
@@ -525,6 +652,9 @@ fn current(world: &World, s: &VariableSession) -> Option<Feature> {
 /// The edited Variable: its name in the list and its parameters (a Part Studio's feature, or an
 /// assembly's mate feature).
 fn edited(doc: &ActiveDocument, s: &VariableSession) -> Option<(String, VariableFeature)> {
+    if let Some(d) = &s.draft {
+        return Some((format!("#{}", d.var.name), d.var.clone()));
+    }
     let el = doc.doc.element(s.element)?;
     match s.mate {
         Some(m) => {
@@ -569,9 +699,10 @@ fn above(world: &World, s: &VariableSession) -> Vec<(String, VarValue)> {
         return cadrs_core::assembly::vars::defined(&el.variable_base(), &upto, &units);
     }
     let features = el.active_features();
+    let before = s.draft.as_ref().map_or(s.feature, |d| d.above);
     let at = features
         .iter()
-        .position(|f| f.id == s.feature)
+        .position(|f| f.id == before)
         .unwrap_or(features.len());
     variables::defined_with(&el.variable_base(), &features[..at], &units)
 }
@@ -644,9 +775,14 @@ fn solved_with(
 }
 
 fn set(world: &mut World, v: VariableFeature, label: &str) {
-    let Some(s) = world.get_resource::<VariableSession>().cloned() else {
+    let Some(mut s) = world.get_resource::<VariableSession>().cloned() else {
         return;
     };
+    if let Some(d) = &mut s.draft {
+        d.var = v;
+        world.insert_resource(s);
+        return;
+    }
     if let Some(m) = s.mate {
         set_asm_variable(world, s.element, m, v, label);
         return;
@@ -715,6 +851,7 @@ pub fn begin_asm_variable(world: &mut World) {
         name_error: None,
         mate: Some(id),
         before_mate: None,
+        draft: None,
     });
 }
 
@@ -760,6 +897,7 @@ pub fn edit_asm_variable(world: &mut World, id: MateId) {
         name_error: None,
         mate: Some(id),
         before_mate: Some(before),
+        draft: None,
     });
 }
 
@@ -775,6 +913,12 @@ pub fn accept(world: &mut World) {
         return;
     };
     if v.problem().is_some() || s.value_error.is_some() || s.name_error.is_some() {
+        return;
+    }
+    if let Some(d) = &s.draft {
+        world.remove_resource::<VariableSession>();
+        let made = insert_variable_above(world, s.element, d.above, v);
+        leave_draft(world, s.element, d, made);
         return;
     }
     let label = if s.is_new {
@@ -793,6 +937,11 @@ pub fn cancel(world: &mut World) {
     let Some(s) = world.get_resource::<VariableSession>().cloned() else {
         return;
     };
+    if let Some(d) = &s.draft {
+        world.remove_resource::<VariableSession>();
+        leave_draft(world, s.element, d, false);
+        return;
+    }
     let cur = current(world, &s);
     // An assembly's Variable: the edit undone, its mates re-solved.
     if let (Some(_), Some(before)) = (s.mate, s.before_mate.clone()) {
@@ -889,6 +1038,19 @@ fn on_cancel(
     mut commands: Commands,
 ) {
     if q.contains(ev.entity) {
+        commands.queue(cancel);
+    }
+}
+
+/// Esc in a field of a dialog asked for by a value field gives the Variable up (the keyboard
+/// back in that field, so the Esc doesn't reach the feature's own dialog).
+fn on_field_cancel(
+    ev: On<NumberFieldCancel>,
+    q: Query<(), With<Field>>,
+    session: Option<Res<VariableSession>>,
+    mut commands: Commands,
+) {
+    if q.contains(ev.entity) && session.is_some_and(|s| s.draft.is_some()) {
         commands.queue(cancel);
     }
 }
@@ -1008,8 +1170,9 @@ fn sync_variable_dialog(
     units: Res<crate::WorkspaceUnits>,
     q_area: Query<Entity, With<ViewportArea>>,
     mut q_dialog: Query<(Entity, &BuiltFor, &mut FeatureDialogState), With<VariableDialog>>,
-    mut q_fields: Query<(&Field, &mut NumberFieldState)>,
+    mut q_fields: Query<(Entity, &Field, &mut NumberFieldState)>,
     mut q_eval: Query<(&mut Text, &mut TextColor), With<Evaluated>>,
+    q_rect: Query<(&ComputedNode, &bevy::ui::UiGlobalTransform)>,
     mut commands: Commands,
 ) {
     let (Some(doc), Some(s)) = (doc, session) else {
@@ -1022,6 +1185,12 @@ fn sync_variable_dialog(
         return;
     };
     let v = &v;
+    let asked = s.draft.as_ref().map(|d| d.field);
+    // The field that asked went with its dialog: nothing to put the Variable's name in.
+    if asked.is_some_and(|f| !q_rect.contains(f)) {
+        commands.queue(cancel);
+        return;
+    }
     let error = match s.mate {
         Some(m) => doc
             .doc
@@ -1036,7 +1205,7 @@ fn sync_variable_dialog(
         None => cache.errors.get(&s.feature).cloned(),
     };
     let valid = v.problem().is_none() && s.value_error.is_none() && s.name_error.is_none();
-    let layout = BuiltFor(v.var_type);
+    let layout = BuiltFor(v.var_type, asked);
     let built = q_dialog.iter().next().map(|(e, k, _)| (e, *k));
     if built.is_none_or(|(_, k)| k != layout) {
         if let Some((e, _)) = built {
@@ -1047,6 +1216,7 @@ fn sync_variable_dialog(
         };
         let t = theme.clone();
         let v = v.clone();
+        let at = asked.and_then(|f| under_field(f, area, &q_rect));
         let dialog = commands
             .spawn((
                 VariableDialog,
@@ -1123,7 +1293,32 @@ fn sync_variable_dialog(
             ))
             .id();
         commands.entity(area).add_child(dialog);
+        if let Some(at) = at {
+            commands.queue(move |world: &mut World| {
+                if let Some(mut node) = world.get_mut::<Node>(dialog) {
+                    node.left = Val::Px(at.x);
+                    node.top = Val::Px(at.y);
+                }
+                // Over the sketch's value box and the feature's own dialog.
+                if let Ok(mut e) = world.get_entity_mut(dialog) {
+                    e.insert((ZIndex(7), UnderField));
+                }
+            });
+        }
         return;
+    }
+    // A dialog a value field asked for opens with the keyboard in it.
+    if let Some(want) = s.draft.as_ref().and_then(|d| d.focus)
+        && let Some((root, ..)) = q_fields.iter().find(|(_, f, _)| **f == want)
+    {
+        commands.queue(move |world: &mut World| {
+            cadrs_ui::dialog_fields::focus_number_field(world, root);
+            if let Some(mut s) = world.get_resource_mut::<VariableSession>()
+                && let Some(d) = &mut s.draft
+            {
+                d.focus = None;
+            }
+        });
     }
     for (_, _, mut st) in &mut q_dialog {
         let want = FeatureDialogState {
@@ -1135,7 +1330,7 @@ fn sync_variable_dialog(
             *st = want;
         }
     }
-    for (field, mut st) in &mut q_fields {
+    for (_, field, mut st) in &mut q_fields {
         let want = match field {
             Field::Name => match &s.name_error {
                 Some(t) => NumberFieldState {
@@ -1185,6 +1380,35 @@ fn sync_variable_dialog(
             color.0 = c;
         }
     }
+}
+
+/// Where in `area` a dialog asked for by `field` opens: its left edge under the field's, or
+/// above the field where the view ends too soon below.
+fn under_field(
+    field: Entity,
+    area: Entity,
+    q_rect: &Query<(&ComputedNode, &bevy::ui::UiGlobalTransform)>,
+) -> Option<Vec2> {
+    /// The dialog's width and about its height, and its distance from the field.
+    const SIZE: Vec2 = Vec2::new(232.0, 190.0);
+    const GAP: f32 = 8.0;
+    let rect = |e| {
+        let (n, t) = q_rect.get(e).ok()?;
+        let scale = n.inverse_scale_factor();
+        Some(Rect::from_center_size(
+            t.translation * scale,
+            n.size() * scale,
+        ))
+    };
+    let (f, a) = (rect(field)?, rect(area)?);
+    let x = (f.min.x - a.min.x).clamp(0.0, (a.width() - SIZE.x).max(0.0));
+    let below = f.max.y - a.min.y + GAP;
+    let y = if below + SIZE.y <= a.height() {
+        below
+    } else {
+        f.min.y - a.min.y - GAP - SIZE.y
+    };
+    Some(Vec2::new(x, y.max(0.0)))
 }
 
 /// A variable's type, in the current language (its `label()` is English).
@@ -1247,6 +1471,31 @@ mod tests {
         (app, element, feature)
     }
 
+    /// A studio's fields read its Variable features once it places an instance too.
+    #[test]
+    fn a_studio_that_places_an_instance_keeps_its_variables() {
+        use cadrs_core::assembly::{Instance, InstanceId, InstanceSource, Pose};
+        let (mut app, _, _) = dialog_app();
+        app.add_systems(Update, sync_active_variables);
+        let mut doc = app.world_mut().resource_mut::<ActiveDocument>();
+        let other = cadrs_core::Element::part_studio("Other");
+        let source = InstanceSource::Studio {
+            element: other.id,
+            board: None,
+        };
+        doc.doc.elements.push(other);
+        doc.doc.elements[0].assembly.instances.push(Instance::new(
+            InstanceId::new(),
+            source,
+            Pose::IDENTITY,
+        ));
+        assert!(doc.doc.elements[0].assembly_model().is_some());
+        app.update();
+        let vars = app.world().resource::<ActiveVariables>();
+        let names: Vec<&str> = vars.0.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["above", "below"]);
+    }
+
     fn names(w: &World, element: ElementId) -> Vec<String> {
         let doc = w.resource::<ActiveDocument>();
         let el = doc.doc.element(element).unwrap();
@@ -1290,6 +1539,32 @@ mod tests {
         assert!(!app.world().resource::<FieldVariables>().new_variable);
     }
 
+    /// Esc (✕) on the dialog a field asked for leaves the document alone.
+    #[test]
+    fn a_new_variable_given_up_is_not_made() {
+        let (mut app, element, _) = dialog_app();
+        let w = app.world_mut();
+        let steps = w.resource::<ActiveDocument>().history.undo_len();
+        let depth = field(w, "25 mm");
+        w.trigger(NewVariable {
+            entity: depth,
+            name: "depth".into(),
+            text: "#depth".into(),
+            token: 1..6,
+        });
+        w.flush();
+        assert!(draft(w).is_some());
+        // The dialog's fields edit the Variable asked for, not the document.
+        let mut v = params(w).unwrap();
+        v.expr = "30 mm".into();
+        set(w, v, "Variable value");
+        assert_eq!(draft(w).unwrap().var.expr, "30 mm");
+        cancel(w);
+        assert!(!w.contains_resource::<VariableSession>());
+        assert_eq!(names(w, element), ["#above", "Sketch 1", "#below"]);
+        assert_eq!(w.resource::<ActiveDocument>().history.undo_len(), steps);
+    }
+
     #[test]
     fn a_new_variable_from_a_dialog_field_holds_its_value_above_the_feature() {
         let (mut app, element, _) = dialog_app();
@@ -1299,8 +1574,19 @@ mod tests {
         w.trigger(NewVariable {
             entity: depth,
             name: "depth".into(),
+            text: "#depth".into(),
+            token: 1..6,
         });
         w.flush();
+        // Asked for, with the field's value, but not made until its dialog is accepted.
+        assert_eq!(names(w, element), ["#above", "Sketch 1", "#below"]);
+        let asked = draft(w).unwrap();
+        assert_eq!(
+            (asked.var.name.as_str(), asked.var.expr.as_str()),
+            ("depth", "25 mm")
+        );
+        accept(w);
+        assert!(!w.contains_resource::<VariableSession>());
         assert_eq!(
             names(w, element),
             ["#above", "#depth", "Sketch 1", "#below"]
@@ -1311,8 +1597,19 @@ mod tests {
         w.trigger(NewVariable {
             entity: count,
             name: "below".into(),
+            text: "2 * #below".into(),
+            token: 5..10,
         });
         w.flush();
+        accept(w);
+        w.flush();
+        // Its name is put where the one typed was.
+        let mut text = w.get_mut::<EditableText>(count).unwrap();
+        let edits = std::mem::take(&mut text.pending_edits);
+        assert!(
+            matches!(edits.last(), Some(bevy::text::TextEdit::Insert(t)) if t.as_str() == "2 * #var_1"),
+            "{edits:?}"
+        );
         let doc = w.resource::<ActiveDocument>();
         let vars: Vec<(String, VariableType, String)> = doc
             .doc

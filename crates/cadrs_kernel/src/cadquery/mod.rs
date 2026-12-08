@@ -22,6 +22,10 @@ pub mod select;
 pub mod shape;
 pub mod workplane;
 
+/// CadQuery's own tolerance (its `Workplane.ctx.tolerance` and its selectors' default), kept at
+/// its value rather than the kernel's so scripts select and place as CadQuery does.
+pub(crate) const CQ_TOL: f64 = 1e-4;
+
 /// An affine map (the kernel's): a rotation or reflection, scaled, then a translation.
 pub use crate::native::math::Affine;
 pub use geom::{BoundBox, Location, Plane};

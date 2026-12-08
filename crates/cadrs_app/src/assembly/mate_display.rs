@@ -8,6 +8,10 @@
 //! - **Show mates mode** (**H**, A14.4): hovering an instance (in the view or the Instances list)
 //!   shows its mates; clicking it pins them (click again to unpin). A chip at the top of the view
 //!   says the mode is on.
+//! - Every mate is drawn at its connector as a **gizmo of its type** ([`draw_type`]), in the
+//!   green of a sketch's constraints, red while it doesn't hold; showing a mate adds its
+//!   connector's triad and its badge. An assembly of more than [`MOST_GIZMOS`] mates draws them
+//!   for the shown mates only.
 //! - Hovering a mate's row highlights its instances and its glyph (A14.2); clicking a glyph
 //!   selects its row (cross-highlight), and right-clicking it opens the mate menu, which has
 //!   Edit (A14.5).
@@ -38,7 +42,12 @@ impl Plugin for MateDisplayPlugin {
             .init_resource::<MateSelection>()
             .add_systems(
                 Update,
-                (pin_in_show_mode, hover_parts, draw_mates)
+                (
+                    deselect_on_empty_click,
+                    pin_in_show_mode,
+                    hover_parts,
+                    draw_mates,
+                )
                     .chain()
                     .after(crate::parts::PartsSet)
                     .after(super::triad::TriadSet)
@@ -134,7 +143,7 @@ pub fn visible(
     model
         .mates
         .iter()
-        .filter(|f| f.mate().is_some())
+        .filter(|f| f.mate().is_some() && !f.suppressed)
         .filter(|f| {
             d.shown.contains(&f.id)
                 || hover.0 == Some(f.id)
@@ -178,6 +187,13 @@ pub fn mate_frame(
         // The pin of a pin slot, the part moving in a plane: where the motion shows.
         MateType::PinSlot | MateType::Planar | MateType::Parallel => world(&m.connectors[1]),
         _ => world(&m.connectors[0]),
+    }
+}
+
+/// A click on nothing in the view deselects the mate too, as it does everything else.
+fn deselect_on_empty_click(mut picks: MessageReader<PickRequest>, mut sel: ResMut<MateSelection>) {
+    if picks.read().any(|p| p.0.is_none()) && sel.0.is_some() {
+        sel.0 = None;
     }
 }
 
@@ -274,7 +290,7 @@ fn draw_mates(
     errors: Res<super::mates_list::MateErrors>,
 ) {
     let Some(doc) = doc else { return };
-    let Some(model) = doc.active_element().and_then(|e| e.assembly_model()) else {
+    let Some(model) = super::active_model(&doc) else {
         return;
     };
     // #193: a mate that doesn't hold, shown or not: a red line from one of its connectors to
@@ -295,24 +311,172 @@ fn draw_mates(
         }
     }
     let ids = visible(model, &d, &h, &hover);
-    if ids.is_empty() {
+    let every = model.mates.len() <= MOST_GIZMOS;
+    if ids.is_empty() && !every {
         return;
     }
     // Connectors name parts at any depth (P3B.4).
     let flat = flat_model(&doc, model, &mut flat_cache);
-    for id in ids {
-        let Some(f) = model.mate(id) else { continue };
+    // (A suppressed mate, or one the rollback bar is above, holds nothing: it isn't drawn.)
+    for f in model.mates.iter().filter(|f| !f.suppressed) {
+        let shown = ids.contains(&f.id);
+        if !shown && !every {
+            continue;
+        }
+        let Some(m) = f.mate() else { continue };
         let Some(frame) = mate_frame(&flat, &asm.preview, f) else {
             continue;
         };
-        let ring = if sel.0 == Some(id) {
+        let color = if sel.0 == Some(f.id) {
             crate::parts::SELECTED
-        } else if hover.0 == Some(id) {
+        } else if hover.0 == Some(f.id) {
             crate::parts::HOVER
+        } else if errors.unsatisfied.contains_key(&f.id)
+            || errors.lost.contains_key(&f.id)
+            // (One on a suppressed instance has nothing to hold.)
+            || f
+                .instances()
+                .iter()
+                .any(|i| model.instance(*i).is_some_and(|x| x.suppressed))
+        {
+            MISS
         } else {
-            GLYPH
+            crate::sketch_draw::corner_mark()
         };
-        draw_glyph(&mut line, &mut halo, &view.view, &frame, ring);
+        draw_type(&mut line, &mut halo, &view.view, &frame, m.mate_type, color);
+        if shown {
+            let ring = if color == crate::sketch_draw::corner_mark() {
+                GLYPH
+            } else {
+                color
+            };
+            draw_glyph(&mut line, &mut halo, &view.view, &frame, ring);
+        }
+    }
+}
+
+/// The most mates an assembly draws every gizmo of.
+pub const MOST_GIZMOS: usize = 400;
+
+/// A mate's gizmo at its frame, sized in pixels: what its type leaves free. Fastened a crossed
+/// box; Revolute a ring about Z with its axis; Slider a block on a two-headed arrow; Cylindrical
+/// the ring on the arrow; Pin slot a pin in a slot along X; Planar a plate with arrows along X
+/// and Y; Ball three rings; Parallel two lines along Z; Tangent a circle on a line; Width a
+/// centre line between two walls.
+pub fn draw_type(
+    line: &mut Gizmos<ConnectorGizmos>,
+    halo: &mut Gizmos<ConnectorHaloGizmos>,
+    view: &crate::camera::ViewState,
+    f: &ConnectorFrame,
+    mate_type: MateType,
+    color: Color,
+) {
+    let s = view.scale;
+    let o = v3(f.origin);
+    let (x, z) = (v3(f.x).normalize_or_zero(), v3(f.z).normalize_or_zero());
+    let y = z.cross(x);
+    let at = |p: [f32; 3]| o + (x * p[0] + y * p[1] + z * p[2]) * s;
+    let under = Color::srgb_u8(0x22, 0x26, 0x2b);
+    let mut path = |pts: &[[f32; 3]]| {
+        for w in pts.windows(2) {
+            halo.line(at(w[0]), at(w[1]), under);
+            line.line(at(w[0]), at(w[1]), color);
+        }
+    };
+    // A circle of radius `r` about `c`, in the plane of the axes `u` and `v` (0 X, 1 Y, 2 Z).
+    let ring = |c: [f32; 3], u: usize, v: usize, r: f32| -> Vec<[f32; 3]> {
+        (0..=24)
+            .map(|k| {
+                let t = k as f32 / 24.0 * std::f32::consts::TAU;
+                let mut p = c;
+                p[u] += r * t.cos();
+                p[v] += r * t.sin();
+                p
+            })
+            .collect()
+    };
+    // A two-headed arrow along axis `u` through the origin, its heads in the plane with `v`.
+    let arrow = |u: usize, v: usize, half: f32| -> Vec<[f32; 3]> {
+        let p = |a: f32, b: f32| {
+            let mut q = [0.0; 3];
+            q[u] = a;
+            q[v] = b;
+            q
+        };
+        vec![
+            p(-half + 4.0, 3.0),
+            p(-half, 0.0),
+            p(-half + 4.0, -3.0),
+            p(-half, 0.0),
+            p(half, 0.0),
+            p(half - 4.0, 3.0),
+            p(half, 0.0),
+            p(half - 4.0, -3.0),
+        ]
+    };
+    let square = |r: f32| {
+        vec![
+            [-r, -r, 0.0],
+            [r, -r, 0.0],
+            [r, r, 0.0],
+            [-r, r, 0.0],
+            [-r, -r, 0.0],
+        ]
+    };
+    match mate_type {
+        MateType::Fastened => {
+            path(&square(7.0));
+            path(&[[-7.0, -7.0, 0.0], [7.0, 7.0, 0.0]]);
+            path(&[[-7.0, 7.0, 0.0], [7.0, -7.0, 0.0]]);
+        }
+        MateType::Revolute => {
+            path(&ring([0.0; 3], 0, 1, 8.0));
+            path(&[[0.0, 0.0, -12.0], [0.0, 0.0, 12.0]]);
+        }
+        MateType::Slider => {
+            path(&square(4.0));
+            path(&arrow(2, 0, 14.0));
+        }
+        MateType::Cylindrical => {
+            path(&ring([0.0; 3], 0, 1, 7.0));
+            path(&arrow(2, 0, 14.0));
+        }
+        MateType::PinSlot => {
+            let mut slot: Vec<[f32; 3]> = Vec::new();
+            for (cx, from) in [(8.0, -0.25), (-8.0, 0.25)] {
+                for k in 0..=12 {
+                    let t = (from + k as f32 / 24.0) * std::f32::consts::TAU;
+                    slot.push([cx + 4.5 * t.cos(), 4.5 * t.sin(), 0.0]);
+                }
+            }
+            slot.push(slot[0]);
+            path(&slot);
+            path(&ring([0.0; 3], 0, 1, 2.5));
+        }
+        MateType::Planar => {
+            path(&square(10.0));
+            path(&arrow(0, 1, 7.0));
+            path(&arrow(1, 0, 7.0));
+        }
+        MateType::Ball => {
+            path(&ring([0.0; 3], 0, 1, 8.0));
+            path(&ring([0.0; 3], 1, 2, 8.0));
+            path(&ring([0.0; 3], 2, 0, 8.0));
+        }
+        MateType::Parallel => {
+            path(&[[-3.5, 0.0, -11.0], [-3.5, 0.0, 11.0]]);
+            path(&[[3.5, 0.0, -11.0], [3.5, 0.0, 11.0]]);
+        }
+        MateType::Tangent => {
+            path(&ring([0.0, 6.0, 0.0], 0, 1, 6.0));
+            path(&[[-11.0, 0.0, 0.0], [11.0, 0.0, 0.0]]);
+        }
+        MateType::Width => {
+            path(&[[-9.0, -8.0, 0.0], [-9.0, 8.0, 0.0]]);
+            path(&[[9.0, -8.0, 0.0], [9.0, 8.0, 0.0]]);
+            path(&[[0.0, -5.0, 0.0], [0.0, 5.0, 0.0]]);
+            path(&arrow(0, 1, 9.0));
+        }
     }
 }
 
@@ -368,9 +532,7 @@ fn place_badges(
     mut commands: Commands,
     mut flat_cache: Local<FlatCache>,
 ) {
-    let model = doc
-        .as_ref()
-        .and_then(|d| d.active_element()?.assembly_model());
+    let model = doc.as_ref().and_then(|d| super::active_model(d));
     let ids = model
         .map(|m| visible(m, &d, &h, &hover))
         .unwrap_or_default();
@@ -384,8 +546,15 @@ fn place_badges(
         .map(|model| {
             ids.into_iter()
                 .filter_map(|id| {
-                    let k = model.mates.iter().position(|f| f.id == id)?;
-                    let f = &model.mates[k];
+                    let f = model.mate(id)?;
+                    // (Its place among the constraints with a glyph: a Fix has none.)
+                    let k = model
+                        .mates
+                        .iter()
+                        .filter(|f| {
+                            !matches!(f.kind, cadrs_core::assembly::mate::MateKind::Fix { .. })
+                        })
+                        .position(|f| f.id == id)?;
                     let frame = mate_frame(&flat, &asm.preview, f)?;
                     let at = rect.to_screen(view.view.project(super::connectors::v3(frame.origin)))
                         - rect.0.min

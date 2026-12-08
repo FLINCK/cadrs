@@ -74,6 +74,7 @@ pub fn icons() -> Vec<Def> {
         def("mass-properties", Solid, "Mass properties", mass_properties)
             .mono(super::mono::mass_properties),
         def("part", Solid, "Part", part).mono(super::mono::part),
+        def("part-derived", Solid, "Derived part", part_derived).mono(super::mono::part_derived),
         def("sketch", Solid, "Sketch", sketch).mono(super::mono::sketch),
         def("surface", Solid, "Surface", surface).mono(super::mono::surface),
     ]
@@ -1163,6 +1164,14 @@ fn mass_properties() -> Vec<String> {
 
 fn part() -> Vec<String> {
     els![cube((12.0, 12.0), 8.4)]
+}
+
+fn part_derived() -> Vec<String> {
+    // A part, and the arrow that brings it in from another studio.
+    els![
+        cube((13.6, 10.2), 6.9),
+        arrow(1.6, 20.4, 9.2, 15.4, 3.6, 3.4, ACCENT, ""),
+    ]
 }
 
 fn sketch() -> Vec<String> {

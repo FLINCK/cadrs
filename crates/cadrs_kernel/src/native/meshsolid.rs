@@ -146,6 +146,7 @@ pub fn mesh_solid(triangles: &[[P3; 3]], tol: f64) -> Result<Body, String> {
             for k in 0..3 {
                 let (a, b) = (tris[t][k], tris[t][(k + 1) % 3]);
                 let o = half[&(b, a)];
+                // (Coplanar: normals within 1 − cos 1e-10 of the seed's.)
                 if region[o] != usize::MAX || normals[o].dot(&n0) < 1.0 - 1e-10 {
                     continue;
                 }

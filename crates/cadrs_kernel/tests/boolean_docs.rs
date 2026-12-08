@@ -315,7 +315,7 @@ fn post_through_a_spindle_torus_wall() {
     run("drbrowns_cap", &["drbrowns_post"], BoolOp::Union, v);
 }
 
-/// A slab from offsetting SMLib's `offset_bracket2.smb` (its face 27, a cylinder, by 3.5): the
+/// A slab from offsetting a bracket's cylindrical face by 3.5: the
 /// bracket's edge there is a cubic 7e-4 off its cylinder (tolerance 1.4e-3), so the slab's rim
 /// is too. A box whose face y = 0 cuts the slab's outer cylinder at a glancing angle: the
 /// rim's crossing of that face lies 1.6e-3 along it from the plane–cylinder line, within the
@@ -398,7 +398,7 @@ fn drbrowns_window_across_a_torus_seam() {
     assert!(!hole_across_seam(b), "a hole straddles its face's seam");
 }
 
-/// Booleans with an empty operand (SMLib's 2D exclusive or of disjoint squares: the union less
+/// Booleans with an empty operand (a 2D exclusive or of disjoint squares: the union less
 /// their empty common part): A − ∅ = A ∪ ∅ = ∅ ∪ A = A, A ∩ ∅ = ∅ − A = ∅.
 #[test]
 fn empty_operands() {

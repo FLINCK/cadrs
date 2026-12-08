@@ -99,6 +99,11 @@ fn app_entries() -> Vec<MenuEntry> {
         MenuItem::new("app-report-problem", tr("crash-report-menu"))
             .icon("report-problem")
             .into(),
+        MenuEntry::Separator,
+        MenuItem::new("app-version", concat!("cadrs v", env!("CARGO_PKG_VERSION")))
+            .icon("info")
+            .disabled(true)
+            .into(),
     ]
 }
 

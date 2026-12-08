@@ -72,6 +72,10 @@ pub fn type_label(kind: &FeatureKind) -> &'static str {
         FeatureKind::FrameTrim(_) => "Frame trim",
         FeatureKind::CutList(_) => "Cut list",
         FeatureKind::Variable(_) => "Variable",
+        FeatureKind::Placed(p) => match p.target {
+            crate::assembly::placed::Placed::Instance(_) => "Instance",
+            crate::assembly::placed::Placed::Mate(_) => "Mate",
+        },
         FeatureKind::SheetMetalModel(_) => "Sheet metal model",
         FeatureKind::ModifyJoint(_) => "Modify joint",
         FeatureKind::SheetMetalLoft(_) => "Sheet metal loft",

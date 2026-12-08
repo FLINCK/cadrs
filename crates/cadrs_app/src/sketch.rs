@@ -31,7 +31,7 @@ use bevy::ui::{InteractionDisabled, UiTransform};
 use cadrs_core::commands::{
     AddSketch, DeleteFeature, ReplaceFeature, SetSketchImprinting, SetSketchPlane,
 };
-use cadrs_core::{ElementId, ElementKind, Feature, FeatureId};
+use cadrs_core::{ElementId, Feature, FeatureId};
 use cadrs_sketch::{ConstraintKind, PlaneRef};
 use cadrs_ui::ShortcutKey;
 use cadrs_ui::i18n::{tr, tr_with};
@@ -167,6 +167,9 @@ pub enum SketchTool {
     Text,
     Fillet,
     Chamfer,
+    /// The curvature-continuous fillet (Fillet ▾, #578): a corner with no jump in curvature
+    /// where it leaves its lines.
+    CurvatureFillet,
     Trim,
     /// Extend (X, Trim ▾): a line's or arc's end grows to the next curve (S17.3).
     Extend,
@@ -216,6 +219,7 @@ impl SketchTool {
             SketchTool::Text => "common-text",
             SketchTool::Fillet => "sketch-tool-fillet",
             SketchTool::Chamfer => "sketch-tool-chamfer",
+            SketchTool::CurvatureFillet => "sketch-tool-curvature-fillet",
             SketchTool::Trim => "sketch-tool-trim",
             SketchTool::Extend => "sketch-tool-extend",
             SketchTool::Split => "sketch-tool-split",
@@ -276,7 +280,7 @@ impl SketchTool {
             SketchTool::TangentArc | SketchTool::CenterArc => SketchTool::Arc,
             SketchTool::CircumscribedPolygon => SketchTool::Polygon,
             SketchTool::Bezier => SketchTool::Spline,
-            SketchTool::Chamfer => SketchTool::Fillet,
+            SketchTool::Chamfer | SketchTool::CurvatureFillet => SketchTool::Fillet,
             SketchTool::Slot => SketchTool::Offset,
             SketchTool::Extend | SketchTool::Split => SketchTool::Trim,
             SketchTool::CircularPattern => SketchTool::Pattern,
@@ -523,11 +527,7 @@ pub fn begin_sketch_on(world: &mut World, plane: Option<PlaneRef>) {
     let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() else {
         return;
     };
-    let Some(element) = doc
-        .active_element()
-        .filter(|e| matches!(e.kind, ElementKind::PartStudio { .. }))
-        .map(|e| e.id)
-    else {
+    let Some(element) = doc.active_element().filter(|e| e.is_studio()).map(|e| e.id) else {
         return;
     };
     let feature = FeatureId::new();
@@ -1005,7 +1005,7 @@ fn modeling_keys(
         }
         let part_studio = *kind == crate::viewport::ActiveKind::PartStudio;
         match k.shortcut_code() {
-            KeyCode::KeyS if shift && part_studio => commands.queue(begin_sketch),
+            KeyCode::KeyS if shift && kind.is_studio() => commands.queue(begin_sketch),
             KeyCode::Escape if !selection.0.is_empty() => selection.0.clear(),
             KeyCode::Delete | KeyCode::Backspace if part_studio => {
                 let features: Vec<FeatureId> = selection
@@ -1425,6 +1425,13 @@ fn tool_variants(family: SketchTool) -> &'static [Variant] {
                 Some(SketchTool::Chamfer),
                 "sketch-tool-chamfer",
                 "sketch-chamfer",
+                "",
+            ),
+            (
+                "sketch-variant-curvature-fillet",
+                Some(SketchTool::CurvatureFillet),
+                "sketch-tool-curvature-fillet",
+                "sketch-curvature-fillet",
                 "",
             ),
         ],
@@ -3349,6 +3356,7 @@ mod toolbar_tests {
             T::Point,
             T::Fillet,
             T::Chamfer,
+            T::CurvatureFillet,
             // T4.
             T::Trim,
             T::Extend,

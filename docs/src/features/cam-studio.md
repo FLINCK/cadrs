@@ -433,12 +433,12 @@ modelled, so picks land on them.
 ## Machine Builder
 
 The Machine Builder sets an assembly up as a machine a CAM Studio can use: you say where the
-tool and the work go on, and it reads the axes from the mates between them. Open it with the
+tool and the work go on, and it reads the axes from the constraints between them. Open it with the
 **Machine Builder** button at the right edge of an assembly's view.
 
 - **Mounts:** click **Tool mount** and pick a point on the spindle's nose, then **Table
   mount** and a point on the table.
-- **Axes:** a row for each mate that moves the tool or the table, with its name and a slider
+- **Axes:** a row for each constraint that moves the tool or the table, with its name and a slider
   to jog it.
 - **Actuators**, **Tool change**, **Enclosure** and **Controller** set up the rest.
 - **Issues** says what still keeps it from being a machine.
@@ -449,17 +449,17 @@ button beside a mount turns it round, and each mount shows as a triad in the vie
 appear once both mounts are set.
 
 An axis row shows whether it moves the **Tool** or the **Table**, its name in a program (X, Y,
-Z, A, B, C…), whether it is linear or rotary, and its mate; hovering the row highlights the
-mate's instances. The button at its end reverses the axis, so it counts the other way.
+Z, A, B, C…), whether it is linear or rotary, and its constraint; hovering the row highlights the
+constraint's instances. The button at its end reverses the axis, so it counts the other way.
 Expanding a row gives **Set zero here**, its **Home** (with **Set home here**), its travel in
-**Travel from** and **Travel to** or **From the mate's limits**, **Continuous** for a rotary
+**Travel from** and **Travel to** or **From the constraint's limits**, **Continuous** for a rotary
 axis without stops, and its **Rapid rate** and **Fastest feed**.
 
 Jogging moves the machine in the view only: nothing in the document changes. **Home** in the
 footer jogs every axis to its home, and **Reset pose** puts the assembly back as the document
 has it.
 
-- **Actuators:** the other mates that can move, such as a door or a tool magazine. **Add as
+- **Actuators:** the other constraints that can move, such as a door or a tool magazine. **Add as
   actuator** gives one a name and a slider, and **Add position here** names the place it is
   jogged to.
 - **Tool change:** **Set from current** takes the place the axes are jogged to as the tool
@@ -470,7 +470,7 @@ has it.
 - **Controller:** the catalogue machine the controller starts from, its **Controller** family,
   spindle, tool changer and post settings, as in a CAM Studio's machine dialog.
 - **Issues:** errors keep the assembly from being a machine; warnings say what the machine
-  leaves out. Click one to select the mates and instances it is about.
+  leaves out. Click one to select the constraints and instances it is about.
 
 ✓ is available once something has changed; it saves the machine as one undo step, and the
 panel stays open. Closing the

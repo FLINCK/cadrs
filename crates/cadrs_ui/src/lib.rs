@@ -141,7 +141,7 @@ pub use entry_list::{
 };
 pub use feature_dialog::{
     CollapsedDialogs, FeatureDialog, FeatureDialogAccept, FeatureDialogCancel, FeatureDialogFolded,
-    FeatureDialogState,
+    FeatureDialogState, PlainPanel, StaticDialog,
 };
 pub use file_picker::{
     FileGroup, FilePicked, FilePickerState, FilesPicked, open_file_picker,
@@ -150,7 +150,7 @@ pub use file_picker::{
 pub use float_bar::FloatBar;
 pub use floating_panel::{FloatingPanel, FloatingPanelBody, FloatingPanelClose, panel_caption};
 pub use grid_cell::{GridCell, GridCellCommit, GridCellEdit, GridCellState, focus_cell};
-pub use icon::{AlwaysColoured, Icon, IconAtlas, IconStyle, icon};
+pub use icon::{AlwaysColoured, Icon, IconAtlas, IconStyle, Inked, icon};
 pub use inline_edit::{
     DoubleClick, DoubleClickable, InlineEdit, InlineEditCancel, InlineEditCommit, InlineEditLabel,
     InlineEditOptions, begin_inline_edit,
@@ -230,6 +230,7 @@ pub use tooltip::{Tooltip, TooltipFigure, TooltipStyle};
 pub use tree::{TreeItem, TreeRowToggle, TreeRowToggled, TreeToggle, tree_guide};
 pub use variable_list::{
     ListedVariable, NewVariable, VariableList, VariableListNode, complete_variable, list_key,
+    set_variable_text,
 };
 pub use version_graph::{
     VersionGraph, VersionGraphNode, VersionGraphSelect, VersionNode, VersionNodeKind,
@@ -385,3 +386,8 @@ impl Plugin for CadrsUiPlugin {
             .add_systems(Update, i18n::retranslate);
     }
 }
+
+/// Another name a node answers to in scenario steps, beside its `Name`: a row's place in its
+/// list, which steps written before the row had a name of its own still use.
+#[derive(bevy::prelude::Component, Debug, Clone, PartialEq, Eq)]
+pub struct NameAlias(pub String);

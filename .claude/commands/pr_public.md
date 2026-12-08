@@ -1,4 +1,4 @@
-Handle a pull request from an outside contributor, start to finish: https://github.com/rvdende/cadrs/pull/$1
+Handle a pull request from an outside contributor, start to finish: https://github.com/netrondev/cadrs/pull/$1
 
 The goal is the fastest safe route to one of two ends: the contribution is merged, or the PR is
 closed with a reason its author can act on. Take the steps in order and stop at the first one
@@ -91,7 +91,8 @@ merged or closed before I answer.
 - **Merge**: push the fix-up commits to the contributor's branch if `maintainerCanModify`.
   If not, push the branch to `origin` under the same name, open a PR from it that says
   "Continues #$1 by @author", and close the original with a link to it. Wait for CI on the pushed
-  head; when it is green, `gh pr merge --merge` (merge commit, as the rest of main's history).
+  head; when it is green, `gh pr merge --merge` (it joins main's merge queue, which runs the checks
+  on the merged result and then merges it with a merge commit).
   A red check: fix it if it is the PR's, and push again.
 - **Request changes**: post the review with the list, and leave the PR open.
 - **Close**: post the comment, then `gh pr close`.

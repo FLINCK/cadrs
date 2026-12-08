@@ -110,7 +110,7 @@ fn one_chart(surf: &Surface, boundary: &[Vec<Arc>], cuts: &[Arc]) -> (Vec<Vec<Ar
         .collect();
     let tol = tol::REL_POINT * (1.0 + (hi - lo).norm());
     let meets = |v: usize, q: P2| ends.iter().any(|(w, p)| *w == v && (p - q).norm() <= tol);
-    let out_cuts = cuts
+    let mut placed: Vec<Option<Arc>> = cuts
         .iter()
         .map(|c| {
             let (s, e) = (c.uv_at(0.0), c.uv_at(1.0));
@@ -170,12 +170,58 @@ fn one_chart(surf: &Surface, boundary: &[Vec<Arc>], cuts: &[Arc]) -> (Vec<Vec<Ar
                 }
             }
             match best {
-                Some((n, du, dv)) if n > 0 => shifted(c, du, dv),
-                _ => {
-                    let (du, dv) = into_range(c.uv_at(0.5));
-                    shifted(c, du, dv)
-                }
+                Some((n, du, dv)) if n > 0 => Some(shifted(c, du, dv)),
+                _ => None,
             }
+        })
+        .collect();
+    // A cut that meets no boundary vertex of its own (the middle of a chain of cuts, joined at
+    // vertices inside the face) goes with the cuts it is joined to, onto the same turn: a
+    // helical strip's chain, one end of which meets the boundary five turns from where its
+    // middle was put, has to stay in one piece.
+    let mut at: std::collections::HashMap<usize, P2> = std::collections::HashMap::new();
+    for a in placed.iter().flatten() {
+        at.entry(a.v[0]).or_insert_with(|| a.uv_at(0.0));
+        at.entry(a.v[1]).or_insert_with(|| a.uv_at(1.0));
+    }
+    loop {
+        let mut moved = false;
+        for (i, c) in cuts.iter().enumerate() {
+            if placed[i].is_some() {
+                continue;
+            }
+            // Onto the turn where one of its ends meets a placed cut's end at the same vertex
+            // (a pole's or an apex's vertex has no one (u, v), and joins nothing).
+            let r = |x: f64, on: bool| if on { (x / TAU).round() * TAU } else { 0.0 };
+            let ends = [(c.v[0], c.uv_at(0.0)), (c.v[1], c.uv_at(1.0))];
+            let Some(d) = ends.iter().find_map(|(k, q)| {
+                let p = at.get(k)?;
+                let d = V2::new(
+                    r(p.x - q.x, periods[0].is_some()),
+                    r(p.y - q.y, periods[1].is_some()),
+                );
+                ((q + d - p).norm() <= tol).then_some(d)
+            }) else {
+                continue;
+            };
+            let a = shifted(c, d.x, d.y);
+            at.entry(a.v[0]).or_insert_with(|| a.uv_at(0.0));
+            at.entry(a.v[1]).or_insert_with(|| a.uv_at(1.0));
+            placed[i] = Some(a);
+            moved = true;
+        }
+        if !moved {
+            break;
+        }
+    }
+    let out_cuts = cuts
+        .iter()
+        .zip(placed)
+        .map(|(c, a)| {
+            a.unwrap_or_else(|| {
+                let (du, dv) = into_range(c.uv_at(0.5));
+                shifted(c, du, dv)
+            })
         })
         .collect();
     (loops, out_cuts)
@@ -277,7 +323,8 @@ pub fn split_face(surf: &Surface, flip: bool, boundary: &[Vec<Arc>], cuts: &[Arc
         }
         bb.diagonal().max(tol::ROUNDOFF)
     };
-    let ntol = (size * 1e-7).max(1e-7 * tol::small(size));
+    // Arc ends within a part in 10⁷ of the face are one node.
+    let ntol = (size * tol::REL_CONFUSION).max(tol::CONFUSION * tol::small(size));
     let mut nodes: Vec<(usize, P2)> = Vec::new();
     // One vertex's arcs meet in one node within a part in 10³ of the face in (u, v), their
     // p-curves ending a vertex tolerance apart (a face handed on by an earlier operation), but
@@ -440,6 +487,7 @@ pub fn split_face(surf: &Surface, flip: bool, boundary: &[Vec<Arc>], cuts: &[Arc
     for (k, &l) in lengths.iter().enumerate() {
         if alive[k] {
             for n in ends[k] {
+                // Arcs under a thousandth of the node's longest don't set its tie scale.
                 if l >= 1e-3 * longest[n] {
                     tie_scale[n] = tie_scale[n].min(l);
                 }
@@ -486,10 +534,10 @@ pub fn split_face(surf: &Surface, flip: bool, boundary: &[Vec<Arc>], cuts: &[Arc
         let d = node_scale * frac;
         let s1 = if d.is_finite() && d > ntol {
             at_dist(a, s > 0.5, d)
-        } else if s < 0.5 {
-            1e-4
         } else {
-            1.0 - 1e-4
+            // (Too short to measure along: a fixed fraction of the arc.)
+            let f = 1e-4;
+            if s < 0.5 { f } else { 1.0 - f }
         };
         let p1 = o(a.uv_at(s1));
         let d = p1 - p0;
@@ -497,15 +545,17 @@ pub fn split_face(surf: &Surface, flip: bool, boundary: &[Vec<Arc>], cuts: &[Arc
         if l > 0.0 { d / l } else { d }
     };
     let dir_at = |a: &Arc, s: f64, node: usize, frac: f64| dir_at_by(a, s, scale[node], frac);
+    // How far along an arc its first direction is taken, as a part of its node's scale.
+    const FIRST_STEP: f64 = 1e-3;
     let dep: Vec<V2> = arcs
         .iter()
         .enumerate()
-        .map(|(k, a)| dir_at(a, 0.0, ends[k][0], 1e-3))
+        .map(|(k, a)| dir_at(a, 0.0, ends[k][0], FIRST_STEP))
         .collect();
     let arr: Vec<V2> = arcs
         .iter()
         .enumerate()
-        .map(|(k, a)| -dir_at(a, 1.0, ends[k][1], 1e-3))
+        .map(|(k, a)| -dir_at(a, 1.0, ends[k][1], FIRST_STEP))
         .collect();
     // Secondary directions (further along) for ties, the way in measured as far along as the
     // ways out: compared with the way in at its first step, a way out further along turns by
@@ -659,7 +709,7 @@ pub fn split_face(surf: &Surface, flip: bool, boundary: &[Vec<Arc>], cuts: &[Arc
         // loop is a slit in the face it lies in, a hole of no area.
         let pts = poly(&lp);
         let a = loop_area(&lp, &pts);
-        if a.abs() < size * size * 1e-14 {
+        if a.abs() < size * size * tol::EXACT {
             if slits && lp.iter().all(|&k| arcs[k].cut) {
                 holes.push((lp, pts));
             }
@@ -761,6 +811,96 @@ mod tests {
         let mut loops: Vec<usize> = r.faces.iter().map(|f| f.len()).collect();
         loops.sort();
         assert_eq!(loops, vec![1, 2]);
+    }
+
+    /// A cylinder face that is a helical strip over two turns (a thread's root), cut straight
+    /// across its second turn by a chain of three cuts joined at two vertices inside the face,
+    /// the middle one meeting no boundary vertex, all three with p-curves in the first turn's
+    /// chart: the chain goes onto the second turn as one and cuts the strip in two. (The
+    /// middle cut stayed on the first turn, the chain broke and the strip stayed whole: a
+    /// thread tapped beside another thread boolean left an open shell.)
+    #[test]
+    fn chain_of_cuts_across_a_later_turn_of_a_strip() {
+        // With the cylinder's seam (its parameter origin) at several angles, and at a tenth and
+        // ten times the size.
+        for seam_deg in [0.0f64, 90.0, 137.0, 251.0] {
+            for scale in [1.0, 0.1, 10.0] {
+                chain_of_cuts_on_strip(seam_deg.to_radians(), scale);
+            }
+        }
+    }
+
+    fn chain_of_cuts_on_strip(seam: f64, scale: f64) {
+        // (u, v) as the strip lies with its seam at `seam`, v scaled.
+        let line =
+            |o: (f64, f64), d: (f64, f64)| line((o.0 + seam, o.1 * scale), (d.0, d.1 * scale));
+        let surf = Surface::Cylinder {
+            f: Frame::from_z(P3::origin(), V3::z()),
+            r: scale,
+        };
+        let arc = |edge, cut, pc, v: [usize; 2]| Arc {
+            edge,
+            fwd: true,
+            pc,
+            t: [0.0, 1.0],
+            v,
+            cut,
+            deg: false,
+        };
+        let (rise, width) = (0.1, 0.5);
+        let end = 2.0 * TAU;
+        // Where the chain crosses the strip: the second turn.
+        let u = TAU + 1.0;
+        let (bottom, top) = (rise * u, rise * u + width);
+        // Counter-clockwise: the bottom edge (split at the chain's foot), the strip's far end,
+        // the top edge (split at the chain's head), the near end.
+        let boundary = vec![vec![
+            arc(0, false, line((0.0, 0.0), (u, bottom)), [0, 4]),
+            arc(
+                1,
+                false,
+                line((u, bottom), (end - u, rise * (end - u))),
+                [4, 1],
+            ),
+            arc(2, false, line((end, rise * end), (0.0, width)), [1, 2]),
+            arc(
+                3,
+                false,
+                line(
+                    (end, rise * end + width),
+                    (u - end, top - rise * end - width),
+                ),
+                [2, 5],
+            ),
+            arc(4, false, line((u, top), (-u, -rise * u)), [5, 3]),
+            arc(5, false, line((0.0, width), (0.0, -width)), [3, 0]),
+        ]];
+        // The chain's p-curves a turn short of where it crosses.
+        let x = u - TAU;
+        let cuts = [
+            arc(6, true, line((x, bottom), (0.0, 0.15)), [4, 6]),
+            arc(7, true, line((x, bottom + 0.15), (0.0, 0.2)), [6, 7]),
+            arc(
+                8,
+                true,
+                line((x, bottom + 0.35), (0.0, width - 0.35)),
+                [7, 5],
+            ),
+        ];
+        let r = split_face(&surf, false, &boundary, &cuts);
+        assert_eq!(r.faces.len(), 2);
+        // Each face's loop is closed in (u, v): the chain's cuts are on one turn.
+        for l in r.faces.iter().flatten() {
+            for (a, b) in l.iter().zip(l.iter().cycle().skip(1)) {
+                let gap = (a.uv_at(1.0) - b.uv_at(0.0)).norm();
+                assert!(
+                    gap < tol::ROUNDOFF,
+                    "arc {} to arc {}: {gap}",
+                    a.edge,
+                    b.edge
+                );
+            }
+        }
     }
 
     /// One vertex's p-curves ending a hair apart in (u, v) (within the vertex's tolerance, as a

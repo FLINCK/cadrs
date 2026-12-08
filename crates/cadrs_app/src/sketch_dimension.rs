@@ -36,7 +36,7 @@ use cadrs_ui::i18n::{tr, tr_with};
 use cadrs_ui::inline_edit::DOUBLE_CLICK_TIME;
 use cadrs_ui::{
     DimEdit, DimEditBox, DimEditCancel, DimEditCommit, DimEditPreview, ListedVariable, NewVariable,
-    Theme, VariableList,
+    Theme,
 };
 
 use crate::sketch::{ActiveSketchTool, PartStudioMode, SketchSession, SketchTool};
@@ -801,11 +801,11 @@ fn listed_variables(world: &World) -> Vec<ListedVariable> {
         .collect()
 }
 
-/// New variable… in the value editor: a Variable holding the dimension's value, inserted above
-/// the sketch (so the sketch can use it), and its name put in the editor.
+/// New variable… in the value editor: the Variable dialog on a Variable holding the dimension's
+/// value, to go above the sketch (so the sketch can use it) with its name in the editor.
 fn on_new_variable(ev: On<NewVariable>, mut commands: Commands) {
     let field = ev.entity;
-    let wanted = ev.name.clone();
+    let ev = ev.event().clone();
     commands.queue(move |world: &mut World| {
         let Some(open) = world.resource::<DimensionEditor>().open else {
             return;
@@ -822,25 +822,13 @@ fn on_new_variable(ev: On<NewVariable>, mut commands: Commands) {
         };
         let u = world.resource::<crate::WorkspaceUnits>().0;
         let q = d.kind.quantity();
-        let name = crate::variables_ui::free_name(world, element, &wanted);
         let var_type = match q {
             units::Quantity::Length => cadrs_core::variables::VariableType::Length,
             units::Quantity::Angle => cadrs_core::variables::VariableType::Angle,
             units::Quantity::Count => cadrs_core::variables::VariableType::Number,
         };
-        let v = cadrs_core::variables::VariableFeature::typed(
-            var_type,
-            &name,
-            &u.with_unit(d.value, q),
-        );
-        if !crate::variables_ui::insert_variable_above(world, element, feature, v) {
-            return;
-        }
-        let listed = listed_variables(world);
-        if let Some(mut list) = world.get_mut::<VariableList>(field) {
-            list.variables = listed;
-        }
-        cadrs_ui::complete_variable(world, field, &name);
+        let expr = u.with_unit(d.value, q);
+        crate::variables_ui::begin_new_variable(world, (element, feature), &ev, var_type, &expr);
     });
 }
 

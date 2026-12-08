@@ -54,8 +54,7 @@ fn turns(s: &Surface) -> bool {
         } => {
             let (a, z) = n.range();
             let (t0, t1) = (c.tangent(a), c.tangent(z));
-            crate::native::pcurve::closed_periods(s)[0].is_some()
-                && t0.angle(&t1) < tol::ANGULAR_POINT
+            crate::native::pcurve::closed_periods(s)[0].is_some() && t0.angle(&t1) < tol::TANGENT
         }
         Surface::Extrusion { c, .. } => c.is_periodic(),
         _ => false,
@@ -149,7 +148,7 @@ pub(super) fn turned(
     // that varies must still run the way its edge did.
     let length = |b: &Body, es: &[RadiusLaw]| es.iter().map(|l| ed_len(b, l.0)).sum::<f64>();
     let (was, is) = (length(b, laws), length(nb, &out.laws));
-    if (was - is).abs() > 1e-6 * was {
+    if (was - is).abs() > tol::REL_POINT * was {
         return None;
     }
     for (i, l) in out.laws.iter().enumerate() {
@@ -188,7 +187,7 @@ fn turn(b: &mut Body, fi: usize, s: usize, picked: &[usize]) -> Option<()> {
     let (ua, ub) = (u_at(&s1[0], 0.5), u_at(&s2[0], 0.5));
     let w = ub - ua;
     let period = crate::native::pcurve::closed_periods(&f.surf)[0]?;
-    if (w.abs() - period).abs() > 1e-6 * period {
+    if (w.abs() - period).abs() > tol::REL_POINT * period {
         return None;
     }
     // Where edges cross u (or a turn from it): the edge and its parameter.
@@ -240,6 +239,7 @@ fn turn(b: &mut Body, fi: usize, s: usize, picked: &[usize]) -> Option<()> {
     let mut gaps: Vec<(f64, f64)> = at
         .windows(2)
         .map(|g| (g[1] - g[0], 0.5 * (g[0] + g[1])))
+        // Gaps under this fraction of the period are slivers, not room for the seam.
         .filter(|g| g.0 > 1e-4 * period)
         .collect();
     gaps.sort_by(|x, y| y.0.total_cmp(&x.0));

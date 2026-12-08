@@ -1575,7 +1575,9 @@ fn a_lofted_frustum_rounds_and_shells_as_the_drafted_one() {
                         sound(&k, s, &what);
                         let v = volume(&k, s);
                         let want = *got.get_or_insert(v);
-                        close(v, want, 1e-7 * want, &what);
+                        // (1e-6: one way's walls may be the body grown whole, its rounds exact,
+                        // the other's united from pieces, whose tubes are fitted.)
+                        close(v, want, 1e-6 * want, &what);
                     }
                 }
             }

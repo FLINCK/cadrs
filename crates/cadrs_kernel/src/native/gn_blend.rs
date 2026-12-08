@@ -18,7 +18,13 @@
 
 use super::math::*;
 use super::nurbs::{H, NurbsCurve};
+use super::tol;
 use crate::{KernelError, Result};
+
+/// The top of a thumbweight's bracket: just under 1, where the section degenerates to its legs.
+const W_TOP: f64 = 1.0 - tol::ROUNDOFF;
+/// A bisection of `w` stops when its bracket is this share of `1 − w` (rounding).
+const BISECT_STOP: f64 = tol::STALL;
 
 /// A polynomial in the power basis, lowest coefficient first.
 type Poly = Vec<f64>;
@@ -171,7 +177,7 @@ pub fn center_w(alpha: f64, d: f64, center: f64) -> Result<f64> {
             "The blend's centre radius must be positive".into(),
         ));
     }
-    let (mut lo, mut hi) = (-1.0f64, 1.0 - 1e-9);
+    let (mut lo, mut hi) = (-1.0f64, W_TOP);
     if center_radius(hi, alpha, d)? > center {
         return Err(KernelError::InvalidParameter(format!(
             "no blend section between these faces curves as tightly as a centre radius of {center}"
@@ -195,7 +201,7 @@ pub fn center_w(alpha: f64, d: f64, center: f64) -> Result<f64> {
         } else {
             hi = mid;
         }
-        if hi - lo <= 1e-15 * (1.0 - lo) {
+        if hi - lo <= BISECT_STOP * (1.0 - lo) {
             break;
         }
     }
@@ -245,7 +251,7 @@ pub fn equal_area_w(alpha: f64) -> Result<f64> {
     }
     let c = 1.0 / (alpha / 2.0).tan();
     let target = (c - (PI - alpha) / 2.0) / (c * (alpha / 2.0).cos().powi(2));
-    let (mut lo, mut hi) = (-1.0f64, 1.0 - 1e-9);
+    let (mut lo, mut hi) = (-1.0f64, W_TOP);
     let mut steps = 0;
     while area_share(lo) < target {
         hi = lo;
@@ -264,7 +270,7 @@ pub fn equal_area_w(alpha: f64) -> Result<f64> {
         } else {
             hi = mid;
         }
-        if hi - lo <= 1e-15 * (1.0 - lo) {
+        if hi - lo <= BISECT_STOP * (1.0 - lo) {
             break;
         }
     }

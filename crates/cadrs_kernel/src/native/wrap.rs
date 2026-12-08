@@ -13,6 +13,7 @@ use super::kernel::NativeKernel;
 use super::math::*;
 use super::nurbs::NurbsCurve;
 use super::surface::Surface;
+use super::tol;
 use super::topo::{Body, Coedge, Face, Shell};
 use crate::*;
 
@@ -42,7 +43,7 @@ pub fn wrap_sheet(k: &mut NativeKernel, spec: &WrapSheetSpec) -> Result<OpResult
     let (f, r) = (*f, *r);
     let a = spec
         .axis
-        .try_normalize(1e-12)
+        .try_normalize(tol::DEGENERATE)
         .ok_or_else(|| bad("The wrap's axis has no direction"))?;
     // The rolled plane's (s, z) in the cylinder's (u, v): u turns the way s runs (counter-
     // clockwise about `axis`), v along it.
@@ -55,7 +56,8 @@ pub fn wrap_sheet(k: &mut NativeKernel, spec: &WrapSheetSpec) -> Result<OpResult
 
     let mut sheet = Body::default();
     let size = b.bbox().diagonal().max(1.0);
-    let merge = 1e-7 * size;
+    // Vertices of the rolled regions this close (relative to the body) are one.
+    let merge = tol::REL_CONFUSION * size;
     let vertex = |sheet: &mut Body, p: P3| -> usize {
         match (0..sheet.verts.len()).find(|&i| (sheet.verts[i].p - p).norm() <= merge) {
             Some(i) => i,
@@ -125,7 +127,8 @@ pub fn wrap_sheet(k: &mut NativeKernel, spec: &WrapSheetSpec) -> Result<OpResult
         faces: (0..sheet.faces.len()).collect(),
         closed: false,
     });
-    sheet.fit_tolerances(1e-4 * size);
+    // The most an edge's or vertex's tolerance may grow to hold the fitted curves' gaps.
+    sheet.fit_tolerances(tol::fit_cap_fitted(size));
     let issues = sheet.check();
     if !issues.is_empty() {
         return Err(KernelError::InvalidResult {

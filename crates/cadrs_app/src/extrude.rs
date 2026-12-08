@@ -28,7 +28,7 @@ use bevy::prelude::*;
 use bevy::ui::UiTransform;
 use cadrs_core::commands::{AddExtrude, DeleteFeature, ReplaceFeature, SetExtrude};
 use cadrs_core::document::{BooleanOp, DirectionRef, EdgeRef, EndType, FaceRef, UpTo, VertexRef};
-use cadrs_core::{ElementId, ElementKind, ExtrudeFeature, Feature, FeatureId, PartId, RegionRef};
+use cadrs_core::{ElementId, ExtrudeFeature, Feature, FeatureId, PartId, RegionRef};
 use cadrs_sketch::units::Quantity;
 use cadrs_ui::ShortcutKey;
 use cadrs_ui::i18n::{tr, tr_with};
@@ -201,11 +201,7 @@ pub fn begin_extrude(world: &mut World) {
     let Some(doc) = world.get_resource::<ActiveDocument>() else {
         return;
     };
-    let Some(element) = doc
-        .active_element()
-        .filter(|e| matches!(e.kind, ElementKind::PartStudio { .. }))
-        .map(|e| e.id)
-    else {
+    let Some(element) = doc.active_element().filter(|e| e.is_studio()).map(|e| e.id) else {
         return;
     };
     // Planar part faces, sketch regions and sketches selected before: they are what it
@@ -292,13 +288,15 @@ fn preselected(world: &World) -> Option<Preselected> {
                 let Some(i) = p.solid.faces.iter().position(|f| f.name == face) else {
                     continue;
                 };
-                if p.solid.faces[i].plane.is_none() {
-                    continue;
-                }
-                let (Some(seed), Some(n)) = (p.solid.face_point(i), p.solid.face_normal(i)) else {
+                let Some(seed) = p.solid.face_point(i) else {
                     continue;
                 };
-                probes.push((v(seed), v(n).normalize_or_zero()));
+                // (A curved face has no one side to look beyond.)
+                if p.solid.faces[i].plane.is_some()
+                    && let Some(n) = p.solid.face_normal(i)
+                {
+                    probes.push((v(seed), v(n).normalize_or_zero()));
+                }
                 out.faces.push(FaceRef { part, face, seed });
             }
             Pick::Region(sketch, index) => {
@@ -836,7 +834,7 @@ fn take_pick_inner(world: &mut World, field: ExtrudeField, pick: Pick) -> Option
         (ExtrudeField::Input, Pick::Region(sketch, index)) => toggle_region(world, sketch, index),
         (ExtrudeField::Input, Pick::Feature(sketch)) => toggle_sketch(world, sketch),
         (ExtrudeField::Input, Pick::Face(_, face)) if !own(face.op) => {
-            let (r, true) = picked.face? else { return None };
+            let (r, _) = picked.face?;
             let mut e = params(world)?;
             let label = if let Some(i) = e.faces.iter().position(|f| f.face == face) {
                 e.faces.remove(i);
@@ -1152,26 +1150,14 @@ fn extrude_keys(
             continue;
         }
         match k.shortcut_code() {
-            KeyCode::KeyE
-                if shift
-                    && session.is_none()
-                    && *kind == crate::viewport::ActiveKind::PartStudio =>
-            {
+            KeyCode::KeyE if shift && session.is_none() && kind.is_studio() => {
                 commands.queue(begin_extrude)
             }
-            KeyCode::KeyW
-                if shift
-                    && session.is_none()
-                    && *kind == crate::viewport::ActiveKind::PartStudio =>
-            {
+            KeyCode::KeyW if shift && session.is_none() && kind.is_studio() => {
                 commands.queue(crate::revolve::begin_revolve)
             }
             // P3.6: Shift+F, Fillet.
-            KeyCode::KeyF
-                if shift
-                    && session.is_none()
-                    && *kind == crate::viewport::ActiveKind::PartStudio =>
-            {
+            KeyCode::KeyF if shift && session.is_none() && kind.is_studio() => {
                 commands.queue(|world: &mut World| {
                     crate::applied::begin(world, crate::applied::AppliedKind::Fillet)
                 })

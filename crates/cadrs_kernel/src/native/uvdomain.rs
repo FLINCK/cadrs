@@ -13,8 +13,8 @@ pub struct FaceDomain<'a> {
     pub polys: &'a [Vec<P2>],
     pub ub: (f64, f64),
     pub vb: (f64, f64),
-    /// Loops that enclose no area (slits only: a seam and a cut, as some SMLib files bound a
-    /// whole sphere) bound the whole of their box, as SMLib reads them.
+    /// Loops that enclose no area (slits only: a seam and a cut, as some files bound a
+    /// whole sphere) bound the whole of their box.
     pub whole: bool,
 }
 

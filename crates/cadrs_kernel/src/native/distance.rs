@@ -1,6 +1,5 @@
 //! Minimum and maximum distances between points, edges, faces and bodies, with the points
-//! where they are reached (SMLib's `SmTopologySolver::BrepBrepSolve` with `SM_SO_MINIMIZE` and
-//! `SM_SO_MAXIMIZE`).
+//! where they are reached.
 //!
 //! An entity is cut into pieces of each dimension: a face is its surface over its trimmed
 //! domain, its edges' curves and its vertices; an edge is its curve and its end vertices; a
@@ -395,7 +394,7 @@ fn polish(pa: &Piece, xa: X, pb: &Piece, xb: X, sense: Sense) -> Option<(f64, X,
     let f = |xa: &X, xb: &X| sg * 0.5 * (jet(pa, xa).p - jet(pb, xb).p).norm_squared();
     let (mut xa, mut xb) = (clamp(pa, &xa), clamp(pb, &xb));
     let mut fx = f(&xa, &xb);
-    let mut lambda = 1e-6;
+    let mut lambda = 1e-6; // the damping to start
     for _ in 0..60 {
         let (ja, jb) = (jet(pa, &xa), jet(pb, &xb));
         let n = ja.n + jb.n;
@@ -439,8 +438,8 @@ fn polish(pa: &Piece, xa: X, pb: &Piece, xb: X, sense: Sense) -> Option<(f64, X,
             let fn_ = f(&na, &nb);
             if fn_ <= fx {
                 let tiny = (0..2).all(|k| {
-                    (na[k] - xa[k]).abs() <= 1e-15 * (1.0 + xa[k].abs())
-                        && (nb[k] - xb[k]).abs() <= 1e-15 * (1.0 + xb[k].abs())
+                    (na[k] - xa[k]).abs() <= tol::STALL * (1.0 + xa[k].abs())
+                        && (nb[k] - xb[k]).abs() <= tol::STALL * (1.0 + xb[k].abs())
                 });
                 xa = na;
                 xb = nb;
@@ -799,14 +798,14 @@ fn seed_at(p: &Piece, bit: &Bit, q: &P3) -> X {
             // Into the face's range a period at a time (a projection gives (−π, π]).
             let into = |x: f64, (lo, hi): (f64, f64), periodic: bool| {
                 let p = std::f64::consts::TAU;
-                if !periodic || hi - lo > p + 1e-9 {
+                if !periodic || hi - lo > p + tol::ANGULAR {
                     return x;
                 }
                 let mut x = x;
-                while x < lo - 1e-12 {
+                while x < lo - tol::ANGULAR_FINE {
                     x += p;
                 }
-                while x > hi + 1e-12 {
+                while x > hi + tol::ANGULAR_FINE {
                     x -= p;
                 }
                 x
@@ -826,11 +825,11 @@ fn seam_twins(p: &Piece, x: X) -> [Option<X>; 4] {
     if let Piece::Face { dom, .. } = p {
         let tau = std::f64::consts::TAU;
         let twin = |x: f64, (lo, hi): (f64, f64), periodic: bool| -> Option<f64> {
-            if !periodic || ((hi - lo) - tau).abs() > 1e-9 {
+            if !periodic || ((hi - lo) - tau).abs() > tol::ANGULAR {
                 None
-            } else if (x - lo).abs() <= 1e-9 {
+            } else if (x - lo).abs() <= tol::ANGULAR {
                 Some(hi)
-            } else if (x - hi).abs() <= 1e-9 {
+            } else if (x - hi).abs() <= tol::ANGULAR {
                 Some(lo)
             } else {
                 None
@@ -1146,7 +1145,7 @@ fn canonical_turn(
             None => faces.iter().find_map(|f| f.surf.frame().copied()),
         }
     })?;
-    let aligned = |v: &V3| v.amax() > 1.0 - 1e-12;
+    let aligned = |v: &V3| v.amax() > 1.0 - tol::ANGULAR_FINE;
     if aligned(&f.x) && aligned(&f.y) && aligned(&f.z) {
         return None;
     }
@@ -1356,7 +1355,7 @@ fn held_between_cores(
                 let w = p - q;
                 let (aa, bb, cc, dd, ee) = (u.dot(&u), u.dot(&v), v.dot(&v), u.dot(&w), v.dot(&w));
                 let den = aa * cc - bb * bb;
-                if den <= 1e-12 * aa * cc {
+                if den <= tol::ANGULAR_FINE * aa * cc {
                     // Parallel: any foot of one on the other; the middle of where both boxes
                     // reach along them is asked below.
                     (p, q + v * (p - q).dot(&v) / cc)
@@ -1375,7 +1374,7 @@ fn held_between_cores(
             // Parallel axes: their nearest points taken at the middle of the span the two
             // boxes share along them.
             if let (Some(u), Some(v)) = (ua, ub)
-                && u.normalize().cross(&v.normalize()).norm() <= 1e-9
+                && u.normalize().cross(&v.normalize()).norm() <= tol::ANGULAR
             {
                 let u = u.normalize();
                 let span = |bb: &super::math::Bbox| {
@@ -1589,6 +1588,10 @@ fn point_line_or_circle(
     })
 }
 
+/// How far inside its loops a point must be for the closed forms: 1e-5, squared as
+/// [`super::classify::in_face`] takes it.
+const CLEAR_SQ: f64 = 1e-10;
+
 fn analytic_nearest(
     k: &super::NativeKernel,
     a: &crate::DistanceTarget,
@@ -1668,7 +1671,7 @@ fn analytic_nearest(
         let polys = &en.polys()[fi];
         let mut inside = false;
         for uv in periodic_candidates(&f.surf, u, v, polys) {
-            match in_face(polys, &f.surf, uv, 1e-10) {
+            match in_face(polys, &f.surf, uv, CLEAR_SQ) {
                 InFace::Inside => {
                     inside = true;
                     let q = f.surf.eval(uv.x, uv.y);
@@ -1751,13 +1754,13 @@ fn point_on_face(
     let (u, v) = face.surf.project(&p, None);
     let q = face.surf.eval(u, v);
     let d = (q - p).norm();
-    if !(d <= 1e-9) {
+    if !(d <= tol::ROUNDOFF) {
         return None;
     }
-    // (Clear of the loops by 1e-5, past the polygons' sampling error, else the general
-    // measure: in_face's tolerance is the squared distance.)
+    // (Clear of the loops ([`CLEAR_SQ`]), past the polygons' sampling error, else the general
+    // measure.)
     let polys = &en.polys()[fi];
-    if super::classify::in_face(polys, &face.surf, P2::new(u, v), 1e-10)
+    if super::classify::in_face(polys, &face.surf, P2::new(u, v), CLEAR_SQ)
         != super::classify::InFace::Inside
     {
         return None;

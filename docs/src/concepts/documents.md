@@ -13,7 +13,7 @@ creates a new one:
   so parts that depend on each other (a lid that fits its box) are designed together, from the
   same sketches.
 - **Assembly:** instances of parts, from this document's Part Studios or from other documents,
-  positioned with mates. An assembly can contain other assemblies.
+  positioned with constraints. An assembly can contain other assemblies.
 - **Drawing:** sheets with views of a Part Studio or an Assembly, dimensions, notes and tables.
 - **Variable Studio:** variables that other tabs can use in their dimensions.
 

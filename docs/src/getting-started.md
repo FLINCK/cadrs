@@ -11,16 +11,16 @@ or Safari. The browser version has no MCP server for AI assistants and no SpaceM
 
 ## Installing a release
 
-Each [release on GitHub](https://github.com/rvdende/cadrs/releases) has a file for each system.
+Each [release on GitHub](https://github.com/netrondev/cadrs/releases) has a file for each system.
 The newest release's are also at these addresses:
 
 | System | File | Needs |
 | --- | --- | --- |
-| Windows | [cadrs-x86_64-windows.zip](https://github.com/rvdende/cadrs/releases/latest/download/cadrs-x86_64-windows.zip) | Windows 10 or 11, x86_64 |
-| macOS | [cadrs-aarch64-macos.dmg](https://github.com/rvdende/cadrs/releases/latest/download/cadrs-aarch64-macos.dmg) | macOS 11 or newer, Apple silicon (M1 and later) |
-| macOS | [cadrs-x86_64-macos.dmg](https://github.com/rvdende/cadrs/releases/latest/download/cadrs-x86_64-macos.dmg) | macOS 11 or newer, an Intel Mac |
-| Linux | [cadrs-x86_64-linux.tar.gz](https://github.com/rvdende/cadrs/releases/latest/download/cadrs-x86_64-linux.tar.gz) | x86_64 with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 or newer), a Vulkan driver |
-| Linux | [cadrs-x86_64.AppImage](https://github.com/rvdende/cadrs/releases/latest/download/cadrs-x86_64.AppImage) | The same, as one file |
+| Windows | [cadrs-x86_64-windows.zip](https://github.com/netrondev/cadrs/releases/latest/download/cadrs-x86_64-windows.zip) | Windows 10 or 11, x86_64 |
+| macOS | [cadrs-aarch64-macos.dmg](https://github.com/netrondev/cadrs/releases/latest/download/cadrs-aarch64-macos.dmg) | macOS 11 or newer, Apple silicon (M1 and later) |
+| macOS | [cadrs-x86_64-macos.dmg](https://github.com/netrondev/cadrs/releases/latest/download/cadrs-x86_64-macos.dmg) | macOS 11 or newer, an Intel Mac |
+| Linux | [cadrs-x86_64-linux.tar.gz](https://github.com/netrondev/cadrs/releases/latest/download/cadrs-x86_64-linux.tar.gz) | x86_64 with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 or newer), a Vulkan driver |
+| Linux | [cadrs-x86_64.AppImage](https://github.com/netrondev/cadrs/releases/latest/download/cadrs-x86_64.AppImage) | The same, as one file |
 
 - **Windows and Linux:** unpack the archive and run `cadrs.exe` (Windows) or `cadrs` (Linux),
   keeping the `libraries` folder next to it. Nothing else needs installing. The Windows build

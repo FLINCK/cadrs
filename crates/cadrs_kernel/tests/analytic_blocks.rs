@@ -5,6 +5,7 @@
 
 use std::f64::consts::{PI, SQRT_2};
 
+use cadrs_kernel::native::boolean::boolean_with;
 use cadrs_kernel::native::kernel::NativeKernel;
 use cadrs_kernel::native::topo::CheckLevel;
 use cadrs_kernel::*;
@@ -1109,6 +1110,175 @@ fn two_overlapping_cubes_united() {
     );
 }
 
+/// Two pads of one thickness side by side on a plane. The first's outline has a corner of no
+/// angle: an arc (r 20) leaves the end of its straight side tangent to it, the corner a hair
+/// past the point of tangency as a sketch solver leaves it (0.04 µm along, so the side is a
+/// chord of the arc 4·10⁻¹¹ deep). The second lies against that side and runs on past the
+/// corner. They only touch, so the union's volume is the sum of the two.
+#[test]
+fn a_pad_against_the_side_an_arc_leaves_tangent_to_it() {
+    let (r, hair) = (20.0_f64, 2e-6_f64);
+    // The arc from the corner, a `hair` past the lowest point of the circle about (0, r), up
+    // to the left as far as y = r/2 (a sixth of a turn).
+    let on_arc = |a: f64| Point2::new(r * a.cos(), r + r * a.sin());
+    let (corner, end) = (on_arc(hair - PI / 2.0), on_arc(-5.0 * PI / 6.0));
+    let line = |a: Point2<f64>, b: Point2<f64>| Curve2::Line { a, b, source: None };
+    let arched = || {
+        let low = Point2::new(-25.0, 0.0);
+        let high = Point2::new(-25.0, r / 2.0);
+        Loop {
+            curves: vec![
+                line(low, corner),
+                Curve2::Arc {
+                    center: Point2::new(0.0, r),
+                    radius: r,
+                    start_angle: hair - PI / 2.0,
+                    sweep: -(PI / 3.0 + hair),
+                    source: None,
+                },
+                line(end, high),
+                line(high, low),
+            ],
+        }
+    };
+    // The second pad, under the side: its top edge in one piece, or in two with a vertex at
+    // the corner.
+    let under = |with_corner: bool| {
+        let c = [
+            Point2::new(-25.0, 0.0),
+            Point2::new(-25.0, -10.0),
+            Point2::new(30.0, -10.0),
+            Point2::new(30.0, corner.y),
+        ];
+        let mut curves: Vec<Curve2> = (0..3).map(|i| line(c[i], c[i + 1])).collect();
+        if with_corner {
+            curves.push(line(c[3], corner));
+            curves.push(line(corner, c[0]));
+        } else {
+            curves.push(line(c[3], c[0]));
+        }
+        Loop { curves }
+    };
+    // The first pad is the 25 × 10 rectangle less the half of the circle's segment under
+    // y = r/2 (angle 2π/3) left of x = 0; the second is 55 × 10; both 1 thick.
+    let want = 250.0 - r * r / 4.0 * (2.0 * PI / 3.0 - (2.0 * PI / 3.0).sin()) + 550.0;
+    let cases: [([f64; 3], f64, f64, [f64; 3]); 5] = [
+        ([0.0, 0.0, 1.0], 0.0, 1.0, [0.0, 0.0, 0.0]),
+        ([1.0, 2.0, 3.0], 0.7, 1.0, [13.0, -41.0, 77.0]),
+        ([-2.0, 1.0, 0.5], 2.4, 1.0, [-300.0, 5.0, 120.0]),
+        ([1.0, 2.0, 3.0], 0.7, 0.1, [1.3, -4.1, 7.7]),
+        ([-2.0, 1.0, 0.5], 2.4, 10.0, [130.0, -410.0, 770.0]),
+    ];
+    for with_corner in [true, false] {
+        for (axis, angle, scale, shift) in cases {
+            let mut k = NativeKernel::new();
+            let a = extrude(&mut k, arched(), vec![], 1.0);
+            let b = extrude(&mut k, under(with_corner), vec![], 1.0);
+            let [a, b] = [a, b]
+                .map(|x| crate::blend_regressions::moved(&mut k, x, axis, angle, scale, shift));
+            let what = format!("corner {with_corner}, {axis:?} {angle} x{scale}");
+            let u = k
+                .boolean(BoolOp::Union, a, &[b])
+                .unwrap_or_else(|e| panic!("{what}: {e}"))
+                .bodies[0];
+            let issues = k.get(u).unwrap().check_with(CheckLevel::Full);
+            assert!(issues.is_empty(), "{what}: {issues:?}");
+            let v = k.mass_properties(u).unwrap().volume / scale.powi(3);
+            assert!(
+                (v - want).abs() <= REL * want,
+                "{what}: volume {v}, want {want}"
+            );
+            // (The two caps, the second pad's three other sides and what is left of its top,
+            // the arc's face and the first pad's two other sides, the left ones as one: no
+            // sliver along the side by the corner.)
+            assert_eq!(k.faces(u).unwrap().len(), 8, "{what}");
+        }
+    }
+}
+
+/// Two pads of one thickness side by side on a plane. The first is the lower half of a disc
+/// (r 20), its arc in two at a vertex a hair before or past its lowest point, as a sketch
+/// solver leaves a tangent point (0.0002 to 0.04 µm along the arc: on the tangent line there
+/// well within the tolerance). The second fills the corner between the arc and that tangent
+/// line: from the vertex along the line, up, and back down the arc. Its flat side touches the
+/// disc's wall along a line the surfaces alone put at the lowest point, beside the edge both
+/// pads have at the vertex (the vertex before the lowest point: the line 0.002 µm into both
+/// faces, a sliver that lost the union the flat side). They only touch, so the union's volume
+/// is the sum of the two.
+#[test]
+fn a_pad_between_an_arc_and_the_tangent_line_at_its_vertex() {
+    let r = 20.0_f64;
+    let on_arc = |a: f64| Point2::new(r * a.cos(), r + r * a.sin());
+    let line = |a: Point2<f64>, b: Point2<f64>| Curve2::Line { a, b, source: None };
+    let arc = |from: f64, to: f64| Curve2::Arc {
+        center: Point2::new(0.0, r),
+        radius: r,
+        start_angle: from,
+        sweep: to - from,
+        source: None,
+    };
+    // Where the second pad's arc ends, a sixth of a turn up from the lowest point.
+    let up = -PI / 3.0;
+    // The half disc: with a vertex where the second pad's arc ends, or without.
+    let half_disc = |low: f64, with_vertex: bool| {
+        let mut curves = vec![arc(-PI, low)];
+        if with_vertex {
+            curves.extend([arc(low, up), arc(up, 0.0)]);
+        } else {
+            curves.push(arc(low, 0.0));
+        }
+        curves.push(line(on_arc(0.0), on_arc(-PI)));
+        Loop { curves }
+    };
+    let corner = |low: f64| {
+        let foot = Point2::new(on_arc(up).x, on_arc(low).y);
+        Loop {
+            curves: vec![
+                line(on_arc(low), foot),
+                line(foot, on_arc(up)),
+                arc(up, low),
+            ],
+        }
+    };
+    // Half the disc, and the r/2 wide strip under the arc: r²/2 less the triangle and the
+    // twelfth of the disc over it. Both 1 thick.
+    let want = PI * r * r / 2.0 + r * r * (0.5 - 3.0_f64.sqrt() / 8.0 - PI / 12.0);
+    let cases: [([f64; 3], f64, f64, [f64; 3]); 5] = [
+        ([0.0, 0.0, 1.0], 0.0, 1.0, [0.0, 0.0, 0.0]),
+        ([1.0, 2.0, 3.0], 0.7, 1.0, [13.0, -41.0, 77.0]),
+        ([-2.0, 1.0, 0.5], 2.4, 1.0, [-300.0, 5.0, 120.0]),
+        ([1.0, 2.0, 3.0], 0.7, 0.1, [1.3, -4.1, 7.7]),
+        ([-2.0, 1.0, 0.5], 2.4, 10.0, [130.0, -410.0, 770.0]),
+    ];
+    for hair in [-1e-7_f64, 1e-7, -1e-8, -5e-7, -2e-6, 2e-6] {
+        let low = hair - PI / 2.0;
+        for with_vertex in [true, false] {
+            for (axis, angle, scale, shift) in cases {
+                let mut k = NativeKernel::new();
+                let a = extrude(&mut k, half_disc(low, with_vertex), vec![], 1.0);
+                let b = extrude(&mut k, corner(low), vec![], 1.0);
+                let [a, b] = [a, b]
+                    .map(|x| crate::blend_regressions::moved(&mut k, x, axis, angle, scale, shift));
+                let what = format!("hair {hair}, vertex {with_vertex}, {axis:?} {angle} x{scale}");
+                let u = k
+                    .boolean(BoolOp::Union, a, &[b])
+                    .unwrap_or_else(|e| panic!("{what}: {e}"))
+                    .bodies[0];
+                let issues = k.get(u).unwrap().check_with(CheckLevel::Full);
+                assert!(issues.is_empty(), "{what}: {issues:?}");
+                let v = k.mass_properties(u).unwrap().volume / scale.powi(3);
+                assert!(
+                    (v - want).abs() <= REL * want,
+                    "{what}: volume {v}, want {want}"
+                );
+                // (The two caps, the disc's flat side and its wall either side of the second
+                // pad, and that pad's two flat sides.)
+                assert_eq!(k.faces(u).unwrap().len(), 7, "{what}");
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Threads
 
@@ -1572,4 +1742,105 @@ fn a_cylinder_healed_to_a_b_spline_has_its_rim_rounded_by_a_torus() {
             centroid: None,
         },
     );
+}
+
+/// A disc (r 10) with a hole (r 4) touching its rim from inside at one point, exactly or a hair
+/// short of it (as a sketch's Tangent constraint solves it), extruded, and the cylinder that
+/// fills the hole: the hole's wall touches the disc's along a line. United, in either order,
+/// they are the whole cylinder.
+#[test]
+fn a_cylinder_filling_a_hole_tangent_to_the_rim_unites_into_the_cylinder() {
+    let (r, q, h) = (10.0_f64, 4.0_f64, 5.0_f64);
+    let want = PI * r * r * h;
+    for gap in [0.0_f64, 1e-9, 1e-7, 1e-6] {
+        for at in [0.0_f64, 1.1, 2.5, -2.0] {
+            for disc_first in [false, true] {
+                let mut k = NativeKernel::new();
+                let (x, y) = ((r - q - gap) * at.cos(), (r - q - gap) * at.sin());
+                let ring = extrude(&mut k, circle(0.0, 0.0, r), vec![circle(x, y, q)], h);
+                let disc = extrude(&mut k, circle(x, y, q), vec![], h);
+                let (a, b) = if disc_first {
+                    (disc, ring)
+                } else {
+                    (ring, disc)
+                };
+                let what = format!("gap {gap}, at {at}, disc first {disc_first}");
+                let u = k
+                    .boolean(BoolOp::Union, a, &[b])
+                    .unwrap_or_else(|e| panic!("{what}: {e}"))
+                    .bodies[0];
+                let issues = k.get(u).unwrap().check_with(CheckLevel::Full);
+                assert!(issues.is_empty(), "{what}: {issues:?}");
+                let v = k.mass_properties(u).unwrap().volume;
+                assert!(
+                    (v - want).abs() <= REL * want,
+                    "{what}: volume {v}, want {want}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_cylinder_tangent_inside_a_cylinder_unites_after_the_regions_did() {
+    // Issue 595: a sketch's circle inside another, internally tangent, extruded as both regions
+    // (the ring and the disc filling its hole), then the small circle extruded again. The two
+    // regions unite into the plain cylinder: 3 faces; left unmerged, the caps stay divided by
+    // the small circle. The small cylinder, lower, as tall or taller, then adds π q² (depth − h).
+    let (r, q, h) = (10.0_f64, 4.0_f64, 5.0_f64);
+    for gap in [0.0_f64, 1e-9, 1e-7] {
+        for at in [0.0_f64, 1.1] {
+            for (disc_first, merge) in [(false, true), (true, true), (false, false), (true, false)]
+            {
+                let mut k = NativeKernel::new();
+                let (x, y) = ((r - q - gap) * at.cos(), (r - q - gap) * at.sin());
+                let ring = extrude(&mut k, circle(0.0, 0.0, r), vec![circle(x, y, q)], h);
+                let disc = extrude(&mut k, circle(x, y, q), vec![], h);
+                let (a, b) = if disc_first {
+                    (disc, ring)
+                } else {
+                    (ring, disc)
+                };
+                let what = format!("gap {gap}, at {at}, disc first {disc_first}, merged {merge}");
+                let joined = boolean_with(&mut k, BoolOp::Union, a, &[b], merge)
+                    .unwrap_or_else(|e| panic!("{what}: {e}"))
+                    .bodies[0];
+                let body = k.get(joined).unwrap();
+                let issues = body.check_with(CheckLevel::Full);
+                assert!(issues.is_empty(), "{what}: {issues:?}");
+                if merge {
+                    assert_eq!(body.faces.len(), 3, "{what}: face count");
+                }
+                let v = k.mass_properties(joined).unwrap().volume;
+                let want = PI * r * r * h;
+                assert!(
+                    (v - want).abs() <= REL * want,
+                    "{what}: volume {v}, want {want}"
+                );
+                for depth in [0.5 * h, h, 2.0 * h] {
+                    for small_first in [false, true] {
+                        let small = extrude(&mut k, circle(x, y, q), vec![], depth);
+                        let (a, b) = if small_first {
+                            (small, joined)
+                        } else {
+                            (joined, small)
+                        };
+                        let what = format!("{what}, depth {depth}, small first {small_first}");
+                        let u = k
+                            .boolean(BoolOp::Union, a, &[b])
+                            .unwrap_or_else(|e| panic!("{what}: {e}"))
+                            .bodies[0];
+                        let issues = k.get(u).unwrap().check_with(CheckLevel::Full);
+                        assert!(issues.is_empty(), "{what}: {issues:?}");
+                        let v = k.mass_properties(u).unwrap().volume;
+                        let want = PI * r * r * h + PI * q * q * (depth - h).max(0.0);
+                        assert!(
+                            (v - want).abs() <= REL * want,
+                            "{what}: volume {v}, want {want}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }

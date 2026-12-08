@@ -97,8 +97,8 @@ Scenario(
         Click(ui("named-position-row-2-apply")),
         // A16.2: a parent assembly following "Open".
         Click(ui("insert-tab")),
-        WaitFor("create-assembly"),
-        Click(ui("create-assembly")),
+        WaitFor("create-cad-studio"),
+        Click(ui("create-cad-studio")),
         Click(ui("insert")),
         WaitFor("insert-dialog"),
         Click(ui("insert-kind-1")),

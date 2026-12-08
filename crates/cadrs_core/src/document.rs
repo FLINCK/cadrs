@@ -240,6 +240,19 @@ impl Element {
         }
     }
 
+    /// [`Self::variable_base`], then the Variable features above the rollback bar: what the
+    /// studio's mates' and instances' expressions see, as its fields show them.
+    pub fn mate_variable_base(
+        &self,
+        units: &cadrs_sketch::units::Units,
+    ) -> Vec<(String, cadrs_sketch::units::VarValue)> {
+        let base = self.variable_base();
+        if self.features().is_empty() {
+            return base;
+        }
+        crate::variables::defined_with(&base, &self.active_features(), units)
+    }
+
     /// The Variable Studios' variables as this Part Studio's or Assembly's expressions see
     /// them (defined above its own list), see [`crate::variable_studio`].
     /// A configured Part Studio's inputs come first, with the active preset's values
@@ -263,19 +276,19 @@ impl Element {
 
     /// A Part Studio's configuration ([`crate::configuration`]), when it has inputs.
     pub fn configuration(&self) -> Option<&crate::configuration::Configuration> {
-        (matches!(self.kind, ElementKind::PartStudio { .. }) && !self.configuration.is_empty())
-            .then_some(&self.configuration)
+        (self.is_studio() && !self.configuration.is_empty()).then_some(&self.configuration)
     }
 
     /// A Part Studio's configuration for writing (`None` for another kind of element).
     pub fn configuration_mut(&mut self) -> Option<&mut crate::configuration::Configuration> {
-        matches!(self.kind, ElementKind::PartStudio { .. }).then_some(&mut self.configuration)
+        self.is_studio().then_some(&mut self.configuration)
     }
 
     /// Where the node view puts a Part Studio's nodes.
     pub fn node_layout(&self) -> Option<&crate::configuration::NodeLayout> {
         match &self.kind {
             ElementKind::PartStudio { node_layout, .. } => node_layout.as_deref(),
+            ElementKind::Assembly => self.assembly.node_layout.as_deref(),
             _ => None,
         }
     }
@@ -285,6 +298,10 @@ impl Element {
         match &mut self.kind {
             ElementKind::PartStudio { node_layout, .. } => {
                 Some(node_layout.get_or_insert_with(Box::default))
+            }
+            // (An Assembly of an earlier document stays one: its nodes' places are its own.)
+            ElementKind::Assembly => {
+                Some(self.assembly.node_layout.get_or_insert_with(Box::default))
             }
             _ => None,
         }
@@ -348,13 +365,54 @@ impl Element {
         }
     }
 
-    /// An Assembly tab's instances (P3B.1); `None` for a Part Studio.
+    /// A studio: the one kind of tab that models, with features that build parts and instances
+    /// placed by mates. (An Assembly tab of earlier documents is a studio without features.)
+    pub fn is_studio(&self) -> bool {
+        matches!(
+            self.kind,
+            ElementKind::PartStudio { .. } | ElementKind::Assembly
+        )
+    }
+
+    /// A studio's instances and mates when it has any (P3B.1); `None` for a studio that only
+    /// models parts, which then reads as a Part Studio everywhere.
     pub fn assembly_model(&self) -> Option<&crate::assembly::Assembly> {
-        matches!(self.kind, ElementKind::Assembly).then_some(&self.assembly)
+        match self.kind {
+            ElementKind::Assembly => Some(&self.assembly),
+            ElementKind::PartStudio { .. } if self.assembly.has_content() => Some(&self.assembly),
+            _ => None,
+        }
     }
 
     pub fn assembly_model_mut(&mut self) -> Option<&mut crate::assembly::Assembly> {
-        matches!(self.kind, ElementKind::Assembly).then_some(&mut self.assembly)
+        match self.kind {
+            ElementKind::Assembly => Some(&mut self.assembly),
+            ElementKind::PartStudio { .. } if self.assembly.has_content() => {
+                Some(&mut self.assembly)
+            }
+            _ => None,
+        }
+    }
+
+    /// Any studio's instances and mates, empty or not: what a parent's instance of it places.
+    pub fn studio_assembly(&self) -> Option<&crate::assembly::Assembly> {
+        self.is_studio().then_some(&self.assembly)
+    }
+
+    /// Any studio's instances and mates for writing, empty or not: where a command puts the
+    /// first instance.
+    pub fn assembly_slot_mut(&mut self) -> Option<&mut crate::assembly::Assembly> {
+        self.is_studio().then_some(&mut self.assembly)
+    }
+
+    /// Whether the studio builds parts of its own beside its instances.
+    pub fn has_own_parts(&self) -> bool {
+        // (The entries for what it places are not parts of its own.)
+        self.is_studio()
+            && self
+                .features()
+                .iter()
+                .any(|f| !matches!(f.kind, FeatureKind::Placed(_)))
     }
 
     /// The feature list as the user sees it. A rebuild takes [`Self::active_features`] or
@@ -365,6 +423,56 @@ impl Element {
             ElementKind::PartStudio { features, .. } => features,
             _ => &[],
         }
+    }
+
+    /// Makes an Assembly of an earlier document a studio that holds features too (its first
+    /// feature is about to be added); its instances and mates stay.
+    pub fn hold_features(&mut self) {
+        if matches!(self.kind, ElementKind::Assembly) {
+            self.kind = Element::part_studio(String::new()).kind;
+            if let ElementKind::PartStudio { node_layout, .. } = &mut self.kind {
+                *node_layout = self.assembly.node_layout.take();
+            }
+        }
+    }
+
+    /// A studio left with no feature that places something is an Assembly again, as an earlier
+    /// cadrs reads it (a sketch cancelled in one, an instance put into an empty studio).
+    pub fn settle(&mut self) {
+        let places = self.assembly.places_anything();
+        let ElementKind::PartStudio {
+            features,
+            parts,
+            sketch_visibility,
+            hidden_planes,
+            appearances,
+            curve_appearances,
+            folders,
+            suppressed,
+            rollback,
+            part_folders,
+            node_layout,
+        } = &mut self.kind
+        else {
+            return;
+        };
+        if !places
+            || !features.is_empty()
+            || !parts.is_empty()
+            || !sketch_visibility.is_empty()
+            || hidden_planes.iter().any(|h| *h)
+            || !appearances.is_empty()
+            || !curve_appearances.is_empty()
+            || !folders.is_empty()
+            || !suppressed.is_empty()
+            || rollback.is_some()
+            || !part_folders.is_empty()
+        {
+            return;
+        }
+        let layout = node_layout.take();
+        self.kind = ElementKind::Assembly;
+        self.assembly.node_layout = layout;
     }
 
     /// The feature list of a Part Studio, for editing.
@@ -855,9 +963,13 @@ impl Feature {
         }
     }
 
-    /// True for features that make or change parts (everything but sketches and variables).
+    /// True for features that make or change parts (everything but sketches, variables and
+    /// what the studio places).
     pub fn is_part_feature(&self) -> bool {
-        !matches!(self.kind, FeatureKind::Sketch(_) | FeatureKind::Variable(_))
+        !matches!(
+            self.kind,
+            FeatureKind::Sketch(_) | FeatureKind::Variable(_) | FeatureKind::Placed(_)
+        )
     }
 
     /// A feature is valid when it can regenerate; an invalid one shows red in the feature
@@ -904,6 +1016,7 @@ impl Feature {
             FeatureKind::FrameTrim(x) => x.problem().is_none(),
             FeatureKind::CutList(x) => x.problem().is_none(),
             FeatureKind::Variable(x) => x.problem().is_none(),
+            FeatureKind::Placed(_) => true,
             FeatureKind::SheetMetalModel(x) => x.problem().is_none(),
             FeatureKind::ModifyJoint(x) => x.problem().is_none(),
             FeatureKind::SheetMetalLoft(x) => x.problem().is_none(),
@@ -958,6 +1071,7 @@ impl Feature {
             FeatureKind::FrameTrim(x) => x.problem(),
             FeatureKind::CutList(x) => x.problem(),
             FeatureKind::Variable(x) => x.problem(),
+            FeatureKind::Placed(_) => None,
             FeatureKind::SheetMetalModel(x) => x.problem(),
             FeatureKind::ModifyJoint(x) => x.problem(),
             FeatureKind::SheetMetalLoft(x) => x.problem(),
@@ -1185,6 +1299,7 @@ impl Feature {
             | FeatureKind::Draft(_)
             | FeatureKind::Transform(_)
             | FeatureKind::Import(_)
+            | FeatureKind::Placed(_)
             | FeatureKind::Variable(_) => {}
             FeatureKind::Image(x) => x.parents().into_iter().for_each(&mut add),
             FeatureKind::Derived(x) => x.parents().into_iter().for_each(&mut add),
@@ -1408,6 +1523,8 @@ pub enum FeatureKind {
     CutList(crate::frame::CutListFeature),
     /// A variable, `#name = expression` (P3F.4, P5.2; [`crate::variables`]).
     Variable(crate::variables::VariableFeature),
+    /// An instance or a mate the studio places ([`crate::assembly::placed`]).
+    Placed(crate::assembly::placed::PlacedFeature),
     /// A sheet metal model: Convert, Extrude or Thicken (P3I.2, SM2; [`crate::sheetmetal`]).
     SheetMetalModel(crate::sheetmetal::SheetMetalModelFeature),
     /// A sheet metal joint made a bend, a rip or a tangent joint (P3I.3, SM6.4;

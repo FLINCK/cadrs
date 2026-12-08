@@ -72,7 +72,7 @@
 
   // With neither: the downloads, this system's first.
   function downloads() {
-    const latest = "https://github.com/rvdende/cadrs/releases/latest/download/";
+    const latest = "https://github.com/netrondev/cadrs/releases/latest/download/";
     const all = [
       ["Windows", "cadrs-x86_64-windows.zip", /Windows/],
       ["macOS (Apple silicon)", "cadrs-aarch64-macos.dmg", /Macintosh|Mac OS X/],
@@ -88,7 +88,7 @@
       '<div class="downloads">' +
       all.map(([name, file], i) =>
         `<a class="${i === 0 && mine >= 0 ? "mine" : ""}" href="${latest}${file}">${name}</a>`).join("") +
-      '</div><p><a href="https://github.com/rvdende/cadrs">cadrs on GitHub</a></p>';
+      '</div><p><a href="https://github.com/netrondev/cadrs">cadrs on GitHub</a></p>';
     fill.parentElement?.remove();
   }
 

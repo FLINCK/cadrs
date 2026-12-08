@@ -1,7 +1,7 @@
 # Editing together
 
 *Adapted from Gianluca Corsini's guide to cadrs
-([#273](https://github.com/rvdende/cadrs/issues/273)).*
+([#273](https://github.com/netrondev/cadrs/issues/273)).*
 
 **There is no server.** The document owner's cadrs keeps the master copy and numbers every edit.
 Everyone else edits a full copy of their own and proposes their edits to the owner's. Each person

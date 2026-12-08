@@ -14,9 +14,7 @@ use super::math::*;
 use super::tol;
 use super::topo::{Body, Coedge, co_range};
 use crate::{KernelError, Result};
-
-/// OCCT's `Precision::Confusion()`.
-const CONFUSION: f64 = 1e-7;
+use tol::CONFUSION;
 
 /// One side of a tail: a coedge's edge with its parameter at the tail's vertex (`near`) and at
 /// its other end (`far`).

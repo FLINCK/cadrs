@@ -76,7 +76,9 @@ impl Seg {
     }
 }
 
-const PATH_JOIN: f64 = 1e-5;
+/// Path edges whose ends are closer than this (mm) join.
+pub(crate) const PATH_JOIN: f64 = 1e-5;
+/// Path edges shorter than this (mm) are dropped.
 const MIN_PATH_EDGE: f64 = 1e-4;
 
 /// The path's curves as segments (not yet ordered).
@@ -277,7 +279,7 @@ pub(crate) fn spines(
     // falls just outside the path, and the next, a turn on, was taken).
     let last = path.len() - 1;
     for (i, end, p) in [(0, false, path[0].start()), (last, true, path[last].end())] {
-        if (p - o).dot(&n).abs() <= 1e-6 * (1.0 + p.coords.norm()) {
+        if (p - o).dot(&n).abs() <= tol::REL_POINT * (1.0 + p.coords.norm()) {
             let d = (p - center).norm();
             if best.is_none_or(|(bd, ..)| d < bd) {
                 best = Some((d, i, if end { 1.0 } else { 0.0 }));
@@ -485,7 +487,7 @@ fn sweep_spine(
                 let axis = d1.cross(&d2);
                 let centre = |g: &Seg| match &g.c {
                     Curve::Circle { c, x, y, .. }
-                        if x.cross(y).cross(&axis).norm() <= 1e-9 * axis.norm() =>
+                        if x.cross(y).cross(&axis).norm() <= tol::ANGULAR * axis.norm() =>
                     {
                         Some(*c)
                     }
@@ -1293,25 +1295,34 @@ pub(crate) fn glue(a: &Tagged, b: &Tagged) -> Option<Tagged> {
     let tags = keep.iter().map(|&f| tags[f].clone()).collect();
     crate::native::unify::compact(&mut body);
     crate::native::boolean::assemble_shells(&mut body).ok()?;
-    if body.solids.len() != 1 {
+    // Each pair of caps makes one solid of two (a profile of two regions sweeps two solids).
+    if body.solids.len() + pairs.len() != a.body.solids.len() + b.body.solids.len() {
         return None;
     }
     Some(Tagged { body, tags })
 }
 
-/// A closed sweep: glues its own end cap to its start cap.
+/// A closed sweep: glues each of its end caps to its start cap (one pair for each region of
+/// the profile).
 pub(crate) fn glue_self(t: &Tagged) -> Option<Tagged> {
-    let e = caps(t, true);
-    let s = caps(t, false);
-    for (fe, ce, ae) in &e {
-        for (fs, cs, as_) in &s {
-            if (ce - cs).norm() < tol::point() && (ae - as_).abs() < tol::REL_POINT * (1.0 + ae) {
-                // A body without the two caps, their edges identified.
-                return glue_within(t, *fe, *fs);
-            }
-        }
+    let pair = |t: &Tagged| {
+        let (e, s) = (caps(t, true), caps(t, false));
+        e.iter().find_map(|(fe, ce, ae)| {
+            s.iter()
+                .find(|(_, cs, as_)| {
+                    (ce - cs).norm() < tol::point()
+                        && (ae - as_).abs() < tol::REL_POINT * (1.0 + ae)
+                })
+                .map(|(fs, ..)| (*fe, *fs))
+        })
+    };
+    let (fe, fs) = pair(t)?;
+    // A body without the two caps, their edges identified.
+    let mut glued = glue_within(t, fe, fs)?;
+    while let Some((fe, fs)) = pair(&glued) {
+        glued = glue_within(&glued, fe, fs)?;
     }
-    None
+    Some(glued)
 }
 
 /// Removes two coincident faces of one body and identifies their edges.
@@ -1394,7 +1405,8 @@ fn glue_within(t: &Tagged, fa: usize, fb: usize) -> Option<Tagged> {
     let tags = keep.iter().map(|&f| t.tags[f].clone()).collect();
     crate::native::unify::compact(&mut body);
     crate::native::boolean::assemble_shells(&mut body).ok()?;
-    if body.solids.len() != 1 {
+    // (A ring is the solid it was.)
+    if body.solids.len() != t.body.solids.len() {
         return None;
     }
     Some(Tagged { body, tags })
@@ -1481,7 +1493,7 @@ fn exact_cylinders(b: &mut crate::native::topo::Body, o: P3, axis: V3) {
             w - axis * w.dot(&axis)
         };
         let r = radial(&pts[0].2).norm();
-        if !(r > 1e-6)
+        if !(r > tol::point())
             || pts
                 .iter()
                 .any(|(_, _, p)| (radial(p).norm() - r).abs() > tol)

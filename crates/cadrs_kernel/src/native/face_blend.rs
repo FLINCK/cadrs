@@ -34,6 +34,9 @@ fn invalid(why: &str) -> KernelError {
 const STATIONS: usize = 144;
 /// How far past each end of the spine the stations run (a share of its length).
 const PAST: f64 = 0.15;
+/// How closely a fitted rail, the faces it runs on and the edges cut along it agree (a share
+/// of the faces' size).
+const FIT: f64 = 1e-5;
 
 /// The face blend (see the module docs).
 pub fn face_blend(k: &mut NativeKernel, spec: &FaceBlendSpec) -> Result<OpResult> {
@@ -66,7 +69,7 @@ pub fn face_blend(k: &mut NativeKernel, spec: &FaceBlendSpec) -> Result<OpResult
         .diagonal()
         .max(two.face_bbox(f2).diagonal())
         .max(crate::native::tol::point());
-    let near = 1e-6 * scale;
+    let near = tol::REL_POINT * scale;
     // Which way into each face, square to the spine, at `p` with tangent `t`.
     let into = |k: usize, p: &P3, t: &V3, hint: Option<P2>| -> Option<(V3, V3, P2)> {
         let f = faces[k];
@@ -126,7 +129,8 @@ pub fn face_blend(k: &mut NativeKernel, spec: &FaceBlendSpec) -> Result<OpResult
         // The ball sits between the faces: on the side of each that faces the other's way on.
         let side = [n1.dot(&d2).signum(), n2.dot(&d1).signum()];
         let alpha = d1.dot(&d2).clamp(-1.0, 1.0).acos();
-        if alpha < 1e-3 || alpha > PI - 1e-3 {
+        // Faces within a thousandth of a radian of flat or folded back hold no ball.
+        if alpha < tol::TANGENT || alpha > PI - tol::TANGENT {
             continue;
         }
         let r_of_width = |w: f64| w / (2.0 * (alpha / 2.0).cos());
@@ -167,7 +171,7 @@ pub fn face_blend(k: &mut NativeKernel, spec: &FaceBlendSpec) -> Result<OpResult
                         break;
                     };
                     let c_b = chord(&b_b) - w;
-                    if c_b.abs() < 1e-9 * scale {
+                    if c_b.abs() < tol::REL * scale {
                         found = Some((r_b, b_b));
                         break;
                     }
@@ -211,7 +215,7 @@ pub fn face_blend(k: &mut NativeKernel, spec: &FaceBlendSpec) -> Result<OpResult
         let p = strip.rails[k].point(t);
         let f = faces[k];
         let uv = foot(f, &p, None);
-        (f.surf.eval(uv.x, uv.y) - p).norm() < 1e-5 * scale
+        (f.surf.eval(uv.x, uv.y) - p).norm() < FIT * scale
             && in_face(&polys[k], &f.surf, uv, near) != InFace::Outside
     };
     let mut cuts = [(0.0, 0.0); 2];
@@ -267,7 +271,7 @@ pub fn face_blend(k: &mut NativeKernel, spec: &FaceBlendSpec) -> Result<OpResult
             .filter(|&e| {
                 let m = b.edges[e].point(0.5 * (b.edges[e].t[0] + b.edges[e].t[1]));
                 let s = strip.rails[k].closest(&m, ta, tb);
-                (strip.rails[k].point(s) - m).norm() < 1e-6 * scale
+                (strip.rails[k].point(s) - m).norm() < tol::REL_POINT * scale
             })
             .collect();
         // The piece along the spine, and everything reached from it but across the rail.
@@ -345,7 +349,7 @@ pub fn face_blend(k: &mut NativeKernel, spec: &FaceBlendSpec) -> Result<OpResult
             }
         }
     }
-    let out = super::surfacing::sew_faces(out, 1e-5 * scale)?;
+    let out = super::surfacing::sew_faces(out, FIT * scale)?;
     let id = k.insert(out);
     Ok(OpResult {
         bodies: vec![id],
@@ -364,7 +368,7 @@ fn common_edge(a: &Body, fa: usize, b: &Body, fb: usize) -> Option<(usize, usize
             ed.point(0.5 * (ed.t[0] + ed.t[1])),
         )
     };
-    let tol = 1e-5 * (1.0 + a.face_bbox(fa).diagonal());
+    let tol = FIT * (1.0 + a.face_bbox(fa).diagonal());
     for ca in a.faces[fa].loops.iter().flatten() {
         if a.edges[ca.edge].degenerate {
             continue;

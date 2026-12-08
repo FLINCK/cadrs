@@ -8,7 +8,7 @@ Scenario(
         WaitFor("document-shell"),
         Custom("bench-assembly 3000 nest=100"),
         Wait(5),
-        ExpectText("instances-header", "Instances (30)"),
+        ExpectValue("instances", 30.0),
         ExpectValue("parts", 3000.0),
         ExpectValue("batched", 3000.0),
         Key("F"),

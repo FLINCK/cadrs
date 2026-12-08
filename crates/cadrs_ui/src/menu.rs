@@ -577,6 +577,33 @@ impl Menu {
         self
     }
 
+    /// Adds `item` when `on`.
+    pub fn item_if(self, on: bool, item: MenuItem) -> Self {
+        if on { self.item(item) } else { self }
+    }
+
+    /// Takes the items named in `names` out, and the separators left with nothing between
+    /// them or at an end.
+    pub fn without(mut self, names: &[&str]) -> Self {
+        self.entries
+            .retain(|e| !matches!(e, MenuEntry::Item(i) if names.contains(&i.name.as_ref())));
+        let mut kept: Vec<MenuEntry> = Vec::new();
+        for e in self.entries {
+            let doubled = matches!(e, MenuEntry::Separator)
+                && kept
+                    .last()
+                    .is_none_or(|l| matches!(l, MenuEntry::Separator));
+            if !doubled {
+                kept.push(e);
+            }
+        }
+        if matches!(kept.last(), Some(MenuEntry::Separator)) {
+            kept.pop();
+        }
+        self.entries = kept;
+        self
+    }
+
     pub fn header(mut self, header: MenuHeader) -> Self {
         self.entries.push(MenuEntry::Header(header));
         self

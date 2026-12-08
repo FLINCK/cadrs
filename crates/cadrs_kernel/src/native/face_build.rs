@@ -1,4 +1,4 @@
-//! A sheet face from a bare surface (SMLib's `SmBrep::CreateFaceFromSurface`): the surface over
+//! A sheet face from a bare surface: the surface over
 //! its natural uv domain, or a given rectangle of it, bounded by its four iso-curves.
 //!
 //! The rectangle's sides (counter-clockwise in uv: v = v0, u = u1, v = v1, u = u0) become the
@@ -247,6 +247,7 @@ pub fn face_from_surface(s: &Surface, domain: Option<UvBox>) -> Result<Body> {
         faces: vec![0],
         closed,
     });
+    // Tolerances may grow to a thousandth of the face's size to cover its fitted seams.
     b.fit_tolerances(tol.max(1e-3 * size));
     Ok(b)
 }

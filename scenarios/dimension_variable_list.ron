@@ -4,9 +4,10 @@
 // 02 "#wi" typed: only #width.
 // 03 Enter puts "#width" in (the list closes); 04 Enter sets it: the rectangle is 40 wide.
 // 05 the right side dimensioned, "#" typed and #wall clicked in the list: "#wall" put in.
-// 06 "#len" typed instead and Down to New variable…: 07 Enter makes #len (holding the side's
-//    value) above Sketch 1 in the feature list and puts "#len" in; 08 the side is driven by
-//    it, the ƒx before both driven values.
+// 06 "#len" typed instead and Down to New variable…: 07 Enter asks for it (issue #608), the
+//    Variable dialog under the box, named len, the keyboard in its Value on the side's length;
+//    08 "25" and Enter make #len = 25 mm above Sketch 1 in the feature list and put "#len" in;
+//    09 the side is driven by it, the ƒx before both driven values.
 Scenario(
     start: Some("document"),
     steps: [
@@ -68,12 +69,20 @@ Scenario(
         Wait(3),
         Screenshot("06-new-variable-highlighted"),
         Key("Enter"),
+        WaitFor("variable-dialog"),
+        ExpectText("variable-name", "len"),
+        ExpectText("variable-value", "20 mm"),
         Wait(3),
-        Screenshot("07-new-variable-made"),
+        Screenshot("07-new-variable-asked"),
+        Type("25"),
+        Key("Enter"),
+        ExpectText("dimension-edit", "#len"),
+        Wait(3),
+        Screenshot("08-new-variable-made"),
         Key("Enter"),
         Key("Escape"),
         Hover(world(57.99, -5.63)),
         Wait(3),
-        Screenshot("08-len-above-sketch"),
+        Screenshot("09-len-above-sketch"),
     ],
 )
