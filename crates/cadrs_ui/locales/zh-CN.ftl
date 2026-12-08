@@ -1985,6 +1985,7 @@ model-publish-parts = 实体
 model-publish-edges = 曲线和边
 model-publish-sketches = 草图
 model-publish-connectors = 连接器
+model-publish-exclude-bom = 从 BOM 中排除
 
 ## crates/cadrs_app/src/revolve_dialog.rs
 model-revolve-full = 完整

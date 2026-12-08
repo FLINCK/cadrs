@@ -1985,6 +1985,7 @@ model-publish-parts = 바디
 model-publish-edges = 커브 및 모서리
 model-publish-sketches = 스케치
 model-publish-connectors = 커넥터
+model-publish-exclude-bom = BOM에서 제외
 
 ## crates/cadrs_app/src/revolve_dialog.rs
 model-revolve-full = 전체

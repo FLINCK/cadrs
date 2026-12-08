@@ -1985,6 +1985,7 @@ model-publish-parts = Lichamen
 model-publish-edges = Krommen en randen
 model-publish-sketches = Schetsen
 model-publish-connectors = Connectoren
+model-publish-exclude-bom = Uitsluiten van stuklijst
 
 ## crates/cadrs_app/src/revolve_dialog.rs
 model-revolve-full = Volledig

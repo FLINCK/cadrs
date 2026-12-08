@@ -1985,6 +1985,7 @@ model-publish-parts = Liggame
 model-publish-edges = Krommes en rande
 model-publish-sketches = Sketse
 model-publish-connectors = Verbinders
+model-publish-exclude-bom = Sluit uit van materiaallys
 
 ## crates/cadrs_app/src/revolve_dialog.rs
 model-revolve-full = Volledig
