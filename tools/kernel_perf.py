@@ -9,7 +9,6 @@
    default `target/bench`, so it doesn't undo the local incremental build), and `tools/occt_bench` against the static OCCT
    (`$OCCT`, see tools/occt_bench/build.sh).
 2. Writes the cases (`<out>/cases.txt`):
-   - SMLib's fillet, boolean and offset cases that pass (`tests/smlib_<suite>.rs`);
    - tessellation and mass properties of the largest SMLib models;
    - STEP import and export of a range of files of OCCT's dataset;
    - with `--known`, the known failures of the same suites too (category `known_<category>`), sampled
@@ -56,45 +55,6 @@ STEP_FILES = [
     "bug24595_281390.stp", "trj3_s1-ct-214.stp",
 ]
 TESS_MODELS = 10
-
-
-def smlib_cases(with_known=False):
-    out = []
-
-    def passing(suite, pat):
-        """(name, match, category prefix) of the suite's passing cases, and of its known failures
-        (`known_failure(…)`, ignored or not) with `with_known`."""
-        src = open(os.path.join(TESTS, f"smlib_{suite}.rs")).read()
-        for t in re.split(r"\n#\[test\]\n", src)[1:]:
-            name = re.search(r"fn (\w+)\(", t).group(1)
-            # One line per statement whether or not rustfmt spread the call over several.
-            flat = re.sub(r",\s*([)\]}])", r"\1", re.sub(r"([(\[{])\s+", r"\1", re.sub(r"\s*\n\s*", " ", t)))
-            m = re.search(r"(?<!known_failure\()" + pat, flat)
-            if m and not flat.startswith("known_failure("):
-                if not t.lstrip().startswith("#[ignore"):
-                    yield name, m, ""
-                continue
-            m = re.search(r"known_failure\(" + pat, flat)
-            if m and with_known:
-                yield name, m, "known_"
-
-    for name, m, kn in passing("fillets", r'blend\("([^"]+)", &\[([^\]]*)\], (true|false), Op::Fillet\(([-0-9.e]+)\)'):
-        ranges = [f"{a}-{b}" for a, b in re.findall(r"\((\d+), (\d+)\)", m.group(2))]
-        inc = "1" if m.group(3) == "true" else "0"
-        out.append((f"fillets/{name}", f"{kn}smlib_fillet", [f"m = smb {SMLIB}/fillets/{m.group(1)}", f"*r = smbfillet m {m.group(4)} {inc} {' '.join(ranges)}"]))
-    ops = {"U": "bfuse", "I": "bcommon", "D": "bcut"}
-    for name, m, kn in passing("booleans", r'chain\(&\[([^\]]*)\], ([UID]),'):
-        files = re.findall(r'"([^"]+)"', m.group(1))
-        lines = [f"b{i} = smb {SMLIB}/booleans/{f}" for i, f in enumerate(files)]
-        acc = "b0"
-        for i in range(1, len(files)):
-            lines.append(f"*r{i} = {ops[m.group(2)]} {acc} b{i}")
-            acc = f"r{i}"
-        out.append((f"booleans/{name}", f"{kn}smlib_boolean", lines))
-    for name, m, kn in passing("offset", r'offset\("([^"]+)", ([-0-9.e]+), None, None,'):
-        out.append((f"offset/{name}", f"{kn}smlib_offset", [f"m = smb {SMLIB}/offset/{m.group(1)}", f"*r = offset m {m.group(2)}"]))
-    print(f"smlib: {len(out)} fillet, boolean and offset cases", file=sys.stderr)
-    return out
 
 
 def model_cases():
@@ -224,7 +184,6 @@ FLOOR_MS = 0.05
 # What each category times, and what to keep in mind reading it.
 NOTES = [
     "**The categories.**",
-    "- `smlib_<suite>`: SMLib's fillet, boolean and offset cases that pass. OCCT reads the models as STEP",
     "  the native kernel wrote, the fillet's edges picked by their middle points; OCCT's own failures",
     "  are listed below.",
     "- `tess`, `mass`: the largest SMLib models; the chord is 0.001 of the bounding box's diagonal, the",
@@ -424,7 +383,7 @@ def main():
         occt_bin = a.occt_bench or os.path.join(a.out, "occt_bench")
         if not a.occt_bench and not a.cases_only:
             subprocess.run([os.path.join(REPO, "tools", "occt_bench", "build.sh"), occt_bin], check=True)
-        cases = smlib_cases(a.known) + model_cases() + step_cases(a.out)
+        cases = model_cases() + step_cases(a.out)
         only = set(a.only.split(",")) if a.only else None
         if only:
             cases = [c for c in cases if c[1] in only or (c[1].startswith("known_") and c[1][6:] in only)]

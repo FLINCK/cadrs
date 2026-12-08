@@ -146,16 +146,16 @@ jobs:
         if: ${{ !cancelled() && steps.build-unit-tests-2.outcome == 'success' }}
         run: cargo build -p cadrs_icons_gen
 
-      # tools/kernel_gate.sh: the unit tests, conformance, smlib_booleans, validity, determinism
+      # tools/kernel_gate.sh: the unit tests, conformance, validity, determinism
       # and issue_reports, classified as the full gate does: a regression, a stale or panicking
       # known failure, a hang or a crash fails it. The checks ran above (--no-checks).
-      - name: tools/kernel_gate.sh --only lib,conformance,smlib_booleans,validity,determinism,issue_reports
+      - name: tools/kernel_gate.sh --only lib,conformance,validity,determinism,issue_reports
         if: ${{ !cancelled() && steps.build-tests.outcome == 'success' }}
         env:
           RUST_TEST_THREADS: 8
         run: |
           tools/kernel_gate.sh --tree . --commit "$GITHUB_SHA" --out "$GITHUB_WORKSPACE/kernel_gate" \
-            --no-checks --only lib,conformance,smlib_booleans,validity,determinism,issue_reports --hang 600
+            --no-checks --only lib,conformance,validity,determinism,issue_reports --hang 600
 
       # The gate's subset above classifies known failures; this runs every other kernel test too
       # (all of tests/, the ignored ones aside), so a fillet, shell, loft or local-operation

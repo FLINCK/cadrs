@@ -339,9 +339,8 @@ results, or with `--static`, it falls back to reading the suites' source, which 
 
 **Tests.**
 - Unit tests in the modules (`cargo test -r -p cadrs_kernel --lib`), the conformance suite, and
-  the suites generated from SMLib's tests (`tests/smlib_*.rs`), which serve as a reference test
-  corpus. A generated case listed in `tools/smlib_known_failures*` asserts that it still fails,
-  and that it fails by returning its error: a panic (an index out of bounds in the test code, an
+  the generated OCCT suites. A generated known failure asserts that it still fails, and that it
+  fails by returning its error: a panic (an index out of bounds in the test code, an
   unwrap) fails the test, and the gate calls it a PANIC. When it passes, remove the line and
   regenerate the file. The DRAW harness reports a script's sub-shape past the end of an
   `explode` as a "topology mismatch" failure (`draw::sub`): the shape exploded has other
@@ -393,9 +392,9 @@ results, or with `--static`, it falls back to reading the suites' source, which 
   or for `--tree` the tree's git HEAD (`+dirty` with uncommitted changes), `--commit SHA` or
   `$CADRS_GATE_COMMIT`; a baseline records the commit of the run it came from
   (`kernel_gate.py --make-baseline RESULTS FILE [--commit SHA]`). `--only
-  occt_blend,smlib_fillets` builds and runs some binaries; `--sample occt_boolean=4` runs every
+  occt_blend,conformance` builds and runs some binaries; `--sample occt_boolean=4` runs every
   4th case of a binary. CI runs the checks, clippy and a fast subset of the gate on every push
-  and pull request (the merge requirement: the unit tests, conformance, smlib_booleans,
+  and pull request (the merge requirement: the unit tests, conformance,
   validity, determinism and every 4th runnable case of the occt_boolean suite, generated
   without the dataset), and the whole gate nightly on main and kernel-10 against the branch's
   last passing run (delete its `kernel-gate-baseline-<branch>-*` Actions cache to accept a
@@ -445,30 +444,14 @@ The expected values come from the Onshape course exercises (see `reference/onsha
 
 The kernel must pass the suite; a case it can't do yet fails visibly (see "Status" above).
 
-### SMLib suites
-NVIDIA's SMLib (usd-brep, Apache-2.0) has a test program, `tests/prog_test/src/*.cpp`, of
-numbered cases on models in `TestFiles/`. `tools/smlib_to_rust.py <usd-brep> [suite...]` turns
-them into `tests/smlib_<suite>.rs`:
-- `tools/smlib/<suite>.py`, one per suite, finds the cases in its source file. It turns each
-  into a call of the suite's runner, the Rust in its `PRELUDE`, and lists the blocks it leaves
-  out with the reason. Suites are separate files so they can be added side by side.
-- The driver splits the source into blocks (`if (lCount == N)`, `case N:`) for the suite
-  modules. It copies the models into `tests/data/smlib/<suite>/` with a licence README. Cases
-  listed in `tools/smlib_known_failures/<suite>.txt` (`name`, or `name slow`) must still
-  fail, so one that starts to pass has to come off the list. Slow cases are `#[ignore]`d.
-- With `CADRS_SMLIB_ORACLE` set to `tools/smlib_oracle`'s binary, the driver runs SMLib once per
-  case. It bakes SMLib's volume, area, face and edge counts and solidity into the test. Volume
-  and area must agree to a relative 1e-4. A result that SMLib itself doesn't call a manifold
-  solid is not used (most of these enclose no volume). Without the oracle, a case checks
-  SMLib's asserted counts and the invariants: `check()` is clean, the shells are closed, the
-  Euler characteristic is possible, and the volume is positive. Face and edge counts are
-  compared only when the input model is all planes.
-- `tests/smlib_common/mod.rs` is shared by every suite. It reads models (`file.smb`, or
-  `file.smp#k`), checks results, and finds SMLib's edges and faces in our bodies by their
-  middle points and centroids. A pick that is ambiguous, or that finds nothing, panics.
-  `examples/smlib_points.rs` gives the driver the same points to hand to the oracle.
+### SMLib models
+The suites generated from NVIDIA's SMLib test program (usd-brep, Apache-2.0) are gone, for a
+B-rep suite of our own. Their models stay in `tests/data/smlib/`, each folder with its licence
+README: other tests read them (`tess_quality`, `mass_exact`, `offset_local`, `ssi_robust`,
+`fuzz_readers`, `fingerprint`), through `tests/smlib_common/mod.rs` where they need SMLib's
+edges and faces found again in our bodies.
 
-`native::smb` reads every SMLib ASCII format the suites use:
+`native::smb` reads every SMLib ASCII format the models use:
 - B-reps (`.smb`), with the legacy B-spline layout and the versioned (38, 42) layout of
   `Object Type` records: lines, circles, planes, cones and cylinders, surfaces of revolution
   and of extrusion.

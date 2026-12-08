@@ -15,7 +15,7 @@ ones of every kind but two, which are listed, not run:
     (`replays …`, `needs a usd-brep checkout`, `needs the data file …`, and smlib_oracle's
     without $CADRS_SMLIB_ORACLE): they return early without it.
 --known-only runs only the ignored known failures (`#[ignore = "known failure…"]`).
---sample smlib_booleans=8 runs every 8th of that binary's cases (by name, the same ones each run;
+--sample conformance=8 runs every 8th of that binary's cases (by name, the same ones each run;
 the others are "ignored", "not in the sample"): CI's per-push subset.
 
 A test that runs longer than --hang seconds is killed as a hang, and the binary goes on with the
@@ -75,7 +75,7 @@ BAD = ("STALE", "STALE-IGNORE", "PANIC", "REGRESSION", "HANG", "CRASH")
 INPUT_IGNORES = ("replays ", "needs a usd-brep checkout", "needs the data file")
 # Binaries whose tests return early without a program an environment variable names: their
 # ignored tests run only when it names one.
-NEEDS_ENV = {"smlib_oracle": "CADRS_SMLIB_ORACLE"}
+NEEDS_ENV = {}
 # SLOW-REGRESSION: more than RATIO times and more than MARGIN seconds over the scaled baseline.
 SLOW_RATIO, SLOW_MARGIN = 3.0, 5.0
 CURRENT = []  # the running test binaries, killed with the gate

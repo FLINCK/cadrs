@@ -1,7 +1,5 @@
-//! What every generated SMLib suite (`tests/smlib_<suite>.rs`, from `tools/smlib_to_rust.py`)
-//! runs on: its models (`tests/data/smlib/<suite>`), SMLib's edges and faces found again in
-//! our bodies, and the checks of a result against what SMLib's test asserts and, where the
-//! generator ran SMLib itself (the oracle), what SMLib produced.
+//! SMLib's models for the tests that read them (`tests/data/smlib/<suite>`): SMLib's edges and
+//! faces found again in our bodies, and the checks of a result against SMLib's.
 #![allow(dead_code)]
 
 use cadrs_kernel::native::math::P3;
