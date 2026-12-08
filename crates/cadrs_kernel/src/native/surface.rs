@@ -1374,17 +1374,7 @@ impl Surface {
             Surface::Sphere { r, .. } => (*r, *r),
             Surface::Torus { rmaj, rmin, .. } => (rmaj + rmin, *rmin),
             // (Its spine's mean speed: an ellipse's changes round it.)
-            Surface::RollingBall(b) => {
-                let n = 16;
-                let speed = (0..n)
-                    .map(|i| b.spine().tangent(TAU * i as f64 / n as f64).norm())
-                    .sum::<f64>()
-                    / n as f64;
-                (
-                    speed.max(tol::TINY),
-                    b.r() * (0..16).map(|i| b.angle(TAU * i as f64 / 16.0)).sum::<f64>() / 16.0,
-                )
-            }
+            Surface::RollingBall(b) => b.metric(),
             _ => (1.0, 1.0),
         }
     }

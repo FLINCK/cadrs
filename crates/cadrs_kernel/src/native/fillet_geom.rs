@@ -963,31 +963,24 @@ pub fn rolling_strip(surfs: [&Surface; 2], mid: &Ball, r: f64, spine: &Spine) ->
     if !(rc > tol::REL_POINT * (1.0 + r) && scale > tol::REL_POINT) {
         return None;
     }
-    let (mut x, mut y) = {
-        let y = z.cross(&n).normalize();
-        (n.cross(&y).normalize(), y)
+    // The centre's ellipse on the edge's own axes (either may be its long one), so the strip's
+    // parameter is the edge's.
+    let Curve::Ellipse { x, y, .. } = &spine.curve else {
+        return None;
     };
-    let centre = |x: V3, y: V3| Curve::Ellipse {
+    let long = n.cross(&z.cross(&n)).normalize();
+    let (a, b) = if x.dot(&long).abs() > y.dot(&long).abs() {
+        (rc / slant.abs(), rc)
+    } else {
+        (rc, rc / slant.abs())
+    };
+    let centre = Curve::Ellipse {
         c: c0,
-        x,
-        y,
-        a: rc / slant.abs(),
-        b: rc,
+        x: *x,
+        y: *y,
+        a,
+        b,
     };
-    // Run as the edge does, its parameter near the edge's (the rails' are found from it).
-    let tm = 0.5 * (spine.t[0] + spine.t[1]);
-    let at = |c: &Curve| c.closest(&mid.c, tm - PI, tm + PI);
-    if centre(x, y)
-        .tangent(at(&centre(x, y)))
-        .dot(&spine.curve.tangent(tm))
-        < 0.0
-    {
-        y = -y;
-    }
-    if (at(&centre(x, y)) - tm).abs() > 0.5 * PI {
-        (x, y) = (-x, -y);
-    }
-    let centre = centre(x, y);
     let mut to = [
         Toward::Fixed(n * toward(kp).dot(&n).signum()),
         Toward::Axis {
@@ -1002,9 +995,12 @@ pub fn rolling_strip(surfs: [&Surface; 2], mid: &Ball, r: f64, spine: &Spine) ->
     // (No surface where the faces turn tangent or the ball is wider than the ellipse bends.)
     let ball = RollingBall::new(centre, to, r).ok()?;
     // The ball it was made from is one of its sections.
-    let um = ball.spine().closest(&mid.c, -PI, PI);
+    let tm = 0.5 * (spine.t[0] + spine.t[1]);
+    let um = ball.spine().closest(&mid.c, tm - PI, tm + PI);
     let near = tol::CONFUSION * (1.0 + r);
-    if (ball.spine().point(um) - mid.c).norm() > near
+    // (The ball at the edge's middle lies a little along from the section there, no more.)
+    if (um - tm).abs() > 0.25 * PI
+        || (ball.spine().point(um) - mid.c).norm() > near
         || (0..2).any(|k| (ball.point(um, k as f64) - mid.q[k].p).norm() > near)
     {
         return None;
@@ -1263,3 +1259,84 @@ pub fn strip_error(s: &Strip, truth: &[(f64, Ball)]) -> Vec<f64> {
 }
 
 pub use super::math::bracket_root;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The round of a rod's slanted top, its edge's ellipse given long axis first and short
+    /// axis first: the strip's parameter is the edge's either way.
+    #[test]
+    fn a_rolling_strip_runs_on_its_edges_parameter_whichever_axis_comes_first() {
+        let (r, lean) = (0.5, 1.04f64.sqrt());
+        let top = P3::new(0.0, 0.0, 14.0);
+        let (x, y) = (V3::new(1.0, 0.0, 0.2) / lean, V3::y());
+        let n = x.cross(&y);
+        let plane = Surface::Plane {
+            f: Frame { o: top, x, y, z: n },
+        };
+        let rod = Surface::Cylinder {
+            f: Frame {
+                o: P3::origin(),
+                x: V3::x(),
+                y: V3::y(),
+                z: V3::z(),
+            },
+            r: 5.0,
+        };
+        let at = |p: P3, n: V3| Contact {
+            uv: P2::origin(),
+            p,
+            n,
+        };
+        for (edge, turn) in [
+            (
+                Curve::Ellipse {
+                    c: top,
+                    x,
+                    y,
+                    a: 5.0 * lean,
+                    b: 5.0,
+                },
+                0.0,
+            ),
+            (
+                Curve::Ellipse {
+                    c: top,
+                    x: y,
+                    y: -x,
+                    a: 5.0,
+                    b: 5.0 * lean,
+                },
+                -0.5 * PI,
+            ),
+        ] {
+            for angle in [0.3f64, 1.9, 3.5, 5.6] {
+                let out = V3::new(angle.cos(), angle.sin(), 0.0);
+                let c = P3::new(4.5 * out.x, 4.5 * out.y, 14.0 + 0.9 * out.x - r * lean);
+                let mid = Ball {
+                    c,
+                    q: [at(c + n * r, n), at(c + out * r, out)],
+                    flat: false,
+                };
+                let tm = angle + turn;
+                let spine = Spine::new(edge.clone(), [tm - 0.5, tm + 0.5], false);
+                let strip = rolling_strip([&plane, &rod], &mid, r, &spine).unwrap();
+                let Surface::RollingBall(ball) = &strip.surf else {
+                    unreachable!()
+                };
+                assert!(
+                    (ball.point(tm, 0.0) - mid.q[0].p).norm() < tol::REL,
+                    "{angle}"
+                );
+                assert!(
+                    (ball.point(tm, 1.0) - mid.q[1].p).norm() < tol::REL,
+                    "{angle}"
+                );
+                for k in 0..2 {
+                    assert!((strip.rails[k].point(tm) - mid.q[k].p).norm() < tol::REL);
+                }
+            }
+        }
+    }
+}

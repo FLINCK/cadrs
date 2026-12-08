@@ -207,8 +207,9 @@ impl Toward {
     }
 }
 
-/// A rolling ball's surface (see the module docs). Made by [`RollingBall::new`] alone, which
-/// checks it: one in hand has an arc at every section and doesn't fold.
+/// A rolling ball's surface (see the module docs). Made by [`RollingBall::new`], which checks
+/// it, and from one made by a copy or a similarity: one in hand has an arc at every section
+/// and doesn't fold.
 #[derive(Debug)]
 pub struct RollingBall {
     spine: Curve,
@@ -218,6 +219,8 @@ pub struct RollingBall {
     round: Box<[P3; ROUND]>,
     /// 1 where the natural normal (Su × Sv) points away from the spine, −1 where to it.
     out: f64,
+    /// Typical lengths per unit of u and v ([`Self::metric`]), once asked for.
+    metric: std::sync::OnceLock<(f64, f64)>,
     /// The B-splines made of it so far ([`Self::spline`]), by their rectangle; a copy or a
     /// moved one starts with none.
     splines: std::sync::Mutex<Vec<(Rect, Option<NurbsSurface>)>>,
@@ -348,7 +351,7 @@ impl RollingBall {
             }
             // No other section's ball reaches it: the tube's distance is the surface's.
             for v in [0.0, 0.5, 1.0] {
-                let far = s.nearest(&s.point(u, v), Some(u)).1;
+                let far = s.nearest(&s.point(u, v), None).1;
                 if (far - r).abs() > tol::REL_POINT * (1.0 + r) {
                     return Err("a rolling ball's surface runs through itself");
                 }
@@ -378,6 +381,7 @@ impl RollingBall {
             r,
             round,
             out: 1.0,
+            metric: std::sync::OnceLock::new(),
             splines: std::sync::Mutex::default(),
         }
     }
@@ -412,6 +416,19 @@ impl RollingBall {
     /// is no surface.
     pub fn offset(&self, d: f64) -> Option<RollingBall> {
         self.with_radius(self.r + d * self.out)
+    }
+
+    /// Typical lengths per unit of u and of v: the spine's mean speed, the mean arc's length.
+    pub fn metric(&self) -> (f64, f64) {
+        *self.metric.get_or_init(|| {
+            let mean = |f: &dyn Fn(f64) -> f64| {
+                (0..16).map(|i| f(TAU * i as f64 / 16.0)).sum::<f64>() / 16.0
+            };
+            (
+                mean(&|u| self.spine.tangent(u).norm()).max(tol::TINY),
+                self.r * mean(&|u| self.angle(u)),
+            )
+        })
     }
 
     /// The parameters' ranges: once round the spine, and from the first contact to the second.
@@ -568,6 +585,13 @@ impl RollingBall {
 
     /// The surface moved by `m` (a rigid motion, a mirror or an even scale).
     pub fn transformed(&self, m: &Affine) -> RollingBall {
+        debug_assert!(
+            {
+                let sv = m.m.singular_values();
+                sv.max() - sv.min() <= tol::REL_POINT * sv.max()
+            },
+            "a rolling ball's surface under an uneven map is no rolling ball's"
+        );
         let mut s = RollingBall::made(
             self.spine.transformed(m),
             [self.to[0].transformed(m), self.to[1].transformed(m)],
@@ -622,6 +646,7 @@ impl RollingBall {
         };
         let closed = (u.1 - u.0 - TAU).abs() <= tol::ANGULAR;
         let near = tol::REL * self.size();
+        let rails = [self.rail(0), self.rail(1)];
         let mut n = (((u.1 - u.0) / TAU * ROUND as f64).ceil() as usize).max(4);
         while n <= ROUND * ROUND {
             let ts: Vec<f64> = (0..=n)
@@ -633,7 +658,6 @@ impl RollingBall {
             };
             // Midway between its sections: its middle line on the tube, its edges on the
             // contacts' curves (a tube touching a face tells nothing of a slip along it).
-            let rails = [self.rail(0), self.rail(1)];
             let on = ts.windows(2).all(|w| {
                 let t = 0.5 * (w[0] + w[1]);
                 let mid = strip.point(t, 0.5);
