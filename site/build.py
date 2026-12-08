@@ -30,7 +30,7 @@ from pathlib import Path
 SITE = Path(__file__).resolve().parent
 ROOT = SITE.parent
 DEFAULT = "en"
-REPOSITORY = "https://github.com/rvdende/cadrs"
+REPOSITORY = "https://github.com/netrondev/cadrs"
 BENCH = "https://brepbench.org"
 CONFORMANCE = "https://springcraft-ai.github.io/brep-conformance/"
 

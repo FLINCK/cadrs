@@ -18,7 +18,7 @@ fn agent() -> ureq::Agent {
         .user_agent(concat!(
             "cadrs/",
             env!("CARGO_PKG_VERSION"),
-            " (+https://github.com/rvdende/cadrs)"
+            " (+https://github.com/netrondev/cadrs)"
         ))
         .build()
         .into()
