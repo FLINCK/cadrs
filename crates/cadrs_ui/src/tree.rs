@@ -483,6 +483,8 @@ impl TreeItem {
             })),
             // Only an editable row's label can be swapped for a field.
             crate::InlineEdit::default(),
+            // (A list's row keeps its shape under a click: the squash is for buttons.)
+            crate::spring::NoSquash,
         )
     }
 }
@@ -494,26 +496,36 @@ fn on_toggle_click(mut click: On<PointerClick>, q: Query<&TreeRowToggle>, mut co
     }
 }
 
-/// Shows each row toggle while its row is hovered (one that keeps its off state shown, always
-/// while off), with the icon for its state.
+/// How faint a row toggle is while its row isn't hovered: there, but out of the way.
+const TOGGLE_AT_REST: f32 = 0.22;
+
+/// Shows each row toggle in full while its row is hovered (one that keeps its off state
+/// shown, always while off) and faintly otherwise, with the icon for its state.
 fn sync_row_toggles(
     mut q: Query<(&TreeRowToggle, &mut Visibility, &Children)>,
     q_row: Query<&Hovered>,
-    mut q_icon: Query<&mut crate::Icon>,
+    mut q_icon: Query<(&mut crate::Icon, Option<&mut ImageNode>)>,
 ) {
     for (t, mut vis, children) in &mut q {
         let hovered = q_row.get(t.row).is_ok_and(|h| h.get());
-        vis.set_if_neq(if hovered || (t.keeps_off && !t.on) {
-            Visibility::Inherited
+        vis.set_if_neq(Visibility::Inherited);
+        let alpha = if hovered || (t.keeps_off && !t.on) {
+            1.0
         } else {
-            Visibility::Hidden
-        });
+            TOGGLE_AT_REST
+        };
         let want = if t.on { &t.on_icon } else { &t.off_icon };
         for c in children.iter() {
-            if let Ok(mut i) = q_icon.get_mut(c)
-                && i.name != *want
-            {
+            let Ok((mut i, image)) = q_icon.get_mut(c) else {
+                continue;
+            };
+            if i.name != *want {
                 i.name = want.clone();
+            }
+            if let Some(mut image) = image
+                && (image.color.alpha() - alpha).abs() > 1e-3
+            {
+                image.color.set_alpha(alpha);
             }
         }
     }

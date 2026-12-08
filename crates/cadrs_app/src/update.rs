@@ -152,7 +152,7 @@ struct UpdateSlot;
 /// account menu on a narrow window (`crate::top_bar`).
 pub fn spawn_version(r: &mut ChildSpawnerCommands, t: &Theme) {
     let fold = cadrs_ui::HideBelow(crate::top_bar::Fold::Version.below());
-    // A page offers the app itself: the README's downloads.
+    // A page offers the app itself: the site's downloads.
     #[cfg(target_arch = "wasm32")]
     r.spawn((
         Button::new("download-app")
@@ -162,7 +162,7 @@ pub fn spawn_version(r: &mut ChildSpawnerCommands, t: &Theme) {
             .small()
             .tooltip(tr("shell-top-bar-download-app-tooltip"))
             .build(t),
-        observe(|_: On<Activate>| crate::open_url(crate::README)),
+        observe(|_: On<Activate>| crate::open_url(crate::DOWNLOADS)),
         fold,
     ))
     .entry::<Node>()

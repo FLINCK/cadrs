@@ -1295,25 +1295,34 @@ pub(crate) fn glue(a: &Tagged, b: &Tagged) -> Option<Tagged> {
     let tags = keep.iter().map(|&f| tags[f].clone()).collect();
     crate::native::unify::compact(&mut body);
     crate::native::boolean::assemble_shells(&mut body).ok()?;
-    if body.solids.len() != 1 {
+    // Each pair of caps makes one solid of two (a profile of two regions sweeps two solids).
+    if body.solids.len() + pairs.len() != a.body.solids.len() + b.body.solids.len() {
         return None;
     }
     Some(Tagged { body, tags })
 }
 
-/// A closed sweep: glues its own end cap to its start cap.
+/// A closed sweep: glues each of its end caps to its start cap (one pair for each region of
+/// the profile).
 pub(crate) fn glue_self(t: &Tagged) -> Option<Tagged> {
-    let e = caps(t, true);
-    let s = caps(t, false);
-    for (fe, ce, ae) in &e {
-        for (fs, cs, as_) in &s {
-            if (ce - cs).norm() < tol::point() && (ae - as_).abs() < tol::REL_POINT * (1.0 + ae) {
-                // A body without the two caps, their edges identified.
-                return glue_within(t, *fe, *fs);
-            }
-        }
+    let pair = |t: &Tagged| {
+        let (e, s) = (caps(t, true), caps(t, false));
+        e.iter().find_map(|(fe, ce, ae)| {
+            s.iter()
+                .find(|(_, cs, as_)| {
+                    (ce - cs).norm() < tol::point()
+                        && (ae - as_).abs() < tol::REL_POINT * (1.0 + ae)
+                })
+                .map(|(fs, ..)| (*fe, *fs))
+        })
+    };
+    let (fe, fs) = pair(t)?;
+    // A body without the two caps, their edges identified.
+    let mut glued = glue_within(t, fe, fs)?;
+    while let Some((fe, fs)) = pair(&glued) {
+        glued = glue_within(&glued, fe, fs)?;
     }
-    None
+    Some(glued)
 }
 
 /// Removes two coincident faces of one body and identifies their edges.
@@ -1396,7 +1405,8 @@ fn glue_within(t: &Tagged, fa: usize, fb: usize) -> Option<Tagged> {
     let tags = keep.iter().map(|&f| t.tags[f].clone()).collect();
     crate::native::unify::compact(&mut body);
     crate::native::boolean::assemble_shells(&mut body).ok()?;
-    if body.solids.len() != 1 {
+    // (A ring is the solid it was.)
+    if body.solids.len() != t.body.solids.len() {
         return None;
     }
     Some(Tagged { body, tags })

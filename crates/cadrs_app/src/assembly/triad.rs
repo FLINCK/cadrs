@@ -448,7 +448,7 @@ fn whole_selection_frame(
     selection: &Selection,
     cache: &PartCache,
 ) -> Option<TriadFrame> {
-    let model = doc.active_element()?.assembly_model()?;
+    let model = super::active_model(doc)?;
     let ids = super::selected_instances(selection);
     let instance = ids
         .iter()
@@ -506,6 +506,7 @@ fn place_on_pick(
     sessions: PickSessions,
     mut triad: ResMut<Triad>,
     eda: Res<crate::eda_area::Eda2d>,
+    modelling: Option<Res<super::Modelling>>,
 ) {
     let Some(doc) = doc else { return };
     // The pointer system cancels any in-flight widget drag while editing a section.
@@ -518,7 +519,7 @@ fn place_on_pick(
         triad.hidden = hidden;
     }
     // (Gone too while a board's layout is edited in context.)
-    if super::active_assembly(&doc).is_none()
+    if !super::instances_take_pointer(&doc, modelling.as_deref())
         || eda.plane().is_some()
         || insert.is_some()
         || sessions.0.is_some()
@@ -749,7 +750,7 @@ fn hit(sc: &Screen, p: Vec2) -> Option<TriadHandle> {
     if sc.origin.distance(p) <= ORIGIN_R + 3.0 {
         return Some(TriadHandle::Origin);
     }
-    if let Some((distance, i)) = (0..3)
+    let ring = (0..3)
         .map(|i| {
             let distance = sc.arcs[i]
                 .windows(2)
@@ -758,14 +759,17 @@ fn hit(sc: &Screen, p: Vec2) -> Option<TriadHandle> {
             (distance, i)
         })
         .min_by(|a, b| a.0.total_cmp(&b.0))
-        && distance <= GRAB
-    {
-        return Some(TriadHandle::Ring(i));
-    }
-    for i in 0..3 {
-        if segment_distance(p, sc.bases[i], sc.tips[i]) <= GRAB {
-            return Some(TriadHandle::Arrow(i));
-        }
+        .filter(|(distance, _)| *distance <= GRAB);
+    let arrow = (0..3)
+        .map(|i| (segment_distance(p, sc.bases[i], sc.tips[i]), i))
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .filter(|(distance, _)| *distance <= GRAB);
+    // A ring seen edge-on lies along an arrow: the arrow is the one meant there.
+    match (ring, arrow) {
+        (Some((r, _)), Some((a, i))) if a <= r => return Some(TriadHandle::Arrow(i)),
+        (Some((_, i)), _) => return Some(TriadHandle::Ring(i)),
+        (None, Some((_, i))) => return Some(TriadHandle::Arrow(i)),
+        (None, None) => {}
     }
     (0..3)
         .find(|k| inside(p, &sc.squares[*k]))
@@ -1539,10 +1543,17 @@ fn draw_silhouettes(
     mut outlines: Local<HashMap<usize, (std::sync::Arc<Solid>, Outline)>>,
 ) {
     let Some(doc) = doc else { return };
-    if super::active_assembly(&doc).is_none() {
+    // (Any studio: a part it builds is outlined when selected as an instance is.)
+    if !doc.active_element().is_some_and(|e| e.is_studio()) {
         return;
     }
-    let mut ids: Vec<InstanceId> = selection.0.iter().filter_map(super::instance_of).collect();
+    // (A picked face, edge or vertex shows as itself, not as its part.)
+    let mut ids: Vec<InstanceId> = selection
+        .0
+        .iter()
+        .filter(|p| matches!(p, Pick::Part(_)))
+        .filter_map(super::instance_of)
+        .collect();
     if let Some(f) = triad.frame.filter(|_| !triad.hidden) {
         ids.push(f.instance);
     }

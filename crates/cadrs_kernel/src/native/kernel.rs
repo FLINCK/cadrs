@@ -132,6 +132,9 @@ pub struct NativeKernel {
     /// much as the first (6 s each by pi7zoll-gehäuse's foot). The oldest past
     /// [`JOINED_KEPT`] is released.
     joined: Vec<(BodyId, BodyId, OpResult)>,
+    /// The cuts [`NativeKernel::cut_reaches`] kept, as [`Self::joined`] keeps unions: the
+    /// Remove that follows is the same boolean.
+    cut: Vec<(BodyId, BodyId, OpResult)>,
     /// The swept tori this session built exactly, by their bodies: the torus and its motion,
     /// which a boolean of two of them is made from again ([`super::sweep_tube::boolean`]: by
     /// what each motion holds, where their surfaces' crossing in space wanders).
@@ -512,6 +515,41 @@ impl NativeKernel {
         self.solid_count(union).unwrap_or(usize::MAX) < n(a) + n(b)
     }
 
+    /// Whether cutting `b` from `a` takes any of it, from the cut itself: kept for the Remove
+    /// that follows, where [`Kernel::overlaps`] makes an intersection thrown away (a rim swept
+    /// round a phone's band: 23 s of intersection before a 20 s cut, #578).
+    pub fn cut_reaches(&mut self, a: BodyId, b: BodyId) -> Result<bool> {
+        if self.surely_apart(a, b)? {
+            return Ok(false);
+        }
+        let r = match self.boolean(BoolOp::Subtract, a, &[b]) {
+            Ok(r) => r,
+            // (Nothing left of it.)
+            Err(KernelError::EmptyResult(_)) => return Ok(true),
+            Err(_) => return self.overlaps(a, b),
+        };
+        let v = |id: BodyId| self.get(id).map_or(0.0, |x| super::mass::body_volume(x));
+        let (va, left) = (v(a), r.bodies.iter().map(|x| v(*x)).sum::<f64>());
+        if va - left > tol::REL_POINT * va {
+            self.keep_cut((a, b, r));
+            return Ok(true);
+        }
+        for x in r.bodies {
+            self.release(x);
+        }
+        Ok(false)
+    }
+
+    fn keep_cut(&mut self, c: (BodyId, BodyId, OpResult)) {
+        self.cut.push(c);
+        if self.cut.len() > JOINED_KEPT {
+            let (_, _, old) = self.cut.remove(0);
+            for x in old.bodies {
+                self.release(x);
+            }
+        }
+    }
+
     /// [`Kernel::overlaps`] from one boolean run, like [`Self::joins_once`].
     pub fn overlaps_once(&mut self, a: BodyId, b: BodyId) -> Result<bool> {
         if self.surely_apart(a, b)? {
@@ -543,6 +581,7 @@ impl NativeKernel {
             // (Not the unions kept for a union to come: a boolean takes its result out of them,
             // and two sessions mustn't hand out the same body.)
             joined: Vec::new(),
+            cut: Vec::new(),
             swept_tori: self.swept_tori.clone(),
             pipes: self.pipes.clone(),
             placed: self.placed.clone(),
@@ -582,6 +621,9 @@ impl NativeKernel {
                     self.release(x);
                 }
             }
+        }
+        for c in fork.cut {
+            self.keep_cut(c);
         }
     }
 
@@ -2141,6 +2183,15 @@ impl Kernel for NativeKernel {
             && let Some(r) = self.union_by_parasolid_rules(target, tools)?
         {
             return Ok(r);
+        }
+        // The cut [`Self::cut_reaches`] just made of the same two bodies.
+        if let (BoolOp::Subtract, [tool]) = (op, tools)
+            && let Some(i) = self
+                .cut
+                .iter()
+                .position(|(a, b, _)| *a == target && b == tool)
+        {
+            return Ok(self.cut.remove(i).2);
         }
         // The union [`Kernel::joins`] just made of the same two bodies.
         if let (BoolOp::Union, [tool]) = (op, tools)

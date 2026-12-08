@@ -1,7 +1,8 @@
 # Assemblies
 
 An assembly places **instances** of parts, from this document's Part Studios or from other
-documents, and holds them together with **mates**. An instance stays live: change the part in its
+documents, and holds them together with **constraints** (other CAD programs, and cadrs before,
+call them **mates**). An instance stays live: change the part in its
 Part Studio and the assembly shows the change at once.
 
 **Insert** (<kbd>I</kbd>) opens **Insert parts and assemblies**. Its tabs are **Current
@@ -15,24 +16,71 @@ them.
 To move an instance, click one of its faces, edges or corners to show the **triad** there, then
 drag an arrow to slide it, a ring to turn it, or the triad's centre to move the triad itself
 (right-click it for **Move to origin**). You can also drag an instance directly: it moves as far
-as its mates and limits allow, and the instances mated to it follow.
+as its constraints and limits allow, and the instances mated to it follow.
 
-Right-click an instance and choose **Fix** to hold it in place; **Unfix** frees it. A new
-assembly has nothing fixed, so fix one instance (or mate it to the assembly's origin) to give the
+Right-click an instance and choose **Fix** to hold it in place; **Unfix** frees it. A fixed
+instance has a **Fix** constraint in the feature list, which can be suppressed or deleted there. A new
+assembly has nothing fixed, so fix one instance (or constrain it to the assembly's origin) to give the
 rest something to hang on.
 
-Mates aren't solved continuously while their dialog is open: picking, flipping and changing an
-offset place the moving instance for that mate only. **Solve** in the mate dialog solves every
-mate, and ✓ solves everything and adds the mate as one undo step.
+Constraints aren't solved continuously while their dialog is open: picking, flipping and changing an
+offset place the moving instance for that constraint only. **Solve** in the constraint dialog solves every
+constraint, and ✓ solves everything and adds the constraint as one undo step.
 
-Mates, groups and relations are listed under **Mate Features** in the panel on the left.
-Double-click one to edit it, or right-click it for **Edit…**, **Reset** (back to where the mate
-was made), **Apply limit position**, **Suppress**, **Animate…** and more. The Instances list
-shows how many degrees of freedom each instance has left.
+Constraints, groups and relations are rows of the feature list in the panel on the left, after the
+instances they hold.
+Double-click one to edit it, or right-click it for **Edit…**, **Reset** (back to where the constraint
+was made), **Apply limit position**, **Suppress**, **Animate…** and more. An instance's row shows how
+many degrees of freedom it has left.
+
+Every constraint is drawn in the view where it holds its parts, as a green mark of its type: a
+crossed box for Fastened, a ring about its axis for Revolute, a block on an arrow for Slider, a
+ring on an arrow for Cylindrical, a pin in a slot for Pin slot, a plate with two arrows for
+Planar, three rings for Ball, two lines for Parallel, a circle on a line for Tangent and a
+centre line between two walls for Width. A constraint that doesn't hold is drawn red. An assembly of
+more than 400 constraints draws them for the constraints that are shown only.
+
+## Parts and instances in one studio
+
+A Part Studio and an assembly are the same kind of tab. Any studio can hold features that build
+parts, instances of other studios' parts, and constraints between them, so a bench can be modelled
+where its drawers are placed. The panel on the left lists all of it in one list, everything
+the view shows: the features, then each part placed from another studio (a row with the
+Derived icon), then the constraints. **Parts** under it lists the parts the studio builds itself. The
+tab bar's **+** menu makes one with **Create CAD Studio**.
+
+- The toolbar's **Assembly** tab holds Insert, Constraint and the other tools of this page; with icons
+  only, they follow the modelling tools.
+- A constraint can name a part the studio's own features build. That part stays where its features put
+  it, and the instance mated to it moves.
+- In the constraint dialog, a default plane picked in the view or in the list is a constraint reference too:
+  the constraint lands on the Origin, turned to face that plane.
+- A configuration of the studio can suppress an instance or a constraint, drive a constraint's offset, and
+  choose the configuration an instance shows (see [Node view](../concepts/window.md#node-view)).
+  Right-click an instance or a constraint and pick **Configure ▸** to add its column to the studio's
+  Configuration panel, or wire it in the node view.
+- A drawing, a bill of materials, an export and an instance of the studio elsewhere all take the
+  parts it builds together with the instances it places.
+- **Insert** lists every other studio. One with a configuration shows its inputs in the dialog,
+  whether you place a part of it or all of it.
+- While you sketch or a feature's dialog is open, the pointer and the keys belong to the
+  feature: instances are not dragged or boxed until it is closed.
+
+A feature can't cut or drill a placed instance yet: features act on the parts the studio's own
+features build. To cut a part where it sits among others, use
+[Create Part Studio in context](#create-part-studio-in-context).
 
 ## Insert parts and assemblies
 
-Insert parts and assemblies (<kbd>I</kbd>) adds instances to the assembly: parts and whole Part
+Insert (<kbd>I</kbd>) is the one way in for parts made elsewhere, and the strip at the top of
+its panel says how they come in: **Place** adds instances, **Derive** starts a
+[Derived](more-part-studio.md#derived) feature, and **From file** brings a STEP, IGES, BREP, STL
+or GLB file in as an [Import](part-studio.md#import) feature. Changing the mode keeps what the
+one before did. Double-click an instance's row of the feature list to open it again, and
+right-click the row, the instance's row of the parts list or the part in the view for **Go to
+part**, which opens the tab (or the linked document) the part comes from.
+
+Insert adds instances to the assembly: parts and whole Part
 Studios, other assemblies as subassemblies, boards, and standard parts such as screws and nuts.
 
 - The tabs choose the source: **Current document** (**Part Studios**, **Assemblies** or
@@ -66,16 +114,16 @@ The **Standard content** tab makes standard parts. Choose the **Standard**, **Ca
 **Class** and **Component**, then its **Size** and other options. The button beside **Size**
 sizes the part to a hole or shaft you pick.
 
-**Insert** puts one part on every hole selected, each held by a Fastened mate. With nothing
+**Insert** puts one part on every hole selected, each held by a Fastened constraint. With nothing
 selected it waits for you to click hole edges one at a time: <kbd>A</kbd> flips the part and
 <kbd>Esc</kbd> stops. Where standard parts are already stacked on a hole, **Insert closest to
 selection** puts the new one against the face and moves the others out, and **Insert furthest
 from selection** puts it on top of them.
 
-## Mate
+## Constraint
 
-A mate joins two instances and sets how they may still move relative to each other. The toolbar
-has a button for each type; <kbd>M</kbd> starts a **Fastened** mate. Once the dialog is open,
+A constraint (a mate) joins two instances and sets how they may still move relative to each other. The toolbar
+has a button for each type; <kbd>M</kbd> starts a **Fastened** constraint. Once the dialog is open,
 you can switch type from its dropdown without picking again.
 
 | Type | Allows |
@@ -91,28 +139,28 @@ you can switch type from its dropdown without picking again.
 | **Tangent** | Two faces, edges or corners stay touching. |
 | **Width** | Tabs stay centred between two faces. |
 
-X, Y and Z are the axes of the mate connectors: the mate puts the first connector onto the
+X, Y and Z are the axes of the connectors: the constraint puts the first connector onto the
 second.
 
 The dialog's choices:
 
-- **Mate connectors:** pick two. Hovering a face, edge or corner of an instance shows its
+- **Connectors:** pick two. Hovering a face, edge or corner of an instance shows its
   connector points as dots, with the nearest one drawn as a small triad; a click takes it. Hold
   <kbd>Shift</kbd> to stay on the hovered face or edge, so you can reach a point in a tight spot.
-  Explicit [mate connectors](#mate-connector) can be picked too. After the second pick, the
+  Explicit [connectors](#connector) can be picked too. After the second pick, the
   first instance that is free to move jumps into place.
 - **Entities** (Tangent only, instead of connectors): two faces, straight edges or corners.
   **Tangent propagation** (on by default) carries the contact on to faces tangent to the picked
   one.
-- **Tab mate connectors** and **Width mate connectors** (Width only): one or two connectors on
+- **Tab connectors** and **Width connectors** (Width only): one or two connectors on
   the tab, and exactly two on the faces it sits between. Click a field to make it the one picks
   go to. An instance can't be in both.
 - **Offset** (every type but Tangent and Width): **X**, **Y** and **Z** distances, and a
   **Rotation angle** about the axis chosen in **Rotate about X**, **Rotate about Y** or **Rotate
-  about Z**. The axes are the second mate connector's, not the model's. Only the distances the
+  about Z**. The axes are the second connector's, not the model's. Only the distances the
   type holds are there: a Planar has **Z** alone, the gap between its two faces; a Slider and a
   Cylindrical have **X** and **Y**, across the axis they slide along; a Parallel has none. (A
-  mate saved with one of the others set still shows it: it moves the zero its limits count from.)
+  constraint saved with one of the others set still shows it: it moves the zero its limits count from.)
 - **Limits** (Revolute, Slider, Cylindrical, Pin slot and Planar): a minimum and maximum for each
   of the type's motions. Dragging and animation stop there.
 - **Simulation connection:** bonds the two parts in a simulation.
@@ -120,15 +168,15 @@ The dialog's choices:
 Values take units and expressions (`0.5 in`, `90 deg`, `#gap`); without a unit, lengths are in
 mm and angles in degrees.
 
-Along the bottom: **Flip primary axis** turns the mate over (for Tangent, it puts the entities on
+Along the bottom: **Flip primary axis** turns the constraint over (for Tangent, it puts the entities on
 each other's other side), **Reorient secondary axis** turns it a quarter turn about Z, **Animate
-mate DOF** plays the mate's first motion once, and **Solve** solves all the assembly's mates.
+constraint DOF** plays the constraint's first motion once, and **Solve** solves all the assembly's constraints.
 
-## Mate connector
+## Connector
 
-A mate connector is a coordinate system on an instance (an origin and X, Y, Z axes) that mates
-can use. Parts carry the mate connectors made in their Part Studio, and you can make more in the
-assembly with **Mate connector** (<kbd>Ctrl</kbd>+<kbd>M</kbd>). <kbd>K</kbd> shows or hides
+A connector (a mate connector) is a coordinate system on an instance (an origin and X, Y, Z axes) that constraints
+can use. Parts carry the connectors made in their Part Studio, and you can make more in the
+assembly with **Connector** (<kbd>Ctrl</kbd>+<kbd>M</kbd>). <kbd>K</kbd> shows or hides
 them all.
 
 The dialog's choices:
@@ -144,26 +192,26 @@ The dialog's choices:
 - **Owner entity:** the instance the connector belongs to and moves with.
 - **Flip primary axis** and **Reorient secondary axis (90°)** at the bottom.
 
-A mate's own connectors can be adjusted the same way: expand the mate in Mate Features,
-right-click a connector and choose **Edit**. The mate's instance follows the change.
+A constraint's own connectors can be adjusted the same way: expand the constraint in the feature list,
+right-click a connector and choose **Edit**. The constraint's instance follows the change.
 
 ## Relation
 
-A relation ties the motion of one mate to another's. Choose it from the toolbar, or from the
+A relation ties the motion of one constraint to another's. Choose it from the toolbar, or from the
 **Relations** button's menu.
 
-| Type | Mates | Field |
+| Type | Constraints | Field |
 | --- | --- | --- |
-| **Gear** | Two turning mates (Revolute, Cylindrical or Pin slot), the driver first. | **Ratio** as two numbers: the first mate turns by the first while the second turns by the second, the opposite way, as meshing gears do. |
-| **Rack and pinion** | The pinion's turning mate (Revolute, Cylindrical or Pin slot), then the rack's sliding mate (Slider, Cylindrical or Pin slot). | **Distance per revolution:** how far the rack moves for one turn of the pinion. |
-| **Screw** | One Cylindrical mate: its turn drives its slide. | **Pitch:** the travel per turn. |
-| **Linear** | Two sliding mates (Slider, Cylindrical or Pin slot). | **Ratio:** how far the second slides for each mm the first does. |
+| **Gear** | Two turning constraints (Revolute, Cylindrical or Pin slot), the driver first. | **Ratio** as two numbers: the first constraint turns by the first while the second turns by the second, the opposite way, as meshing gears do. |
+| **Rack and pinion** | The pinion's turning constraint (Revolute, Cylindrical or Pin slot), then the rack's sliding constraint (Slider, Cylindrical or Pin slot). | **Distance per revolution:** how far the rack moves for one turn of the pinion. |
+| **Screw** | One Cylindrical constraint: its turn drives its slide. | **Pitch:** the travel per turn. |
+| **Linear** | Two sliding constraints (Slider, Cylindrical or Pin slot). | **Ratio:** how far the second slides for each mm the first does. |
 
-Fill the **Mates** field by clicking mates in the Mate Features list or their glyphs in the
-view. A mate of the wrong type is refused with a message saying why. **Reverse direction** turns
+Fill the **Constraints** field by clicking constraints in the feature list or their glyphs in the
+view. A constraint of the wrong type is refused with a message saying why. **Reverse direction** turns
 the relation the other way (for Screw, a left-hand thread).
 
-Once added, the related mates move together when you drag, animate, **Reset** or **Apply limit
+Once added, the related constraints move together when you drag, animate, **Reset** or **Apply limit
 position**.
 
 ## Group
@@ -172,18 +220,18 @@ A group holds instances together as one rigid body, keeping their positions rela
 other, without mating each pair.
 
 The dialog has a single **Instances** field: click instances in the view or in the Instances
-list. Instances already selected when you open it are included. ✓ adds the group to Mate
-Features.
+list. Instances already selected when you open it are included. ✓ adds the group to the
+feature list.
 
-A group isn't fixed in space: it still needs **Fix** or a mate, like a single instance.
+A group isn't fixed in space: it still needs **Fix** or a constraint, like a single instance.
 
 ## Replicate
 
 Replicate copies an instance onto the matching places of the part it is mated to, each copy held
-by a copy of the instance's mate. A screw mated into one hole becomes a screw in every hole like
+by a copy of the instance's constraint. A screw mated into one hole becomes a screw in every hole like
 it.
 
-- **Instance to replicate**: click the instance to copy. The mate that will be copied is named
+- **Instance to replicate**: click the instance to copy. The constraint that will be copied is named
   under the field.
 - **Select matching holes**: click the rims or faces of the other holes on the part the instance
   is mated to.
@@ -193,9 +241,9 @@ it.
 
 A place matches a hole's rim when it is a circular edge of the same size, on a parallel axis and
 at the same height along it. It matches a cylinder when it is a cylinder of the same radius on a
-parallel axis. An instance with no mate to another instance can't be replicated.
+parallel axis. An instance with no constraint to another instance can't be replicated.
 
-"Replicate 1" is listed under Mate Features, and its copies under a row of their own in the
+"Replicate 1" is listed with the constraints, and its copies under a row of their own in the
 Instances list. To change it, right-click it and choose **Edit…**: click a copy to take it out
 (it is drawn as a ghost), click the ghost to bring it back, or pick more holes.
 
@@ -211,42 +259,42 @@ To put an instance in each of a ring of holes, use **Replicate**.
 
 ## Animate
 
-Animate plays a mate's motion. Right-click a mate that can move in Mate Features and choose
-**Animate…**. (The ▶ button in the mate dialog plays the mate's first motion once, through its
+Animate plays a constraint's motion. Right-click a constraint that can move in the feature list and choose
+**Animate…**. (The ▶ button in the constraint dialog plays the constraint's first motion once, through its
 range and back.)
 
 The dialog's choices:
 
-- **Mate:** the mate being animated.
-- Which motion to drive, when the mate has more than one: **X translation**, **Y translation**,
+- **Constraint:** the constraint being animated.
+- Which motion to drive, when the constraint has more than one: **X translation**, **Y translation**,
   **Z translation** or **Z rotation**.
-- **Start** and **End:** the range to play. They begin at the mate's limits when it has them,
+- **Start** and **End:** the range to play. They begin at the constraint's limits when it has them,
   otherwise 0 to 25.4 mm, or 0 to 360°.
 - **Steps:** how many steps from Start to End (25 to begin with). The animation takes one step
   per frame, so fewer steps play faster.
 - The playback type: **Single** plays once, **Reciprocate** goes back and forth until stopped,
   **Loop** plays Start to End over and over.
 - **Reverse direction:** plays from End to Start.
-- **Current value:** where the mate is now, with the direction it's moving in.
+- **Current value:** where the constraint is now, with the direction it's moving in.
 - **Play** and **Stop**.
 
-Each step moves the mate and solves the whole assembly, so mated instances and relations follow.
+Each step moves the constraint and solves the whole assembly, so mated instances and relations follow.
 Animating changes nothing in the document: closing the dialog puts the assembly back as it was.
 
 ## Named positions
 
-Named positions keeps the positions of the assembly's mates under names, so the assembly can go
+Named positions keeps the positions of the assembly's constraints under names, so the assembly can go
 back to each one later: a lid open and closed, a slide in and out.
 
 - Click **Named positions** to open its panel beside the view.
 - Move the assembly to the position to keep, click **Add position** and type its name.
 - **Apply** on a row, or a double-click on the row, moves the assembly to that position.
-- Each motion of a mate has a column with the value kept for it. Click a value, type another
+- Each motion of a constraint has a column with the value kept for it. Click a value, type another
   and press <kbd>Enter</kbd> to change it.
 - Right-click a row for **Apply**, **Update to current position**, **Rename** and **Delete**.
 
 A check marks the position the assembly is in now. Applying a position solves the assembly to
-the values it holds, as one undo step. A mate deleted since the position was added is skipped.
+the values it holds, as one undo step. A constraint deleted since the position was added is skipped.
 
 A subassembly can show one of its named positions in the assembly it is inserted in: right-click
 its instance and choose **Lock / follow position to**, then **Current position** or a named
@@ -255,7 +303,7 @@ position. The subassembly's own tab stays as it is.
 ## Explode
 
 Explode opens the **Exploded views** panel, for views that show the assembly with its instances
-moved apart in steps. Mates and positions stay as they are.
+moved apart in steps. Constraints and positions stay as they are.
 
 - **Add exploded view** makes "Exploded view 1" and opens it for editing.
 - For a step, select instances, choose move or rotate and **X**, **Y** or **Z**, type the
@@ -284,7 +332,7 @@ Create Part Studio in context makes a new Part Studio tab with the whole assembl
 it, to design a part where it has to fit. It is in the **Display states** button's menu.
 
 - The **Origin of new Part Studio** dialog takes the new origin: the assembly's **Origin**, or a
-  mate connector or a point of an instance that you click.
+  connector or a point of an instance that you click.
 - ✓ makes the Part Studio and switches to it, with the assembly drawn translucent around it.
 - Sketch on the context's faces and **Use** its edges as you would a part's.
 - **Go to assembly** in the bar above the view goes back; its **Insert and go to assembly**
@@ -373,7 +421,7 @@ scheme is yours, on your computer: the people you share a document with number f
 
 An assembly of a million instances stays workable by showing less where less can be seen, and
 by doing for a change only what the change touches. Nothing about the model changes: every
-instance keeps its exact geometry, and mates, measurements and exports use it.
+instance keeps its exact geometry, and constraints, measurements and exports use it.
 
 - The **Instances** list builds the rows near what it shows. Scroll, or type in **Filter by
   name**, to reach the others; **Find in instance list** on a part in the view scrolls to its
@@ -395,7 +443,7 @@ instance keeps its exact geometry, and mates, measurements and exports use it.
   drawn as, so more than a million parts in view are more than that). **Preferences › Interface › Display quality** sets
   one quality for every part instead (Draft, Low, Medium or Full), whatever it costs. An
   exported image is always drawn in full.
-- The **Mate Features** list builds the rows near what it shows, as the Instances list does.
+- The constraints' rows are built near what the list shows, as the instances' are.
 - Building a big assembly from **subassemblies** keeps the document small: a module placed a
   hundred times is stored once.
 - A document with more than 5,000 instances is stored with each instance on a line of its

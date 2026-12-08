@@ -2201,6 +2201,7 @@
                                 flip: false,
                                 overrides: [],
                                 tangent_propagation: true,
+                                corners: Pointed,
                             )),
                         ),
                     ],

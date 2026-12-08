@@ -214,7 +214,7 @@ fn extend_core() -> Color {
 }
 /// What the solver adds to the sketch: perpendicular corners' marks and the dashed extensions
 /// of lines and arcs. Green; in the dark scheme the schematic's net green.
-fn corner_mark() -> Color {
+pub(crate) fn corner_mark() -> Color {
     by_scheme(
         Color::srgb_u8(0x2f, 0x9e, 0x44),
         Color::srgb_u8(0x73, 0xbc, 0x74),

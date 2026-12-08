@@ -1023,7 +1023,7 @@ impl Rebuilder {
         let own: Vec<PartId>;
         let narrowed;
         let merge = if merge.op == BooleanOp::Add && !merge.merge_all && merge.scope.is_empty() {
-            let touches = self.contacts(joined.0, state, false, true).touches;
+            let touches = self.contacts(joined.0, state, false, true, false).touches;
             own = seeds
                 .iter()
                 .copied()
@@ -1085,14 +1085,14 @@ impl Rebuilder {
         let geoms = state.geoms.clone();
         let t0 = web_time::Instant::now();
         // What the copies touch, and what each seed does (among the other parts).
-        let contacts = self.contacts(joined.0, state, false, true);
+        let contacts = self.contacts(joined.0, state, false, true, false);
         let seed_touches: Vec<(PartId, Vec<PartId>)> = seeds
             .iter()
             .filter_map(|s| {
                 let body = state.part(*s)?.body?;
                 let mut others = (**state).clone();
                 others.parts.retain(|p| p.part.id != *s);
-                Some((*s, self.contacts(body, &others, false, true).touches))
+                Some((*s, self.contacts(body, &others, false, true, false).touches))
             })
             .collect();
         let scope: Vec<PartId> = state
@@ -1194,7 +1194,7 @@ impl Rebuilder {
             let mut contacts = Contacts::default();
             if automatic {
                 for tool in &tools {
-                    let c = self.contacts(tool.0, state, false, false);
+                    let c = self.contacts(tool.0, state, false, false, false);
                     for p in c.overlaps {
                         if !seeds.contains(&p) && !contacts.overlaps.contains(&p) {
                             contacts.overlaps.push(p);

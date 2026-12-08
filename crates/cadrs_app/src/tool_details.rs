@@ -79,6 +79,11 @@ const BOOKS: &[(&str, &[Page])] = &[(
 /// anchor). A button that holds several tools shows the first's; one whose tooltip is a
 /// sentence, the section about what it does.
 const BUTTONS: &[(&str, &str)] = &[
+    ("insert", "features/assembly#insert-parts-and-assemblies"),
+    (
+        "insert-open",
+        "features/assembly#insert-parts-and-assemblies",
+    ),
     ("pattern", "features/part-studio#linear-pattern"),
     ("sheet-metal-menu-finish", "features/sheet-metal#finish"),
     ("variable", "features/variable-studio#variable"),
@@ -406,7 +411,7 @@ fn called(name: &str) -> Vec<String> {
         ("relations", "relation"),
     ];
     let mut out = vec![name.to_string()];
-    for suffix in [" mate", " relation"] {
+    for suffix in [" constraint", " mate", " relation"] {
         if let Some(kind) = name.strip_suffix(suffix) {
             out.push(kind.to_string());
         }
@@ -521,11 +526,11 @@ mod tests {
             "{coincident}"
         );
         // A mate is its type's row; a relation's has both its other columns.
-        let revolute = detail("mate-revolute", "Revolute mate").unwrap();
+        let revolute = detail("mate-revolute", "Revolute constraint").unwrap();
         assert_eq!(revolute, "**Allows:** Turning about Z.");
         let screw = detail("screw-relation", "Screw relation").unwrap();
         assert!(
-            screw.starts_with("**Mates:** One Cylindrical mate")
+            screw.starts_with("**Constraints:** One Cylindrical constraint")
                 && screw.contains("\n\n**Field:**"),
             "{screw}"
         );

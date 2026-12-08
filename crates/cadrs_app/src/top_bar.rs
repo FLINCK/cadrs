@@ -190,37 +190,31 @@ pub fn menu_entries(world: &World, width: f32, theme: &Theme) -> Vec<MenuEntry> 
             );
         }
     }
+    // (The version itself and GitHub are in the app menu at every width.)
     if Fold::Version.folded(width) {
-        entries.push(MenuEntry::Separator);
+        let mut folded: Vec<MenuEntry> = Vec::new();
         #[cfg(target_arch = "wasm32")]
-        entries.push(
+        folded.push(
             MenuItem::new("account-download-app", tr("shell-top-bar-download-app"))
                 .icon("download")
                 .tooltip(tr("shell-top-bar-download-app-tooltip"))
                 .into(),
         );
-        let stars = *world.resource::<crate::github::Stars>();
-        entries.push(
-            MenuItem::new("account-github", tr("shell-app-menu-github"))
-                .icon("github")
-                .tooltip(stars.tooltip())
+        if let Some(r) = world.resource::<UpdateStatus>().release() {
+            folded.push(
+                MenuItem::new(
+                    "account-update",
+                    tr_with("shell-top-bar-update", &[("version", r.version.as_str())]),
+                )
+                .icon("download")
+                .tooltip(tr("shell-top-bar-update-tooltip"))
                 .into(),
-        );
-        let item = match world.resource::<UpdateStatus>().release() {
-            Some(r) => MenuItem::new(
-                "account-update",
-                tr_with("shell-top-bar-update", &[("version", r.version.as_str())]),
-            )
-            .icon("download")
-            .tooltip(tr("shell-top-bar-update-tooltip")),
-            None => MenuItem::new(
-                "account-version",
-                concat!("cadrs v", env!("CARGO_PKG_VERSION")),
-            )
-            .icon("info")
-            .disabled(true),
-        };
-        entries.push(item.into());
+            );
+        }
+        if !folded.is_empty() {
+            entries.push(MenuEntry::Separator);
+            entries.extend(folded);
+        }
     }
     entries
 }
@@ -247,8 +241,7 @@ pub fn fold_action(commands: &mut Commands, anchor: Entity, item: &str) -> bool 
             commands.entity(anchor).insert(OpenNext::Mcp);
         }
         "account-update" => commands.queue(crate::update::show_release_notes),
-        "account-github" => crate::open_url(crate::GITHUB),
-        "account-download-app" => crate::open_url(crate::README),
+        "account-download-app" => crate::open_url(crate::DOWNLOADS),
         _ if item.starts_with("network-") => crate::network::network_menu_action(commands, item),
         #[cfg(not(target_arch = "wasm32"))]
         _ if item.starts_with("mcp-") => crate::mcp_button::mcp_menu_action(commands, anchor, item),

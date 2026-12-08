@@ -367,12 +367,33 @@ pub fn show_dependencies(world: &mut World, id: FeatureId) {
 /// The features a row's menu acts on: the selected features if the row is one of them, else
 /// the row's feature.
 pub fn menu_targets(world: &World, id: FeatureId) -> Vec<FeatureId> {
+    // (A selected instance stands for its entry of the list.)
+    let entries: Vec<(cadrs_core::assembly::InstanceId, FeatureId)> = world
+        .get_resource::<ActiveDocument>()
+        .and_then(|d| d.active_element())
+        .map(|e| {
+            e.features()
+                .iter()
+                .filter_map(|f| match &f.kind {
+                    cadrs_core::FeatureKind::Placed(p) => match p.target {
+                        cadrs_core::assembly::placed::Placed::Instance(i) => Some((i, f.id)),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let picked: Vec<FeatureId> = world
         .resource::<Selection>()
         .0
         .iter()
         .filter_map(|p| match p {
             Pick::Feature(f) => Some(*f),
+            Pick::Part(part) => {
+                let i = cadrs_core::assembly::InstanceId::of_part(*part);
+                entries.iter().find(|(x, _)| *x == i).map(|(_, f)| *f)
+            }
             _ => None,
         })
         .collect();

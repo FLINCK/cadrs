@@ -110,7 +110,6 @@ enum ListPick {
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum NewKind {
     PartStudio,
-    Assembly,
     VariableStudio,
     PcbStudio,
     CamStudio,
@@ -119,20 +118,18 @@ enum NewKind {
 
 impl NewKind {
     /// In the "+" menu's order (its studios, then the rest).
-    const ALL: [NewKind; 6] = [
+    const ALL: [NewKind; 5] = [
         NewKind::CamStudio,
         NewKind::PcbStudio,
         NewKind::RenderStudio,
         NewKind::PartStudio,
-        NewKind::Assembly,
         NewKind::VariableStudio,
     ];
 
     /// The item's label's catalog key, icon and name part.
     fn look(self) -> (&'static str, &'static str, &'static str) {
         match self {
-            NewKind::PartStudio => ("common-part-studio", "part-studio", "part-studio"),
-            NewKind::Assembly => ("common-assembly", "assembly", "assembly"),
+            NewKind::PartStudio => ("common-cad-studio", "part-studio", "cad-studio"),
             NewKind::VariableStudio => (
                 "shell-tab-variable-studio",
                 "variable-studio",
@@ -390,9 +387,9 @@ fn new_studio_in(world: &mut World, folder: ElementId, kind: NewKind) {
     let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() else {
         return;
     };
+    let name = (kind == NewKind::PartStudio).then(|| doc.doc.next_element_name("CAD Studio"));
     let kind = match kind {
         NewKind::PartStudio => NewElementKind::PartStudio,
-        NewKind::Assembly => NewElementKind::Assembly,
         NewKind::VariableStudio => NewElementKind::VariableStudio,
         NewKind::PcbStudio => NewElementKind::PcbStudio,
         NewKind::CamStudio => NewElementKind::CamStudio,
@@ -407,7 +404,7 @@ fn new_studio_in(world: &mut World, folder: ElementId, kind: NewKind) {
         .execute(&AddElement {
             id,
             kind,
-            name: None,
+            name,
             after,
         })
         .is_err()

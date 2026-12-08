@@ -17,6 +17,10 @@
 //! - **Composite parts (n)**, a group of their own. An open composite part is its members:
 //!   its eye (and Hide / Show) hides or shows them all, and its row is greyed once they all
 //!   are hidden.
+//! - A part placed from another studio (an instance) is listed too, with the derived part icon,
+//!   under the part a mate holds it to (a chevron on that part closes them); one no mate holds
+//!   to a part is listed after the parts. Its row ends in the mate's icon, in the green the
+//!   view draws the mate in: a click selects the mate.
 //! - A derived PCB board is a folder: its board part's row has a chevron, and its components
 //!   are listed under it (closed at first).
 
@@ -40,6 +44,7 @@ pub struct PartsListPlugin;
 impl Plugin for PartsListPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<GroupsOpen>()
+            .init_resource::<MatedClosed>()
             .init_resource::<BoardsOpen>()
             .init_resource::<ShownParts>()
             .init_resource::<PartRowIndex>()
@@ -47,6 +52,7 @@ impl Plugin for PartsListPlugin {
                 Update,
                 (
                     rebuild_part_list,
+                    order_mate_chips,
                     sync_isolate_bar,
                     exit_isolate_on_escape,
                     mark_menu_row,
@@ -60,6 +66,7 @@ impl Plugin for PartsListPlugin {
             .add_observer(on_part_rename_commit)
             .add_observer(on_group_toggle)
             .add_observer(on_board_toggle)
+            .add_observer(on_mated_toggle)
             .add_observer(on_part_eye)
             .add_observer(on_exit_isolate);
     }
@@ -129,6 +136,136 @@ struct PartMenuFor(PartId);
 /// long list builds only the rows it shows by it.
 pub const PART_ROW_PITCH: f32 = 24.0;
 
+/// What a placed part hangs under in the Parts tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum TreeNode {
+    Part(PartId),
+    Instance(cadrs_core::assembly::InstanceId),
+}
+
+/// The tree's nodes whose placed parts are folded away.
+#[derive(Resource, Debug, Clone, Default)]
+struct MatedClosed(Vec<TreeNode>);
+
+/// On a row with placed parts under it.
+#[derive(Component, Debug, Clone, Copy)]
+struct MatedFolder(TreeNode);
+
+/// The mate's icon at the end of a placed part's row.
+#[derive(Component, Debug, Clone, Copy)]
+struct MateChip(cadrs_core::assembly::mate::MateId);
+
+/// The mate that holds a placed part to its parent: its id, type and name, and whether it
+/// fails to hold.
+type Link = (
+    cadrs_core::assembly::mate::MateId,
+    Option<cadrs_core::assembly::mate::MateType>,
+    String,
+    bool,
+);
+
+/// A placed part in the tree: its instance, name, parent, the mate that holds it there and
+/// whether it is hidden.
+type PlacedKey = (
+    cadrs_core::assembly::InstanceId,
+    String,
+    Option<TreeNode>,
+    Option<Link>,
+    bool,
+);
+
+/// The studio's placed parts, each under the part or instance a mate holds it to: from the
+/// studio's own parts outwards, then from each one nothing holds.
+fn placed_tree(
+    doc: &ActiveDocument,
+    cache: &PartCache,
+    errors: &crate::assembly::mates_list::MateErrors,
+) -> Vec<PlacedKey> {
+    let Some(asm) = doc.active_element().and_then(|e| e.studio_assembly()) else {
+        return Vec::new();
+    };
+    let names = crate::assembly::instance_names(&doc.doc, asm, cache);
+    let own: Vec<(cadrs_core::assembly::InstanceId, PartId)> = asm
+        .instances
+        .iter()
+        .filter(|i| i.own)
+        .filter_map(|i| match i.source {
+            cadrs_core::assembly::InstanceSource::Part { part, .. } => Some((i.id, part)),
+            _ => None,
+        })
+        .collect();
+    // The instances below the rollback bar are not placed yet.
+    let held: Vec<cadrs_core::assembly::InstanceId> = doc
+        .active_element()
+        .map(|e| {
+            e.features()
+                .iter()
+                .filter_map(|f| match &f.kind {
+                    cadrs_core::FeatureKind::Placed(p) if p.held.is_some() => match p.target {
+                        cadrs_core::assembly::placed::Placed::Instance(i) => Some(i),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut out: Vec<PlacedKey> = asm
+        .placed()
+        .filter(|i| !held.contains(&i.id) && !i.suppressed)
+        .map(|i| {
+            (
+                i.id,
+                names.get(&i.id).cloned().unwrap_or_default(),
+                None,
+                None,
+                i.hidden,
+            )
+        })
+        .collect();
+    let mut reached: Vec<(cadrs_core::assembly::InstanceId, TreeNode)> =
+        own.iter().map(|(i, p)| (*i, TreeNode::Part(*p))).collect();
+    loop {
+        // Everything the reached nodes hold, a mate at a time.
+        let mut grew = true;
+        while grew {
+            grew = false;
+            for f in asm.mates.iter().filter(|f| !f.suppressed) {
+                let ends = f.instances();
+                let Some(parent) = ends
+                    .iter()
+                    .find_map(|e| reached.iter().find(|(i, _)| i == e).map(|(_, n)| *n))
+                else {
+                    continue;
+                };
+                for e in &ends {
+                    if reached.iter().any(|(i, _)| i == e) {
+                        continue;
+                    }
+                    let Some(row) = out.iter_mut().find(|r| r.0 == *e) else {
+                        continue;
+                    };
+                    row.2 = Some(parent);
+                    row.3 = Some((
+                        f.id,
+                        f.mate().map(|m| m.mate_type),
+                        f.name.clone(),
+                        errors.unsatisfied.contains_key(&f.id) || errors.lost.contains_key(&f.id),
+                    ));
+                    reached.push((*e, TreeNode::Instance(*e)));
+                    grew = true;
+                }
+            }
+        }
+        // The next one nothing holds starts a tree of its own.
+        match out.iter().find(|r| !reached.iter().any(|(i, _)| *i == r.0)) {
+            Some(r) => reached.push((r.0, TreeNode::Instance(r.0))),
+            None => break,
+        }
+    }
+    out
+}
+
 /// A part's row: (id, name, kind, bold, hidden, composite).
 type PartRowKey = (PartId, String, PartKind, bool, bool, bool);
 
@@ -145,6 +282,9 @@ type RowKey = (
     &'static str,
     // Whether the composite parts' group is open.
     bool,
+    // The placed parts, and the nodes they are folded under.
+    Vec<PlacedKey>,
+    Vec<TreeNode>,
 );
 
 /// Rebuilds the groups and rows when the parts, their names or visibility change.
@@ -155,6 +295,8 @@ fn rebuild_part_list(
     over: Res<PartOverride>,
     open: Res<GroupsOpen>,
     boards_open: Res<BoardsOpen>,
+    mated_closed: Res<MatedClosed>,
+    mate_errors: Res<crate::assembly::mates_list::MateErrors>,
     mut shown_parts: ResMut<ShownParts>,
     mut row_index: ResMut<PartRowIndex>,
     mut q_rows: Query<(
@@ -180,6 +322,8 @@ fn rebuild_part_list(
         || over.is_changed()
         || open.is_changed()
         || boards_open.is_changed()
+        || mated_closed.is_changed()
+        || mate_errors.is_changed()
         || theme.is_changed()
         || doc.as_ref().is_some_and(|d| d.is_changed())
         // The headers' words.
@@ -213,6 +357,8 @@ fn rebuild_part_list(
         .iter()
         // P3B.9: an assembly context's parts are not the studio's.
         .filter(|p| !cadrs_core::assembly::context::is_context(p.feature))
+        // (Nor are its instances', which have rows of their own.)
+        .filter(|p| !cache.is_instance_part(p.id))
         .map(|p| {
             (
                 p.id,
@@ -252,6 +398,10 @@ fn rebuild_part_list(
         // The headers' words.
         cadrs_ui::i18n::language(),
         open.composites,
+        doc.as_deref()
+            .map(|d| placed_tree(d, &cache, &mate_errors))
+            .unwrap_or_default(),
+        mated_closed.0.clone(),
     );
     if !added && !moved && last.as_ref() == Some(&key) {
         return;
@@ -283,10 +433,21 @@ fn rebuild_part_list(
             let is_open = open.get(kind);
             if slots.take(PART_ROW_PITCH) {
                 c.spawn((
-                    TreeItem::new(name, format!("{title} ({})", members.len()))
-                        .disclosure(Some(is_open))
-                        .left(2.0)
-                        .build(&t),
+                    TreeItem::new(
+                        name,
+                        format!(
+                            "{title} ({})",
+                            members.len()
+                                + if kind == PartKind::Solid {
+                                    key.8.len()
+                                } else {
+                                    0
+                                }
+                        ),
+                    )
+                    .disclosure(Some(is_open))
+                    .left(2.0)
+                    .build(&t),
                     GroupHeader(kind),
                 ));
             }
@@ -299,6 +460,8 @@ fn rebuild_part_list(
                 boards: &key.3,
                 boards_open: &key.4,
                 kind,
+                placed: &key.8,
+                closed: &key.9,
             };
             // The folders first, each with this group's parts in it (an empty one, or one whose
             // parts aren't built, under Parts).
@@ -349,6 +512,12 @@ fn rebuild_part_list(
             {
                 rows.spawn(c, &t, &mut slots, &mut shown, &mut index, m, 22.0, None);
             }
+            // The placed parts no mate holds to a part of the studio.
+            if kind == PartKind::Solid {
+                for p in key.8.iter().filter(|p| p.2.is_none()) {
+                    rows.spawn_placed(c, &t, &mut slots, &mut shown, &mut index, p, 22.0);
+                }
+            }
         }
         // Composite parts: groups of parts, listed apart from them as Onshape does.
         let composites: Vec<&PartRowKey> = key.0.iter().filter(|r| r.5).collect();
@@ -371,6 +540,8 @@ fn rebuild_part_list(
                     boards: &key.3,
                     boards_open: &key.4,
                     kind: PartKind::Solid,
+                    placed: &key.8,
+                    closed: &key.9,
                 };
                 for m in &composites {
                     rows.spawn(c, &t, &mut slots, &mut shown, &mut index, m, 22.0, None);
@@ -398,6 +569,8 @@ struct Rows<'a> {
     boards: &'a [(PartId, Vec<PartId>)],
     boards_open: &'a [PartId],
     kind: PartKind,
+    placed: &'a [PlacedKey],
+    closed: &'a [TreeNode],
 }
 
 impl Rows<'_> {
@@ -417,10 +590,27 @@ impl Rows<'_> {
     ) {
         let board = self.boards.iter().find(|(b, _)| *b == m.0);
         let open = board.is_some_and(|(b, _)| self.boards_open.contains(b));
+        let node = TreeNode::Part(m.0);
+        let held = self.placed.iter().any(|p| p.2 == Some(node));
+        let unfolded = !self.closed.contains(&node);
         shown.push(m.0);
         index.insert(m.0, slots.next_index());
         if slots.take(PART_ROW_PITCH) {
-            spawn_row(c, t, m, self.kind, left, board.map(|_| open), folder);
+            spawn_row(
+                c,
+                t,
+                m,
+                self.kind,
+                left,
+                board.map(|_| open),
+                held.then_some(unfolded),
+                folder,
+            );
+        }
+        if held && unfolded {
+            for p in self.placed.iter().filter(|p| p.2 == Some(node)) {
+                self.spawn_placed(c, t, slots, shown, index, p, left + 18.0);
+            }
         }
         if let Some((_, comps)) = board.filter(|_| open) {
             for cm in comps
@@ -430,9 +620,152 @@ impl Rows<'_> {
                 shown.push(cm.0);
                 index.insert(cm.0, slots.next_index());
                 if slots.take(PART_ROW_PITCH) {
-                    spawn_row(c, t, cm, self.kind, left + 18.0, None, folder);
+                    spawn_row(c, t, cm, self.kind, left + 18.0, None, None, folder);
                 }
             }
+        }
+    }
+}
+
+impl Rows<'_> {
+    /// A placed part's row at `left`, then the placed parts it holds.
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_placed(
+        &self,
+        c: &mut ChildSpawnerCommands,
+        t: &Theme,
+        slots: &mut cadrs_ui::virtual_rows::Slots,
+        shown: &mut Vec<PartId>,
+        index: &mut std::collections::HashMap<PartId, usize>,
+        p: &PlacedKey,
+        left: f32,
+    ) {
+        let node = TreeNode::Instance(p.0);
+        let held = self.placed.iter().any(|q| q.2 == Some(node));
+        let unfolded = !self.closed.contains(&node);
+        let part = crate::assembly::occurrence_part(p.0);
+        shown.push(part);
+        index.insert(part, slots.next_index());
+        if slots.take(PART_ROW_PITCH) {
+            let row_name = tab_node_name(&p.1).replacen("tab-", "part-row-", 1);
+            let mut item = TreeItem::new(row_name.clone(), p.1.clone())
+                .toggle(format!("{row_name}-visibility"), "visible", "hidden", !p.4)
+                .icon("part-derived", 16.0)
+                .icon_color(t.muted_foreground)
+                .weight(FontWeight::MEDIUM)
+                .left(if held { left - 14.0 } else { left });
+            if held {
+                item = item.disclosure(Some(unfolded));
+            }
+            if p.4 {
+                item = item.toggle_keeps_off();
+            }
+            let mut row = c.spawn((item.build(t), PickRow(Pick::Part(part)), PlacedRow(p.0)));
+            if held {
+                row.insert(MatedFolder(node));
+            }
+            row.entry::<Node>().and_modify(|mut n| {
+                n.height = Val::Px(22.0);
+                n.margin = UiRect::new(Val::Px(2.0), Val::Px(7.0), Val::Px(1.0), Val::Px(1.0));
+            });
+            if let Some((mate, mate_type, name, bad)) = &p.3 {
+                // Green as the view draws the mate; red while it doesn't hold.
+                let ink = if *bad {
+                    Color::srgb(0.93, 0.26, 0.26)
+                } else {
+                    crate::sketch_draw::corner_mark()
+                };
+                let chip = (
+                    Name::new(format!("{row_name}-mate")),
+                    MateChip(*mate),
+                    Node {
+                        width: Val::Px(20.0),
+                        height: Val::Px(20.0),
+                        margin: UiRect::right(Val::Px(4.0)),
+                        flex_shrink: 0.0,
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        ..default()
+                    },
+                    Tooltip::new(name.clone()),
+                    Pickable::default(),
+                    children![(
+                        icon(
+                            crate::assembly::mates_list::type_icon(*mate_type),
+                            15.0,
+                            ink,
+                        ),
+                        cadrs_ui::Inked(ink),
+                        Pickable::IGNORE
+                    )],
+                );
+                row.with_children(|r| {
+                    r.spawn(chip).observe(on_mate_chip);
+                });
+            }
+        }
+        if held && unfolded {
+            for q in self.placed.iter().filter(|q| q.2 == Some(node)) {
+                self.spawn_placed(c, t, slots, shown, index, q, left + 18.0);
+            }
+        }
+    }
+}
+
+/// A click on a placed part's mate selects the mate, and shows it in the view.
+/// Puts a row's mate mark before its eye, so every row's eye is in one column at the right.
+fn order_mate_chips(
+    q_new: Query<(Entity, &ChildOf), Added<MateChip>>,
+    q_children: Query<&Children>,
+    mut q_toggle: Query<&mut Node, (With<cadrs_ui::TreeRowToggle>, Without<MateChip>)>,
+    mut q_chip: Query<&mut Node, With<MateChip>>,
+    mut commands: Commands,
+) {
+    for (chip, parent) in &q_new {
+        let row = parent.parent();
+        let Ok(children) = q_children.get(row) else {
+            continue;
+        };
+        let Some(at) = children.iter().position(|c| q_toggle.contains(c)) else {
+            continue;
+        };
+        if let Ok(mut eye) = q_toggle.get_mut(children[at]) {
+            eye.margin.left = Val::ZERO;
+        }
+        if let Ok(mut node) = q_chip.get_mut(chip) {
+            node.margin.left = Val::Auto;
+            node.margin.right = Val::ZERO;
+        }
+        commands.entity(row).insert_children(at, &[chip]);
+    }
+}
+
+fn on_mate_chip(
+    mut click: On<PointerClick>,
+    q: Query<&MateChip>,
+    mut sel: ResMut<crate::assembly::mate_display::MateSelection>,
+    mut display: ResMut<crate::assembly::mate_display::MateDisplay>,
+) {
+    click.propagate(false);
+    let Ok(chip) = q.get(click.entity) else {
+        return;
+    };
+    sel.0 = (sel.0 != Some(chip.0)).then_some(chip.0);
+    if sel.0.is_some() {
+        display.shown.insert(chip.0);
+    } else {
+        display.shown.remove(&chip.0);
+    }
+}
+
+/// A chevron folds the placed parts under a row.
+fn on_mated_toggle(ev: On<TreeToggle>, q: Query<&MatedFolder>, mut closed: ResMut<MatedClosed>) {
+    if let Ok(f) = q.get(ev.entity) {
+        match closed.0.iter().position(|n| *n == f.0) {
+            Some(i) => {
+                closed.0.remove(i);
+            }
+            None => closed.0.push(f.0),
         }
     }
 }
@@ -553,6 +886,7 @@ fn spawn_row(
     kind: PartKind,
     left: f32,
     folder: Option<bool>,
+    held: Option<bool>,
     in_folder: Option<cadrs_core::FeatureId>,
 ) {
     let (id, label, _, bold, hidden, is_composite) = m;
@@ -604,10 +938,14 @@ fn spawn_row(
         } else {
             FontWeight::MEDIUM
         })
-        .left(if folder.is_some() { left - 14.0 } else { left })
+        .left(if folder.or(held).is_some() {
+            left - 14.0
+        } else {
+            left
+        })
         .editable();
-    if folder.is_some() {
-        item = item.disclosure(folder);
+    if folder.or(held).is_some() {
+        item = item.disclosure(folder.or(held));
     }
     let mut row = c.spawn((
         item.build(t),
@@ -617,6 +955,8 @@ fn spawn_row(
     ));
     if folder.is_some() {
         row.insert(BoardFolder(*id));
+    } else if held.is_some() {
+        row.insert(MatedFolder(TreeNode::Part(*id)));
     }
     if let Some(f) = in_folder {
         row.insert(crate::part_folders::InPartFolder(f));
@@ -639,8 +979,39 @@ fn on_board_toggle(ev: On<TreeToggle>, q: Query<&BoardFolder>, mut open: ResMut<
     }
 }
 
+/// A placed part's row.
+#[derive(Component)]
+struct PlacedRow(cadrs_core::assembly::InstanceId);
+
 /// The eye on a part's row shows or hides that part, as an undoable step.
-fn on_part_eye(ev: On<cadrs_ui::TreeRowToggled>, q: Query<&PartRow>, mut commands: Commands) {
+fn on_part_eye(
+    ev: On<cadrs_ui::TreeRowToggled>,
+    q: Query<&PartRow>,
+    q_placed: Query<&PlacedRow>,
+    mut commands: Commands,
+) {
+    if let Ok(row) = q_placed.get(ev.entity) {
+        let instance = row.0;
+        commands.queue(move |world: &mut World| {
+            let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() else {
+                return;
+            };
+            let Some(el) = doc.active_element() else {
+                return;
+            };
+            let element = el.id;
+            let hidden = el
+                .studio_assembly()
+                .and_then(|a| a.instances.iter().find(|i| i.id == instance))
+                .is_some_and(|i| !i.hidden);
+            let _ = doc.execute(&cadrs_core::assembly::commands::SetInstancesHidden {
+                element,
+                instances: vec![instance],
+                hidden,
+            });
+        });
+        return;
+    }
     let Ok(row) = q.get(ev.entity) else {
         return;
     };
@@ -755,12 +1126,9 @@ fn on_part_context_menu(
         ));
     // Configure ▸ its properties (per configuration; `crate::configuration_ui`).
     let menu = match (doc.as_deref(), el) {
-        (Some(d), Some(e)) if matches!(e.kind, cadrs_core::ElementKind::PartStudio { .. }) => menu
-            .item(crate::configuration_ui::configure_property_entries(
-                e,
-                &d.doc.properties,
-                row.0,
-            )),
+        (Some(d), Some(e)) if e.is_studio() => menu.item(
+            crate::configuration_ui::configure_property_entries(e, &d.doc.properties, row.0),
+        ),
         _ => menu,
     };
     let menu = menu.separator().item(

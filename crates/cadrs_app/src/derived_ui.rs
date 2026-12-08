@@ -194,11 +194,7 @@ pub fn begin_derived(world: &mut World) {
     let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() else {
         return;
     };
-    let Some(element) = doc
-        .active_element()
-        .filter(|e| matches!(e.kind, ElementKind::PartStudio { .. }))
-        .map(|e| e.id)
-    else {
+    let Some(element) = doc.active_element().filter(|e| e.is_studio()).map(|e| e.id) else {
         return;
     };
     let feature = FeatureId::new();
@@ -227,11 +223,7 @@ pub fn begin_custom(world: &mut World) {
     let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() else {
         return;
     };
-    let Some(element) = doc
-        .active_element()
-        .filter(|e| matches!(e.kind, ElementKind::PartStudio { .. }))
-        .map(|e| e.id)
-    else {
+    let Some(element) = doc.active_element().filter(|e| e.is_studio()).map(|e| e.id) else {
         return;
     };
     let feature = FeatureId::new();
@@ -791,7 +783,7 @@ pub fn source_configuration(
         return None;
     }
     let el = doc.elements.iter().find(|e| e.id == r.element)?;
-    if el.configuration.is_empty() || !matches!(el.kind, ElementKind::PartStudio { .. }) {
+    if el.configuration.is_empty() || !el.is_studio() {
         return None;
     }
     let values = d
@@ -1430,6 +1422,7 @@ fn sync_dialog(
                 return;
             };
             let tf = theme.clone();
+            let tm = theme.clone();
             let e = world
                 .spawn((
                     DerivedDialog,
@@ -1439,7 +1432,8 @@ fn sync_dialog(
                         .valid(valid)
                         .width(300.0)
                         .body_padding(UiRect::ZERO)
-                        .body(|p| {
+                        .body(move |p| {
+                            p.spawn(crate::insert_modes::strip(&tm, crate::insert_modes::DERIVE));
                             p.spawn((
                                 DerivedBody,
                                 Name::new("derived-body"),

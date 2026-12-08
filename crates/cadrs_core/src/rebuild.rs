@@ -3087,7 +3087,9 @@ impl Rebuilder {
             return r.unwrap_or_else(fail);
         }
         match &f.kind {
-            FeatureKind::Sketch(_) | FeatureKind::Variable(_) => fail(String::new()),
+            FeatureKind::Sketch(_) | FeatureKind::Variable(_) | FeatureKind::Placed(_) => {
+                fail(String::new())
+            }
             FeatureKind::DeletePart(d) => {
                 let mut next = (**state).clone();
                 let missing = d.parts.iter().filter(|p| state.part(**p).is_none()).count();
@@ -3694,12 +3696,14 @@ mod kernel_ops {
         }
 
         /// The picked faces that resolve but aren't planar, by body.
+        /// The curved faces among `faces` (no plane to extrude from), each with its body and
+        /// the mean of its normals over its area: the way it extrudes with no direction given.
         fn curved_faces(
             &self,
             faces: &[crate::document::FaceRef],
             state: &State,
-        ) -> Vec<(BodyId, Vec<cadrs_kernel::FaceId>)> {
-            let mut out: Vec<(BodyId, Vec<cadrs_kernel::FaceId>)> = Vec::new();
+        ) -> Vec<(BodyId, Vec<cadrs_kernel::FaceId>, Option<Vector3<f64>>)> {
+            let mut out = Vec::new();
             for f in faces {
                 let Some((part, ids)) = face_ids(state, f) else {
                     continue;
@@ -3710,12 +3714,97 @@ mod kernel_ops {
                 if face_frame(part, f).is_some() {
                     continue;
                 }
-                match out.iter_mut().find(|(b, _)| *b == body) {
-                    Some((_, v)) => v.extend(ids),
-                    None => out.push((body, ids)),
-                }
+                let solid = &part.part.solid;
+                let mean = solid
+                    .resolve_face(&f.face, None, Some(f.seed))
+                    .ok()
+                    .and_then(|(i, _)| {
+                        let face = &solid.faces[i];
+                        let tris = &solid.indices[3 * face.first_triangle
+                            ..3 * (face.first_triangle + face.triangle_count)];
+                        let p = |i: u32| {
+                            let q = solid.positions[i as usize];
+                            Vector3::new(q[0], q[1], q[2])
+                        };
+                        // (Twice each triangle's area along its normal.)
+                        let sum: Vector3<f64> = tris
+                            .chunks_exact(3)
+                            .map(|t| (p(t[1]) - p(t[0])).cross(&(p(t[2]) - p(t[0]))))
+                            .sum();
+                        let area: f64 = tris
+                            .chunks_exact(3)
+                            .map(|t| (p(t[1]) - p(t[0])).cross(&(p(t[2]) - p(t[0]))).norm())
+                            .sum();
+                        // A face that goes all the way round (a whole cylinder) faces no way.
+                        (sum.norm() > 1e-3 * area.max(1e-12)).then(|| sum.normalize())
+                    });
+                out.push((body, ids, mean));
             }
             out
+        }
+
+        /// A solid extrude of faces with no direction, curved ones among them: the faces
+        /// thickened along their normals by the depth (and a second back, or half each way
+        /// when symmetric).
+        fn extrude_skin(
+            &mut self,
+            id: FeatureId,
+            e: &ExtrudeFeature,
+            state: &Arc<State>,
+        ) -> Result<Output, String> {
+            if e.body != BodyType::Solid {
+                return Err("Curved faces extrude into a solid".into());
+            }
+            let blind = |t: EndType| t == EndType::Blind;
+            if !blind(e.end) || e.second.as_ref().is_some_and(|s| !blind(s.end)) {
+                return Err("Curved faces extrude a blind depth".into());
+            }
+            let (out, back) = if e.symmetric {
+                (e.depth / 2.0, e.depth / 2.0)
+            } else {
+                (e.depth, e.second.as_ref().map_or(0.0, |s| s.depth))
+            };
+            let (along, against) = if e.flip { (back, out) } else { (out, back) };
+            let mut spec = cadrs_kernel::ThickenSpec {
+                bodies: Vec::new(),
+                faces: Vec::new(),
+                profiles: Vec::new(),
+                along,
+                against,
+                sharp: false,
+                source: id.0.as_u128() as u64,
+            };
+            for f in &e.faces {
+                let Some((part, ids)) = face_ids(state, f) else {
+                    continue;
+                };
+                let Some(body) = part.body else { continue };
+                spec.faces
+                    .extend(ids.into_iter().map(|face| cadrs_kernel::FaceInput {
+                        body,
+                        face,
+                        source: 0,
+                    }));
+            }
+            if spec.faces.is_empty() {
+                return Err("The selected faces no longer exist".into());
+            }
+            let r = self
+                .kernel
+                .thicken_surfaces(&spec)
+                .map_err(|err| format!("Extrude failed: {err}"))?;
+            let tool = self
+                .name_new(state, id.0, &r)
+                .map_err(|err| format!("Extrude failed: {err}"))?;
+            let merge = Merge {
+                op: e.op,
+                merge_all: e.merge_all,
+                scope: &e.merge_scope,
+                scope_set: e.merge_scope_set,
+                surface: false,
+            };
+            let geoms = state.geoms.clone();
+            self.combine(id, &merge, tool, state, geoms)
         }
 
         /// A solid extrude of curved faces along the direction, a blind depth (and a second
@@ -3726,7 +3815,7 @@ mod kernel_ops {
             id: FeatureId,
             e: &ExtrudeFeature,
             state: &Arc<State>,
-            curved: Vec<(BodyId, Vec<cadrs_kernel::FaceId>)>,
+            curved: Vec<(BodyId, Vec<cadrs_kernel::FaceId>, Option<Vector3<f64>>)>,
         ) -> Result<Output, String> {
             if e.body != BodyType::Solid {
                 return Err("Curved faces extrude into a solid".into());
@@ -3735,16 +3824,11 @@ mod kernel_ops {
             if !blind(e.end) || e.second.as_ref().is_some_and(|s| !blind(s.end)) {
                 return Err("Curved faces extrude a blind depth".into());
             }
-            let d = e
+            let given = e
                 .direction
                 .map(|d| self.direction(before, state, &d))
                 .transpose()?
-                .ok_or("Select a direction to extrude the faces along")?;
-            let dir = if e.flip {
-                -d.into_inner()
-            } else {
-                d.into_inner()
-            };
+                .map(|d| d.into_inner());
             let start = e.start_offset.as_ref().map_or(0.0, Offset::signed);
             let (from, to) = if e.symmetric {
                 (start - e.depth / 2.0, start + e.depth / 2.0)
@@ -3755,12 +3839,29 @@ mod kernel_ops {
                 )
             };
             let source = naming::stable_hash(id.0.as_bytes());
-            let mut made = Vec::new();
-            for (body, faces) in &curved {
-                match self
-                    .kernel
-                    .extrude_faces(*body, faces, dir, from, to, source)
-                {
+            let mut made: Vec<OpResult> = Vec::new();
+            for (k, (body, faces, mean)) in curved.iter().enumerate() {
+                // Along the direction given, else the way the face faces on the whole.
+                let Some(dir) = given.or(*mean) else {
+                    for r in made {
+                        for b in r.bodies {
+                            self.kernel.release(b);
+                        }
+                    }
+                    return Err(
+                        "A face that goes all the way round has no way to extrude: select a direction"
+                            .into(),
+                    );
+                };
+                let dir = if e.flip { -dir } else { dir };
+                match self.kernel.extrude_faces(
+                    *body,
+                    faces,
+                    dir,
+                    from,
+                    to,
+                    source.wrapping_add(k as u64),
+                ) {
                     Ok(r) => made.push(r),
                     Err(err) => {
                         for r in made {
@@ -3816,8 +3917,17 @@ mod kernel_ops {
             }
             let (groups, missing) = extrude_groups(before, e);
             let faces = self.face_inputs(&e.faces, state)?;
-            // Curved faces only (no plane to extrude from): along the direction, solid.
-            if groups.is_empty() && faces.is_empty() && e.direction.is_some() {
+            // Curved faces only (no plane to extrude from): along the direction, or each the way
+            // it faces on the whole; solid.
+            // Curved faces and no direction: every face picked grows along its own normals, one
+            // even skin over them all.
+            if groups.is_empty()
+                && e.direction.is_none()
+                && !self.curved_faces(&e.faces, state).is_empty()
+            {
+                return self.extrude_skin(id, e, state);
+            }
+            if groups.is_empty() && faces.is_empty() {
                 let curved = self.curved_faces(&e.faces, state);
                 if !curved.is_empty() {
                     return self.extrude_curved(before, id, e, state, curved);
@@ -3950,6 +4060,59 @@ mod kernel_ops {
                     }
                 }
             }
+            // Curved faces picked with the flat ones: each a solid along the direction given, or
+            // the way it faces on the whole, joined with the rest.
+            if planned.is_none() && e.body == BodyType::Solid {
+                let blind = |t: EndType| t == EndType::Blind;
+                let curved = self.curved_faces(&e.faces, state);
+                if !curved.is_empty()
+                    && (!blind(e.end) || e.second.as_ref().is_some_and(|s| !blind(s.end)))
+                {
+                    for (b, _) in made {
+                        self.kernel.release(b);
+                    }
+                    return Err("Curved faces extrude a blind depth".into());
+                }
+                let (from, to) = if e.symmetric {
+                    (start_offset - e.depth / 2.0, start_offset + e.depth / 2.0)
+                } else {
+                    (
+                        start_offset - e.second.as_ref().map_or(0.0, |s| s.depth),
+                        start_offset + e.depth,
+                    )
+                };
+                let source = naming::stable_hash(id.0.as_bytes());
+                for (k, (body, ids, mean)) in curved.iter().enumerate() {
+                    let Some(dir) = explicit_dir.map(|d| d.into_inner()).or(*mean) else {
+                        continue;
+                    };
+                    let dir = if e.flip { -dir } else { dir };
+                    let named = self
+                        .kernel
+                        .extrude_faces(*body, ids, dir, from, to, source.wrapping_add(1 + k as u64))
+                        .and_then(|r| {
+                            let body = r.bodies[0];
+                            let inputs: Vec<(BodyId, &BodyNames)> = state
+                                .parts
+                                .iter()
+                                .filter_map(|p| Some((p.body?, &*p.names)))
+                                .collect();
+                            Ok((
+                                body,
+                                naming::name_body(&self.kernel, body, op, &r.history, &inputs)?,
+                            ))
+                        });
+                    match named {
+                        Ok(b) => made.push(b),
+                        Err(err) => {
+                            for (b, _) in made {
+                                self.kernel.release(b);
+                            }
+                            return Err(format!("Extrude failed: {err}"));
+                        }
+                    }
+                }
+            }
             // The swept geometry of this extrude, for its faces' names, frames and silhouettes.
             let n0 = dir0.map_or([0.0, 0.0, 1.0], |d| [d.x, d.y, d.z]);
             // Where the first sweep starts and the way it goes (after the flip), for the
@@ -4032,6 +4195,7 @@ mod kernel_ops {
                     state,
                     e.op == BooleanOp::New,
                     matches!(e.op, BooleanOp::Add | BooleanOp::New),
+                    e.op == BooleanOp::Remove,
                 )
             } else {
                 Contacts::default()
@@ -4618,7 +4782,14 @@ mod kernel_ops {
         /// The parts a new body touches and overlaps. `adds`: a body that adds (or may: a New),
         /// whose overlaps only show: asked whether it touches first, the union that answers is
         /// the one its Add makes next, and says whether it overlaps too.
-        fn contacts(&mut self, tool: BodyId, state: &State, only_ui: bool, adds: bool) -> Contacts {
+        fn contacts(
+            &mut self,
+            tool: BodyId,
+            state: &State,
+            only_ui: bool,
+            adds: bool,
+            cuts: bool,
+        ) -> Contacts {
             let mut out = Contacts::default();
             let Ok(tb) = self.kernel.bounding_box(tool) else {
                 return out;
@@ -4663,7 +4834,10 @@ mod kernel_ops {
                 .unwrap_or(false)
             };
             let overlaps = |k: &mut cadrs_kernel::DefaultKernel, b: BodyId| {
-                if only_ui {
+                // (A Remove's own cut says whether it reaches the part, and is kept for it.)
+                if cuts {
+                    k.cut_reaches(b, tool)
+                } else if only_ui {
                     k.overlaps_once(b, tool)
                 } else {
                     k.overlaps(b, tool)

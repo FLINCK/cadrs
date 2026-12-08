@@ -16,7 +16,82 @@
             (
                 id: ("91570000-0000-0000-0000-000000000101"),
                 name: "Hexapod",
-                kind: Assembly,
+                kind: PartStudio(
+                    features: [
+                        (
+                            id: ("e13b6163-6564-0000-0000-000000001010"),
+                            name: "Baseplate <1>",
+                            kind: Placed((
+                                target: Instance(("91570000-0000-0000-0000-000000001011")),
+                                name: "Baseplate <1>",
+                            )),
+                        ),
+                        (
+                            id: ("e13b6163-6564-0000-0000-000000001013"),
+                            name: "Topplate <1>",
+                            kind: Placed((
+                                target: Instance(("91570000-0000-0000-0000-000000001012")),
+                                name: "Topplate <1>",
+                            )),
+                        ),
+                        (
+                            id: ("e13b6163-6564-0000-0000-000000001020"),
+                            name: "Piston Assembly <1>",
+                            kind: Placed((
+                                target: Instance(("91570000-0000-0000-0000-000000001021")),
+                                name: "Piston Assembly <1>",
+                            )),
+                        ),
+                        (
+                            id: ("e13b6163-6564-0000-0000-000000001023"),
+                            name: "Piston Assembly <2>",
+                            kind: Placed((
+                                target: Instance(("91570000-0000-0000-0000-000000001022")),
+                                name: "Piston Assembly <2>",
+                            )),
+                        ),
+                        (
+                            id: ("e13b6163-6564-0000-0000-000000001022"),
+                            name: "Piston Assembly <3>",
+                            kind: Placed((
+                                target: Instance(("91570000-0000-0000-0000-000000001023")),
+                                name: "Piston Assembly <3>",
+                            )),
+                        ),
+                        (
+                            id: ("e13b6163-6564-0000-0000-000000001025"),
+                            name: "Piston Assembly <4>",
+                            kind: Placed((
+                                target: Instance(("91570000-0000-0000-0000-000000001024")),
+                                name: "Piston Assembly <4>",
+                            )),
+                        ),
+                        (
+                            id: ("e13b6163-6564-0000-0000-000000001024"),
+                            name: "Piston Assembly <5>",
+                            kind: Placed((
+                                target: Instance(("91570000-0000-0000-0000-000000001025")),
+                                name: "Piston Assembly <5>",
+                            )),
+                        ),
+                        (
+                            id: ("e13b6163-6564-0000-0000-000000001027"),
+                            name: "Piston Assembly <6>",
+                            kind: Placed((
+                                target: Instance(("91570000-0000-0000-0000-000000001026")),
+                                name: "Piston Assembly <6>",
+                            )),
+                        ),
+                        (
+                            id: ("87521963-6564-0000-0000-000000001012"),
+                            name: "Fix 1",
+                            kind: Placed((
+                                target: Mate(("f73e7800-0000-0000-0000-000000001013")),
+                                name: "Fix 1",
+                            )),
+                        ),
+                    ],
+                ),
                 assembly: (
                     instances: [
                         (
@@ -114,6 +189,16 @@
                             pose: (
                                 rotation: ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)),
                                 translation: (35.00000000000001, -60.6217782649107, 20.0),
+                            ),
+                        ),
+                    ],
+                    mates: [
+                        (
+                            id: ("f73e7800-0000-0000-0000-000000001013"),
+                            name: "Fix 1",
+                            kind: Fix(
+                                instance: ("91570000-0000-0000-0000-000000001011"),
+                                on: true,
                             ),
                         ),
                     ],
@@ -837,7 +922,50 @@
             (
                 id: ("91570000-0000-0000-0000-000000000103"),
                 name: "Piston Assembly",
-                kind: Assembly,
+                kind: PartStudio(
+                    features: [
+                        (
+                            id: ("e13b6163-6564-0000-0000-000000001000"),
+                            name: "UJoint <1>",
+                            kind: Placed((
+                                target: Instance(("91570000-0000-0000-0000-000000001001")),
+                                name: "UJoint <1>",
+                            )),
+                        ),
+                        (
+                            id: ("e13b6163-6564-0000-0000-000000001003"),
+                            name: "Cylinder <1>",
+                            kind: Placed((
+                                target: Instance(("91570000-0000-0000-0000-000000001002")),
+                                name: "Cylinder <1>",
+                            )),
+                        ),
+                        (
+                            id: ("e13b6163-6564-0000-0000-000000001002"),
+                            name: "Rod <1>",
+                            kind: Placed((
+                                target: Instance(("91570000-0000-0000-0000-000000001003")),
+                                name: "Rod <1>",
+                            )),
+                        ),
+                        (
+                            id: ("e13b6163-6564-0000-0000-000000001005"),
+                            name: "Eye <1>",
+                            kind: Placed((
+                                target: Instance(("91570000-0000-0000-0000-000000001004")),
+                                name: "Eye <1>",
+                            )),
+                        ),
+                        (
+                            id: ("87521963-6564-0000-0000-000000001002"),
+                            name: "Fix 1",
+                            kind: Placed((
+                                target: Mate(("f73e7800-0000-0000-0000-000000001003")),
+                                name: "Fix 1",
+                            )),
+                        ),
+                    ],
+                ),
                 assembly: (
                     instances: [
                         (
@@ -899,6 +1027,16 @@
                             pose: (
                                 rotation: ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)),
                                 translation: (0.0, 0.0, 0.0),
+                            ),
+                        ),
+                    ],
+                    mates: [
+                        (
+                            id: ("f73e7800-0000-0000-0000-000000001003"),
+                            name: "Fix 1",
+                            kind: Fix(
+                                instance: ("91570000-0000-0000-0000-000000001001"),
+                                on: true,
                             ),
                         ),
                     ],

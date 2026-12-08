@@ -9629,7 +9629,122 @@
             (
                 id: ("c4c00278-0000-0000-0000-000000000105"),
                 name: "3-axis mill",
-                kind: Assembly,
+                kind: PartStudio(
+                    features: [
+                        (
+                            id: ("b4ac631b-3564-0000-0000-000000000300"),
+                            name: "Base <1>",
+                            kind: Placed((
+                                target: Instance(("c4c00278-5000-0000-0000-000000000301")),
+                                name: "Base <1>",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-3564-0000-0000-000000000303"),
+                            name: "Column <1>",
+                            kind: Placed((
+                                target: Instance(("c4c00278-5000-0000-0000-000000000302")),
+                                name: "Column <1>",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-3564-0000-0000-000000000302"),
+                            name: "Saddle <1>",
+                            kind: Placed((
+                                target: Instance(("c4c00278-5000-0000-0000-000000000303")),
+                                name: "Saddle <1>",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-3564-0000-0000-000000000305"),
+                            name: "Table <1>",
+                            kind: Placed((
+                                target: Instance(("c4c00278-5000-0000-0000-000000000304")),
+                                name: "Table <1>",
+                            )),
+                        ),
+                        (
+                            id: ("d2c51b1b-3564-0000-0000-000000000302"),
+                            name: "Fix 1",
+                            kind: Placed((
+                                target: Mate(("a2a97a78-5000-0000-0000-000000000303")),
+                                name: "Fix 1",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-0564-0000-0000-000000000310"),
+                            name: "Fastened 1",
+                            kind: Placed((
+                                target: Mate(("c4c00278-6000-0000-0000-000000000311")),
+                                name: "Fastened 1",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-0564-0000-0000-000000000300"),
+                            name: "Y",
+                            kind: Placed((
+                                target: Mate(("c4c00278-6000-0000-0000-000000000301")),
+                                name: "Y",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-0564-0000-0000-000000000303"),
+                            name: "X",
+                            kind: Placed((
+                                target: Mate(("c4c00278-6000-0000-0000-000000000302")),
+                                name: "X",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-3564-0000-0000-000000000304"),
+                            name: "Head <1>",
+                            kind: Placed((
+                                target: Instance(("c4c00278-5000-0000-0000-000000000305")),
+                                name: "Head <1>",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-3564-0000-0000-000000000307"),
+                            name: "Spindle <1>",
+                            kind: Placed((
+                                target: Instance(("c4c00278-5000-0000-0000-000000000306")),
+                                name: "Spindle <1>",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-3564-0000-0000-000000000306"),
+                            name: "Motor <1>",
+                            kind: Placed((
+                                target: Instance(("c4c00278-5000-0000-0000-000000000307")),
+                                name: "Motor <1>",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-0564-0000-0000-000000000302"),
+                            name: "Z",
+                            kind: Placed((
+                                target: Mate(("c4c00278-6000-0000-0000-000000000303")),
+                                name: "Z",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-0564-0000-0000-000000000313"),
+                            name: "Fastened 2",
+                            kind: Placed((
+                                target: Mate(("c4c00278-6000-0000-0000-000000000312")),
+                                name: "Fastened 2",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-0564-0000-0000-000000000312"),
+                            name: "Fastened 3",
+                            kind: Placed((
+                                target: Mate(("c4c00278-6000-0000-0000-000000000313")),
+                                name: "Fastened 3",
+                            )),
+                        ),
+                    ],
+                ),
                 assembly: (
                     instances: [
                         (
@@ -9740,6 +9855,14 @@
                         ),
                     ],
                     mates: [
+                        (
+                            id: ("a2a97a78-5000-0000-0000-000000000303"),
+                            name: "Fix 1",
+                            kind: Fix(
+                                instance: ("c4c00278-5000-0000-0000-000000000301"),
+                                on: true,
+                            ),
+                        ),
                         (
                             id: ("c4c00278-6000-0000-0000-000000000311"),
                             name: "Fastened 1",
@@ -10026,7 +10149,186 @@
             (
                 id: ("c4c00278-0000-0000-0000-000000000106"),
                 name: "4-axis mill",
-                kind: Assembly,
+                kind: PartStudio(
+                    features: [
+                        (
+                            id: ("b4ac631b-3564-0000-0000-000000000400"),
+                            name: "Base <1>",
+                            kind: Placed((
+                                target: Instance(("c4c00278-5000-0000-0000-000000000401")),
+                                name: "Base <1>",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-3564-0000-0000-000000000403"),
+                            name: "Column <1>",
+                            kind: Placed((
+                                target: Instance(("c4c00278-5000-0000-0000-000000000402")),
+                                name: "Column <1>",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-3564-0000-0000-000000000402"),
+                            name: "Saddle <1>",
+                            kind: Placed((
+                                target: Instance(("c4c00278-5000-0000-0000-000000000403")),
+                                name: "Saddle <1>",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-3564-0000-0000-000000000405"),
+                            name: "Table <1>",
+                            kind: Placed((
+                                target: Instance(("c4c00278-5000-0000-0000-000000000404")),
+                                name: "Table <1>",
+                            )),
+                        ),
+                        (
+                            id: ("d2c51b1b-3564-0000-0000-000000000402"),
+                            name: "Fix 1",
+                            kind: Placed((
+                                target: Mate(("a2a97a78-5000-0000-0000-000000000403")),
+                                name: "Fix 1",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-0564-0000-0000-000000000410"),
+                            name: "Fastened 1",
+                            kind: Placed((
+                                target: Mate(("c4c00278-6000-0000-0000-000000000411")),
+                                name: "Fastened 1",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-0564-0000-0000-000000000400"),
+                            name: "Y",
+                            kind: Placed((
+                                target: Mate(("c4c00278-6000-0000-0000-000000000401")),
+                                name: "Y",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-0564-0000-0000-000000000403"),
+                            name: "X",
+                            kind: Placed((
+                                target: Mate(("c4c00278-6000-0000-0000-000000000402")),
+                                name: "X",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-3564-0000-0000-000000000404"),
+                            name: "Head <1>",
+                            kind: Placed((
+                                target: Instance(("c4c00278-5000-0000-0000-000000000405")),
+                                name: "Head <1>",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-3564-0000-0000-000000000407"),
+                            name: "Spindle <1>",
+                            kind: Placed((
+                                target: Instance(("c4c00278-5000-0000-0000-000000000406")),
+                                name: "Spindle <1>",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-3564-0000-0000-000000000406"),
+                            name: "Motor <1>",
+                            kind: Placed((
+                                target: Instance(("c4c00278-5000-0000-0000-000000000407")),
+                                name: "Motor <1>",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-0564-0000-0000-000000000402"),
+                            name: "Z",
+                            kind: Placed((
+                                target: Mate(("c4c00278-6000-0000-0000-000000000403")),
+                                name: "Z",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-0564-0000-0000-000000000413"),
+                            name: "Fastened 2",
+                            kind: Placed((
+                                target: Mate(("c4c00278-6000-0000-0000-000000000412")),
+                                name: "Fastened 2",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-0564-0000-0000-000000000412"),
+                            name: "Fastened 3",
+                            kind: Placed((
+                                target: Mate(("c4c00278-6000-0000-0000-000000000413")),
+                                name: "Fastened 3",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-3564-0000-0000-000000000409"),
+                            name: "Rotary body <1>",
+                            kind: Placed((
+                                target: Instance(("c4c00278-5000-0000-0000-000000000408")),
+                                name: "Rotary body <1>",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-3564-0000-0000-000000000408"),
+                            name: "Chuck <1>",
+                            kind: Placed((
+                                target: Instance(("c4c00278-5000-0000-0000-000000000409")),
+                                name: "Chuck <1>",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-3564-0000-0000-00000000040b"),
+                            name: "Magazine bracket <1>",
+                            kind: Placed((
+                                target: Instance(("c4c00278-5000-0000-0000-00000000040a")),
+                                name: "Magazine bracket <1>",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-3564-0000-0000-00000000040a"),
+                            name: "Carousel <1>",
+                            kind: Placed((
+                                target: Instance(("c4c00278-5000-0000-0000-00000000040b")),
+                                name: "Carousel <1>",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-0564-0000-0000-000000000415"),
+                            name: "Fastened 4",
+                            kind: Placed((
+                                target: Mate(("c4c00278-6000-0000-0000-000000000414")),
+                                name: "Fastened 4",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-0564-0000-0000-000000000405"),
+                            name: "A",
+                            kind: Placed((
+                                target: Mate(("c4c00278-6000-0000-0000-000000000404")),
+                                name: "A",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-0564-0000-0000-000000000414"),
+                            name: "Fastened 5",
+                            kind: Placed((
+                                target: Mate(("c4c00278-6000-0000-0000-000000000415")),
+                                name: "Fastened 5",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-0564-0000-0000-000000000404"),
+                            name: "Magazine",
+                            kind: Placed((
+                                target: Mate(("c4c00278-6000-0000-0000-000000000405")),
+                                name: "Magazine",
+                            )),
+                        ),
+                    ],
+                ),
                 assembly: (
                     instances: [
                         (
@@ -10197,6 +10499,14 @@
                         ),
                     ],
                     mates: [
+                        (
+                            id: ("a2a97a78-5000-0000-0000-000000000403"),
+                            name: "Fix 1",
+                            kind: Fix(
+                                instance: ("c4c00278-5000-0000-0000-000000000401"),
+                                on: true,
+                            ),
+                        ),
                         (
                             id: ("c4c00278-6000-0000-0000-000000000411"),
                             name: "Fastened 1",
@@ -11119,7 +11429,170 @@
             (
                 id: ("c4c00278-0000-0000-0000-000000000107"),
                 name: "5-axis mill",
-                kind: Assembly,
+                kind: PartStudio(
+                    features: [
+                        (
+                            id: ("b4ac631b-3564-0000-0000-000000000500"),
+                            name: "Base <1>",
+                            kind: Placed((
+                                target: Instance(("c4c00278-5000-0000-0000-000000000501")),
+                                name: "Base <1>",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-3564-0000-0000-000000000503"),
+                            name: "Column <1>",
+                            kind: Placed((
+                                target: Instance(("c4c00278-5000-0000-0000-000000000502")),
+                                name: "Column <1>",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-3564-0000-0000-000000000502"),
+                            name: "Saddle <1>",
+                            kind: Placed((
+                                target: Instance(("c4c00278-5000-0000-0000-000000000503")),
+                                name: "Saddle <1>",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-3564-0000-0000-000000000505"),
+                            name: "Table <1>",
+                            kind: Placed((
+                                target: Instance(("c4c00278-5000-0000-0000-000000000504")),
+                                name: "Table <1>",
+                            )),
+                        ),
+                        (
+                            id: ("d2c51b1b-3564-0000-0000-000000000502"),
+                            name: "Fix 1",
+                            kind: Placed((
+                                target: Mate(("a2a97a78-5000-0000-0000-000000000503")),
+                                name: "Fix 1",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-0564-0000-0000-000000000510"),
+                            name: "Fastened 1",
+                            kind: Placed((
+                                target: Mate(("c4c00278-6000-0000-0000-000000000511")),
+                                name: "Fastened 1",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-0564-0000-0000-000000000500"),
+                            name: "Y",
+                            kind: Placed((
+                                target: Mate(("c4c00278-6000-0000-0000-000000000501")),
+                                name: "Y",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-0564-0000-0000-000000000503"),
+                            name: "X",
+                            kind: Placed((
+                                target: Mate(("c4c00278-6000-0000-0000-000000000502")),
+                                name: "X",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-3564-0000-0000-00000000050d"),
+                            name: "Rotary table base <1>",
+                            kind: Placed((
+                                target: Instance(("c4c00278-5000-0000-0000-00000000050c")),
+                                name: "Rotary table base <1>",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-3564-0000-0000-00000000050c"),
+                            name: "Platter <1>",
+                            kind: Placed((
+                                target: Instance(("c4c00278-5000-0000-0000-00000000050d")),
+                                name: "Platter <1>",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-3564-0000-0000-00000000050f"),
+                            name: "Z slide <1>",
+                            kind: Placed((
+                                target: Instance(("c4c00278-5000-0000-0000-00000000050e")),
+                                name: "Z slide <1>",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-3564-0000-0000-00000000050e"),
+                            name: "Swivel head <1>",
+                            kind: Placed((
+                                target: Instance(("c4c00278-5000-0000-0000-00000000050f")),
+                                name: "Swivel head <1>",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-3564-0000-0000-000000000507"),
+                            name: "Spindle <1>",
+                            kind: Placed((
+                                target: Instance(("c4c00278-5000-0000-0000-000000000506")),
+                                name: "Spindle <1>",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-3564-0000-0000-000000000506"),
+                            name: "Motor <1>",
+                            kind: Placed((
+                                target: Instance(("c4c00278-5000-0000-0000-000000000507")),
+                                name: "Motor <1>",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-0564-0000-0000-000000000513"),
+                            name: "Fastened 2",
+                            kind: Placed((
+                                target: Mate(("c4c00278-6000-0000-0000-000000000512")),
+                                name: "Fastened 2",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-0564-0000-0000-000000000507"),
+                            name: "C",
+                            kind: Placed((
+                                target: Mate(("c4c00278-6000-0000-0000-000000000506")),
+                                name: "C",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-0564-0000-0000-000000000502"),
+                            name: "Z",
+                            kind: Placed((
+                                target: Mate(("c4c00278-6000-0000-0000-000000000503")),
+                                name: "Z",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-0564-0000-0000-000000000506"),
+                            name: "B",
+                            kind: Placed((
+                                target: Mate(("c4c00278-6000-0000-0000-000000000507")),
+                                name: "B",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-0564-0000-0000-000000000512"),
+                            name: "Fastened 3",
+                            kind: Placed((
+                                target: Mate(("c4c00278-6000-0000-0000-000000000513")),
+                                name: "Fastened 3",
+                            )),
+                        ),
+                        (
+                            id: ("b4ac631b-0564-0000-0000-000000000515"),
+                            name: "Fastened 4",
+                            kind: Placed((
+                                target: Mate(("c4c00278-6000-0000-0000-000000000514")),
+                                name: "Fastened 4",
+                            )),
+                        ),
+                    ],
+                ),
                 assembly: (
                     instances: [
                         (
@@ -11275,6 +11748,14 @@
                         ),
                     ],
                     mates: [
+                        (
+                            id: ("a2a97a78-5000-0000-0000-000000000503"),
+                            name: "Fix 1",
+                            kind: Fix(
+                                instance: ("c4c00278-5000-0000-0000-000000000501"),
+                                on: true,
+                            ),
+                        ),
                         (
                             id: ("c4c00278-6000-0000-0000-000000000511"),
                             name: "Fastened 1",
@@ -16089,7 +16570,7 @@
                                 source_name: "3-axis mill",
                                 document_name: "",
                                 version_name: "",
-                                key: 10870233524221412796,
+                                key: 8457116949886131516,
                             )),
                             setups: [
                                 (
@@ -22135,7 +22616,7 @@
                                 source_name: "4-axis mill",
                                 document_name: "",
                                 version_name: "",
-                                key: 17551852489983390664,
+                                key: 8323263317016989293,
                             )),
                             setups: [
                                 (
@@ -22794,7 +23275,7 @@
                                 source_name: "4-axis mill",
                                 document_name: "",
                                 version_name: "",
-                                key: 17551852489983390664,
+                                key: 8323263317016989293,
                             )),
                             setups: [
                                 (
@@ -28344,7 +28825,7 @@
                                 source_name: "5-axis mill",
                                 document_name: "",
                                 version_name: "",
-                                key: 18166854861786158684,
+                                key: 279654806684100798,
                             )),
                             setups: [
                                 (

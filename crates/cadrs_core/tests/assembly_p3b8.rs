@@ -835,8 +835,8 @@ fn replicate_puts_a_screw_on_six_matching_holes() {
         copies.iter().map(|i| i.index).collect::<Vec<_>>(),
         vec![2, 3, 4, 5, 6, 7]
     );
-    // One feature row; the solver sees 6 copied mates.
-    assert_eq!(asm.mates.len(), 2);
+    // One feature row beside the seed's mate and the Fix; the solver sees 6 copied mates.
+    assert_eq!(asm.mates.len(), 3);
     let expanded = cadrs_core::assembly::replicate::expand(&asm);
     assert_eq!(
         expanded
@@ -954,7 +954,8 @@ fn replicate_puts_a_screw_on_six_matching_holes() {
     )
     .unwrap();
     let a = doc.element(fl::ASSEMBLY).unwrap().assembly_model().unwrap();
-    assert_eq!((a.instances.len(), a.mates.len()), (1, 0));
+    // (The flange and its Fix.)
+    assert_eq!((a.instances.len(), a.mates.len()), (1, 1));
     // The BOM counts 7 screws.
     h.undo(&mut doc).expect("undo");
     let b = builds(&doc);

@@ -203,8 +203,10 @@ fn two_halves_fastened_with_simulation_connection_bend_like_the_beam() {
 
     // Unchecked, the mate doesn't connect: Half 2 is free.
     let mut unchecked = asm.clone();
-    if let cadrs_core::assembly::mate::MateKind::Mate(m) = &mut unchecked.mates[0].kind {
-        m.simulation = false;
+    for f in unchecked.mates.iter_mut() {
+        if let cadrs_core::assembly::mate::MateKind::Mate(m) = &mut f.kind {
+            m.simulation = false;
+        }
     }
     let (bonds, _) = simulation::assembly_bonds(&unchecked);
     assert!(bonds.is_empty());

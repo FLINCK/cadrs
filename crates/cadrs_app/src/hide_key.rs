@@ -110,7 +110,11 @@ fn targets(picks: &[Pick], el: &cadrs_core::Element, cache: &PartCache) -> Targe
 
 /// Hides what is selected, or shows it when all of it is hidden (one undo step).
 pub fn toggle_selected(world: &mut World) {
-    let picks = world.resource::<Selection>().0.clone();
+    let mut picks = world.resource::<Selection>().0.clone();
+    // Nothing selected: the row under the pointer.
+    if picks.is_empty() {
+        picks.extend(world.resource::<crate::viewport::PlaneHighlight>().list);
+    }
     let Some(el) = world
         .get_resource::<ActiveDocument>()
         .and_then(|d| d.active_element().cloned())
@@ -129,9 +133,34 @@ pub fn toggle_selected(world: &mut World) {
             .any(|f| crate::feature_menu::sketch_shown(world, *f))
         || t.planes.iter().any(|k| planes.shows(*k));
     let hide = any_shown;
-    let parts = world.resource::<PartCache>().visibility_targets(&t.parts);
+    // A placed part is hidden as its instance, a part the studio builds as itself.
+    let placed = |p: &PartId| {
+        let id = cadrs_core::assembly::InstanceId::of_part(*p);
+        el.studio_assembly()
+            .is_some_and(|a| a.instances.iter().any(|i| i.id == id && !i.own))
+            .then_some(id)
+    };
+    let mut instances: Vec<cadrs_core::assembly::InstanceId> =
+        t.parts.iter().filter_map(placed).collect();
+    instances.dedup();
+    let own: Vec<PartId> = t
+        .parts
+        .iter()
+        .filter(|p| placed(p).is_none())
+        .copied()
+        .collect();
+    let parts = world.resource::<PartCache>().visibility_targets(&own);
     let element = el.id;
     let mut commands: Vec<Box<dyn cadrs_core::Command>> = Vec::new();
+    if !instances.is_empty() {
+        commands.push(Box::new(
+            cadrs_core::assembly::commands::SetInstancesHidden {
+                element,
+                instances,
+                hidden: hide,
+            },
+        ));
+    }
     if !parts.is_empty() {
         commands.push(Box::new(cadrs_core::commands::SetPartsHidden {
             element,

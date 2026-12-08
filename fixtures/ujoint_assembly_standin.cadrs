@@ -2201,6 +2201,7 @@
                                 flip: false,
                                 overrides: [],
                                 tangent_propagation: true,
+                                corners: Pointed,
                             )),
                         ),
                     ],
@@ -2910,7 +2911,362 @@
             (
                 id: ("0a1f2a00-0000-0000-0000-000000000103"),
                 name: "Universal Joint Assembly",
-                kind: Assembly,
+                kind: PartStudio(
+                    features: [
+                        (
+                            id: ("7a734b63-6564-0000-0000-000000001000"),
+                            name: "Universal Joint Flange <1>",
+                            kind: Placed((
+                                target: Instance(("0a1f2a00-0000-0000-0000-000000001001")),
+                                name: "Universal Joint Flange <1>",
+                            )),
+                        ),
+                        (
+                            id: ("7a734b63-6564-0000-0000-000000001003"),
+                            name: "Universal Joint Flange <2>",
+                            kind: Placed((
+                                target: Instance(("0a1f2a00-0000-0000-0000-000000001002")),
+                                name: "Universal Joint Flange <2>",
+                            )),
+                        ),
+                        (
+                            id: ("7a734b63-6564-0000-0000-000000001002"),
+                            name: "Universal Joint Centre Block <1>",
+                            kind: Placed((
+                                target: Instance(("0a1f2a00-0000-0000-0000-000000001003")),
+                                name: "Universal Joint Centre Block <1>",
+                            )),
+                        ),
+                        (
+                            id: ("7a734b63-6564-0000-0000-000000001005"),
+                            name: "Graphite Phosphor Bronze Bushes <1>",
+                            kind: Placed((
+                                target: Instance(("0a1f2a00-0000-0000-0000-000000001004")),
+                                name: "Graphite Phosphor Bronze Bushes <1>",
+                            )),
+                        ),
+                        (
+                            id: ("7a734b63-6564-0000-0000-000000001004"),
+                            name: "Graphite Phosphor Bronze Bushes <2>",
+                            kind: Placed((
+                                target: Instance(("0a1f2a00-0000-0000-0000-000000001005")),
+                                name: "Graphite Phosphor Bronze Bushes <2>",
+                            )),
+                        ),
+                        (
+                            id: ("7a734b63-6564-0000-0000-000000001007"),
+                            name: "Graphite Phosphor Bronze Bushes <3>",
+                            kind: Placed((
+                                target: Instance(("0a1f2a00-0000-0000-0000-000000001006")),
+                                name: "Graphite Phosphor Bronze Bushes <3>",
+                            )),
+                        ),
+                        (
+                            id: ("7a734b63-6564-0000-0000-000000001006"),
+                            name: "Graphite Phosphor Bronze Bushes <4>",
+                            kind: Placed((
+                                target: Instance(("0a1f2a00-0000-0000-0000-000000001007")),
+                                name: "Graphite Phosphor Bronze Bushes <4>",
+                            )),
+                        ),
+                        (
+                            id: ("7a734b63-6564-0000-0000-000000001009"),
+                            name: "Universal Joint Axle <1>",
+                            kind: Placed((
+                                target: Instance(("0a1f2a00-0000-0000-0000-000000001008")),
+                                name: "Universal Joint Axle <1>",
+                            )),
+                        ),
+                        (
+                            id: ("7a734b63-6564-0000-0000-000000001008"),
+                            name: "Universal Joint Axle <2>",
+                            kind: Placed((
+                                target: Instance(("0a1f2a00-0000-0000-0000-000000001009")),
+                                name: "Universal Joint Axle <2>",
+                            )),
+                        ),
+                        (
+                            id: ("7a734b63-6564-0000-0000-00000000100b"),
+                            name: "Universal Joint Axle <3>",
+                            kind: Placed((
+                                target: Instance(("0a1f2a00-0000-0000-0000-00000000100a")),
+                                name: "Universal Joint Axle <3>",
+                            )),
+                        ),
+                        (
+                            id: ("7a734b63-6564-0000-0000-00000000100a"),
+                            name: "Universal Joint Axle <4>",
+                            kind: Placed((
+                                target: Instance(("0a1f2a00-0000-0000-0000-00000000100b")),
+                                name: "Universal Joint Axle <4>",
+                            )),
+                        ),
+                        (
+                            id: ("1c1a3363-6564-0000-0000-000000001002"),
+                            name: "Fix 1",
+                            kind: Placed((
+                                target: Mate(("6c765200-0000-0000-0000-000000001003")),
+                                name: "Fix 1",
+                            )),
+                        ),
+                        (
+                            id: ("7a734b63-6564-0000-0000-000000001101"),
+                            name: "Pan head machine screw 1/4-28 x 0.75 <1>",
+                            kind: Placed((
+                                target: Instance(("0a1f2a00-0000-0000-0000-000000001100")),
+                                name: "Pan head machine screw 1/4-28 x 0.75 <1>",
+                            )),
+                        ),
+                        (
+                            id: ("7a734b63-6564-0000-0000-000000001100"),
+                            name: "Pan head machine screw 1/4-28 x 0.75 <2>",
+                            kind: Placed((
+                                target: Instance(("0a1f2a00-0000-0000-0000-000000001101")),
+                                name: "Pan head machine screw 1/4-28 x 0.75 <2>",
+                            )),
+                        ),
+                        (
+                            id: ("7a734b63-6564-0000-0000-000000001103"),
+                            name: "Pan head machine screw 1/4-28 x 0.75 <3>",
+                            kind: Placed((
+                                target: Instance(("0a1f2a00-0000-0000-0000-000000001102")),
+                                name: "Pan head machine screw 1/4-28 x 0.75 <3>",
+                            )),
+                        ),
+                        (
+                            id: ("7a734b63-6564-0000-0000-000000001102"),
+                            name: "Pan head machine screw 1/4-28 x 0.75 <4>",
+                            kind: Placed((
+                                target: Instance(("0a1f2a00-0000-0000-0000-000000001103")),
+                                name: "Pan head machine screw 1/4-28 x 0.75 <4>",
+                            )),
+                        ),
+                        (
+                            id: ("7a734b63-6564-0000-0000-000000001105"),
+                            name: "Pan head machine screw 1/4-28 x 0.75 <5>",
+                            kind: Placed((
+                                target: Instance(("0a1f2a00-0000-0000-0000-000000001104")),
+                                name: "Pan head machine screw 1/4-28 x 0.75 <5>",
+                            )),
+                        ),
+                        (
+                            id: ("7a734b63-6564-0000-0000-000000001104"),
+                            name: "Pan head machine screw 1/4-28 x 0.75 <6>",
+                            kind: Placed((
+                                target: Instance(("0a1f2a00-0000-0000-0000-000000001105")),
+                                name: "Pan head machine screw 1/4-28 x 0.75 <6>",
+                            )),
+                        ),
+                        (
+                            id: ("7a734b63-6564-0000-0000-000000001107"),
+                            name: "Pan head machine screw 1/4-28 x 0.75 <7>",
+                            kind: Placed((
+                                target: Instance(("0a1f2a00-0000-0000-0000-000000001106")),
+                                name: "Pan head machine screw 1/4-28 x 0.75 <7>",
+                            )),
+                        ),
+                        (
+                            id: ("7a734b63-6564-0000-0000-000000001106"),
+                            name: "Pan head machine screw 1/4-28 x 0.75 <8>",
+                            kind: Placed((
+                                target: Instance(("0a1f2a00-0000-0000-0000-000000001107")),
+                                name: "Pan head machine screw 1/4-28 x 0.75 <8>",
+                            )),
+                        ),
+                        (
+                            id: ("7a734b63-6564-0000-0000-000000001109"),
+                            name: "Pan head machine screw 1/4-28 x 0.75 <9>",
+                            kind: Placed((
+                                target: Instance(("0a1f2a00-0000-0000-0000-000000001108")),
+                                name: "Pan head machine screw 1/4-28 x 0.75 <9>",
+                            )),
+                        ),
+                        (
+                            id: ("7a734b63-6564-0000-0000-000000001108"),
+                            name: "Pan head machine screw 1/4-28 x 0.75 <10>",
+                            kind: Placed((
+                                target: Instance(("0a1f2a00-0000-0000-0000-000000001109")),
+                                name: "Pan head machine screw 1/4-28 x 0.75 <10>",
+                            )),
+                        ),
+                        (
+                            id: ("7a734b63-6564-0000-0000-00000000110b"),
+                            name: "Pan head machine screw 1/4-28 x 0.75 <11>",
+                            kind: Placed((
+                                target: Instance(("0a1f2a00-0000-0000-0000-00000000110a")),
+                                name: "Pan head machine screw 1/4-28 x 0.75 <11>",
+                            )),
+                        ),
+                        (
+                            id: ("7a734b63-6564-0000-0000-00000000110a"),
+                            name: "Pan head machine screw 1/4-28 x 0.75 <12>",
+                            kind: Placed((
+                                target: Instance(("0a1f2a00-0000-0000-0000-00000000110b")),
+                                name: "Pan head machine screw 1/4-28 x 0.75 <12>",
+                            )),
+                        ),
+                        (
+                            id: ("7a734b63-6564-0000-0000-00000000110d"),
+                            name: "Pan head machine screw 1/4-28 x 0.75 <13>",
+                            kind: Placed((
+                                target: Instance(("0a1f2a00-0000-0000-0000-00000000110c")),
+                                name: "Pan head machine screw 1/4-28 x 0.75 <13>",
+                            )),
+                        ),
+                        (
+                            id: ("7a734b63-6564-0000-0000-00000000110c"),
+                            name: "Pan head machine screw 1/4-28 x 0.75 <14>",
+                            kind: Placed((
+                                target: Instance(("0a1f2a00-0000-0000-0000-00000000110d")),
+                                name: "Pan head machine screw 1/4-28 x 0.75 <14>",
+                            )),
+                        ),
+                        (
+                            id: ("7a734b63-6564-0000-0000-00000000110f"),
+                            name: "Pan head machine screw 1/4-28 x 0.75 <15>",
+                            kind: Placed((
+                                target: Instance(("0a1f2a00-0000-0000-0000-00000000110e")),
+                                name: "Pan head machine screw 1/4-28 x 0.75 <15>",
+                            )),
+                        ),
+                        (
+                            id: ("7a734b63-6564-0000-0000-00000000110e"),
+                            name: "Pan head machine screw 1/4-28 x 0.75 <16>",
+                            kind: Placed((
+                                target: Instance(("0a1f2a00-0000-0000-0000-00000000110f")),
+                                name: "Pan head machine screw 1/4-28 x 0.75 <16>",
+                            )),
+                        ),
+                        (
+                            id: ("7a734b63-6564-0000-0000-000000002001"),
+                            name: "Fastened 1",
+                            kind: Placed((
+                                target: Mate(("0a1f2a00-0000-0000-0000-000000002000")),
+                                name: "Fastened 1",
+                            )),
+                        ),
+                        (
+                            id: ("7a734b63-6564-0000-0000-000000002000"),
+                            name: "Fastened 2",
+                            kind: Placed((
+                                target: Mate(("0a1f2a00-0000-0000-0000-000000002001")),
+                                name: "Fastened 2",
+                            )),
+                        ),
+                        (
+                            id: ("7a734b63-6564-0000-0000-000000002003"),
+                            name: "Fastened 3",
+                            kind: Placed((
+                                target: Mate(("0a1f2a00-0000-0000-0000-000000002002")),
+                                name: "Fastened 3",
+                            )),
+                        ),
+                        (
+                            id: ("7a734b63-6564-0000-0000-000000002002"),
+                            name: "Fastened 4",
+                            kind: Placed((
+                                target: Mate(("0a1f2a00-0000-0000-0000-000000002003")),
+                                name: "Fastened 4",
+                            )),
+                        ),
+                        (
+                            id: ("7a734b63-6564-0000-0000-000000002005"),
+                            name: "Fastened 5",
+                            kind: Placed((
+                                target: Mate(("0a1f2a00-0000-0000-0000-000000002004")),
+                                name: "Fastened 5",
+                            )),
+                        ),
+                        (
+                            id: ("7a734b63-6564-0000-0000-000000002004"),
+                            name: "Fastened 6",
+                            kind: Placed((
+                                target: Mate(("0a1f2a00-0000-0000-0000-000000002005")),
+                                name: "Fastened 6",
+                            )),
+                        ),
+                        (
+                            id: ("7a734b63-6564-0000-0000-000000002007"),
+                            name: "Fastened 7",
+                            kind: Placed((
+                                target: Mate(("0a1f2a00-0000-0000-0000-000000002006")),
+                                name: "Fastened 7",
+                            )),
+                        ),
+                        (
+                            id: ("7a734b63-6564-0000-0000-000000002006"),
+                            name: "Fastened 8",
+                            kind: Placed((
+                                target: Mate(("0a1f2a00-0000-0000-0000-000000002007")),
+                                name: "Fastened 8",
+                            )),
+                        ),
+                        (
+                            id: ("7a734b63-6564-0000-0000-000000002009"),
+                            name: "Fastened 9",
+                            kind: Placed((
+                                target: Mate(("0a1f2a00-0000-0000-0000-000000002008")),
+                                name: "Fastened 9",
+                            )),
+                        ),
+                        (
+                            id: ("7a734b63-6564-0000-0000-000000002008"),
+                            name: "Fastened 10",
+                            kind: Placed((
+                                target: Mate(("0a1f2a00-0000-0000-0000-000000002009")),
+                                name: "Fastened 10",
+                            )),
+                        ),
+                        (
+                            id: ("7a734b63-6564-0000-0000-00000000200b"),
+                            name: "Fastened 11",
+                            kind: Placed((
+                                target: Mate(("0a1f2a00-0000-0000-0000-00000000200a")),
+                                name: "Fastened 11",
+                            )),
+                        ),
+                        (
+                            id: ("7a734b63-6564-0000-0000-00000000200a"),
+                            name: "Fastened 12",
+                            kind: Placed((
+                                target: Mate(("0a1f2a00-0000-0000-0000-00000000200b")),
+                                name: "Fastened 12",
+                            )),
+                        ),
+                        (
+                            id: ("7a734b63-6564-0000-0000-00000000200d"),
+                            name: "Fastened 13",
+                            kind: Placed((
+                                target: Mate(("0a1f2a00-0000-0000-0000-00000000200c")),
+                                name: "Fastened 13",
+                            )),
+                        ),
+                        (
+                            id: ("7a734b63-6564-0000-0000-00000000200c"),
+                            name: "Fastened 14",
+                            kind: Placed((
+                                target: Mate(("0a1f2a00-0000-0000-0000-00000000200d")),
+                                name: "Fastened 14",
+                            )),
+                        ),
+                        (
+                            id: ("7a734b63-6564-0000-0000-00000000200f"),
+                            name: "Fastened 15",
+                            kind: Placed((
+                                target: Mate(("0a1f2a00-0000-0000-0000-00000000200e")),
+                                name: "Fastened 15",
+                            )),
+                        ),
+                        (
+                            id: ("7a734b63-6564-0000-0000-00000000200e"),
+                            name: "Fastened 16",
+                            kind: Placed((
+                                target: Mate(("0a1f2a00-0000-0000-0000-00000000200f")),
+                                name: "Fastened 16",
+                            )),
+                        ),
+                    ],
+                ),
                 assembly: (
                     instances: [
                         (
@@ -3321,6 +3677,14 @@
                         ),
                     ],
                     mates: [
+                        (
+                            id: ("6c765200-0000-0000-0000-000000001003"),
+                            name: "Fix 1",
+                            kind: Fix(
+                                instance: ("0a1f2a00-0000-0000-0000-000000001001"),
+                                on: true,
+                            ),
+                        ),
                         (
                             id: ("0a1f2a00-0000-0000-0000-000000002000"),
                             name: "Fastened 1",

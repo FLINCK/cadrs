@@ -1541,6 +1541,94 @@ fn loft_match_tangent_from_a_face() {
 }
 
 #[test]
+fn extrude_of_a_curved_face_with_no_direction() {
+    // A half cylinder r 10 × 20 (a half disc on Front, extruded): its curved face extruded 3
+    // with no direction grows along its normals, an even skin to r 13: π·(169 − 100)/2 · 20
+    // on π·100/2 · 20.
+    let mut d = Doc::new();
+    let v = Vec2::new;
+    let half = d.sketch(
+        PlaneRef::Front,
+        vec![
+            SketchOp::AddArc {
+                center: v(0.0, 0.0),
+                start: v(10.0, 0.0),
+                end: v(-10.0, 0.0),
+                construction: false,
+            },
+            SketchOp::AddPolyline {
+                points: vec![v(-10.0, 0.0), v(10.0, 0.0)],
+                closed: false,
+                construction: false,
+                label: "Add line",
+            },
+        ],
+    );
+    d.extrude(half, &[v(0.0, 5.0)], 20.0, |_| {});
+    let body = d.parts()[0].clone();
+    close(d.volume(), PI * 100.0 / 2.0 * 20.0, 1e-3);
+    let curved = curved_face(&body);
+    d.extrude(half, &[], 3.0, |e| {
+        e.regions.clear();
+        e.sketches.clear();
+        e.faces = vec![curved];
+        e.op = BooleanOp::Add;
+    });
+    assert_eq!(d.parts().len(), 1);
+    close(d.volume(), PI * 169.0 / 2.0 * 20.0, 1e-3);
+}
+
+#[test]
+fn extrude_of_a_flat_and_a_curved_face_together() {
+    // The same half cylinder, its curved face and its flat bottom (20 × 20, facing −Z) in one
+    // Extrude of 3: one skin along their normals, the curved one's to r 13, the flat one's
+    // 20·20·3, and a quarter round of r 3 along each of the two creases between them.
+    let mut d = Doc::new();
+    let v = Vec2::new;
+    let half = d.sketch(
+        PlaneRef::Front,
+        vec![
+            SketchOp::AddArc {
+                center: v(0.0, 0.0),
+                start: v(10.0, 0.0),
+                end: v(-10.0, 0.0),
+                construction: false,
+            },
+            SketchOp::AddPolyline {
+                points: vec![v(-10.0, 0.0), v(10.0, 0.0)],
+                closed: false,
+                construction: false,
+                label: "Add line",
+            },
+        ],
+    );
+    d.extrude(half, &[v(0.0, 5.0)], 20.0, |_| {});
+    let body = d.parts()[0].clone();
+    let curved = curved_face(&body);
+    let s = &body.solid;
+    let bottom = (0..s.faces.len())
+        .find(|&i| s.faces[i].plane.is_some_and(|p| p.normal()[2].abs() > 0.99))
+        .expect("the flat bottom");
+    let bottom = FaceRef {
+        part: body.id,
+        face: s.faces[bottom].name,
+        seed: s.face_point(bottom).unwrap(),
+    };
+    d.extrude(half, &[], 3.0, |e| {
+        e.regions.clear();
+        e.sketches.clear();
+        e.faces = vec![bottom, curved];
+        e.op = BooleanOp::Add;
+    });
+    assert_eq!(d.parts().len(), 1);
+    close(
+        d.volume(),
+        PI * 169.0 / 2.0 * 20.0 + 1200.0 + PI * 9.0 / 2.0 * 20.0,
+        1e-3,
+    );
+}
+
+#[test]
 fn loft_from_a_curved_face() {
     // PS20.1: a revolve-free check through the feature list: a Ø20 × 20 cylinder's curved side
     // can't be a sketch plane, but it is a loft profile... A half cylinder is lofted in the

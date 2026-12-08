@@ -47,7 +47,7 @@ pub const PAGES: &[(&str, &str)] = &[
     ("curve-pattern", "features/part-studio.html#curve-pattern"),
     ("mirror", "features/part-studio.html#mirror"),
     ("plane", "features/part-studio.html#plane"),
-    ("mate-connector", "features/part-studio.html#mate-connector"),
+    ("mate-connector", "features/part-studio.html#connector"),
     // Surfaces, direct edits and more.
     ("thicken", "features/more-part-studio.html#thicken"),
     ("helix", "features/more-part-studio.html#helix"),
@@ -98,10 +98,10 @@ pub const PAGES: &[(&str, &str)] = &[
     ("tag", "features/sheet-metal.html#tag"),
     ("flat-extrude", "features/sheet-metal.html#flat-extrude"),
     // Assemblies.
-    ("mate", "features/assembly.html#mate"),
+    ("mate", "features/assembly.html#constraint"),
     (
         "assembly-mate-connector",
-        "features/assembly.html#mate-connector",
+        "features/assembly.html#connector",
     ),
     ("relation", "features/assembly.html#relation"),
     ("group", "features/assembly.html#group"),

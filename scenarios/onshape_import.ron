@@ -10,7 +10,9 @@ Scenario(
     start: Some("document"),
     steps: [
         WaitFor("document-shell"),
-        Click(ui("import")),
+        Click(ui("insert-open")),
+        WaitFor("insert-dialog"),
+        Click(ui("insert-mode-2")),
         WaitFor("import-picker"),
         Click(ui("import-picker-row-fixtures")),
         WaitFor("import-picker-row-import_bracket.stl"),

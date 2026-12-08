@@ -64,8 +64,9 @@ common-sketch = Sketch
 common-solid = Solid
 common-dimension = Dimension
 common-material = Material
-common-mate-connector = Mate connector
+common-mate-connector = Connector
 common-part-studio = Part Studio
+common-cad-studio = CAD Studio
 common-assembly = Assembly
 common-drawing = Drawing
 common-render-studio = Render Studio
@@ -125,6 +126,7 @@ toolbar-tab-surface = Surface
 toolbar-tab-insert = Insert
 toolbar-tab-sheet-metal = Sheet metal
 toolbar-tab-weldments = Weldments
+toolbar-tab-assembly = Assembly
 toolbar-tab-sketch-draw = Draw
 toolbar-tab-sketch-modify = Modify
 toolbar-tab-sketch-constrain = Constrain
@@ -150,7 +152,7 @@ toolbar-group-arrange = Arrange
 toolbar-group-sheet-metal = Sheet metal
 toolbar-group-custom = Custom
 toolbar-group-insert = Insert
-toolbar-group-mates = Mates
+toolbar-group-mates = Constraints
 toolbar-group-relations = Relations
 toolbar-group-assemble = Assemble
 toolbar-group-inspect = Inspect
@@ -333,9 +335,9 @@ share = Share
 share-tooltip = Share this document
 rename-document = Rename document
 
-## The feature list (a Part Studio's history of modelling operations).
+## The node list (a studio's features in order: its node graph read flat).
 # { $count } is how many features the list has.
-features-count = Features ({ $count })
+features-count = Nodes ({ $count })
 filter-placeholder = Filter by name or type
 # The solid bodies a Part Studio makes.
 parts = Parts
@@ -513,7 +515,7 @@ shell-top-bar-github = cadrs on GitHub
 shell-top-bar-github-stars = { $stars } stars on GitHub
 # The browser version's button (and account menu entry): the desktop app's downloads on GitHub.
 shell-top-bar-download-app = Download App
-shell-top-bar-download-app-tooltip = Get cadrs for Linux, Windows or macOS (GitHub)
+shell-top-bar-download-app-tooltip = Get cadrs for Linux, Windows or macOS (cadrs.net)
 
 ## crates/cadrs_app/src/notifications.rs
 shell-notice-whats-new-title = A new look for cadrs
@@ -1201,8 +1203,7 @@ shell-doc-create-feature-studio = Create Feature Studio
 shell-doc-create-cam-studio = Create CAM Studio
 shell-doc-create-pcb-studio = Create PCB Studio
 shell-doc-create-render-studio = Create Render Studio
-shell-doc-create-part-studio = Create Part Studio
-shell-doc-create-assembly = Create Assembly
+shell-doc-create-cad-studio = Create CAD Studio
 shell-doc-create-variable-studio = Create Variable Studio
 shell-doc-create-drawing = Create Drawing…
 shell-doc-create-folder = Create folder
@@ -1270,18 +1271,18 @@ shell-tool-delete-face = Delete face
 shell-tool-simplify = Simplify
 # The assembly toolbar's Insert button (a verb), and its tooltip ("(I)" is its key).
 shell-tool-insert = Insert
-shell-tool-insert-tooltip = Insert parts and assemblies (I)
+shell-tool-insert-tooltip = Insert parts, assemblies and files (I)
 # Mates: how two parts of an assembly are held together.
-shell-tool-mate-fastened = Fastened mate (M)
-shell-tool-mate-revolute = Revolute mate
-shell-tool-mate-slider = Slider mate
-shell-tool-mate-planar = Planar mate
-shell-tool-mate-cylindrical = Cylindrical mate
-shell-tool-mate-pin-slot = Pin slot mate
-shell-tool-mate-ball = Ball mate
-shell-tool-mate-parallel = Parallel mate
-shell-tool-mate-tangent = Tangent mate
-shell-tool-mate-width = Width mate
+shell-tool-mate-fastened = Fastened constraint (M)
+shell-tool-mate-revolute = Revolute constraint
+shell-tool-mate-slider = Slider constraint
+shell-tool-mate-planar = Planar constraint
+shell-tool-mate-cylindrical = Cylindrical constraint
+shell-tool-mate-pin-slot = Pin slot constraint
+shell-tool-mate-ball = Ball constraint
+shell-tool-mate-parallel = Parallel constraint
+shell-tool-mate-tangent = Tangent constraint
+shell-tool-mate-width = Width constraint
 shell-tool-relations = Relations
 # Groups parts of an assembly so they move together.
 shell-tool-group = Group
@@ -1646,7 +1647,7 @@ view-derived-main-follows-tab = Main · follows the tab
 view-derived-footprint-bottom = { $footprint } (bottom)
 # { $footprint } is a footprint's reference and value (maybe with "(bottom)"); it lies outside the board's outline.
 view-derived-footprint-off-board = { $footprint } (off the board)
-view-derived-help = Derived brings parts, sketches, planes and mate connectors of another Part Studio into this one, or a PCB Studio board with its components. A tab of this document follows its edits; a version (of this or another document) stays as it was until you update it.
+view-derived-help = Derived brings parts, sketches, planes and connectors of another Part Studio into this one, or a PCB Studio board with its components. A tab of this document follows its edits; a version (of this or another document) stays as it was until you update it.
 # Tabs of the source picker.
 view-derived-current-document = Current document
 view-derived-other-documents = Other documents
@@ -1661,16 +1662,16 @@ view-derived-derive = Derive
 view-derived-all = Part Studio (every part, sketch and plane)
 # A section heading: the mate connectors the derived parts are placed at.
 view-derived-locations = Locations
-view-derived-locations-placeholder = Mate connectors (the origin when empty)
+view-derived-locations-placeholder = Connectors (the origin when empty)
 # A Custom feature dialog's section: the parts of this Part Studio its copies are merged with.
 view-custom-merge = Merge with
 view-custom-merge-placeholder = Parts to merge with
 # A section heading: how the source is placed.
 view-derived-placement = Placement
 view-derived-base-origin = Base origin
-view-derived-base-connector = Base mate connector
-view-derived-no-connectors = The source has no mate connectors
-view-derived-include-connectors = Include mate connectors
+view-derived-base-connector = Base connector
+view-derived-no-connectors = The source has no connectors
+view-derived-include-connectors = Include connectors
 view-derived-include-properties = Include properties
 # A section heading for a board: show it as its 3D model or as its layout.
 view-derived-show = Show
@@ -1685,8 +1686,8 @@ view-derived-components-top = Top
 view-derived-components-bottom = Bottom
 view-derived-include-off-board = Include parts placed off the board
 # { $sketch } is the name of the sketch the board was made from.
-view-derived-on-sketch = On { $sketch }'s plane, as the board was made from it. Pick a mate connector to place it elsewhere.
-view-derived-on-its-sketch = On its sketch's plane, as the board was made from it. Pick a mate connector to place it elsewhere.
+view-derived-on-sketch = On { $sketch }'s plane, as the board was made from it. Pick a connector to place it elsewhere.
+view-derived-on-its-sketch = On its sketch's plane, as the board was made from it. Pick a connector to place it elsewhere.
 # A section heading: which point of the board lands on the location.
 view-derived-board-point = Board point on the location
 # The board stays where its outline's centre was.
@@ -1718,8 +1719,8 @@ view-derived-summary-sketches-one = 1 sketch
 view-derived-summary-sketches-many = { $count } sketches
 view-derived-summary-planes-one = 1 plane
 view-derived-summary-planes-many = { $count } planes
-view-derived-summary-connectors-one = 1 mate connector
-view-derived-summary-connectors-many = { $count } mate connectors
+view-derived-summary-connectors-one = 1 connector
+view-derived-summary-connectors-many = { $count } connectors
 
 ## crates/cadrs_app/src/feature_folders.rs
 # A folder's context menu (feature list and parts list).
@@ -1918,15 +1919,15 @@ view-shortcut-delete-features = Delete selected features
 view-shortcut-fillet = Fillet
 view-shortcut-revolve = Revolve
 view-shortcut-toggle-sketches = Show or hide all sketches
-view-shortcut-toggle-mate-connectors = Show or hide mate connectors
-view-shortcut-fastened-mate = Fastened mate
+view-shortcut-toggle-mate-connectors = Show or hide connectors
+view-shortcut-fastened-mate = Fastened constraint
 view-shortcut-insert-parts = Insert parts and assemblies
 view-shortcut-hide-instance = Hide the instance under the pointer
 view-shortcut-show-all-instances = Show all instances
 view-shortcut-snap-mode = Snap mode
 view-shortcut-rename-instance = Rename the selected instance
-view-shortcut-toggle-mates = Show or hide mates
-view-shortcut-show-mates-mode = Toggle show-mates mode
+view-shortcut-toggle-mates = Show or hide constraints
+view-shortcut-show-mates-mode = Toggle show-constraints mode
 view-shortcut-front = Front view
 view-shortcut-back = Back view
 view-shortcut-left = Left view
@@ -2037,7 +2038,7 @@ sketch-cancelled = { $name } has been cancelled.
 sketch-missing-face = Missing face
 sketch-select-plane = Select a sketch plane
 sketch-plane = Sketch plane
-sketch-implicit-mate-connector = Implicit mate connector
+sketch-implicit-mate-connector = Implicit connector
 # The sketch dialog's options.
 sketch-disable-imprinting = Disable imprinting
 sketch-show-constraints = Show constraints
@@ -2461,7 +2462,7 @@ model-hole-inch = Inch
 # A hole's units tab: metric sizes (ISO).
 model-hole-metric = Metric
 model-hole-points = Sketch points to place holes
-model-select-mate-connectors = Select mate connectors
+model-select-mate-connectors = Select connectors
 # The standard a hole's or thread's sizes come from (ANSI, ISO…).
 model-standard = Standard
 model-hole-type = Hole type
@@ -2707,7 +2708,7 @@ model-pattern-clear-skipped = CLEAR
 model-pattern-click-instances = Click instances in the view
 # A button's tooltip: makes a selection of faces (a noun: "Create selection" feature).
 model-create-selection = Create selection
-model-select-mate-connector = Select mate connector
+model-select-mate-connector = Select connector
 # A checkbox: the instances are centred on the seed.
 model-pattern-centered = Centered
 model-pattern-second-direction = Second direction
@@ -2724,8 +2725,8 @@ model-mirror-plane = Mirror plane
 ## crates/cadrs_app/src/transform_ui.rs
 model-transform-parts = Parts to transform
 model-transform-line = Line or axis
-model-transform-from = From mate connector
-model-transform-to = To mate connector
+model-transform-from = From connector
+model-transform-to = To connector
 # { $axis } is the axis's code name ("plus y", "minus x"…).
 model-transform-reorient-secondary = Reorient secondary axis ({ $axis })
 model-transform-axis = Axis of rotation
@@ -2740,7 +2741,7 @@ model-transform-copy-part = Copy part
 model-transform-by-line = Translate by line
 model-transform-by-distance = Translate by distance
 model-transform-by-xyz = Translate by XYZ
-model-transform-by-mate-connectors = Transform by mate connectors
+model-transform-by-mate-connectors = Transform by connectors
 # A transform type (a verb).
 model-transform-rotate = Rotate
 model-transform-copy-in-place = Copy in place
@@ -2947,7 +2948,7 @@ model-publish-faces = Surfaces and faces
 model-publish-parts = Bodies
 model-publish-edges = Curves and edges
 model-publish-sketches = Sketches
-model-publish-connectors = Mate connectors
+model-publish-connectors = Connectors
 # The Cut list dialog's checkbox: every frame member is listed, not only the parts picked.
 model-cut-list-all = All frame members
 # The Cut list dialog's list of parts, empty: what to pick.
@@ -2983,7 +2984,7 @@ model-revolve-curves = Sketch curves to revolve
 model-revolve-regions = Faces and sketch regions to revolve
 # The axis a Revolve turns about (a field's placeholder).
 model-revolve-axis = Revolve axis
-model-select-a-mate-connector = Select a mate connector
+model-select-a-mate-connector = Select a connector
 
 ## crates/cadrs_app/src/boolean.rs
 # The parts a Boolean uses (a field's placeholder).
@@ -3096,7 +3097,7 @@ model-mass-title = Mass and section properties
 model-mass-faces = Faces to measure
 # The centre of a face's area.
 model-mass-centroid = Centroid
-model-mass-reference-frame = Mate connector for reference frame
+model-mass-reference-frame = Connector for reference frame
 model-mass-show-variance = Show calculation variance
 model-mass = Mass
 model-mass-unit = Mass unit
@@ -3321,7 +3322,7 @@ asm-dof-z-translation = Z translation
 # A mate's degree of freedom: turning about Z.
 asm-dof-z-rotation = Z rotation
 # A mate (a joint between two parts of an assembly), as a noun.
-asm-mate = Mate
+asm-mate = Constraint
 # The value the animation starts at.
 asm-animate-start = Start
 # The value the animation ends at.
@@ -3372,7 +3373,7 @@ asm-bom-generate-missing-numbers = Generate missing part numbers
 asm-bom-no-material = No material
 asm-assign-material = Assign material…
 # { $name } is the name of a tab (a Part Studio or an assembly) to switch to.
-asm-switch-to-named = Switch to { $name }
+asm-switch-to-named = Go to part: { $name }
 # Shown when there is no tab to switch to.
 asm-switch-to = Switch to
 # BOM is short for bill of materials.
@@ -3408,7 +3409,7 @@ asm-connector-origin = Origin
 # { $connector } is a mate connector's name, { $part } the name of the part it is on.
 asm-connector-of-part = { $connector } of { $part }
 # { $part } is the name of the part the mate connector is on.
-asm-mate-connector-of = Mate connector of { $part }
+asm-mate-connector-of = Connector of { $part }
 
 ## crates/cadrs_app/src/assembly/explode.rs
 # The panel listing an assembly's exploded views (the parts moved apart to show how they fit).
@@ -3503,7 +3504,12 @@ asm-context-secondary-instance = Secondary instance: { $studio } has in-context 
 asm-context-primary-of = Primary instance of { $contexts } ({ $studio })
 
 ## crates/cadrs_app/src/assembly/insert.rs
-asm-insert-title = Insert parts and assemblies
+asm-insert-title = Insert
+insert-mode-place = Place
+insert-mode-derive = Derive
+insert-mode-file = From file
+asm-go-to-part = Go to part
+asm-constraint-instance-suppressed = { $name } is suppressed: the constraint has nothing to hold
 # A tab of the Insert dialog, on two short lines (\n is a line break).
 asm-insert-tab-current-document = Current\ndocument
 # A tab of the Insert dialog, on two short lines (\n is a line break).
@@ -3581,7 +3587,7 @@ asm-missing-part = Missing part <{ $index }>
 # Stands in for a part's name; { $index } is its number.
 asm-part-index = Part <{ $index }>
 # The heading of an assembly's mates (joints between parts); { $count } is how many.
-asm-mate-features-count = Mate Features ({ $count })
+asm-mate-features-count = Constraints ({ $count })
 # The heading of an assembly's instances (placed parts); { $count } is how many.
 asm-instances-count = Instances ({ $count })
 asm-list-open-subassembly-tooltip = Open the subassembly's tab to edit it
@@ -3594,7 +3600,7 @@ asm-list-one-dof = This instance has 1 degree of freedom
 asm-list-dofs = This instance has { $count } degrees of freedom
 # { $name } is a named position's name.
 asm-list-follows-position = Follows the named position "{ $name }"
-asm-list-flexible-tooltip = Flexible: its mates act here. Click to make it rigid
+asm-list-flexible-tooltip = Flexible: its constraints act here. Click to make it rigid
 asm-list-rigid-tooltip = Rigid. Click to make it flexible
 # { $name } is a part's name; it is unticked in the open Edit dialog and taken out when the dialog is accepted (✓).
 asm-list-studio-part-unticked = { $name }: unticked in Edit (taken out on ✓)
@@ -3602,7 +3608,7 @@ asm-list-studio-part-unticked = { $name }: unticked in Edit (taken out on ✓)
 asm-list-studio-part = { $name } (in the rigid Part Studio instance)
 # { $name } is a Replicate feature's name, { $count } how many instances it made.
 asm-list-replicate-tooltip = { $name }: { $count } instances
-asm-list-root-fastened-tooltip = Fastened to the origin by a mate
+asm-list-root-fastened-tooltip = Fastened to the origin by a constraint
 asm-list-root-fixed-tooltip = Fastened to the origin: an instance of this assembly is fixed (not carried into a parent assembly)
 
 ## crates/cadrs_app/src/assembly/managed_context.rs
@@ -3611,7 +3617,7 @@ asm-display-states = Display states
 asm-display-states-planned = Named display states aren't in cadrs yet
 asm-create-studio-in-context = Create Part Studio in context
 asm-origin-of-new-studio = Origin of new Part Studio
-asm-select-origin-or-connector = Select origin/mate connector
+asm-select-origin-or-connector = Select origin/connector
 asm-insert-and-go-title = Insert and go to Assembly
 asm-parts-to-insert = Parts to insert
 
@@ -3648,12 +3654,12 @@ asm-relation-type-linear = Linear
 asm-dof-z-angle = Z angle
 
 ## crates/cadrs_app/src/assembly/mate_dialog.rs
-asm-mate-tab-connectors = Tab mate connectors
-asm-mate-width-connectors = Width mate connectors
+asm-mate-tab-connectors = Tab connectors
+asm-mate-width-connectors = Width connectors
 # The geometry (faces, edges) a Tangent mate holds together.
 asm-mate-entities = Entities
 asm-mate-tangent-propagation = Tangent propagation
-asm-mate-connectors = Mate connectors
+asm-mate-connectors = Connectors
 asm-mate-rotate-about-x = Rotate about X
 asm-mate-rotate-about-y = Rotate about Y
 asm-mate-rotate-about-z = Rotate about Z
@@ -3664,29 +3670,29 @@ asm-mate-simulation-connection = Simulation connection
 asm-mate-flip-primary-axis = Flip primary axis
 asm-mate-reorient-secondary-axis = Reorient secondary axis
 # DOF: degree of freedom (a way the mate can move).
-asm-mate-animate-dof = Animate mate DOF
+asm-mate-animate-dof = Animate constraint DOF
 # Button: solves the assembly's mates (a verb).
 asm-mate-solve = Solve
-asm-mate-solve-all = Solve all mates
+asm-mate-solve-all = Solve all constraints
 # A toast when a mate's pick can't solve: the new mate and the moving part's other mates can't all hold.
-asm-mate-cant-hold = This mate can't hold together with the part's other mates: the parts stay where they are
+asm-mate-cant-hold = This constraint can't hold together with the part's other constraints: the parts stay where they are
 asm-mates-cant-all-hold = { $mates } can't all hold together: the parts stay where they are
-asm-mates-the-mates = The mates
+asm-mates-the-mates = The constraints
 
 ## crates/cadrs_app/src/assembly/mate_display.rs
 # A banner while the Show mates mode is on (H is its key).
-asm-show-mates-mode = Show mates mode (H): hover an instance, click to pin
+asm-show-mates-mode = Show constraints mode (H): hover an instance, click to pin
 
 ## crates/cadrs_app/src/assembly/mates_list.rs
 # Stands in for a part's name inside "Missing reference: …".
 asm-mates-an-instance = an instance
 # { $part } is the name of the part (or "an instance") whose geometry the mate lost.
-asm-mates-missing-reference = Missing reference: the entity this mate was on is gone from { $part } (its source changed). Edit the mate and pick it again.
-asm-mates-doesnt-hold = This mate doesn't hold: it misses by { $miss }, as it can't hold together with the other mates. Edit, suppress or delete one of them.
+asm-mates-missing-reference = Missing reference: the entity this constraint was on is gone from { $part } (its source changed). Edit the constraint and pick it again.
+asm-mates-doesnt-hold = This constraint doesn't hold: it misses by { $miss }, as it can't hold together with the other constraints. Edit, suppress or delete one of them.
 # A tooltip line: the row is a group of mates (a mate type that holds parts together as one).
 asm-mates-group = Group
 # A tooltip line; { $type } is a mate type (Fastened, Revolute…).
-asm-mates-type-mate = { $type } mate
+asm-mates-type-mate = { $type } constraint
 # Part of a mate's offset: { $angle } is an angle with its unit, { $axis } is X, Y or Z.
 asm-mates-angle-about-axis = { $angle } about { $axis }
 # A tooltip line; { $offset } lists a mate's offsets (e.g. "X 5 mm, 90° about Z").
@@ -3709,9 +3715,9 @@ asm-relation-reversed = Reversed
 # A tooltip line; { $instances } is how many instances (e.g. "3 instances"), { $mate } the mate it copies.
 asm-mates-replicate-tooltip = Replicate: { $instances } on matching geometry, with { $mate }
 # A tooltip line; { $owner } is the name of the part the mate connector is on.
-asm-mates-connector-on = Mate connector on { $owner }
-asm-mates-hide-mate = Hide mate
-asm-mates-show-mate = Show mate
+asm-mates-connector-on = Connector on { $owner }
+asm-mates-hide-mate = Hide constraint
+asm-mates-show-mate = Show constraint
 # A tooltip line: the mate is suppressed (turned off).
 asm-mates-suppressed = Suppressed
 # A tooltip line; { $name } is the Replicate feature that made this mate.
@@ -3724,7 +3730,7 @@ asm-mates-limit-minimum = { $dof } minimum ({ $value })
 asm-mates-limit-maximum = { $dof } maximum ({ $value })
 asm-mates-apply-limit-position = Apply limit position
 # Mates (joints between parts), plural noun.
-asm-mates = Mates
+asm-mates = Constraints
 # Menu: opens a row to show what it holds.
 asm-mates-expand = Expand
 # Menu: closes a row's list.
@@ -3733,10 +3739,10 @@ asm-make-opaque = Make opaque
 asm-make-transparent = Make transparent…
 # Menu: puts the mate back to its starting position (a verb).
 asm-mates-reset = Reset
-asm-mates-show-all = Show all mates
+asm-mates-show-all = Show all constraints
 # Menu: shows only these parts.
 asm-isolate-ellipsis = Isolate…
-asm-mates-edit-named-position-driver = Edit named position driver mate…
+asm-mates-edit-named-position-driver = Edit named position driver constraint…
 asm-animate-ellipsis = Animate…
 asm-add-selection-to-folder = Add selection to folder…
 
@@ -3783,10 +3789,10 @@ asm-menu-rotate-90 = Rotate 90°
 asm-menu-rotate-180 = Rotate 180°
 asm-menu-hide-others = Hide other instances
 asm-menu-hide-all = Hide all instances
-asm-menu-show-mates = Show mates
-asm-menu-hide-mates = Hide mates
+asm-menu-show-mates = Show constraints
+asm-menu-hide-mates = Hide constraints
 asm-menu-best-tessellation = Use best available tessellation
-asm-menu-connector-at-origin = Add mate connector to instance origin…
+asm-menu-connector-at-origin = Add connector to instance origin…
 asm-menu-replace-instances = Replace instances…
 asm-menu-move-to-new-sub = Move to new subassembly
 # The subassembly keeps the position it is in now (no named position).
@@ -3837,7 +3843,7 @@ asm-clipboard-items = { $count } items
 # The panel of an assembly's named positions (saved sets of mate values).
 asm-named-positions = Named positions
 asm-named-positions-add = Add position
-asm-named-positions-add-tooltip = Save the mates' current positions as a new row
+asm-named-positions-add-tooltip = Save the constraints' current positions as a new row
 asm-named-positions-empty = No named positions yet
 # { $name } is a named position's name.
 asm-named-positions-current-row = { $name } (the assembly is in this position)
@@ -3849,10 +3855,10 @@ asm-named-positions-update = Update to current position
 
 ## crates/cadrs_app/src/assembly/relation_dialog.rs
 # A refused pick: { $name } is the mate picked, { $type } its type (Fastened, Revolute…), which this relation doesn't take.
-asm-relation-refused-mate-type = { $name } is a { $type } mate
+asm-relation-refused-mate-type = { $name } is a { $type } constraint
 # A refused pick: { $name } is what was picked.
-asm-relation-not-a-mate = { $name } is not a mate
-asm-relation-cylindrical-mate = Cylindrical mate
+asm-relation-not-a-mate = { $name } is not a constraint
+asm-relation-cylindrical-mate = Cylindrical constraint
 # A field: the ratio between two mates' motions.
 asm-relation-ratio-label = Ratio
 # A field: how far the rack moves per turn of the pinion.
@@ -3861,12 +3867,12 @@ asm-relation-distance-per-revolution-label = Distance per revolution
 asm-relation-pitch-label = Pitch
 
 ## crates/cadrs_app/src/assembly/replace_dialog.rs
-asm-replace-one-mate-removed = 1 mate removed (no matching geometry)
+asm-replace-one-mate-removed = 1 constraint removed (no matching geometry)
 # { $count } is how many mates were removed (2 or more).
-asm-replace-mates-removed = { $count } mates removed (no matching geometry)
+asm-replace-mates-removed = { $count } constraints removed (no matching geometry)
 asm-replace-choose-part = Choose the part to replace them with
 # { $count } is how many mates the replacement keeps.
-asm-replace-mates-kept = Mates kept: { $count }
+asm-replace-mates-kept = Constraints kept: { $count }
 # Follows "Mates kept: …" after a "·"; { $mates } lists the mates that will be removed.
 asm-replace-removed-mates = removed (no matching geometry): { $mates }
 asm-replace-title = Replace instances
@@ -3877,8 +3883,8 @@ asm-replace-part-tooltip = { $name } (Part Studio { $studio })
 
 ## crates/cadrs_app/src/assembly/replicate_dialog.rs
 # { $name } is the mate the Replicate copies.
-asm-replicate-seed-mate = Mate: { $name }
-asm-replicate-no-mate = The instance has no mate to copy
+asm-replicate-seed-mate = Constraint: { $name }
+asm-replicate-no-mate = The instance has no constraint to copy
 # { $number } is a hole's number, { $part } the part it is on.
 asm-replicate-hole-on = Hole { $number } on { $part }
 asm-replicate-instance-placeholder = Instance to replicate
@@ -5711,13 +5717,13 @@ sheet-select-part-studio-ellipsis = Select Part Studio...
 sheet-select-part-studio = Select Part Studio
 # Where forms are placed (one or more).
 sheet-form-locations = Location(s)
-sheet-form-connector-tooltip = Mate connector: pick an implicit one in the view
+sheet-form-connector-tooltip = Connector: pick an implicit one in the view
 # The faces a form is stamped into (one or more).
 sheet-form-target-faces = Target face(s)
 sheet-tag-part-to-add = Part to add
 sheet-tag-part-to-remove = Part to remove
 sheet-tag-sketch-for-flat-view = Sketch for flat view
-sheet-tag-form-origin-connector = Form origin mate connector
+sheet-tag-form-origin-connector = Form origin connector
 # A Sheet metal loft tab: a new sheet metal model (the other tab, Add, adds to one).
 sheet-loft-new = New
 # The loft's two profiles.
@@ -6883,7 +6889,7 @@ pcb-fit-align-tip = Move a footprint so an entity of its part meets a target: pi
 pcb-fit-keepouts = Keep-outs
 pcb-fit-keepouts-tip = Keep-out areas on the layout where the parts around stand
 pcb-fit-align-from = Align: pick a face, edge or pin of a component
-pcb-fit-align-to = Align: pick where it goes (a face, edge, pin, hole or mate connector)
+pcb-fit-align-to = Align: pick where it goes (a face, edge, pin, hole or connector)
 pcb-fit-align-pick-first = Pick a face, edge or pin of one of the board's components first
 pcb-fit-align-cant-meet = They can't meet by moving the footprint on the board: pick a pin or hole square to the board, or faces square to it
 # { $reference } is a footprint's reference (R1, U2…), { $distance } a distance in mm.
@@ -7625,9 +7631,9 @@ asm-machine-clear-mount = Clear this mount
 # Section heading: the machine's axes (X, Y, Z, A, B, C).
 asm-machine-axes = Axes
 # A note under the Axes heading before both mounts are picked.
-asm-machine-axes-need-mounts = Set both mounts: the axes are the mates between them.
+asm-machine-axes-need-mounts = Set both mounts: the axes are the constraints between them.
 # A note under the Axes heading when the mates make no axis.
-asm-machine-no-axes = No mate moves the tool or the table by itself.
+asm-machine-no-axes = No constraint moves the tool or the table by itself.
 # Tooltip of the arrow that opens an axis row's settings.
 asm-machine-axis-settings = Zero, home, travel and rates
 # A tag on an axis row: the axis carries the tool.
@@ -7641,7 +7647,7 @@ asm-machine-axis-rotary = Rotary axis
 # Tooltip of an axis row's icon: the axis slides.
 asm-machine-axis-linear = Linear axis
 # Tooltip of the mate's name on an axis row. { $mate } is the mate's name.
-asm-machine-axis-mate = The mate that moves it: { $mate }
+asm-machine-axis-mate = The constraint that moves it: { $mate }
 # Tooltip of an axis row's toggle: the axis value rises as the mate's value falls.
 asm-machine-reverse = Reverse: the axis counts the other way
 # Tooltip of an axis's slider. { $axis } is the axis's name (X, A…). To jog a machine is to move one axis by hand.
@@ -7649,11 +7655,11 @@ asm-machine-jog = Jog { $axis }: moves the machine in the view only
 # Section heading: mates that move something other than the tool or the work (a door, a tool carousel).
 asm-machine-actuators = Actuators
 # A note under the Actuators heading when there is nothing to list.
-asm-machine-no-actuators = No other mate moves by itself.
+asm-machine-no-actuators = No other constraint moves by itself.
 # Tooltip of an actuator's name field.
 asm-machine-actuator-name = The actuator's name: Door, Magazine…
 # Shown on an actuator's row whose mate can no longer move.
-asm-machine-actuator-lost = its mate cannot move
+asm-machine-actuator-lost = its constraint cannot move
 # Tooltip: the mate stops being an actuator.
 asm-machine-remove-actuator = Remove this actuator
 # Tooltip of a button on an actuator's named position. { $name } is the position's name.
@@ -7665,7 +7671,7 @@ asm-machine-add-position-here = Add position here
 # A button on a free mate's row: makes it an actuator.
 asm-machine-add-actuator = Add as actuator
 # Tooltip of that button.
-asm-machine-add-actuator-tooltip = Make this mate an actuator: something the machine moves besides its axes
+asm-machine-add-actuator-tooltip = Make this constraint an actuator: something the machine moves besides its axes
 # Section heading: where and how the machine changes tools.
 asm-machine-tool-change = Tool change
 # Shown where the tool change position would be when none is set.
@@ -7705,7 +7711,7 @@ asm-machine-controller = Controller
 # Section heading: what keeps the assembly from being a machine, and what the machine leaves out.
 asm-machine-issues = Issues
 # Tooltip of an issue's row.
-asm-machine-issue-tooltip = Click to select the mates and instances it is about
+asm-machine-issue-tooltip = Click to select the constraints and instances it is about
 # A button: every axis to its home position.
 asm-machine-go-home = Home
 # Tooltip of that button.
@@ -7732,9 +7738,9 @@ asm-machine-continuous = Continuous
 asm-machine-travel-min = Travel from
 asm-machine-travel-max = Travel to
 # A note in an axis's settings: its travel is the mate's limits.
-asm-machine-travel-follows-mate = The travel follows the mate's limits.
+asm-machine-travel-follows-mate = The travel follows the constraint's limits.
 # A button in an axis's settings: the typed travel is dropped for the mate's limits.
-asm-machine-from-mate-limits = From the mate's limits
+asm-machine-from-mate-limits = From the constraint's limits
 # Number fields in a rotary axis's settings, in degrees a minute.
 asm-machine-rapid-rotary = Rapid rate (°/min)
 asm-machine-feed-rotary = Fastest feed (°/min)
@@ -8051,6 +8057,17 @@ config-configure = Configure
 config-instance-configuration = Configuration
 # The Insert dialog's configuration section for the picked item; { $name } is its Part Studio.
 config-insert-title = Configuration of { $name }
+
+# A mate's node: its offset's fields.
+node-view-offset-x = X offset
+node-view-offset-y = Y offset
+node-view-offset-z = Z offset
+node-view-offset-angle = Angle
+# An instance's node: opens it to the nodes of the studio it comes from, or closes it.
+node-view-show-nodes = Show its nodes
+node-view-hide-nodes = Hide its nodes
+common-yes = Yes
+common-no = No
 
 ## The CAM Studio for a plasma table (issue 539): crates/cadrs_app/src/machine_form.rs, crates/cadrs_app_cam/src/dialogs
 # A select in the Machine dialog: what the machine does (milling machine, laser cutter, plasma cutter…), chosen apart from its controller.

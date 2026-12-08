@@ -116,7 +116,7 @@ fn meet_from_edges(surfs: &[&Surface], b: &Body, edges: &[usize], v: usize) -> O
     starts.sort_by(|a, b| b.0.total_cmp(&a.0));
     starts
         .into_iter()
-        .filter(|(square, _)| *square > 1e-3)
+        .filter(|(square, _)| *square > tol::TANGENT)
         .find_map(|(_, x)| meet(surfs, x))
 }
 

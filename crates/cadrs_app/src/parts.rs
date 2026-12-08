@@ -59,6 +59,7 @@ impl Plugin for PartsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<EdgesOnly>()
             .init_resource::<PartCache>()
+            .init_resource::<InstanceLayer>()
             .init_resource::<PartOverride>()
             .init_resource::<PartGhosts>()
             .init_resource::<FailedReferences>()
@@ -92,6 +93,9 @@ impl Plugin for PartsPlugin {
                 (
                     take_regenerated_sketches,
                     update_part_cache,
+                    sync_hover_xray,
+                    sync_xray_wash,
+                    sync_instance_layer,
                     crate::assembly::in_context::sync_context_parts,
                     crate::part_batches::sync_batches,
                     sync_part_meshes,
@@ -373,6 +377,234 @@ impl Change {
             Change::Remove => Color::srgb_u8(0x8c, 0x1e, 0x1e),
         }
     }
+}
+
+/// A hovered row's or a selected part's wash of colour, drawn over everything: on the part
+/// itself it tints it, and through whatever is in front of the part it shows where it is.
+#[derive(Component)]
+struct XrayWash(PartId, u8);
+
+/// The washes of [`PartCache::hover_xray`] (blue) and [`PartCache::selected_xray`] (amber),
+/// moved with a part drawn moved (a drag).
+fn sync_xray_wash(
+    cache: Res<PartCache>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut q: Query<(Entity, &XrayWash, &mut Transform)>,
+    view: Res<crate::viewport::ViewportView>,
+    mut last: Local<Option<(Vec<PartId>, Vec<u8>, Vec<PartId>, u64)>>,
+    mut commands: Commands,
+) {
+    let at = |id: &PartId, level: u8| {
+        Transform::from_matrix(
+            wash_lift(&view.view, level) * cache.moved.get(id).copied().unwrap_or(Mat4::IDENTITY),
+        )
+    };
+    for (_, w, mut tf) in &mut q {
+        tf.set_if_neq(at(&w.0, w.1));
+    }
+    let key = (
+        cache.hover_xray.clone(),
+        cache.hover_levels.clone(),
+        cache.selected_xray.clone(),
+        cache.generation,
+    );
+    if last.as_ref() == Some(&key) {
+        return;
+    }
+    *last = Some(key);
+    for (e, ..) in &q {
+        commands.entity(e).try_despawn();
+    }
+    let selected = cache
+        .selected_xray
+        .iter()
+        .filter(|id| !cache.hover_xray.contains(id))
+        .map(|id| (*id, 0, SELECTED.with_alpha(0.25)));
+    let hovered = cache.hover_xray.iter().enumerate().map(|(k, id)| {
+        let level = cache.hover_levels.get(k).copied().unwrap_or(0);
+        (*id, level, hover_wash(level))
+    });
+    for (id, level, color) in hovered.chain(selected) {
+        let Some(part) = cache.part(id).filter(|p| !cache.is_hidden(p.id)) else {
+            continue;
+        };
+        let s = &part.solid;
+        let positions: Vec<[f32; 3]> = s
+            .indices
+            .iter()
+            .map(|i| v3(s.positions[*i as usize]).to_array())
+            .collect();
+        if positions.is_empty() {
+            continue;
+        }
+        let indices: Vec<u32> = (0..positions.len() as u32).collect();
+        let mesh = Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::default(),
+        )
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_indices(Indices::U32(indices));
+        // (Only its nearest faces: blended, each wall behind them washed it again.)
+        let material = materials.add(StandardMaterial {
+            base_color: color,
+            unlit: true,
+            alpha_mode: AlphaMode::AlphaToCoverage,
+            ..default()
+        });
+        commands.spawn((
+            Name::new("xray-wash"),
+            XrayWash(id, level),
+            Mesh3d(meshes.add(mesh)),
+            MeshMaterial3d(material),
+            at(&id, level),
+            RenderLayers::layer(crate::viewport::OVERLAY_LAYER),
+            DespawnOnExit(AppState::Document),
+        ));
+    }
+}
+
+/// The most selected parts drawn through the others: a whole assembly selected stays as it is.
+pub const MOST_SELECTED_XRAY: usize = 64;
+
+/// The parts a hovered row of the Parts list or the feature list stands for: the part itself,
+/// an instance's part, the parts a feature makes, a hovered mate's.
+fn sync_hover_xray(
+    highlight: Res<crate::viewport::PlaneHighlight>,
+    rows: Res<HoverParts>,
+    selection: Res<Selection>,
+    doc: Option<Res<crate::ActiveDocument>>,
+    mut cache: ResMut<PartCache>,
+) {
+    let selected: Vec<PartId> = selection
+        .0
+        .iter()
+        .filter_map(|p| match p {
+            Pick::Part(id) => Some(*id),
+            _ => None,
+        })
+        .collect();
+    let selected = if selected.len() > MOST_SELECTED_XRAY {
+        Vec::new()
+    } else {
+        selected
+    };
+    if cache.selected_xray != selected {
+        cache.selected_xray = selected;
+        cache.preview_generation += 1;
+    }
+    // How deep each placed part hangs under the parts the studio builds, by its mates, and
+    // what it hangs from.
+    use cadrs_core::assembly::InstanceId;
+    let mut depth: HashMap<PartId, (u8, Option<PartId>)> = HashMap::new();
+    if let Some(asm) = doc
+        .as_deref()
+        .and_then(|d| d.active_element())
+        .and_then(|e| e.studio_assembly())
+    {
+        let part_of: HashMap<InstanceId, PartId> = asm
+            .instances
+            .iter()
+            .map(|i| {
+                let part = match (&i.source, i.own) {
+                    (cadrs_core::assembly::InstanceSource::Part { part, .. }, true) => *part,
+                    _ => i.id.part_id(),
+                };
+                (i.id, part)
+            })
+            .collect();
+        for i in asm.instances.iter().filter(|i| i.own) {
+            if let Some(p) = part_of.get(&i.id) {
+                depth.insert(*p, (0, None));
+            }
+        }
+        let mut grew = true;
+        while grew {
+            grew = false;
+            for f in asm.mates.iter().filter(|f| !f.suppressed) {
+                let ends: Vec<PartId> = f
+                    .instances()
+                    .iter()
+                    .filter_map(|i| part_of.get(i).copied())
+                    .collect();
+                let Some((parent, d)) = ends
+                    .iter()
+                    .find_map(|p| depth.get(p).map(|(d, _)| (*p, *d)))
+                else {
+                    continue;
+                };
+                for p in &ends {
+                    if !depth.contains_key(p) {
+                        depth.insert(*p, (d.saturating_add(1), Some(parent)));
+                        grew = true;
+                    }
+                }
+            }
+        }
+    }
+    let of = |p: &PartId| depth.get(p).map_or(0, |(d, _)| *d);
+    // A hovered mate's parts: the one nearest the studio's own parts first.
+    let base = rows.0.iter().map(of).min().unwrap_or(0);
+    let mut want: Vec<(PartId, u8)> = rows.0.iter().map(|p| (*p, of(p) - base)).collect();
+    match highlight.list {
+        Some(Pick::Part(p)) => {
+            want.push((p, 0));
+            // What hangs from it, each level a step lighter.
+            for (q, (d, _)) in &depth {
+                let mut up = depth.get(q).and_then(|(_, parent)| *parent);
+                while let Some(u) = up {
+                    if u == p {
+                        want.push((*q, d.saturating_sub(of(&p))));
+                        break;
+                    }
+                    up = depth.get(&u).and_then(|(_, parent)| *parent);
+                }
+            }
+        }
+        Some(Pick::Feature(f)) => want.extend(
+            cache
+                .parts
+                .iter()
+                .filter(|p| p.id.feature == f)
+                .map(|p| (p.id, 0)),
+        ),
+        _ => {}
+    }
+    want.sort_by_key(|(p, l)| (*l, p.feature.0, p.index));
+    want.dedup_by_key(|(p, _)| *p);
+    let (parts, levels): (Vec<PartId>, Vec<u8>) = want.into_iter().unzip();
+    if cache.hover_xray != parts || cache.hover_levels != levels {
+        cache.hover_xray = parts;
+        cache.hover_levels = levels;
+        // (The parts' meshes take their colours and layer again.)
+        cache.preview_generation += 1;
+    }
+}
+
+/// A hovered part's wash by how deep it hangs under the hovered row: blue, then lighter and
+/// more cyan a level.
+fn hover_wash(level: u8) -> Color {
+    match level {
+        0 => Color::srgba_u8(64, 140, 245, 128),
+        1 => Color::srgba_u8(84, 196, 250, 128),
+        _ => Color::srgba_u8(120, 232, 240, 128),
+    }
+}
+
+/// Brings a wash `level` steps toward the eye without moving it on screen, so a part's wash
+/// shows through the wash of what it hangs from.
+fn wash_lift(view: &crate::camera::ViewState, level: u8) -> Mat4 {
+    let level = level.min(2) as f32;
+    if level == 0.0 {
+        return Mat4::IDENTITY;
+    }
+    if view.perspective {
+        let eye = view.camera_position();
+        return Mat4::from_translation(eye)
+            * Mat4::from_scale(Vec3::splat(0.7f32.powf(level)))
+            * Mat4::from_translation(-eye);
+    }
+    Mat4::from_translation(view.back() * crate::camera::camera_distance(view.scale) * 0.3 * level)
 }
 
 impl PartOverride {
@@ -829,6 +1061,8 @@ pub struct PartCache {
     /// Each Plane feature's frame where it built (P3.7): drawn and picked like the default
     /// planes.
     pub planes: HashMap<FeatureId, PlaneFrame>,
+    /// The Plane features hidden with their eye: not drawn, so not picked either.
+    pub hidden_planes: HashSet<FeatureId>,
     /// Each Mate connector feature's frame where it built (P3.8).
     pub connectors: HashMap<FeatureId, PlaneFrame>,
     /// Each curve feature's curve (a Helix, a Projected curve), where it built.
@@ -852,6 +1086,17 @@ pub struct PartCache {
     names: Vec<(PartId, String)>,
     /// The Assembly tab whose instances are shown (P3B.1), if one is active.
     pub assembly: Option<ElementId>,
+    /// The studio whose instances' parts follow its own in [`Self::parts`]
+    /// ([`sync_instance_layer`]): one with features and instances both.
+    pub instances: Option<ElementId>,
+    /// Those instances' parts.
+    instance_parts: std::sync::Arc<HashSet<PartId>>,
+    /// How many of [`Self::props`] and [`Self::appearances`] are the studio's own (the
+    /// instances' follow).
+    own_props: usize,
+    own_appearances: usize,
+    /// True while a studio the instances come from is still building.
+    pub instances_rebuilding: bool,
     /// Parts drawn moved from where their solids are (a drag or an animation in an assembly,
     /// [`crate::assembly::AssemblyParts::live`]; a CAM Studio's work turning with the machine's
     /// table, `cadrs_app_cam::machine_view::place_work`): their meshes by their transform, their edges
@@ -864,6 +1109,15 @@ pub struct PartCache {
     /// The Extrude dialog edits an Add or a Remove: [`Self::tool`] is the body it adds or the
     /// material it takes out, drawn over the parts through their walls.
     pub change: Option<Change>,
+    /// The parts of the list row the pointer is over, drawn blue through the parts in front
+    /// of them ([`sync_hover_xray`]).
+    pub hover_xray: Vec<PartId>,
+    /// For each of `hover_xray`, how deep it hangs under the hovered row (a mated part under
+    /// the part it is mated to): its wash is lighter a level.
+    pub hover_levels: Vec<u8>,
+    /// The selected parts, drawn amber through the parts in front of them (up to
+    /// [`MOST_SELECTED_XRAY`]).
+    pub selected_xray: Vec<PartId>,
     /// [`Self::tool`] is drawn faint over the result ([`PartOverride::over_result`]).
     pub faint: bool,
     /// While a Sheet metal model's edges are picked on the parts before it (`PartOverride::staged`):
@@ -960,6 +1214,18 @@ impl PartCache {
         self.key = None;
         self.pending = None;
         self.superseded = None;
+    }
+
+    /// Whether the part is an instance's (an assembly's parts all are), not one the studio
+    /// builds.
+    pub fn is_instance_part(&self, part: PartId) -> bool {
+        self.assembly.is_some() || self.instance_parts.contains(&part)
+    }
+
+    /// Whether the instances of `element` are among the parts: as an assembly's, or after the
+    /// studio's own.
+    pub fn shows_instances_of(&self, element: ElementId) -> bool {
+        self.assembly == Some(element) || self.instances == Some(element)
     }
 
     /// P3D.3: the Part Studio and features the parts on screen were rebuilt from, and the
@@ -2161,6 +2427,173 @@ fn take_regenerated_sketches(doc: Option<ResMut<ActiveDocument>>) {
     }
 }
 
+/// The instances of a studio that builds parts of its own, placed as an assembly's are
+/// ([`crate::assembly::update_assembly_parts`]) in a cache of their own, and what of it the
+/// view's cache was last given.
+#[derive(Resource, Default)]
+pub struct InstanceLayer {
+    cache: PartCache,
+    /// The layer's parts and the view's parts as last put together (their versions).
+    shown: Option<(u64, u64, u64)>,
+}
+
+impl PartCache {
+    /// Takes the instances' parts, settings and groups out again (the studio has no instances
+    /// any more, or another tab shows).
+    fn drop_instance_layer(&mut self) {
+        if self.instances.take().is_none() {
+            return;
+        }
+        let ids = std::mem::take(&mut self.instance_parts);
+        if self.assembly.is_none() {
+            if self.parts.iter().any(|p| ids.contains(&p.id)) {
+                let parts: Vec<Part> = self
+                    .parts
+                    .iter()
+                    .filter(|p| !ids.contains(&p.id))
+                    .cloned()
+                    .collect();
+                self.parts.set(parts);
+            }
+            let own = self.own_props.min(self.props.len());
+            if own < self.props.len() {
+                let props = self.props.as_slice()[..own].to_vec();
+                self.props.set(props);
+            }
+            let own = self.own_appearances.min(self.appearances.len());
+            self.appearances.truncate(own);
+            self.set_groups(Vec::new());
+            self.moved.clear();
+        }
+        self.instances_rebuilding = false;
+        self.generation += 1;
+    }
+}
+
+/// Keeps the instances of a studio with features and instances both among the view's parts,
+/// after the parts it builds: placed from their studios' rebuilds as an assembly's, moved by a
+/// drag as an assembly's, and theirs to mate.
+fn sync_instance_layer(
+    doc: Option<Res<ActiveDocument>>,
+    budget: Res<RebuildBudget>,
+    mut cache: ResMut<PartCache>,
+    mut asm: ResMut<crate::assembly::AssemblyParts>,
+    mut layer: ResMut<InstanceLayer>,
+) {
+    let Some(doc) = doc else {
+        return;
+    };
+    let Some(el) = doc.mixed_studio() else {
+        if cache.instances.is_some() {
+            cache.drop_instance_layer();
+        }
+        if layer.shown.is_some() {
+            *layer = InstanceLayer::default();
+        }
+        return;
+    };
+    let layer = layer.bypass_change_detection();
+    // Nothing new while the document and the previews are as they were, no studio is still
+    // building and the view's parts are the ones the instances' were put after.
+    let together = layer.shown.is_some_and(|(l, v, p)| {
+        l == layer.cache.parts.version() && v == cache.parts.version() && p == cache.props.version()
+    });
+    if !doc.is_changed()
+        && !asm.is_changed()
+        && layer.cache.assembly == Some(el.id)
+        && !layer.cache.rebuilding
+        && cache.instances == Some(el.id)
+        && together
+    {
+        return;
+    }
+    let before = (layer.cache.generation, layer.cache.rebuilding);
+    asm.bypass_change_detection().doc_tick = doc.last_changed().get();
+    crate::assembly::update_assembly_parts(
+        &doc,
+        el,
+        &mut layer.cache,
+        asm.bypass_change_detection(),
+        budget.0,
+    );
+    if (layer.cache.generation, layer.cache.rebuilding) != before {
+        asm.set_changed();
+    }
+    // (Placing the instances wrote the table of what each part stands for anew.)
+    let layer_parts: HashSet<PartId> = layer.cache.parts.iter().map(|p| p.id).collect();
+    crate::assembly::register_own_parts(
+        cache
+            .parts
+            .iter()
+            .filter(|p| !layer_parts.contains(&p.id) && !cache.instance_parts.contains(&p.id))
+            .map(|p| p.id),
+    );
+    if cache.instances_rebuilding != layer.cache.rebuilding {
+        cache.instances_rebuilding = layer.cache.rebuilding;
+    }
+    if cache.moved != layer.cache.moved {
+        cache.moved.clone_from(&layer.cache.moved);
+    }
+    if cache.groups_version != layer.cache.groups_version
+        && !std::sync::Arc::ptr_eq(&cache.groups, &layer.cache.groups)
+    {
+        cache.groups = layer.cache.groups.clone();
+        cache.groups_version += 1;
+    }
+    if !std::sync::Arc::ptr_eq(&cache.group_apart, &layer.cache.group_apart)
+        && *cache.group_apart != *layer.cache.group_apart
+    {
+        cache.group_apart = layer.cache.group_apart.clone();
+        cache.apart_version += 1;
+    }
+    let together = cache.instances == Some(el.id)
+        && layer.shown.is_some_and(|(l, v, p)| {
+            l == layer.cache.parts.version()
+                && v == cache.parts.version()
+                && p == cache.props.version()
+        });
+    if together {
+        return;
+    }
+    // The studio's own parts (and an assembly context's), then the instances'.
+    let old = cache.instance_parts.clone();
+    let mut parts: Vec<Part> = cache
+        .parts
+        .iter()
+        .filter(|p| !old.contains(&p.id))
+        .cloned()
+        .collect();
+    parts.extend(layer.cache.parts.iter().cloned());
+    cache.parts.set(parts);
+    let own = if cache.instances.is_some() {
+        cache.own_props.min(cache.props.len())
+    } else {
+        cache.props.len()
+    };
+    let mut props = cache.props.as_slice()[..own].to_vec();
+    props.extend(layer.cache.props.iter().cloned());
+    cache.own_props = own;
+    cache.props.set(props);
+    let own = if cache.instances.is_some() {
+        cache.own_appearances.min(cache.appearances.len())
+    } else {
+        cache.appearances.len()
+    };
+    cache.appearances.truncate(own);
+    cache.own_appearances = own;
+    cache
+        .appearances
+        .extend(layer.cache.appearances.iter().cloned());
+    cache.instance_parts = std::sync::Arc::new(layer.cache.parts.iter().map(|p| p.id).collect());
+    cache.instances = Some(el.id);
+    cache.generation += 1;
+    layer.shown = Some((
+        layer.cache.parts.version(),
+        cache.parts.version(),
+        cache.props.version(),
+    ));
+}
+
 fn update_part_cache(
     doc: Option<Res<ActiveDocument>>,
     over: Res<PartOverride>,
@@ -2175,8 +2608,14 @@ fn update_part_cache(
     let Some(el) = doc.active_element() else {
         return;
     };
-    // An Assembly tab: its instances, as parts in assembly coordinates (P3B.1).
-    if el.assembly_model().is_some() {
+    // A studio with features and instances both builds its own parts here; its instances'
+    // follow them ([`sync_instance_layer`]).
+    let mixed = el.assembly_model().is_some() && el.has_own_parts();
+    // A studio of instances alone: its instances, as parts in assembly coordinates (P3B.1).
+    if el.assembly_model().is_some() && !mixed {
+        if cache.instances.is_some() {
+            cache.bypass_change_detection().drop_instance_layer();
+        }
         // Nothing new while the document and the assembly's previews are as they were and no
         // source studio is still building (working the instances out again each frame compared
         // every source feature, and touching the cache mutably woke everything after it).
@@ -2203,12 +2642,15 @@ fn update_part_cache(
         return;
     }
     // (A big assembly's groups are its own.)
-    if !cache.groups.is_empty() {
+    if !cache.groups.is_empty() && !mixed {
         cache.set_groups(Vec::new());
     }
     // Only an assembly's drag draws parts moved, and a CAM Studio's preview that keeps the
     // machine still (the work turning with its table, `cadrs_app_cam::machine_view::place_work`).
-    if !cache.moved.is_empty() && !matches!(el.kind, cadrs_core::ElementKind::CamStudio(_)) {
+    if !cache.moved.is_empty()
+        && !mixed
+        && !matches!(el.kind, cadrs_core::ElementKind::CamStudio(_))
+    {
         cache.moved.clear();
     }
     // Its sketches on parts regenerating in the background after a command: rebuilt once they
@@ -2240,12 +2682,29 @@ fn update_part_cache(
         el.features().into()
     };
     // Renames and hidden parts (and a change of element ends an isolation).
-    if cache.props.as_slice() != el.part_props() {
-        cache.props.set(el.part_props().to_vec());
+    // (The studio's own: its instances' follow them.)
+    let own = if cache.instances.is_some() {
+        cache.own_props.min(cache.props.len())
+    } else {
+        cache.props.len()
+    };
+    if &cache.props.as_slice()[..own] != el.part_props() {
+        let mut props = el.part_props().to_vec();
+        props.extend_from_slice(&cache.props.as_slice()[own..]);
+        cache.own_props = el.part_props().len();
+        cache.props.set(props);
         cache.generation += 1;
     }
-    if cache.appearances.as_slice() != el.feature_appearances() {
-        cache.appearances = el.feature_appearances().to_vec();
+    let own = if cache.instances.is_some() {
+        cache.own_appearances.min(cache.appearances.len())
+    } else {
+        cache.appearances.len()
+    };
+    if &cache.appearances[..own] != el.feature_appearances() {
+        let mut appearances = el.feature_appearances().to_vec();
+        appearances.extend_from_slice(&cache.appearances[own..]);
+        cache.own_appearances = el.feature_appearances().len();
+        cache.appearances = appearances;
         cache.generation += 1;
     }
     if cache.curve_appearances.as_slice() != el.curve_appearances() {
@@ -4390,7 +4849,8 @@ fn shade_parts(
         let Some(part) = cache.drawn(pm.id) else {
             continue;
         };
-        let sel = selected.has(part.id);
+        // (A few selected parts keep their colours under the selection's wash.)
+        let sel = selected.has(part.id) && !cache.selected_xray.contains(&part.id);
         // (Only a part with a picked face is read for which of its faces they are.)
         let picked: Vec<usize> = if face_parts.contains(&part.id) {
             part.solid
@@ -4938,22 +5398,26 @@ fn draw_part_edges(
         let preview = over.previews(part);
         // (Looked up: the selection is a list, and with thousands selected each part gone
         // through searched all of it.)
-        let part_selected = marks.whole.contains(&part.id)
+        // (A few selected parts keep their own lines: their silhouette is what turns amber.)
+        let part_selected = (marks.whole.contains(&part.id)
             // (A member of a selected open composite part.)
             || cache
                 .open_composites_of(part.id)
                 .any(|c| marks.whole.contains(&c))
             || (cache.assembly.is_some()
                 && part.id.index > 0
-                && marks.whole.contains(&PartId::new(part.id.feature, 0)));
+                && marks.whole.contains(&PartId::new(part.id.feature, 0))))
+            && !cache.selected_xray.contains(&part.id);
         let feature_faces =
             list_feature.is_some_and(|f| part.solid.faces.iter().any(|x| x.name.op == f.0));
-        let part_hovered = highlight.is_hovered(Pick::Part(part.id))
+        // (A hovered row's part is washed blue and keeps its own black lines.)
+        let part_hovered = (highlight.is_hovered(Pick::Part(part.id))
             || cache
                 .open_composites_of(part.id)
                 .any(|c| highlight.is_hovered(Pick::Part(c)))
             || (!hover_rows.is_empty() && hover_rows.contains(&part.id))
-            || list_feature.is_some_and(|f| !feature_faces && part.features.contains(&f));
+            || list_feature.is_some_and(|f| !feature_faces && part.features.contains(&f)))
+            && !cache.hover_xray.contains(&part.id);
         let xray = cache.xray(part);
         if let Some(c) = xray {
             // The body an Add adds or the material a Remove takes out: its edges over
@@ -5117,6 +5581,16 @@ fn draw_part_edges(
         // Hover and selection on the ghost while a dialog shows one (picks land there).
         // (An untouched part is not read at all: an assembly's placement that nobody has
         // looked at is not yet a solid of its own.)
+        // Whether this part draws lines of its own this frame (outside the retained ones):
+        // asked before an untouched part is passed over, or a part held still in a drag lost
+        // its lines.
+        last.immediate |= xray.is_some()
+            || preview
+            || moved.is_some()
+            || touched
+            || part_hovered
+            || part_selected
+            || failed_parts.contains(&part.id);
         if !touched {
             continue;
         }
@@ -5154,14 +5628,6 @@ fn draw_part_edges(
         // edges over its orange shading, so its faces' boundaries read (`ex1-step6.png`,
         // `ex2-step10.png`: dark amber lines).
         let part_failed = failed_parts.contains(&part.id) && failed.2.is_empty();
-        // Whether this part draws lines of its own this frame (outside the retained ones).
-        last.immediate |= xray.is_some()
-            || preview
-            || moved.is_some()
-            || touched
-            || part_hovered
-            || part_selected
-            || failed_parts.contains(&part.id);
         // Only some faces of it fail (the shelled body): their outlines red.
         if failed.0 && failed_parts.contains(&part.id) && !failed.2.is_empty() && !part_hovered {
             for face in part
@@ -5702,11 +6168,19 @@ fn tint_selection(
     for e in &q {
         commands.entity(e).try_despawn();
     }
-    for (picks, color) in [
-        (&final_faces, FINAL_PREVIEW_TINT),
-        (&red, FAILED.with_alpha(0.45)),
-        (&accent, ACCENT_TINT),
-        (&hovered, INSTANCE_HOVER_TINT),
+    // The selected faces, seen faintly through whatever is in front of them.
+    let through: Vec<Pick> = selection
+        .0
+        .iter()
+        .filter(|p| matches!(p, Pick::Face(..)))
+        .copied()
+        .collect();
+    for (picks, color, over_all) in [
+        (&final_faces, FINAL_PREVIEW_TINT, false),
+        (&red, FAILED.with_alpha(0.45), false),
+        (&accent, ACCENT_TINT, false),
+        (&hovered, INSTANCE_HOVER_TINT, false),
+        (&through, SELECTED.with_alpha(0.3), true),
     ] {
         let mut positions: Vec<[f32; 3]> = Vec::new();
         // (The parts the picks are on, not every part: nothing to do for no picks.)
@@ -5748,7 +6222,7 @@ fn tint_selection(
             depth_bias: 1000.0,
             ..default()
         });
-        commands.spawn((
+        let mut tint = commands.spawn((
             Name::new("selection-tint"),
             SelectionTint,
             Mesh3d(meshes.add(mesh)),
@@ -5756,6 +6230,9 @@ fn tint_selection(
             Transform::IDENTITY,
             DespawnOnExit(AppState::Document),
         ));
+        if over_all {
+            tint.insert(RenderLayers::layer(crate::viewport::OVERLAY_LAYER));
+        }
     }
 }
 
@@ -6698,7 +7175,7 @@ pub fn pick_scene_selected(
     let features = cache
         .planes
         .iter()
-        .filter(|_| filter.plane_features)
+        .filter(|(id, _)| filter.plane_features && !cache.hidden_planes.contains(*id))
         .filter_map(|(id, f)| {
             let (center, half) = cache.plane_square(f);
             let (c, u, v) = (v3(center), v3(f.u), v3(f.v));
@@ -7654,6 +8131,7 @@ mod tests {
             .init_resource::<PartOverride>()
             .init_resource::<RebuildBudget>()
             .init_resource::<PartCache>()
+            .init_resource::<InstanceLayer>()
             .init_resource::<crate::assembly::AssemblyParts>()
             .init_resource::<crate::scale_ui::RebuildLog>()
             .add_systems(Update, update_part_cache);

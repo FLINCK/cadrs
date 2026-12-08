@@ -15,7 +15,6 @@ Scenario(
         Key("N"),
         Hover(ui("sketch-spline-caret")),
         WaitFor("sketch-variant-bezier"),
-        Hover(ui_at("menu-dismiss-layer", 0.875, 0.85)),
         Hover(ui("sketch-variant-bezier")),
         Wait(3),
         Screenshot("01-spline-menu-bezier"),

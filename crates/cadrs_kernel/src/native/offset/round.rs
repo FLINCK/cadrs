@@ -2005,12 +2005,14 @@ pub fn shell(k: &mut NativeKernel, body: BodyId, spec: &ShellSpec) -> Result<OpR
             // Grown whole first, the sharp offset with its edges rounded (milliseconds, where
             // the pieces take a dozen booleans): the cuts below take away what lies beyond the
             // openings; where one fails on it (its rounds touch the cuts there), by the pieces.
-            if curved.is_empty()
-                && !cut.is_empty()
-                && let Some(g) = grown_filleted(&mb, &vec![t; mb.faces.len()], t, true)
-                && let Ok(r) = walls_of(g)
-            {
-                return Ok(r);
+            if curved.is_empty() && !cut.is_empty() {
+                let debug = crate::native::env_flag!("CADRS_SHELL_DEBUG");
+                match grown_filleted(&mb, &vec![t; mb.faces.len()], t, true).map(walls_of) {
+                    Some(Ok(r)) => return Ok(r),
+                    Some(Err(e)) if debug => eprintln!("shell: the body grown whole, cut: {e}"),
+                    None if debug => eprintln!("shell: the body isn't grown whole"),
+                    _ => {}
+                }
             }
             let grown = grown_except(&mb, t, &cut, &curved).inspect_err(|e| {
                 if crate::native::env_flag!("CADRS_SHELL_DEBUG") {

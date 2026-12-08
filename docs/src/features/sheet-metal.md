@@ -247,7 +247,7 @@ form is a Part Studio with a [Tag](#tag) feature.
   search field filters them by name, type or document. The panel shows a preview of the chosen
   form and its variables, which you can set for this feature. Click **Done**.
 - **Location(s):** where to place copies: sketch points, a whole sketch's points, vertices or
-  mate connectors (the mate connector button picks one in the view). The arrow beside it
+  connectors (the connector button picks one in the view). The arrow beside it
   presses the form the other way.
 - **Target face(s):** the faces of the sheet metal model the form goes into.
 
@@ -264,7 +264,7 @@ as **Tag (Form)**; the feature is called **Tag**. Its type is **Form**, and you 
 - **Part to remove:** the material it cuts away.
 - **Sketch for flat view** (optional): a sketch of construction curves, the outline the flat
   pattern shows for the form.
-- **Form origin mate connector:** the point placed at each location. It lies on the sheet's
+- **Form origin connector:** the point placed at each location. It lies on the sheet's
   face with its Z axis pointing out of the sheet; the sheet is below it, from −thickness to 0.
 
 The Part Studio also needs a Length variable named `thickness`: when the form is placed, the

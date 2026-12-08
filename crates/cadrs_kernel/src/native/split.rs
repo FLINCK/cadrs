@@ -893,7 +893,12 @@ mod tests {
         for l in r.faces.iter().flatten() {
             for (a, b) in l.iter().zip(l.iter().cycle().skip(1)) {
                 let gap = (a.uv_at(1.0) - b.uv_at(0.0)).norm();
-                assert!(gap < 1e-9, "arc {} to arc {}: {gap}", a.edge, b.edge);
+                assert!(
+                    gap < tol::ROUNDOFF,
+                    "arc {} to arc {}: {gap}",
+                    a.edge,
+                    b.edge
+                );
             }
         }
     }

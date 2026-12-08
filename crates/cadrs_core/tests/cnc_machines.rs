@@ -421,7 +421,7 @@ fn each_machine_solves_as_built() {
             assert!(dist(first.frame.z, a.direction.map(|c| -c)) < 1e-12);
         }
         // Every other mate is Fastened, its first connector on the part that is held.
-        let fastened = asm.mates.len() - axes.len();
+        let fastened = asm.mates.iter().filter(|m| m.mate().is_some()).count() - axes.len();
         assert_eq!(fastened, instances - 1 - axes.len());
         // Solved, nothing moves.
         let (model, solids) = flat(&doc, el);

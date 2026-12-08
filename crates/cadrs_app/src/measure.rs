@@ -683,12 +683,11 @@ fn place_panel(
 fn draw_measure(
     result: Res<MeasureResult>,
     panel: Option<Res<MeasurePanel>>,
-    q_summary: Query<(), With<Summary>>,
     mut g: Gizmos<MeasureGizmos>,
 ) {
-    // Only with the readout or the panel showing the distance: not while the triad's readout
-    // stands in for it (P3E.5 judge: a line between two selected hole edges, unexplained).
-    if panel.is_none() && q_summary.is_empty() {
+    // Only while the Measure panel is open: two things selected for another reason get no
+    // line between them.
+    if panel.is_none() {
         return;
     }
     let Some(d) = result.measurement.distance else {

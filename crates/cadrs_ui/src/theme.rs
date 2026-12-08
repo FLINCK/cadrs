@@ -272,7 +272,7 @@ impl Theme {
             ghost_hover: hex("#e9e9e9"),
             ghost_active: hex("#dcdcdc"),
 
-            list_hover: hex("#f1f4f9"),
+            list_hover: hex("#e2e8f1"),
             list_active: hex("#e3eaf5"),
             list_selected: hex("#dce8f8"),
             list_selected_bar: hex("#2750a2"),
@@ -419,7 +419,7 @@ impl Theme {
             ghost_hover: hex("#34322d"),
             ghost_active: hex("#3e3b35"),
 
-            list_hover: hex("#2c2b27"),
+            list_hover: hex("#3a3832"),
             list_active: hex("#2f3747"),
             list_selected: hex("#263a57"),
             list_selected_bar: hex("#5b8fe0"),

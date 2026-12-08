@@ -69,6 +69,7 @@ pub mod identity;
 pub mod image_dialog;
 pub mod import_dialog;
 pub mod import_file;
+pub mod insert_modes;
 pub mod landing;
 pub mod linked;
 pub mod linked_exercises;
@@ -253,8 +254,8 @@ pub fn log_layers(app: &mut App) -> Option<bevy::log::BoxedLayer> {
 pub const GITHUB: &str = "https://github.com/netrondev/cadrs";
 /// The cadrs Discord server's invite (one that never expires), for the app menu's Discord.
 pub const DISCORD: &str = "https://discord.gg/AmmqETBTKg";
-/// The top of the README on GitHub, which links the downloads (the browser build's Download App).
-pub const README: &str = "https://github.com/netrondev/cadrs#readme";
+/// The site's downloads (the browser build's Download App).
+pub const DOWNLOADS: &str = "https://cadrs.net/#download";
 
 /// Opens `url` in the user's browser (in a page, a new tab).
 pub fn open_url(url: &str) {
@@ -448,6 +449,9 @@ pub struct ActiveDocument {
     /// ([`linked_session`]): what is shown ("V1 of Block source"). Every command, undo and redo
     /// is refused.
     pub read_only: Option<String>,
+    /// The studio an assembly tool is open on ([`assembly::begin_assembling`]): its tools work
+    /// there before it places its first instance.
+    pub assembling: Option<ElementId>,
     /// How many edits were refused while read-only (the session says so each time).
     pub refused: u32,
     /// Who made the last change that came from someone else ([`Self::apply_remote`]), until
@@ -518,6 +522,18 @@ pub struct WorkspaceUndo {
 pub const READ_ONLY: &str = "This version is open read-only: it can't be edited";
 
 impl ActiveDocument {
+    /// The active studio when the view shows instances after the parts its features build: it
+    /// has both, or an assembly tool is open on it.
+    pub fn mixed_studio(&self) -> Option<&cadrs_core::Element> {
+        let e = self.active_element()?;
+        let tool = self.assembling == Some(e.id) && e.is_studio();
+        match e.assembly_model() {
+            Some(_) => e.has_own_parts(),
+            None => tool,
+        }
+        .then_some(e)
+    }
+
     /// A scratch document that is not saved.
     pub fn new(mut doc: Document) -> Self {
         // Curves drawn twice (a DXF imported before such copies were left out, #337) become
@@ -535,6 +551,8 @@ impl ActiveDocument {
         cadrs_core::variable_studio::propagate(&mut doc, None);
         cadrs_core::derived::resolve_document(&mut doc);
         cadrs_core::configuration::refresh_copies(&mut doc);
+        // An earlier file's instances and mates get their entries in the feature list.
+        cadrs_core::assembly::placed::sync(&mut doc);
         Self {
             saved: std::sync::Arc::new(doc.clone()),
             opened: doc.clone(),
@@ -547,6 +565,7 @@ impl ActiveDocument {
             undo_active: Vec::new(),
             redo_active: Vec::new(),
             read_only: None,
+            assembling: None,
             refused: 0,
             remote_author: None,
             locked_tabs: Vec::new(),

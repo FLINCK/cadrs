@@ -69,7 +69,6 @@ const KNOWN_FAILING: &[(&str, &str)] = &[
         "cam_studio_mill",
         "passes, in about 4 minutes (the preview's exact stock cuts): left out for speed",
     ),
-    ("course_pcb_ex3_idf_assembly", "the EMN placement differs"),
     (
         "pcb_board_from_sketch",
         "the board reads 38 × 38, not 28 × 38",
@@ -364,6 +363,66 @@ fn scenario_document_new() {
         .collect();
     assert_eq!(docs.len(), 1);
     assert!(docs[0].contains("name: \"Bracket v2\""), "{}", docs[0]);
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_studio_bench() {
+    run_scenario("studio_bench");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_studio_bench_mate() {
+    run_scenario("studio_bench_mate");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_studio_plane_mate() {
+    run_scenario("studio_plane_mate");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_studio_first_insert() {
+    run_scenario("studio_first_insert");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_studio_sketch_keys() {
+    run_scenario("studio_sketch_keys");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_studio_assembly_takes_features() {
+    run_scenario("studio_assembly_takes_features");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_studio_own_parts_late() {
+    run_scenario("studio_own_parts_late");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_studio_configure_instance() {
+    run_scenario("studio_configure_instance");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_studio_sketch_drag() {
+    run_scenario("studio_sketch_drag");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_studio_insert_configured() {
+    run_scenario("studio_insert_configured");
 }
 
 #[test]

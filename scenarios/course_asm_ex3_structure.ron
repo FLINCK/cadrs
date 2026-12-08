@@ -42,6 +42,8 @@
 //    Cap subassembly <1>, Top Cap subassembly <1>, Structural Rod <1–4>, Piston & Rod <1>, O-Ring
 //    0.185 <1–3>, Hardware (14).
 Scenario(
+    // Tall, so the rows the steps name are all built over the parts list.
+    window_size: Some((1600, 1500)),
     start: Some("document"),
     steps: [
         Custom("fixture pneumatic_cylinder_ex2"),
@@ -101,13 +103,13 @@ Scenario(
         Screenshot("04-a21.3-select-same-part-and-configuration"),
         Click(ui("asm-select-same-part")),
         RightClick(ui("instance-row-20")),
-        WaitFor("asm-folder"),
-        Click(ui("asm-folder")),
-        WaitFor("folder-name-popup"),
+        WaitFor("feature-add-to-folder"),
+        Click(ui("feature-add-to-folder")),
+        Wait(5),
         Type("Hardware"),
         Screenshot("05-a21.3-folder-name-hardware"),
-        Click(ui("folder-name-popup-accept")),
-        Click(ui_at("instance-folder-hardware", 0.04, 0.5)),
+        Key("Enter"),
+        Click(ui_at("feature-folder-hardware", 0.04, 0.5)),
         Click(world(129, 129)),
         Hover(world(-54.5, 405.6)),
         Wait(2),
@@ -293,7 +295,7 @@ Scenario(
         Wait(2),
         Hover(ui_at("instance-row-13", 0.5, 0.3)),
         Wait(2),
-        Hover(ui("instance-folder-hardware")),
+        Hover(ui("feature-folder-hardware")),
         Wait(5),
         Screenshot("23-a21.15-eight-items"),
         Release,

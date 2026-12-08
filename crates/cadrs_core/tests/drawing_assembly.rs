@@ -62,7 +62,11 @@ fn the_ex2_fixture_is_current() {
     // 2 flanges, 1 block, 4 bushes, 4 axles, 16 screws.
     let asm = doc.element(ua::ASSEMBLY).unwrap().assembly_model().unwrap();
     assert_eq!(asm.instances.len(), 27);
-    assert_eq!(asm.mates.len(), 16, "each screw's Fastened mate");
+    assert_eq!(
+        asm.mates.iter().filter(|m| m.mate().is_some()).count(),
+        16,
+        "each screw's Fastened mate"
+    );
 }
 
 /// D12: the drawing's BOM (Flattened, after D12.2) is the course's table exactly.

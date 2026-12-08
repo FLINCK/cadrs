@@ -7768,6 +7768,9 @@ fn build_strip(
         return Err(failed("surface", "the fillet strip is empty"));
     }
     let span = hi - lo;
+    // What a strip may stray by where its sections kink: by the part's size, however fine the
+    // fit between stations.
+    let at_kinks = 100.0 * tol::REL_POINT * (1.0 + b.bbox().diagonal().max(ef.r()));
     // Stations: evenly spaced (one per four radii of length, at most 64; more where the sections need them), plus every parameter the ends need
     // (their sections must be exact); an even one too near one of those gives way.
     let n0 = ((ef.spine_len(lo, hi) / (4.0 * ef.r())).ceil() as usize).clamp(8, 64);
@@ -7887,7 +7890,7 @@ fn build_strip(
                 .collect();
             if fresh.is_empty() {
                 let worst = errs.iter().copied().fold(0.0, f64::max);
-                if worst <= 100.0 * tol {
+                if worst <= at_kinks {
                     return Ok(strip);
                 }
                 return Err(failed(
@@ -13332,10 +13335,11 @@ fn local_blend_as_is(
         })
         .fold(0.0, f64::max);
     let size = b.bbox().diagonal().max(r);
-    // B-spline strips within 1e-6 of the size (their sections exact at the stations): a rail
+    // B-spline strips within 1e-8 of the size (their sections exact at the stations): a rail
     // 1e-5 off bounds its flat face's area by as much along the whole edge (an elliptic rim's
-    // top short by 1.5e-6 of the volume), past the agreement a volume is held to.
-    let fit_tol = tol::REL_POINT * (1.0 + size);
+    // top short by 1.5e-6 of the volume, at 1e-6 a slanted cylinder's round by 2.3e-6), past
+    // the agreement a volume is held to; the stations this adds cost nothing measurable.
+    let fit_tol = 0.1 * tol::REL_CONFUSION * (1.0 + size);
     let vtol = tol::REL_POINT * (1.0 + r);
     let out_of_work = || out_of_budget("the local fillet takes more work than its budget");
     let p = plan(b, edges, slopes, ratios, flat, &budget, true)

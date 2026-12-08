@@ -174,9 +174,55 @@ struct RowLock {
     flexible: bool,
 }
 
+/// The lock of a subassembly's row, `right` px from its end: rigid (locked) or flexible (A16.2).
+pub(crate) fn spawn_lock(
+    r: &mut ChildSpawnerCommands,
+    t: &Theme,
+    name: String,
+    row: Entity,
+    instance: InstanceId,
+    flexible: bool,
+    right: f32,
+) {
+    r.spawn((
+        Name::new(name),
+        RowLock {
+            row,
+            instance,
+            flexible,
+        },
+        Node {
+            width: Val::Px(18.0),
+            height: Val::Px(20.0),
+            position_type: PositionType::Absolute,
+            right: Val::Px(right),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            border_radius: BorderRadius::all(Val::Px(3.0)),
+            ..default()
+        },
+        // Over the row's own icons while hovered: on the hover colour.
+        BackgroundColor(t.list_hover),
+        Visibility::Hidden,
+        Tooltip::new(tr(if flexible {
+            "asm-list-flexible-tooltip"
+        } else {
+            "asm-list-rigid-tooltip"
+        })),
+        children![(
+            cadrs_ui::icon::icon(
+                if flexible { "lock-open" } else { "lock-filled" },
+                14.0,
+                Color::srgb_u8(0x55, 0x55, 0x55)
+            ),
+            Pickable::IGNORE,
+        )],
+    ));
+}
+
 /// What a row shows.
 #[derive(Debug, Clone, PartialEq)]
-enum RowSpec {
+pub(crate) enum RowSpec {
     /// An instance's row outside the rows a long list builds: its place in the list alone
     /// (what it would show isn't worked out until it is scrolled to).
     Unbuilt { id: InstanceId },
@@ -252,6 +298,84 @@ enum RowSpec {
     },
 }
 
+/// For each instance that opens in the feature list: whether it is open, and the rows under
+/// it (a subassembly's instances, a studio's parts, a part's connectors).
+pub(crate) fn rows_under(
+    doc: &ActiveDocument,
+    cache: &PartCache,
+    dofs: &super::mates_list::InstanceDofs,
+    ui: &ListUi,
+    status: &crate::linked::LinkStatus,
+) -> std::collections::HashMap<InstanceId, (bool, Vec<RowSpec>)> {
+    let mut out: std::collections::HashMap<InstanceId, (bool, Vec<RowSpec>)> =
+        std::collections::HashMap::new();
+    let mut top = None;
+    for spec in rows(doc, cache, dofs, ui, None, status, &|_| true).unwrap_or_default() {
+        match &spec {
+            RowSpec::Instance {
+                id,
+                sub,
+                studio,
+                connectors,
+                ..
+            } => {
+                top = sub.map(|s| s.0).or(*studio).or(*connectors).map(|open| {
+                    out.insert(*id, (open, Vec::new()));
+                    *id
+                });
+            }
+            RowSpec::StudioPart { .. }
+            | RowSpec::Connector { .. }
+            | RowSpec::Child { .. }
+            | RowSpec::SubGroup { .. } => {
+                if let Some(rows) = top.and_then(|t| out.get_mut(&t)) {
+                    rows.1.push(spec);
+                }
+            }
+            _ => top = None,
+        }
+    }
+    out
+}
+
+/// A row under an open instance ([`rows_under`]).
+pub(crate) fn spawn_under(c: &mut ChildSpawnerCommands, t: &Theme, spec: &RowSpec) {
+    match spec {
+        RowSpec::StudioPart {
+            top,
+            part,
+            name,
+            out,
+        } => spawn_studio_part_row(c, t, *top, *part, name, *out),
+        RowSpec::Connector {
+            instance,
+            feature,
+            name,
+        } => spawn_connector_row(c, t, *instance, *feature, name),
+        RowSpec::Child {
+            sub,
+            id,
+            name,
+            fixed,
+            sub_child,
+        } => spawn_child_row(c, t, *sub, *id, name, *fixed, *sub_child),
+        RowSpec::SubGroup { sub, slug, label } => {
+            c.spawn((
+                TreeItem::new(
+                    format!("instance-sub-{slug}-{}", sub.0.as_u128() as u32),
+                    label.clone(),
+                )
+                .disclosure(Some(false))
+                .left(20.0)
+                .build(t),
+                Tooltip::new(tr("asm-list-open-subassembly-tooltip")),
+            ))
+            .insert(row_visuals(t, t.foreground));
+        }
+        _ => {}
+    }
+}
+
 /// What the rows were built from.
 type RowsKey = (Vec<RowSpec>, usize);
 
@@ -296,23 +420,18 @@ fn rows(
     // the rows near what it shows): the others' instances are only counted.
     built: &dyn Fn(usize) -> bool,
 ) -> Option<Vec<RowSpec>> {
-    let model = doc.active_element()?.assembly_model()?;
+    let model = doc.active_element()?.studio_assembly()?;
+    let names = super::instance_names(&doc.doc, model, cache);
     let name_of = |i: &cadrs_core::assembly::Instance| -> String {
         if i.source.is_composite() {
             let base = cadrs_core::assembly::source_part_name(&doc.doc, &i.source, None);
             return i.name(&base);
         }
-        cache
-            .part_name(i.id.part_id())
-            .map(str::to_string)
-            .or_else(|| {
-                // Suppressed, or not in the view yet (still rebuilding): the source's name as the
-                // document has it (waiting for the rebuild here froze the app; the rows are made
-                // again when the parts come).
-                Some(i.name(&cadrs_core::assembly::source_part_name(
-                    &doc.doc, &i.source, None,
-                )))
-            })
+        // (Suppressed, or not in the view yet: a built instance of its part's name, else the
+        // source's as the document has it; waiting for the rebuild here froze the app.)
+        names
+            .get(&i.id)
+            .cloned()
             .unwrap_or_else(|| tr_with("asm-missing-part", &[("index", &i.index.to_string())]))
     };
     let dof_of = |i: &cadrs_core::assembly::Instance| -> u32 {
@@ -402,7 +521,7 @@ fn rows(
         following: i.follow.filter(|_| !i.flexible).and_then(|f| {
             doc.doc
                 .element(i.source.element())?
-                .assembly_model()?
+                .studio_assembly()?
                 .named_position(f)
                 .map(|p| p.name.clone())
         }),
@@ -469,11 +588,11 @@ fn rows(
         let Some(child) = doc
             .doc
             .element(i.source.element())
-            .and_then(|e| e.assembly_model())
+            .and_then(|e| e.studio_assembly())
         else {
             return;
         };
-        for c in &child.instances {
+        for c in child.placed() {
             let name = if c.source.is_assembly() {
                 c.name(&cadrs_core::assembly::source_part_name(
                     &doc.doc, &c.source, None,
@@ -512,7 +631,7 @@ fn rows(
             ),
         });
     };
-    for inst in &model.instances {
+    for inst in model.placed() {
         let folder =
             cadrs_core::assembly::folders::folder_of(model, FolderList::Instances, item(inst.id))
                 .cloned();
@@ -640,7 +759,7 @@ fn rebuild_instance_rows(
     mut seen_doc: Local<u32>,
 ) {
     let Some(doc) = doc else { return };
-    let Some(model) = doc.active_element().and_then(|e| e.assembly_model()) else {
+    let Some(model) = doc.active_element().and_then(|e| e.studio_assembly()) else {
         return;
     };
     let doc_tick = doc.last_changed().get();
@@ -724,7 +843,7 @@ fn rebuild_instance_rows(
         };
         specs = again;
     }
-    let n = model.instances.len();
+    let n = model.placed().count();
     let count = tr_with("asm-instances-count", &[("count", &n.to_string())]);
     for mut t in &mut q_count {
         if t.0 != count {
@@ -1067,7 +1186,8 @@ fn spawn_instance_row(c: &mut ChildSpawnerCommands, t: &Theme, spec: &InstanceRo
                 None if studio.is_some() => "part-studio",
                 None if standard => "standard-content",
                 None if composite => "composite-part",
-                None => "part",
+                // A part placed from another studio reads as the Derived that brings it in.
+                None => "file-import",
             },
             16.0,
         )
@@ -1193,41 +1313,15 @@ fn spawn_instance_row(c: &mut ChildSpawnerCommands, t: &Theme, spec: &InstanceRo
         }
         // A16.2: the lock of a subassembly: rigid (locked) or flexible.
         if let Some((_, flexible)) = sub {
-            r.spawn((
-                Name::new(format!("{row_name}-lock")),
-                RowLock {
-                    row: row_e,
-                    instance: id,
-                    flexible,
-                },
-                Node {
-                    width: Val::Px(18.0),
-                    height: Val::Px(20.0),
-                    position_type: PositionType::Absolute,
-                    // Left of a linked subassembly's version icon (P3G.2), else over the icons.
-                    right: Val::Px(if linked.is_some() { 38.0 } else { 22.0 }),
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    border_radius: BorderRadius::all(Val::Px(3.0)),
-                    ..default()
-                },
-                // Over the row's own icons while hovered: on the hover colour.
-                BackgroundColor(t.list_hover),
-                Visibility::Hidden,
-                Tooltip::new(tr(if flexible {
-                    "asm-list-flexible-tooltip"
-                } else {
-                    "asm-list-rigid-tooltip"
-                })),
-                children![(
-                    cadrs_ui::icon::icon(
-                        if flexible { "lock-open" } else { "lock-filled" },
-                        14.0,
-                        Color::srgb_u8(0x55, 0x55, 0x55)
-                    ),
-                    Pickable::IGNORE,
-                )],
-            ));
+            spawn_lock(
+                r,
+                t,
+                format!("{row_name}-lock"),
+                row_e,
+                id,
+                flexible,
+                if linked.is_some() { 38.0 } else { 22.0 },
+            );
         }
         r.spawn(eye_bundle(
             format!("{row_name}-eye"),
@@ -1339,6 +1433,22 @@ fn spawn_replicate_row(
 #[derive(Resource, Debug, Default, Clone)]
 pub struct PanelWidths(pub std::collections::HashMap<&'static str, f32>);
 
+/// The kind of tab the list panel is as wide as: a studio that places instances is an
+/// assembly's, whichever of its toolbar's tabs shows.
+fn panel_kind(
+    kind: crate::viewport::ActiveKind,
+    doc: Option<&ActiveDocument>,
+) -> crate::viewport::ActiveKind {
+    let places = doc
+        .and_then(|d| d.active_element())
+        .is_some_and(|e| e.assembly_model().is_some());
+    if kind == crate::viewport::ActiveKind::PartStudio && places {
+        crate::viewport::ActiveKind::Assembly
+    } else {
+        kind
+    }
+}
+
 /// The kind of tab the list panel's width goes with.
 fn width_key(kind: crate::viewport::ActiveKind) -> &'static str {
     match kind {
@@ -1355,12 +1465,15 @@ pub fn on_panel_resized(
     ev: On<cadrs_ui::dock::DockPanelResized>,
     q: Query<&Name>,
     kind: Res<crate::viewport::ActiveKind>,
+    doc: Option<Res<ActiveDocument>>,
     mut widths: ResMut<PanelWidths>,
 ) {
     if q.get(ev.entity)
         .is_ok_and(|n| n.as_str() == "feature-panel")
     {
-        widths.0.insert(width_key(*kind), ev.width);
+        widths
+            .0
+            .insert(width_key(panel_kind(*kind, doc.as_deref())), ev.width);
     }
 }
 
@@ -1368,6 +1481,7 @@ pub fn on_panel_resized(
 /// ("Base Frame Bar <1>") fit beside their state icons (P3B.8 judge); a width dragged to wins.
 fn list_width(
     kind: Res<crate::viewport::ActiveKind>,
+    doc: Option<Res<ActiveDocument>>,
     widths: Res<PanelWidths>,
     areas: Res<crate::areas::Areas>,
     mut q: Query<(&Name, &mut cadrs_ui::dock::DockPanelState)>,
@@ -1377,11 +1491,12 @@ fn list_width(
     if q_grip.iter().any(|g| g.dragging()) {
         return;
     }
+    let kind = panel_kind(*kind, doc.as_deref());
     let want = widths
         .0
-        .get(width_key(*kind))
+        .get(width_key(kind))
         .copied()
-        .unwrap_or(match *kind {
+        .unwrap_or(match kind {
             crate::viewport::ActiveKind::Assembly => ASSEMBLY_LIST_W,
             // (An area's own kind of tab: the CAM Studio's panel, the Render Studio's.)
             k => areas
@@ -1538,7 +1653,7 @@ fn sync_root_state(
     if !doc.is_changed() && last.is_some_and(|s| (s.0 || s.1) != q_state.is_empty()) {
         return;
     }
-    let Some(model) = doc.active_element().and_then(|e| e.assembly_model()) else {
+    let Some(model) = doc.active_element().and_then(|e| e.studio_assembly()) else {
         return;
     };
     let fixed = cadrs_core::assembly::structure::root_fixed(model);
@@ -1693,7 +1808,7 @@ pub fn reveal_instance(world: &mut World, id: InstanceId) {
     };
     let (folder, replicate) = {
         let doc = world.resource::<ActiveDocument>();
-        let Some(model) = doc.active_element().and_then(|e| e.assembly_model()) else {
+        let Some(model) = doc.active_element().and_then(|e| e.studio_assembly()) else {
             return;
         };
         let folder = cadrs_core::assembly::folders::folder_of(
@@ -1762,7 +1877,7 @@ fn scroll_to_revealed(
         .find(|(r, n, _)| r.0 == reveal.id && n.size().y > 0.0);
     let Some((_, list, list_at, mut pos)) = q_scroll
         .iter_mut()
-        .find(|(n, ..)| n.as_str() == "instances-pane")
+        .find(|(n, ..)| n.as_str() == "feature-scroll")
     else {
         return;
     };
@@ -1799,7 +1914,12 @@ fn scroll_to_revealed(
     }
 }
 
-fn on_row_menu(ev: On<ContextMenuRequested>, q: Query<&InstanceRow>, mut commands: Commands) {
+fn on_row_menu(
+    ev: On<ContextMenuRequested>,
+    // (A feature list's row has the feature menu.)
+    q: Query<&InstanceRow, Without<crate::document::FeatureRow>>,
+    mut commands: Commands,
+) {
     let Ok(row) = q.get(ev.entity) else { return };
     let (instance, at) = (row.0, ev.position);
     commands.queue(move |world: &mut World| {
