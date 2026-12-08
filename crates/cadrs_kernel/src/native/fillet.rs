@@ -17273,7 +17273,7 @@ mod tests {
         let law = [(0.0, 1.0), (1.0, 1.0)];
         let ef = edge_fillet(&b, e, &law, None, false, &(1.0, None), &budget).unwrap();
         let ed = &b.edges[e];
-        let from = (ef.tm, ef.mid.clone());
+        let from = (ef.tm, ef.mid);
         for f in [0.3, 0.4, 0.6, 0.7] {
             let t = ed.t[0] + (ed.t[1] - ed.t[0]) * f;
             let ball = ef.ball_from(&b, &ef.mid, ef.tm, t).unwrap();
