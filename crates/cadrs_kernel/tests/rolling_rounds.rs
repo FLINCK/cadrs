@@ -203,7 +203,7 @@ fn compare(tilts: &[f64], turns: &[f64], radii: &[f64]) -> usize {
 
 #[test]
 fn rounds_agree_with_their_fitted_strips() {
-    assert_eq!(compare(&[0.4], &[0.7], &[1.0]), 5);
+    assert_eq!(compare(&[0.4], &[0.7], &[1.0]), 6);
 }
 
 /// (`CADRS_ROLLING_TABLE=1` prints each case.)
@@ -211,7 +211,7 @@ fn rounds_agree_with_their_fitted_strips() {
 #[ignore = "slow: 216 rounds, each made twice"]
 fn rounds_agree_with_their_fitted_strips_at_every_slant() {
     let made = compare(&[0.1, 0.4, 0.8, 1.2], &[0.0, 0.7, 2.0], &[0.2, 1.0, 2.5]);
-    assert!(made >= 168, "{made} rounds had a rolling ball's surface");
+    assert!(made >= 184, "{made} rounds had a rolling ball's surface");
 }
 
 /// A feature on a rounded shape.

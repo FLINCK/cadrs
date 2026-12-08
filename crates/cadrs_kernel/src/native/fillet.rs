@@ -575,6 +575,41 @@ impl EdgeFillet {
     /// The ball at t marched from `start` (at t0) in steps no longer than the radius, nor
     /// turning the spine more than a quarter radian (round a spine tighter than the ball, a
     /// longer step lands the ball on the spine's far side).
+    /// The parameter and ball whose section holds `x`, a point on or by the strip, from one
+    /// near: a section lies square to its centre's path, which the spine's parameter nearest
+    /// `x` only starts the search for (the two agree along a line or a circle).
+    fn section_through(&self, b: &Body, x: &P3, from: &(f64, Ball)) -> Option<(f64, Ball)> {
+        let t = self.spine.param_of(x, from.0);
+        let ball = self.ball_from(b, &from.1, from.0, t)?;
+        // How far `x` is ahead of a ball's section, the way the spine runs.
+        let ahead = |t: f64, ball: &Ball| -> Option<f64> {
+            let m = (ball.q[0].p - ball.c)
+                .cross(&(ball.q[1].p - ball.c))
+                .try_normalize(tol::DEGENERATE)?;
+            Some((x - ball.c).dot(&m) * m.dot(&self.spine.at(t).1).signum())
+        };
+        let speed = self.spine.curve.d2(self.spine.on_curve(t)).1.norm();
+        let (false, Some(g)) = (self.flat || speed < tol::TINY, ahead(t, &ball)) else {
+            return Some((t, ball));
+        };
+        let near = tol::REL * (1.0 + self.r());
+        let (mut cur, mut last, mut next) = ((t, ball), (t, g), t + g / speed);
+        for _ in 0..8 {
+            if last.1.abs() <= near {
+                break;
+            }
+            let ball = self.ball_from(b, &cur.1, cur.0, next)?;
+            let g = ahead(next, &ball)?;
+            let slope = (g - last.1) / (next - last.0);
+            cur = (next, ball);
+            (last, next) = ((next, g), next - g / slope);
+            if !next.is_finite() {
+                break;
+            }
+        }
+        Some(cur)
+    }
+
     fn ball_from(&self, b: &Body, start: &Ball, t0: f64, t: f64) -> Option<Ball> {
         let len = self.spine_len(t0, t);
         // Where the spine turns tighter than the ball (its curvature radius under the radius),
@@ -3888,10 +3923,8 @@ fn mitre_marching(
     let frac = |bl: &Ball, ks: usize, x: &P3| -> f64 { bl.frac(ks, x) };
     // How far a point is from strip 2 (outside its ball, signed) and its fraction there.
     let on2 = |x: &P3, st: &mut (f64, Ball)| -> Option<(f64, f64)> {
-        let t = s2.spine.param_of(x, st.0);
-        let bl = s2.ball_from(b, &st.1, st.0, t)?;
-        *st = (t, bl);
-        Some((bl.sdist(x), frac(&bl, k2s, x)))
+        *st = s2.section_through(b, x, st)?;
+        Some((st.1.sdist(x), frac(&st.1, k2s, x)))
     };
     // Strip 1's section at t1 meets strip 2 a fraction u1 across (from the common face), nearest
     // `prev`: (u1, the point, strip 2's fraction there, strip 1's ball).
@@ -5150,11 +5183,11 @@ fn patch_corner(
         let mut g = (tn, bn);
         let mut side = 0.0;
         for p in &near {
-            let t = nf.spine.param_of(p, g.0);
-            let Some(bl) = nf.ball_from(b, &g.1, g.0, t) else {
+            let Some(at) = nf.section_through(b, p, &g) else {
                 return false;
             };
-            g = (t, bl);
+            g = at;
+            let bl = g.1;
             let d = bl.sdist(p);
             if d.abs() > tol {
                 if d * side < 0.0 {
@@ -5633,9 +5666,8 @@ fn end_chain(b: &Body, ef: &EdgeFillet, j: usize, exits: &[Exit; 2]) -> Result<V
         };
         let dist = |s: f64, g: &mut (f64, Ball)| -> Option<(f64, Mark)> {
             let p = de.point(s);
-            let t = ef.spine.param_of(&p, g.0);
-            let bl = ef.ball_from(b, &g.1, g.0, t)?;
-            *g = (t, bl);
+            *g = ef.section_through(b, &p, g)?;
+            let (t, bl) = *g;
             let w = bl.frac(0, &p);
             Some((bl.sdist(&p), Mark { t, w, ball: bl, p }))
         };
@@ -16084,10 +16116,8 @@ fn ribbon_triangle(
         let mut cur = (t0, start);
         for k in 0..=N {
             let x = c[i](k as f64 / N as f64);
-            let t = ef.spine.param_of(&x, cur.0);
-            let bl = ef.ball_from(b, &cur.1, cur.0, t)?;
-            ns.push((x - bl.c).try_normalize(tol::DEGENERATE)?);
-            cur = (t, bl);
+            cur = ef.section_through(b, &x, &cur)?;
+            ns.push((x - cur.1.c).try_normalize(tol::DEGENERATE)?);
         }
         normals.push(ns);
     }

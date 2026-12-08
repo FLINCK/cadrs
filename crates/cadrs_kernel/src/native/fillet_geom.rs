@@ -660,7 +660,7 @@ impl Spine {
     }
 
     /// The parameter on the curve itself (a closed B-spline's wrapped into its range).
-    fn on_curve(&self, t: f64) -> f64 {
+    pub fn on_curve(&self, t: f64) -> f64 {
         let natural = matches!(self.curve, Curve::Line { .. } | Curve::Circle { .. });
         if self.closed && !natural {
             let (lo, hi) = (self.t[0].min(self.t[1]), self.t[0].max(self.t[1]));
