@@ -33,7 +33,8 @@ env:
 # github-runners.slice (at most 24 of its 32 threads and 75% of its RAM). The machine has the
 # system packages installed and the job no sudo, so it has no package, swap or cache steps.
 #
-# To require it before merging, mark "cargo fmt, build, test" as a required status check for main.
+# main's ruleset ("main: merge queue") requires "cargo fmt, build, test" and "Scenarios (no GPU)"
+# of a pull request and again of its merge group.
 
 jobs:
   # A push whose tree a successful run already tested (the pull request's merge commit, when main
