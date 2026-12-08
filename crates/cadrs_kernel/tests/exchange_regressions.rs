@@ -303,3 +303,62 @@ fn imported_loose_shells_stay_beside_the_solids() {
         assert!((v - 240_000.0).abs() < 1e-6, "{v}");
     }
 }
+
+/// An imported shell of two separate closed skins (a block's and a half-size one's, the second
+/// facing whichever way): [`Kernel::split_imported`] makes each a solid facing out, and with five
+/// faces of a third block among them those stay one surface body.
+#[test]
+fn imported_loose_shell_of_several_lumps_becomes_a_solid_each() {
+    for (reversed, with_open) in [(false, false), (true, false), (true, true)] {
+        let mut k = NativeKernel::new();
+        let big = block(&mut k);
+        let other = block(&mut k);
+        let small = k
+            .transform_affine(
+                other,
+                nalgebra::Matrix3::identity() * 0.5,
+                nalgebra::Vector3::new(200.0, 0.0, 0.0),
+            )
+            .unwrap()
+            .bodies[0];
+        let mut parts = vec![big, small];
+        if with_open {
+            let third = block(&mut k);
+            let above = k
+                .transform_affine(
+                    third,
+                    nalgebra::Matrix3::identity(),
+                    nalgebra::Vector3::new(0.0, 0.0, 100.0),
+                )
+                .unwrap()
+                .bodies[0];
+            let five: Vec<FaceId> = (0..5).map(FaceId).collect();
+            parts.push(k.copy_faces(above, &five).unwrap().bodies[0]);
+        }
+        let all = k.compound(&parts).unwrap().bodies[0];
+        let mut shape = bare_shells(&k, all);
+        shape.shells.truncate(1);
+        shape.shells[0].faces = (0..shape.faces.len()).collect();
+        if reversed {
+            shape.faces[6..12]
+                .iter_mut()
+                .for_each(cadrs_kernel::native::Body::reverse_face);
+        }
+        let loose = k.insert(shape);
+        let pieces = k.split_imported(loose).unwrap();
+        let solids: Vec<usize> = pieces
+            .iter()
+            .map(|p| k.solid_count(p.bodies[0]).unwrap())
+            .collect();
+        assert_eq!(solids, if with_open { vec![1, 1, 0] } else { vec![1, 1] });
+        for (p, want) in pieces.iter().zip([240_000.0, 30_000.0]) {
+            let errs = k.get(p.bodies[0]).unwrap().check();
+            assert!(errs.is_empty(), "{errs:?}");
+            let v = k.mass_properties(p.bodies[0]).unwrap().volume;
+            assert!((v - want).abs() < 1e-6, "{v}");
+        }
+        if with_open {
+            assert_eq!(k.faces(pieces[2].bodies[0]).unwrap().len(), 5);
+        }
+    }
+}

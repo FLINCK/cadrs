@@ -521,9 +521,8 @@ pub fn chain_tool(
             .then(|| stations.last().map(|x| x.faces))
             .flatten();
         // Even steps up to the next forced station (a short step next to long ones makes the
-        // loft through the sections overshoot).
-        // (Do not round `rem / step` up as it is: after an even step it is a whole number give
-        // or take round-off, and a count one too many shortened every step that followed.)
+        // loft through the sections overshoot), their count `rem / step` rounded up less the
+        // round-off that leaves it just over a whole number after an even step.
         let rem = breaks[bi] - s0;
         let mut h = rem / (rem / step * (1.0 - tol::REL)).ceil().max(1.0);
         loop {
