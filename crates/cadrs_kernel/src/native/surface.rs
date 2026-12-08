@@ -1733,6 +1733,12 @@ fn sampled_same_domain(a: &Surface, b: &Surface, tol: f64) -> Option<bool> {
     {
         return None;
     }
+    // (Balls of two radii share no surface: told before any point is projected.)
+    if let (Surface::RollingBall(x), Surface::RollingBall(y)) = (a, b)
+        && (x.r() - y.r()).abs() > tol
+    {
+        return None;
+    }
     let mut common: Option<P3> = None;
     let mut count = 0;
     for (x, y) in [(a, b), (b, a)] {
