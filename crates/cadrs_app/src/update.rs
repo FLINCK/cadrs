@@ -40,7 +40,7 @@ use cadrs_ui::i18n::{Translated, tr, tr_with};
 use cadrs_ui::prelude::*;
 use cadrs_ui::{Button, Dialog, Progress, ProgressBar};
 
-const LATEST_URL: &str = "https://api.github.com/repos/rvdende/cadrs/releases/latest";
+const LATEST_URL: &str = "https://api.github.com/repos/netrondev/cadrs/releases/latest";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The release archives are about 80 MB; anything past this isn't one.
 const MAX_ARCHIVE: u64 = 1 << 30;
@@ -214,7 +214,7 @@ pub(crate) fn agent(timeout: u64) -> ureq::Agent {
         .user_agent(concat!(
             "cadrs/",
             env!("CARGO_PKG_VERSION"),
-            " (+https://github.com/rvdende/cadrs)"
+            " (+https://github.com/netrondev/cadrs)"
         ))
         .build()
         .into()
@@ -947,7 +947,7 @@ fn parse_release(json: &serde_json::Value, current: &str, in_place: bool) -> Opt
     Some(Release {
         page: json["html_url"]
             .as_str()
-            .unwrap_or("https://github.com/rvdende/cadrs/releases")
+            .unwrap_or("https://github.com/netrondev/cadrs/releases")
             .to_string(),
         notes: json["body"].as_str().unwrap_or_default().to_string(),
         version,
@@ -1206,7 +1206,7 @@ mod tests {
         ];
         serde_json::json!({
             "tag_name": tag,
-            "html_url": format!("https://github.com/rvdende/cadrs/releases/tag/{tag}"),
+            "html_url": format!("https://github.com/netrondev/cadrs/releases/tag/{tag}"),
             "body": "## What's new",
             "assets": names.iter().map(|n| serde_json::json!({
                 "name": n,
@@ -1221,7 +1221,7 @@ mod tests {
         assert_eq!(r.version, "0.2.0");
         assert_eq!(
             r.page,
-            "https://github.com/rvdende/cadrs/releases/tag/v0.2.0"
+            "https://github.com/netrondev/cadrs/releases/tag/v0.2.0"
         );
         let want = archive_name("0.2.0").map(|n| format!("https://example.com/{n}"));
         assert_eq!(r.archive.map(|a| a.url), want);

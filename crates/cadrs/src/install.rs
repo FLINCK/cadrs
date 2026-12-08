@@ -270,7 +270,7 @@ fn info_plist(version: &str) -> String {
 	<key>CFBundleDisplayName</key>
 	<string>cadrs</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.github.rvdende.cadrs</string>
+	<string>net.cadrs.cadrs</string>
 	<key>CFBundleExecutable</key>
 	<string>cadrs</string>
 	<key>CFBundleIconFile</key>
