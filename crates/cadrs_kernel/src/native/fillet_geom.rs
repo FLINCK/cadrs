@@ -942,7 +942,8 @@ pub fn rolling_strip(surfs: [&Surface; 2], mid: &Ball, r: f64, spine: &Spine) ->
     let (Surface::Plane { f: pf }, Surface::Cylinder { f: cf, .. }) = (surf(kp), surf(kc)) else {
         return None;
     };
-    if mid.flat {
+    // (The strip's parameter is its edge's: an ellipse's, which a B-spline's needn't be.)
+    if mid.flat || !matches!(spine.curve, Curve::Ellipse { .. }) {
         return None;
     }
     let (n, z) = (pf.x.cross(&pf.y).normalize(), cf.z.normalize());

@@ -25,7 +25,9 @@ use super::tol;
 const ROUND: usize = 64;
 
 /// The unit direction from a rolling ball's centre to its contact with a face, which the centre
-/// alone gives. A face of another kind is a variant more, with its direction in [`Toward::at`].
+/// alone gives. A face of another kind is a variant more, with its direction (`at`, `dir`) and
+/// its contacts' curve (`contacts`): a cone's or a torus's contacts are no conic, which a
+/// variant for one has to bring a curve for.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Toward {
     /// A plane: its unit normal, the same everywhere.
@@ -40,6 +42,15 @@ pub enum Toward {
         /// Whether the contact lies farther from the axis than the centre.
         away: bool,
     },
+}
+
+/// An ellipse's or a circle's centre, unit axes and half-axes.
+fn conic(c: &Curve) -> Option<(P3, V3, V3, f64, f64)> {
+    match c {
+        Curve::Ellipse { c, x, y, a, b } => Some((*c, *x, *y, *a, *b)),
+        Curve::Circle { c, x, y, r } => Some((*c, *x, *y, *r, *r)),
+        _ => None,
+    }
 }
 
 /// A value along the centre's curve with its first and second derivatives.
@@ -106,6 +117,42 @@ impl Jv {
 }
 
 impl Toward {
+    /// Where a ball of radius `r` touches the face as its centre runs round `spine`, on the
+    /// spine's parameter.
+    fn contacts(&self, spine: &Curve, r: f64) -> Curve {
+        match self {
+            Toward::Fixed(n) => spine.transformed(&Affine::translation(n * r)),
+            // The spine's parts square to the axis scaled about it: an ellipse again.
+            Toward::Axis { o, z, away } => {
+                let Some((centre, x, y, a, b)) = conic(spine) else {
+                    unreachable!("checked by RollingBall::new")
+                };
+                let square = |w: V3| w - z * w.dot(z);
+                let from = square(spine.point(0.0) - o).norm();
+                let scale = if *away { r } else { -r } / from;
+                let moved = |w: V3| w + square(w) * scale;
+                let (p, q) = (moved(x * a), moved(y * b));
+                let (c, x, y) = (o + moved(centre - o), p.normalize(), q.normalize());
+                if (p.norm() - q.norm()).abs() <= tol::REL_FINE * p.norm() {
+                    Curve::Circle {
+                        c,
+                        x,
+                        y,
+                        r: p.norm(),
+                    }
+                } else {
+                    Curve::Ellipse {
+                        c,
+                        x,
+                        y,
+                        a: p.norm(),
+                        b: q.norm(),
+                    }
+                }
+            }
+        }
+    }
+
     /// The direction and its first two derivatives at a centre moving as `c` does.
     fn at(&self, c: &(P3, V3, V3)) -> Jv {
         match self {
@@ -219,7 +266,18 @@ impl RollingBall {
         };
         let mut s = RollingBall::made(spine, [a, b], r);
         let mut side = 0.0;
+        // (The closed form of an axis's contacts rests on it.)
+        let from = |t: &Toward, p: &P3| match t {
+            Toward::Axis { o, z, .. } => ((p - o) - z * (p - o).dot(z)).norm(),
+            Toward::Fixed(_) => 0.0,
+        };
         for i in 0..ROUND {
+            for t in &s.to {
+                let (d, first) = (from(t, &s.round[i]), from(t, &s.round[0]));
+                if (d - first).abs() > tol::REL * (1.0 + first) {
+                    return Err("a rolling ball's centre strays from a cylinder's axis");
+                }
+            }
             let u = TAU * i as f64 / ROUND as f64;
             let x = s.section(u);
             let t = x.c.1.normalize();
@@ -282,32 +340,36 @@ impl RollingBall {
 
     /// The edge v = `k` (0 or 1) in closed form, on u: the contacts with face `k`.
     pub fn rail(&self, k: usize) -> Curve {
-        match (&self.to[k], &self.spine) {
-            (Toward::Fixed(n), c) => c.transformed(&Affine::translation(n * self.r)),
-            // The spine's points moved the radius from the axis: its parts square to the
-            // axis scaled, an ellipse again.
-            (Toward::Axis { o, z, .. }, c) => {
-                let (centre, x, y, a, b) = match c {
-                    Curve::Ellipse { c, x, y, a, b } => (*c, *x, *y, *a, *b),
-                    Curve::Circle { c, x, y, r } => (*c, *x, *y, *r, *r),
-                    _ => unreachable!("checked by RollingBall::new"),
-                };
-                let square = |w: V3| w - z * w.dot(z);
-                let from = square(self.round[0] - o).norm();
-                let to = self.point(0.0, k as f64) - o;
-                let scale = square(to).norm() / from;
-                let moved = |w: V3| w + square(w) * (scale - 1.0);
-                // (The centre's own part square to the axis is scaled about the axis.)
-                let (p, q) = (moved(x * a), moved(y * b));
-                Curve::Ellipse {
-                    c: o + moved(centre - o),
-                    x: p.normalize(),
-                    y: q.normalize(),
-                    a: p.norm(),
-                    b: q.norm(),
-                }
-            }
-        }
+        self.to[k].contacts(&self.spine, self.r)
+    }
+
+    /// The same ball's surface a distance `d` along its normal (its offset); None where that
+    /// is no surface.
+    pub fn offset(&self, d: f64) -> Option<RollingBall> {
+        self.with_radius(self.r + d * self.out)
+    }
+
+    /// The parameters' ranges: once round the spine, and from the first contact to the second.
+    pub fn param_box(&self) -> ((f64, f64), (f64, f64)) {
+        ((0.0, TAU), (0.0, 1.0))
+    }
+
+    /// How far `p` is from where the tube's distance has a kink: the spine, and the points
+    /// with two nearest on it (in the long axis's plane square to the spine's, between its
+    /// ends' centres of curvature).
+    pub fn kink_clearance(&self, p: &P3) -> f64 {
+        let Some((c, x, y, a, b)) = conic(&self.spine) else {
+            return 0.0;
+        };
+        let w = p - c;
+        let (along, across, long, short) = if a >= b {
+            (w.dot(&x), w.dot(&y), a, b)
+        } else {
+            (w.dot(&y), w.dot(&x), b, a)
+        };
+        let reach = (long * long - short * short) / long;
+        let medial = (along.abs() - reach).max(0.0).hypot(across);
+        medial.min(self.nearest(p, None).1)
     }
 
     /// The section's centre, arc directions and angle at `u`.
@@ -378,6 +440,15 @@ impl RollingBall {
     fn nearest(&self, p: &P3, hint: Option<f64>) -> (f64, f64) {
         let step = TAU / ROUND as f64;
         let d: [f64; ROUND] = std::array::from_fn(|i| (self.round[i] - p).norm_squared());
+        // The dip at the hint, where no sample is nearer: the others needn't be polished.
+        if let Some(h) = hint {
+            let u = self.spine.closest_polished(p, h - step, h + step, h);
+            let e = (self.spine.point(u) - p).norm();
+            let least = d.iter().copied().fold(f64::INFINITY, f64::min).sqrt();
+            if (u - h).abs() < step && e <= least + tol::REL * (1.0 + least) {
+                return (u, e);
+            }
+        }
         let mut best: Option<(f64, f64)> = None;
         for i in 0..ROUND {
             if d[i] > d[(i + ROUND - 1) % ROUND] || d[i] > d[(i + 1) % ROUND] {
@@ -402,7 +473,8 @@ impl RollingBall {
 
     /// The (u, v) of the surface's point nearest `p`: the surface's normals run through the
     /// spine square to it, so u is where the spine comes nearest (within half a turn of the
-    /// hint's), and v the angle of `p` round the section there.
+    /// hint's), and v the angle of `p` round the section there, past 0 or 1 where `p` is
+    /// round the ball beyond a contact.
     pub fn project(&self, p: &P3, hint: Option<(f64, f64)>) -> (f64, f64) {
         let (u, _) = self.nearest(p, hint.map(|h| h.0));
         let u = match hint {
@@ -435,19 +507,27 @@ impl RollingBall {
     /// The surface over a parameter rectangle as a B-spline on the same parameters: within a
     /// billionth of its size, or as near as a fit comes.
     pub fn spline(&self, u: (f64, f64), v: (f64, f64)) -> NurbsSurface {
-        let size = self.r + (self.round[0] - self.round[ROUND / 2]).norm();
+        let size = self.size();
         (0..4)
             .find_map(|k| self.fitted(u, v, tol::REL * size * 10f64.powi(k)))
-            .unwrap_or_else(|| {
-                let sites = |(a, b): (f64, f64), n: usize| -> Vec<f64> {
-                    (0..=n).map(|i| a + (b - a) * i as f64 / n as f64).collect()
-                };
-                super::sweep_tube::tensor(
-                    &|a, b| self.point(a, b),
-                    &sites(u, 2 * ROUND),
-                    &sites(v, ROUND / 4),
-                )
-            })
+            .unwrap_or_else(|| self.interpolated(u, v))
+    }
+
+    /// The spine's width and the ball's.
+    fn size(&self) -> f64 {
+        self.r + (self.round[0] - self.round[ROUND / 2]).norm()
+    }
+
+    /// The B-spline through the surface's points at even sites, whatever it misses between.
+    fn interpolated(&self, u: (f64, f64), v: (f64, f64)) -> NurbsSurface {
+        let sites = |(a, b): (f64, f64), n: usize| -> Vec<f64> {
+            (0..=n).map(|i| a + (b - a) * i as f64 / n as f64).collect()
+        };
+        super::sweep_tube::tensor(
+            &|a, b| self.point(a, b),
+            &sites(u, 2 * ROUND),
+            &sites(v, ROUND / 4),
+        )
     }
 
     /// The surface over a parameter rectangle as a B-spline on the same parameters, within
@@ -475,16 +555,22 @@ mod tests {
     /// `rc` from the axis: outside the cylinder (`away` false, its contact toward the axis) or
     /// inside it.
     fn between(rc: f64, r: f64, away: bool) -> Result<RollingBall, &'static str> {
+        leaning(N.normalize(), rc, r, away)
+    }
+
+    /// [`between`] with the plane square to the unit `n`.
+    fn leaning(n: V3, rc: f64, r: f64, away: bool) -> Result<RollingBall, &'static str> {
+        let y = n.cross(&V3::z()).normalize();
         RollingBall::new(
             Curve::Ellipse {
                 c: P3::new(0.0, 0.0, 14.0),
-                x: V3::new(1.0, 0.0, 0.2).normalize(),
-                y: V3::y(),
-                a: rc * 1.04f64.sqrt(),
+                x: y.cross(&n),
+                y,
+                a: rc / n.z.abs(),
                 b: rc,
             },
             [
-                Toward::Fixed(N.normalize()),
+                Toward::Fixed(n),
                 Toward::Axis {
                     o: P3::origin(),
                     z: V3::z(),
@@ -493,6 +579,16 @@ mod tests {
             ],
             r,
         )
+    }
+
+    /// A level circle of radius 6 about the z axis.
+    fn level_circle() -> Curve {
+        Curve::Circle {
+            c: P3::new(0.0, 0.0, 14.0),
+            x: V3::x(),
+            y: V3::y(),
+            r: 6.0,
+        }
     }
 
     /// The round of a radius-5 cylinder's slanted top grown by a half, and of a hole's mouth.
@@ -652,7 +748,130 @@ mod tests {
     }
 
     #[test]
+    fn it_projects_across_its_seam_and_whatever_the_hint() {
+        for s in cases() {
+            for (u, hint) in [
+                (0.01, TAU - 0.02),
+                (TAU - 0.01, 0.02),
+                (0.01, 0.0),
+                (1.0, 1.0 + PI),
+                (4.0, 0.3),
+            ] {
+                let p = s.point(u, 0.4);
+                let (pu, pv) = s.project(&p, Some((hint, 0.5)));
+                assert!((pu - hint).abs() <= PI, "{pu} from {hint}");
+                assert!((s.point(pu, pv) - p).norm() < tol::REL, "{u} from {hint}");
+            }
+            // Past a contact, round the ball: v beyond the strip's.
+            let (c, e1, e2, theta) = s.frame(2.0);
+            let p = c + (e1 * (-0.2f64).cos() + e2 * (-0.2f64).sin()) * s.r;
+            let (pu, pv) = s.project(&p, None);
+            assert!((pu - 2.0).abs() < tol::REL && (pv + 0.2 / theta).abs() < tol::REL);
+        }
+    }
+
+    #[test]
+    fn its_distance_kinks_at_its_spine_and_between_its_ends_centres_of_curvature() {
+        let s = &cases()[0];
+        let (c, x, y, a, b) = conic(&s.spine).unwrap();
+        let reach = (a * a - b * b) / a;
+        assert!(s.kink_clearance(&s.spine.point(1.0)) < tol::REL);
+        assert!(s.kink_clearance(&(c + x * (0.5 * reach) + x.cross(&y) * 2.0)) < tol::REL);
+        let beside = c + x * (0.5 * reach) + y * 0.3 + x.cross(&y) * 2.0;
+        assert!((s.kink_clearance(&beside) - 0.3).abs() < tol::REL);
+        let beyond = c + x * (reach + 0.4);
+        assert!((s.kink_clearance(&beyond) - 0.4).abs() < tol::REL);
+        // On the surface: the ball's radius from the spine.
+        assert!((s.kink_clearance(&s.point(1.0, 0.5)) - s.r).abs() < tol::REL);
+    }
+
+    #[test]
+    fn square_to_the_axis_it_is_a_torus_with_circles_for_edges() {
+        let s = RollingBall::new(level_circle(), cases()[1].to.clone(), 1.0);
+        // (The second case's plane leans: its contacts aren't square to this circle.)
+        assert!(s.is_err());
+        let mut to = cases()[1].to.clone();
+        to[0] = Toward::Fixed(V3::z());
+        let s = RollingBall::new(level_circle(), to, 1.0).unwrap();
+        for k in 0..2 {
+            assert!(matches!(s.rail(k), Curve::Circle { .. }), "rail {k}");
+        }
+        let Curve::Circle { c, r, .. } = s.rail(1) else {
+            unreachable!()
+        };
+        assert!(
+            (c - P3::new(0.0, 0.0, 14.0)).norm() < tol::REL_FINE && (r - 5.0).abs() < tol::REL_FINE
+        );
+        for (u, v) in [(0.3, 0.2), (4.0, 0.9)] {
+            let p = s.point(u, v);
+            let tube = (p.x.hypot(p.y) - 6.0).hypot(p.z - 14.0);
+            assert!((tube - 1.0).abs() < tol::REL_FINE);
+        }
+    }
+
+    #[test]
+    fn its_splines_lie_on_it_over_part_of_a_turn_and_unfitted() {
+        for s in cases() {
+            let (u, v) = ((5.9, 6.9), (0.0, 1.0));
+            let part = s.fitted(u, v, tol::REL * s.size()).unwrap();
+            let rough = s.interpolated(u, v);
+            for i in 0..=40 {
+                for j in 0..=7 {
+                    let (a, b) = (u.0 + i as f64 / 40.0, j as f64 / 7.0);
+                    let p = s.point(a, b);
+                    assert!((part.point(a, b) - p).norm() <= tol::REL * s.size());
+                    assert!((rough.point(a, b) - p).norm() <= tol::REL * s.size());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_slant_and_width_that_is_a_surface_fits_to_a_billionth() {
+        let mut made = 0;
+        for tilt in [0.05f64, 0.4, 0.8, 1.2, 1.5] {
+            for (rc, r, away) in [
+                (5.0, 0.2, true),
+                (5.0, 4.9, false),
+                (9.0, 3.0, true),
+                (0.6, 0.5, false),
+            ] {
+                let n = V3::new(tilt.sin(), 0.0, tilt.cos());
+                let Ok(s) = leaning(n, rc, r, away) else {
+                    continue;
+                };
+                made += 1;
+                let whole = ((0.0, TAU), (0.0, 1.0));
+                assert!(
+                    s.fitted(whole.0, whole.1, tol::REL * s.size()).is_some(),
+                    "tilt {tilt} rc {rc} r {r}"
+                );
+            }
+        }
+        assert!(made >= 12, "{made}");
+    }
+
+    #[test]
     fn what_is_no_surface_is_refused() {
+        // A plane a thousandth of a radian from lying along the axis: the contacts in line
+        // at the ellipse's ends.
+        let along = V3::new(1.0, 0.0, 0.5 * tol::TANGENT).normalize();
+        assert_eq!(
+            leaning(along, 5.0, 0.5, true).err(),
+            Some("a rolling ball's contacts are in line")
+        );
+        // A centre whose distance from the axis varies.
+        let off = RollingBall::new(
+            Curve::Circle {
+                c: P3::new(tol::REL_POINT, 0.0, 14.0),
+                x: V3::x(),
+                y: V3::y(),
+                r: 6.0,
+            },
+            cases()[0].to.clone(),
+            1.0,
+        );
+        assert!(off.is_err());
         // A ball that reaches past the axis its contact lies toward: its surface folds there.
         assert_eq!(
             between(2.0, 2.05, false).err(),

@@ -169,7 +169,12 @@ impl Surface {
         match self {
             Surface::Plane { .. } | Surface::Nurbs(_) => false,
             Surface::Extrusion { c, .. } => c.is_periodic(),
-            _ => true,
+            Surface::Cylinder { .. }
+            | Surface::Cone { .. }
+            | Surface::Sphere { .. }
+            | Surface::Torus { .. }
+            | Surface::Revolution { .. }
+            | Surface::RollingBall(_) => true,
         }
     }
 
@@ -1207,7 +1212,7 @@ impl Surface {
                     .unwrap_or(if m.is_periodic() { (0.0, TAU) } else { open }),
             ),
             Surface::Cylinder { .. } | Surface::Cone { .. } => ((0.0, TAU), open),
-            Surface::RollingBall(_) => ((0.0, TAU), (0.0, 1.0)),
+            Surface::RollingBall(b) => b.param_box(),
         }
     }
 
@@ -1468,6 +1473,8 @@ impl Surface {
                 r: rmaj + rmin * v.cos(),
             },
             Surface::Extrusion { c, d } => c.transformed(&Affine::translation(d * v)),
+            // (Its edges on the two faces; a line between is no curve of the kernel's.)
+            Surface::RollingBall(b) if v == 0.0 || v == 1.0 => b.rail(v as usize),
             _ => return None,
         })
     }

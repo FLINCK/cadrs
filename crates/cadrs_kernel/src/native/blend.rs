@@ -3568,20 +3568,7 @@ fn fillet_together(
                 }
             })
         };
-        // A round that fails with a rolling ball's surface in it: again with fitted strips.
-        let run_local = || {
-            let rounds = super::fillet::Rounds::asked();
-            let made = run_as(&rounds);
-            match &made {
-                Err(e) if rounds.rolled() => {
-                    if crate::native::env_flag!("CADRS_BLEND_DEBUG") {
-                        eprintln!("local fillet: {e}; again with fitted strips");
-                    }
-                    run_as(&super::fillet::Rounds::fitted())
-                }
-                _ => made,
-            }
-        };
+        let run_local = || super::fillet::rolling_or_fitted(run_as);
         // Rounds with no face in common meeting at a vertex, of straight edges between flat
         // faces, are left to the blend tool, which builds their corner exactly
         // ([`super::fillet::APART`]). Where it can't build the rest, the local fillet's

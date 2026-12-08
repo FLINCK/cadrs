@@ -100,8 +100,14 @@ fn debug(what: impl FnOnce() -> String) {
 /// much is reported, never left running. Counted, not timed, so the same input always gets the
 /// same answer whatever the machine's load.
 #[derive(Clone, Debug)]
-struct Budget(std::sync::Arc<std::sync::atomic::AtomicU64>, Rounds);
+struct Budget {
+    /// Solves left.
+    left: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    /// How the fillet's rounds are made.
+    rounds: Rounds,
+}
 
+#[cfg(feature = "testkit")]
 thread_local! {
     /// Rounds asked for on this thread get fitted strips only ([`fitted_rounds`]).
     static FITTED_ROUNDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -109,6 +115,7 @@ thread_local! {
 
 /// `f` with the rounds it asks for made of fitted B-spline strips where they would be rolling
 /// balls' surfaces (`CADRS_FITTED_ROUNDS` does so for a whole run): to compare the two.
+#[cfg(feature = "testkit")]
 pub fn fitted_rounds<R>(f: impl FnOnce() -> R) -> R {
     /// Puts the flag back, also when `f` panics and the panic is caught.
     struct Restore(bool);
@@ -129,10 +136,15 @@ pub struct Rounds {
 }
 
 impl Rounds {
-    /// Rolling balls' surfaces where they apply, unless switched off ([`fitted_rounds`]).
+    /// Rolling balls' surfaces where they apply, unless a run switches them off
+    /// (`CADRS_FITTED_ROUNDS`).
     pub fn asked() -> Rounds {
+        #[cfg(feature = "testkit")]
+        let off = FITTED_ROUNDS.get();
+        #[cfg(not(feature = "testkit"))]
+        let off = false;
         Rounds {
-            fitted: crate::native::env_flag!("CADRS_FITTED_ROUNDS") || FITTED_ROUNDS.get(),
+            fitted: off || crate::native::env_flag!("CADRS_FITTED_ROUNDS"),
             ..Rounds::default()
         }
     }
@@ -151,41 +163,56 @@ impl Rounds {
     }
 }
 
+/// What `make` makes with rolling balls' surfaces where they apply, or, when that fails with
+/// one made, with fitted strips.
+pub fn rolling_or_fitted<T>(make: impl Fn(&Rounds) -> Result<T>) -> Result<T> {
+    let rounds = Rounds::asked();
+    match make(&rounds) {
+        Err(e) if rounds.rolled() => {
+            debug(|| {
+                format!("a fillet with a rolling ball's surface: {e}; again with fitted strips")
+            });
+            make(&Rounds::fitted())
+        }
+        made => made,
+    }
+}
+
 /// Ball solves a fillet may take: seven times the most a fillet that's built takes (1.4·10⁵,
 /// OCCT blend complex_g1).
 const BALL_SOLVES: u64 = 1_000_000;
 
 impl Budget {
     fn new(solves: u64, rounds: &Rounds) -> Budget {
-        Budget(
-            std::sync::Arc::new(std::sync::atomic::AtomicU64::new(solves)),
-            rounds.clone(),
-        )
+        Budget {
+            left: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(solves)),
+            rounds: rounds.clone(),
+        }
     }
     /// A budget of its own for the same fillet.
     fn apart(&self, solves: u64) -> Budget {
-        Budget(
-            std::sync::Arc::new(std::sync::atomic::AtomicU64::new(solves)),
-            self.1.clone(),
-        )
+        Budget {
+            left: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(solves)),
+            rounds: self.rounds.clone(),
+        }
     }
     /// Takes one solve; false when none are left. (Shared by the strips planned in parallel: a
     /// load and a store, not an exchange, as a cap on the work it needn't count every solve of
     /// two threads exactly.)
     fn spend(&self) -> bool {
         use std::sync::atomic::Ordering::Relaxed;
-        let left = self.0.load(Relaxed);
+        let left = self.left.load(Relaxed);
         if left == 0 {
             return false;
         }
-        self.0.store(left - 1, Relaxed);
+        self.left.store(left - 1, Relaxed);
         true
     }
     fn spent(&self) -> bool {
         self.left() == 0
     }
     fn left(&self) -> u64 {
-        self.0.load(std::sync::atomic::Ordering::Relaxed)
+        self.left.load(std::sync::atomic::Ordering::Relaxed)
     }
 }
 
@@ -7815,7 +7842,7 @@ fn build_strip(
     }
     // A ball of one radius between a plane and a cylinder: its surface in closed form.
     if !ef.flat
-        && !ef.budget.1.fitted
+        && !ef.budget.rounds.fitted
         && ef.law.is_none()
         && ef.ratio == 1.0
         && ef.ratio_law.is_none()
@@ -7828,7 +7855,7 @@ fn build_strip(
         )
     {
         debug(|| format!("edge {}: a rolling ball's surface", ef.e));
-        (ef.budget.1.rolled).store(true, std::sync::atomic::Ordering::Relaxed);
+        (ef.budget.rounds.rolled).store(true, std::sync::atomic::Ordering::Relaxed);
         return Ok(strip);
     }
     let ed = &b.edges[ef.e];
@@ -12767,7 +12794,7 @@ pub fn fillet_edges_laws(
     edges: &[RadiusLaw],
     flat: bool,
 ) -> Result<(Body, Vec<Vec<FaceSrc>>)> {
-    fillet_edges_laws_as(b, input, edges, flat, &Rounds::asked())
+    rolling_or_fitted(|rounds| fillet_edges_laws_as(b, input, edges, flat, rounds))
 }
 
 /// [`fillet_edges_laws`] with its rounds made as `rounds` says, which then tells what was made.
@@ -12797,15 +12824,17 @@ pub fn fillet_edges_laws_smooth(
     edges: &[RadiusLaw],
     slopes: &[Slopes],
 ) -> Result<(Body, Vec<Vec<FaceSrc>>)> {
-    local_blend(
-        b,
-        input,
-        edges,
-        slopes,
-        &vec![(1.0, None); edges.len()],
-        false,
-        &Rounds::asked(),
-    )
+    rolling_or_fitted(|rounds| {
+        local_blend(
+            b,
+            input,
+            edges,
+            slopes,
+            &vec![(1.0, None); edges.len()],
+            false,
+            rounds,
+        )
+    })
 }
 
 /// The chamfer of each edge with the distances `d` of its contacts from it along its two faces

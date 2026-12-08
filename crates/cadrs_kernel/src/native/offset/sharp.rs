@@ -88,14 +88,7 @@ pub fn offset_surface(s: &Surface, sense: bool, d: f64) -> Option<Surface> {
         }
         // A rolling ball's surface: a ball's of another radius along the same curve (out from
         // the centre or in to it, as the surface's normal points).
-        Surface::RollingBall(b) => {
-            let out = s
-                .normal(0.0, 0.5)
-                .dot(&(s.eval(0.0, 0.5) - b.spine().point(0.0)));
-            Surface::RollingBall(std::sync::Arc::new(
-                b.with_radius(b.r() + d * out.signum())?,
-            ))
-        }
+        Surface::RollingBall(b) => Surface::RollingBall(std::sync::Arc::new(b.offset(d)?)),
         // A B-spline: a surface through a grid of offset points (exact offsets aren't
         // B-splines).
         Surface::Nurbs(n) => {

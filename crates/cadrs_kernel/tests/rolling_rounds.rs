@@ -188,7 +188,9 @@ fn compare(tilts: &[f64], turns: &[f64], radii: &[f64]) -> usize {
                     exact += usize::from(rolled && got.is_ok());
                     match (&got, &want) {
                         (Ok(a), Ok(b)) if (a - b).abs() <= 1e-7 * b.abs() => {}
-                        (_, Err(_)) => {}
+                        // (A round the fitted strip can't make either, or only the ball's.)
+                        (Err(_), Err(_)) => {}
+                        (Ok(_), Err(_)) if rolled => {}
                         _ => bad.push(line),
                     }
                 }
@@ -322,12 +324,24 @@ fn features(shapes: &[Shape], features: &[Later]) -> Vec<String> {
             let mut k = NativeKernel::new();
             let (body, edges) = shape(&mut k, s, 0.4, 0.7);
             let round = k.fillet(body, &edges, 1.0).unwrap().first().unwrap();
+            assert!(has_rolling(&k, round), "{s:?}");
             let fitted = fillet::fitted_rounds(|| k.fillet(body, &edges, 1.0))
                 .unwrap()
                 .first()
                 .unwrap();
+            assert!(!has_rolling(&k, fitted), "{s:?}");
             let clock = std::time::Instant::now();
             let made = later(&mut k, round, what);
+            // An uneven scale, a file and its own removal leave no rolling ball's surface.
+            let kept = !matches!(what, Later::Stretch | Later::Step | Later::Delete);
+            let keeps = made
+                .as_ref()
+                .is_ok_and(|m| has_rolling(&k, m.first().unwrap()));
+            if keeps != kept {
+                bad.push(format!(
+                    "{s:?} {what:?}: a rolling ball's surface after it: {keeps}"
+                ));
+            }
             let got = outcome(&mut k, made);
             let took = clock.elapsed().as_secs_f64();
             let clock = std::time::Instant::now();
@@ -350,7 +364,8 @@ fn features(shapes: &[Shape], features: &[Later]) -> Vec<String> {
             };
             match (&got, &want) {
                 (Ok(a), Ok(b)) if (a - b).abs() <= near * b.abs() => {}
-                (_, Err(_)) => {}
+                // (The fitted strip's offset doesn't always trim.)
+                (Ok(_), Err(_)) => {}
                 _ => bad.push(line),
             }
         }
@@ -386,4 +401,38 @@ fn every_feature_takes_a_round_as_its_fitted_strip() {
         ],
     );
     assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// The slanted plane of a rod as a B-spline, which the fillet sees for the plane it is.
+#[test]
+fn a_b_spline_that_is_a_plane_takes_a_rolling_balls_surface() {
+    let mut k = NativeKernel::new();
+    let (body, edges) = shape(&mut k, Shape::Rod, 0.4, 0.7);
+    let want = k.fillet(body, &edges, 1.0);
+    let want = outcome(&mut k, want).unwrap();
+    let mut b = Body::clone(k.get(body).unwrap());
+    let fi = b
+        .faces
+        .iter()
+        .position(|f| match &f.surf {
+            surface::Surface::Plane { f } => f.x.cross(&f.y).cross(&Vector3::z()).norm() > 0.1,
+            _ => false,
+        })
+        .unwrap();
+    let (u, v) = heal_split::face_uv_box(&b, fi).unwrap();
+    b.faces[fi].surf =
+        surface::Surface::Nurbs(std::sync::Arc::new(b.faces[fi].surf.to_nurbs(u, v)));
+    assert!(b.check().is_empty(), "{:?}", b.check());
+    let body = k.insert(b);
+    let edges: Vec<EdgeId> = k
+        .edges(body)
+        .unwrap()
+        .iter()
+        .filter(|e| e.curve == CurveKind::Ellipse)
+        .map(|e| e.id)
+        .collect();
+    let made = k.fillet(body, &edges, 1.0);
+    assert!(has_rolling(&k, made.as_ref().unwrap().first().unwrap()));
+    let got = outcome(&mut k, made).unwrap();
+    assert!((got - want).abs() < 1e-9 * want, "{got} vs {want}");
 }

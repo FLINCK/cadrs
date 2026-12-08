@@ -445,6 +445,7 @@ fn kink_clearance(s: &Surface, p: &P3) -> f64 {
             let rho = l.x.hypot(l.y);
             (rho - rmaj).hypot(l.z).min(rho)
         }
+        Surface::RollingBall(b) => b.kink_clearance(p),
         _ => 0.0,
     }
 }
