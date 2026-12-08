@@ -57,6 +57,7 @@ mod springrep_edges_by_id;
 mod springrep_edges_by_name;
 mod springrep_fillets_over_rounds;
 mod springrep_grazing;
+mod springrep_leaning_round;
 mod springrep_lofts_and_thickens;
 mod springrep_many;
 mod springrep_mass;
