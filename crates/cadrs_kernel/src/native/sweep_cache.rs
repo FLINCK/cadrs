@@ -16,6 +16,9 @@ use super::math::*;
 use super::topo::Body;
 use crate::*;
 
+/// Motions whose numbers differ by less than this (relative) are the same.
+const SAME: f64 = super::tol::REL_TIGHT;
+
 /// A kept sweep: the motion as the first body sees it, the sweep's bodies in that body's
 /// coordinates, its history, and the body it was made of.
 pub(crate) struct Swept {
@@ -83,7 +86,7 @@ pub(crate) fn united(
             && u.stand
                 .iter()
                 .zip(&stand)
-                .all(|(a, b)| (a - b).abs() <= 1e-10 * (1.0 + a.abs()))
+                .all(|(a, b)| (a - b).abs() <= SAME * (1.0 + a.abs()))
     })?;
     Some((
         hit.body.transformed(&first),
@@ -292,7 +295,7 @@ pub(crate) fn sweep_solid(
             && s.motion
                 .iter()
                 .zip(&key)
-                .all(|(a, b)| (a - b).abs() <= 1e-10 * (1.0 + a.abs()))
+                .all(|(a, b)| (a - b).abs() <= SAME * (1.0 + a.abs()))
     };
     if let Some(hit) = k
         .swept

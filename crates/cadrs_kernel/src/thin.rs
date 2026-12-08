@@ -25,7 +25,8 @@ pub const THIN_LEFT: u64 = 1 << 61;
 /// Set in the curve id of a thin wall's right-hand offset side.
 pub const THIN_RIGHT: u64 = 1 << 62;
 
-const EPS: f64 = 1e-9;
+/// Lengths and radii below this are none.
+const EPS: f64 = crate::native::tol::ROUNDOFF;
 
 /// The regions of a thin wall along every curve of `profile` (its regions' loops and its open
 /// chains). Each band and fill keeps the source of the region or chain it came from.
@@ -614,7 +615,7 @@ fn crossings(a: Carrier, b: Carrier) -> Vec<Point2<f64>> {
     match (a, b) {
         (Carrier::Line(p, u), Carrier::Line(q, v)) => {
             let cross = u.x * v.y - u.y * v.x;
-            if cross.abs() < 1e-12 {
+            if cross.abs() < tol::ANGULAR_FINE {
                 return Vec::new();
             }
             let s = ((q - p).x * v.y - (q - p).y * v.x) / cross;

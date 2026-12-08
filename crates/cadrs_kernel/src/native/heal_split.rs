@@ -268,6 +268,7 @@ fn split_in(b: &mut Body, fi: usize, dir: Dir, values: &[f64]) -> Option<Vec<usi
         Dir::U => (p.x, p.y),
         Dir::V => (p.y, p.x),
     };
+    // Cuts nearer an end, or each other, than a part in 10⁷ of the range are dropped.
     let eps = 1e-7 * (1.0 + (a1 - a0).abs());
     let mut values: Vec<f64> = values
         .iter()
@@ -394,6 +395,7 @@ fn split_in(b: &mut Body, fi: usize, dir: Dir, values: &[f64]) -> Option<Vec<usi
             };
             if !periodic_candidates(&surf, uv.x, uv.y, &face_polys)
                 .into_iter()
+                // (Strictly inside: a line along the face's boundary is no cut.)
                 .any(|q| in_face(&face_polys, &surf, q, 1e-18) == InFace::Inside)
             {
                 continue;
@@ -609,6 +611,7 @@ fn turns(s: &Surface) -> bool {
 /// its axis: a face over an angle a is cut into ⌈a / max_angle⌉ equal sectors. Returns, for
 /// each face of the result, the face of `b` it is a piece of.
 pub fn split_angle(b: &mut Body, max_angle: f64) -> Result<Vec<usize>> {
+    // (At most about 6300 sectors to a turn.)
     let max_angle = max_angle.max(1e-3);
     each_face(b, |b, fi| {
         if !turns(&b.faces[fi].surf) {
@@ -713,10 +716,13 @@ fn distinct_knots(knots: &[f64], a: f64, b: f64) -> Vec<f64> {
     out
 }
 
+/// The step off a knot, as a part of the range, at which a one-sided derivative is taken.
+const SIDE_STEP: f64 = tol::DIFF_STEP_FINE;
+
 /// A B-spline curve's derivative at `t` from the left (`right` false) or the right.
 fn side_tangent(n: &NurbsCurve, t: f64, right: bool) -> V3 {
     let (lo, hi) = n.range();
-    let h = 1e-7 * (hi - lo);
+    let h = SIDE_STEP * (hi - lo);
     let s = if right {
         (t + h).min(hi)
     } else {
@@ -741,12 +747,12 @@ pub fn split_continuity(b: &mut Body) -> Result<Vec<usize>> {
         };
         let (vm, um) = (0.5 * (v0 + v1), 0.5 * (u0 + u1));
         let du = |u: f64, right: bool| {
-            let h = 1e-7 * (u1 - u0).max(tol::DEGENERATE);
+            let h = SIDE_STEP * (u1 - u0).max(tol::DEGENERATE);
             let s = if right { u + h } else { u - h };
             n.ders1(s, vm).1
         };
         let dv = |v: f64, right: bool| {
-            let h = 1e-7 * (v1 - v0).max(tol::DEGENERATE);
+            let h = SIDE_STEP * (v1 - v0).max(tol::DEGENERATE);
             let s = if right { v + h } else { v - h };
             n.ders1(um, s).2
         };

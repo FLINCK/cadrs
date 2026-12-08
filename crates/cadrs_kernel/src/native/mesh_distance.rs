@@ -6,6 +6,7 @@
 //! consistently oriented mesh. Within the tessellation's deflection of the body's own distance.
 
 use super::math::*;
+use super::tol;
 use super::topo::Body;
 use std::collections::HashMap;
 
@@ -42,6 +43,7 @@ impl MeshDistance {
         let (meshes, _) = super::tess::mesh_body(b, defl, 0.3);
         let mut pts: Vec<P3> = Vec::new();
         let mut index: HashMap<[u64; 3], u32> = HashMap::new();
+        // Corners within a thousandth of the deflection weld.
         let q = defl.max(1e-12) * 1e-3;
         let mut tris: Vec<[u32; 3]> = Vec::new();
         for m in &meshes {
@@ -76,7 +78,7 @@ impl MeshDistance {
                 let (a, b, c) = (pts[t[0] as usize], pts[t[1] as usize], pts[t[2] as usize]);
                 (b - a)
                     .cross(&(c - a))
-                    .try_normalize(1e-300)
+                    .try_normalize(tol::TINY)
                     .unwrap_or(V3::zeros())
             })
             .collect();
@@ -88,8 +90,8 @@ impl MeshDistance {
                 let (i, j, l) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
                 let (p, a, c) = (pts[i as usize], pts[j as usize], pts[l as usize]);
                 let ang = (a - p)
-                    .try_normalize(1e-300)
-                    .zip((c - p).try_normalize(1e-300))
+                    .try_normalize(tol::TINY)
+                    .zip((c - p).try_normalize(tol::TINY))
                     .map_or(0.0, |(u, v)| u.dot(&v).clamp(-1.0, 1.0).acos());
                 vert_n[i as usize] += n * ang;
                 let e = (i.min(j), i.max(j));

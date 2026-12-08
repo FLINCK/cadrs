@@ -16,6 +16,7 @@ use std::fmt::Write;
 
 use super::math::P3;
 use super::nurbs::{NurbsCurve, NurbsSurface};
+use super::tol;
 use super::topo::Body;
 
 /// A face's surface over its p-curves' box (grown a little, inside the surface's range) as NURBS,
@@ -57,7 +58,7 @@ fn invert(s: &NurbsSurface, p: &P3, guess: (f64, f64)) -> (f64, f64) {
         let (su, sv) = (d[1], d[2]);
         let (a, b, c) = (su.dot(&su), su.dot(&sv), sv.dot(&sv));
         let det = a * c - b * b;
-        if det.abs() < 1e-300 {
+        if det.abs() < tol::TINY {
             break;
         }
         let (gu, gv) = (r.dot(&su), r.dot(&sv));
@@ -65,7 +66,7 @@ fn invert(s: &NurbsSurface, p: &P3, guess: (f64, f64)) -> (f64, f64) {
         let dv = (a * gv - b * gu) / det;
         u = (u - du).clamp(u0, u1);
         v = (v - dv).clamp(v0, v1);
-        if du.abs() < 1e-15 * (1.0 + u.abs()) && dv.abs() < 1e-15 * (1.0 + v.abs()) {
+        if du.abs() < tol::STALL * (1.0 + u.abs()) && dv.abs() < tol::STALL * (1.0 + v.abs()) {
             break;
         }
     }
@@ -111,6 +112,7 @@ fn f64s(out: &mut String, xs: &[f64]) {
 
 /// The body as an SMLib `.smb` file (a closed solid; see the module notes).
 pub fn smb_text(b: &Body) -> String {
+    // The file's ZoneTol3d: the gap SMLib may take as closed (mm).
     let tol = 1e-5f64;
     let mut out = String::new();
     let nf = b.faces.len();
@@ -281,7 +283,7 @@ pub fn smb_text(b: &Body) -> String {
     for (k, &e) in kept.iter().enumerate() {
         let ed = &b.edges[e];
         let c = ed.curve.to_nurbs(ed.t[0], ed.t[1]);
-        let rational = c.cps.iter().any(|h| (h.w - 1.0).abs() > 1e-15);
+        let rational = c.cps.iter().any(|h| (h.w - 1.0).abs() > tol::STALL);
         let _ = writeln!(
             out,
             "{k} - 3D-Curve\nObject Type 14033\nCurve Dim 3\n{} Number of Control Points \n{} Degree \n{} RationalFlag \n3 Dimension \n1 Knot Type Enum: 1=2d NonRational, 2=3d NonRational, 3=2d Rational, 4=3d Rational\n0 BSplineCurveForm Enum",
@@ -300,7 +302,11 @@ pub fn smb_text(b: &Body) -> String {
     }
     let _ = writeln!(out, "\n//Surface Data\n{nf} Surfaces In Brep");
     for (i, s) in surfs.iter().enumerate() {
-        let rational = s.cps.iter().flatten().any(|h| (h.w - 1.0).abs() > 1e-15);
+        let rational = s
+            .cps
+            .iter()
+            .flatten()
+            .any(|h| (h.w - 1.0).abs() > tol::STALL);
         let _ = writeln!(
             out,
             "{i} - Surface\nObject Type 15002\n{} {}\n{} {}\n{}\n1 BSplineSurface Knot Type Flag \n9 BSplineSurfaceForm Flag ",

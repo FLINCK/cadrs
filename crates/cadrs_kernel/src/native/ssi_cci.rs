@@ -50,6 +50,7 @@ fn piece(c: &Curve, t0: f64, t1: f64) -> Piece {
         *q = p;
     }
     let h = (t1 - t0) / N as f64;
+    // The 1e-15 covers the samples' rounding relative to their coordinates.
     let grow = 2.0 * h * h * m2 / 8.0 + 1e-15 * (1.0 + bb.max.coords.abs().max());
     let bb = bb.grow(grow);
     let (a, b) = (ps[0], ps[N]);
@@ -65,7 +66,7 @@ fn piece(c: &Curve, t0: f64, t1: f64) -> Piece {
         a,
         b,
         // (And a little more, for the distances' rounding.)
-        r: off + grow + 1e-12 * (off + grow),
+        r: off + grow + tol::REL_FINE * (off + grow),
     }
 }
 
@@ -160,7 +161,8 @@ fn nearest(
         let step = (ns - s).abs() + (nt - t).abs();
         s = ns;
         t = nt;
-        if step < 1e-15 * (1.0 + s.abs() + t.abs()) {
+        // Newton has converged to a double's resolution of the parameters.
+        if step < tol::STALL * (1.0 + s.abs() + t.abs()) {
             break;
         }
     }

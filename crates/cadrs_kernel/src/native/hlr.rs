@@ -63,7 +63,9 @@ const ANG: f64 = 0.1;
 /// Two faces meet smoothly when their normals are within 0.5° along the edge.
 const SMOOTH_COS: f64 = 0.999_96;
 /// Two 2D points closer than this (mm) are the same point.
-const EPS2: f64 = 1e-7;
+const EPS2: f64 = tol::CONFUSION;
+/// A ray's hits nearer its start than this (mm) are the face it leaves from.
+const LEAVE: f64 = 1e-5;
 /// Lines whose directions differ by less than this sine lie along each other.
 const PARALLEL: f64 = 0.15;
 
@@ -486,6 +488,7 @@ impl<'a> Occluders<'a> {
                             let tri = t.map(|i| m.positions[i as usize]);
                             let n = (tri[1] - tri[0]).cross(&(tri[2] - tri[0]));
                             let l = n.norm();
+                            // Skips triangles of no area and those edge-on to the view.
                             if l < 1e-14 || n.dot(&dir).abs() < tol::REL_POINT * l {
                                 continue;
                             }
@@ -536,10 +539,10 @@ impl<'a> Occluders<'a> {
                 Occ::Face => {
                     let dom = &self.doms[*bi][*fi];
                     for (t, u, v) in ray_surface(dom.surf, p, &rd, -1e9, 1e9) {
-                        if t > 1e-5 && dom.contains(u, v, true) {
+                        if t > LEAVE && dom.contains(u, v, true) {
                             return false;
                         }
-                        if t > 1e-5 && dom.contains(u, v, false) {
+                        if t > LEAVE && dom.contains(u, v, false) {
                             // Through an edge of two faces, having crossed material on the way
                             // (a hole's wall grazed lengthwise is not material).
                             if rim.iter().any(|&(t2, b2, f2)| {
@@ -547,8 +550,12 @@ impl<'a> Occluders<'a> {
                             }) {
                                 let hb = &self.bodies[*bi];
                                 let mid = p + rd * (0.5 * t);
-                                if super::classify::classify_point(hb.body, hb.polys, &mid, 1e-7)
-                                    == crate::PointClass::Inside
+                                if super::classify::classify_point(
+                                    hb.body,
+                                    hb.polys,
+                                    &mid,
+                                    tol::CONFUSION,
+                                ) == crate::PointClass::Inside
                                 {
                                     return false;
                                 }
@@ -566,6 +573,7 @@ impl<'a> Occluders<'a> {
                     let (e1, e2) = (t[1] - t[0], t[2] - t[0]);
                     let h = rd.cross(&e2);
                     let det = e1.dot(&h);
+                    // The ray runs along the triangle's plane.
                     if det.abs() < 1e-15 {
                         continue;
                     }
@@ -595,6 +603,7 @@ impl<'a> Occluders<'a> {
 fn seg_meet(a0: P2, a1: P2, b0: P2, b1: P2) -> Vec<(Option<f64>, Option<f64>, bool)> {
     let (r, s) = (a1 - a0, b1 - b0);
     let (rl, sl) = (r.norm(), s.norm());
+    // A segment of no length meets nothing.
     if rl < 1e-15 || sl < 1e-15 {
         return vec![];
     }
@@ -798,6 +807,7 @@ fn piece_visibility(
 
 /// Projects the bodies along `frame` with hidden-line removal (see the module docs).
 pub fn project(bodies: &[HlrBody], frame: &ViewFrame, opts: &ProjectOptions) -> Projection {
+    // The projection's chord tolerance is never under a tenth of a micron.
     let tol = opts.tolerance.max(1e-4);
     let defl = (2.0 * tol).clamp(0.005, 0.05);
     let doms: Vec<Vec<Domain>> = bodies

@@ -523,7 +523,7 @@ impl NurbsCurve {
     /// Whether the weights differ (else the curve is polynomial).
     pub fn is_rational(&self) -> bool {
         let w0 = self.cps[0].w;
-        self.cps.iter().any(|c| (c.w - w0).abs() > 1e-14)
+        self.cps.iter().any(|c| (c.w - w0).abs() > tol::EXACT)
     }
 
     /// Homogeneous derivatives up to `d` (A3.2).
@@ -656,7 +656,7 @@ impl NurbsCurve {
         let mut v: Vec<f64> = vec![a];
         let mut prev = a;
         for &k in &self.knots {
-            if k > a + 1e-14 && k < b - 1e-14 && (k - prev).abs() > 1e-14 {
+            if k > a + tol::EXACT && k < b - tol::EXACT && (k - prev).abs() > tol::EXACT {
                 v.push(k);
                 prev = k;
             }
@@ -680,8 +680,8 @@ impl NurbsCurve {
                 break;
             }
             // (As `breaks` keeps them: inside the range, each once.)
-            let fresh = i == 0 || (x - k[i - 1]).abs() > 1e-14;
-            if x > a + 1e-14 && x < b - 1e-14 && fresh {
+            let fresh = i == 0 || (x - k[i - 1]).abs() > tol::EXACT;
+            if x > a + tol::EXACT && x < b - tol::EXACT && fresh {
                 out.push(x);
             }
         }
@@ -792,7 +792,7 @@ impl NurbsCurve {
         for i in 0..pts.len() {
             if keep
                 .last()
-                .is_none_or(|&j| params[i] > params[j] + 1e-14 * (1.0 + params[j].abs()))
+                .is_none_or(|&j| params[i] > params[j] + tol::EXACT * (1.0 + params[j].abs()))
             {
                 keep.push(i);
             }
@@ -843,7 +843,7 @@ impl NurbsCurve {
         let n_pts = params.len();
         let rising = params
             .windows(2)
-            .all(|w| w[1] > w[0] + 1e-14 * (1.0 + w[0].abs()));
+            .all(|w| w[1] > w[0] + tol::EXACT * (1.0 + w[0].abs()));
         if n_pts <= 24 || !rising || rows.is_empty() || rows.iter().any(|r| r.len() != n_pts) {
             return None;
         }
@@ -1307,7 +1307,7 @@ impl NurbsCurve {
         let mult = self
             .knots
             .iter()
-            .filter(|k| (**k - u).abs() < 1e-14)
+            .filter(|k| (**k - u).abs() < tol::EXACT)
             .count();
         // Away from a knot, in one pass: only the degree's poles and one about `u` change, by
         // de Boor's triangle (its left edge the left part's last poles, its right edge the
@@ -1355,7 +1355,7 @@ impl NurbsCurve {
         let idx = c
             .knots
             .iter()
-            .position(|k| (*k - u).abs() < 1e-14)
+            .position(|k| (*k - u).abs() < tol::EXACT)
             .ok_or_else(outside)?;
         // knots[idx..idx+p+1] == u: the left curve's poles end at idx − 1, the right's start at
         // idx (both the point at u).
@@ -1659,7 +1659,8 @@ impl ScrewSheet {
     pub fn transformed(&self, m: &Affine) -> Option<Self> {
         let g = m.m.transpose() * m.m;
         let s2 = g[(0, 0)];
-        if !(s2 > 0.0) || (g - nalgebra::Matrix3::identity() * s2).abs().max() > 1e-12 * s2 {
+        if !(s2 > 0.0) || (g - nalgebra::Matrix3::identity() * s2).abs().max() > tol::REL_FINE * s2
+        {
             return None;
         }
         let scale = s2.sqrt();
@@ -2118,7 +2119,7 @@ impl NurbsSurface {
             let mut v = vec![lo];
             let mut prev = lo;
             for &x in k {
-                if x > lo + 1e-14 && x < hi - 1e-14 && (x - prev).abs() > 1e-14 {
+                if x > lo + tol::EXACT && x < hi - tol::EXACT && (x - prev).abs() > tol::EXACT {
                     v.push(x);
                     prev = x;
                 }
@@ -2410,7 +2411,7 @@ impl Cells {
             .saturating_sub(1)
             .min(nu - 1);
         let (a0, a1) = (self.ub[i], self.ub[i + 1]);
-        let slack = 1e-12 * (1.0 + a0.abs().max(a1.abs()));
+        let slack = tol::REL_FINE * (1.0 + a0.abs().max(a1.abs()));
         if (lo < a0 - slack && i > 0) || (hi > a1 + slack && i + 1 < nu) {
             return None;
         }
@@ -2444,7 +2445,7 @@ impl Cells {
 impl CellRow {
     /// Whether `u0..u1` lies in this row's cell (to rounding).
     pub fn holds(&self, u0: f64, u1: f64) -> bool {
-        let slack = 1e-12 * (1.0 + self.lo.abs().max(self.hi.abs()));
+        let slack = tol::REL_FINE * (1.0 + self.lo.abs().max(self.hi.abs()));
         u0.min(u1) >= self.lo - slack && u0.max(u1) <= self.hi + slack
     }
 
@@ -2635,7 +2636,7 @@ fn cyclic_band_solve(
     // matrix is totally positive).
     for k in 0..m {
         let piv = band[k][l];
-        if !(piv.abs() > 1e-300) {
+        if !(piv.abs() > tol::TINY) {
             return None;
         }
         for r in k + 1..(k + l + 1).min(m) {

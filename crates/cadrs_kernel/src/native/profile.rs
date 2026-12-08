@@ -98,7 +98,9 @@ impl Piece {
                 0.5 * (a.x + b.x) * (b.y - a.y)
             }
             Curve::Circle { c, x, y, r }
-                if x.z == 0.0 && y.z == 0.0 && (x.x * y.y - x.y * y.x - 1.0).abs() < 1e-12 =>
+                if x.z == 0.0
+                    && y.z == 0.0
+                    && (x.x * y.y - x.y * y.x - 1.0).abs() < tol::ANGULAR_FINE =>
             {
                 // x = c_x + r cos(t + φ), y′ = r cos(t + φ), φ the angle of the circle's x.
                 let phi = x.y.atan2(x.x);
@@ -463,7 +465,7 @@ pub fn piece_of(c: &Curve2, src: Src) -> Result<Piece> {
                         curve_point(knots, poles, weights, degree, 0.0),
                         curve_point(knots, poles, weights, degree, 1.0),
                     );
-                    match crate::native::xbuild::edge_range(other, &a, &b, (a - b).norm() < 1e-12) {
+                    match crate::native::xbuild::edge_range(other, &a, &b, (a - b).norm() < JOIN) {
                         Some(r) => r,
                         None => (t0, t1),
                     }
@@ -561,7 +563,7 @@ pub fn regions(profile: &Profile) -> Result<Vec<Region2>> {
         };
         let mut outer = lp(&r.outer, 0)?;
         let a = loop_area(&outer);
-        if a.abs() < 1e-10 {
+        if a.abs() < NO_AREA {
             return Err(KernelError::InvalidProfile("a region with no area".into()));
         }
         if a < 0.0 {
@@ -571,7 +573,7 @@ pub fn regions(profile: &Profile) -> Result<Vec<Region2>> {
         for (hi, h) in r.holes.iter().enumerate() {
             let mut h = lp(h, hi + 1)?;
             let a = loop_area(&h);
-            if a.abs() < 1e-10 {
+            if a.abs() < NO_AREA {
                 return Err(KernelError::InvalidProfile("a hole with no area".into()));
             }
             if a > 0.0 {
@@ -625,7 +627,7 @@ fn along_travel(p: &Piece) -> Piece {
 }
 
 /// Joints within this distance count as joined.
-pub const JOIN: f64 = 1e-5;
+pub const JOIN: f64 = tol::LOOP_GAP;
 
 /// The largest gap between consecutive sketch curves that [`closed_loop`] closes, in mm, for a
 /// sketch of up to 100 mm. A sketch merges curve ends closer than [`SKETCH_REL`] of its size
@@ -639,6 +641,13 @@ pub const SKETCH_REL: f64 = 1e-5;
 /// A gap is closed only when it is under this fraction of the length of each curve it moves,
 /// so snapping never turns or swallows a curve.
 const SNAP_SHARE: f64 = 0.25;
+
+/// A loop enclosing less than this area (mm²) encloses none.
+const NO_AREA: f64 = 1e-10;
+
+/// How closely a loop's polygon follows it when testing which loop holds a point (a share of
+/// the profile's size).
+const POLY_REL: f64 = 1e-4;
 
 /// How far a joint may move when two curves are extended or trimmed to where they cross, as a
 /// multiple of the gap (beyond it the crossing is some other point of the carriers).
@@ -1053,7 +1062,8 @@ pub fn merge_regions(regions: &[Region2]) -> Result<Vec<MergedFace>> {
         }
         bb.diagonal().max(1.0)
     };
-    let tol = JOIN.max(size * 1e-10);
+    // A ten-billionth of the size, above JOIN only for profiles over 100 m.
+    let tol = JOIN.max(size * tol::REL_TIGHT);
     // Split every piece at the vertices of other loops lying on it.
     let verts: Vec<(usize, P2)> = loops
         .iter()
@@ -1171,7 +1181,7 @@ pub fn merge_regions(regions: &[Region2]) -> Result<Vec<MergedFace>> {
     for l in traced {
         let a = loop_area(&l);
         if a > 0.0 {
-            let poly = loop_polygon(&l, size * 1e-4);
+            let poly = loop_polygon(&l, size * POLY_REL);
             outers.push((l, poly, a));
         } else {
             holes.push(l);
@@ -1207,14 +1217,14 @@ pub fn merge_regions(regions: &[Region2]) -> Result<Vec<MergedFace>> {
         let p = &r.outer[0];
         let d = p.dir(0.5);
         let len = p.length();
-        let q = p.at(0.5) + V2::new(-d.y, d.x) * (len * 1e-3).min(size * 1e-5).max(1e-7);
+        let q = p.at(0.5) + V2::new(-d.y, d.x) * (len * 1e-3).min(size * 1e-5).max(tol::CONFUSION);
         let mut found = None;
         for (i, (_, poly, _)) in outers.iter().enumerate() {
             if point_in_polygon(&q, poly) {
                 let in_hole = faces[i]
                     .holes
                     .iter()
-                    .any(|h| point_in_polygon(&q, &loop_polygon(h, size * 1e-4)));
+                    .any(|h| point_in_polygon(&q, &loop_polygon(h, size * POLY_REL)));
                 if !in_hole {
                     found = Some(i);
                     break;
@@ -1451,13 +1461,14 @@ fn ray_crossings(p: &Piece, q: &P2) -> i32 {
                 let a = unwrap_near(ang, (p.t0 + p.t1) * 0.5, TAU);
                 // Half-open on the parameter so joints count once.
                 let (lo, hi) = (p.t0, p.t1);
-                if a > lo && a <= hi || (a - lo).abs() < 1e-14 && false {
+                if a > lo && a <= hi {
                     n += 1;
                 }
             }
             n
         }
         _ => {
+            // Within 1e-5 mm of the piece, for counting crossings.
             let pts = p.sample(1e-5);
             let mut n = 0;
             for w in pts.windows(2) {
@@ -1519,6 +1530,7 @@ pub fn regions_overlap(regions: &[Region2]) -> bool {
             for p in l {
                 for s in [0.25, 0.5, 0.75] {
                     let d = p.dir(s);
+                    // Just off the piece, on its own region's side.
                     let q = p.at(s) + V2::new(-d.y, d.x) * 1e-5;
                     for j in 0..regions.len() {
                         if j != i && inside(&q, j) {
@@ -1530,4 +1542,38 @@ pub fn regions_overlap(regions: &[Region2]) -> bool {
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A spline that is a whole circle but for a gap narrower than a loop's joints is the whole
+    /// circle, as a loop would close it: not an arc of almost nothing from one end to the other.
+    #[test]
+    fn a_spline_circle_closed_within_the_join_is_whole() {
+        let n = Curve::Circle {
+            c: P3::origin(),
+            x: V3::x(),
+            y: V3::y(),
+            r: 2.0,
+        }
+        .to_nurbs(0.0, TAU);
+        let mut c = super::super::region2::sketch_spline(&n, None);
+        let Curve2::Spline { poles, .. } = &mut c else {
+            unreachable!()
+        };
+        let last = poles.len() - 1;
+        poles[last].y += 1e-8;
+        let p = piece_of(
+            &c,
+            Src::Curve {
+                region: 0,
+                curve: 0,
+            },
+        )
+        .unwrap();
+        assert!(matches!(p.c, Curve::Circle { .. }), "{:?}", p.c);
+        assert!((p.t1 - p.t0 - TAU).abs() < 1e-6, "{} to {}", p.t0, p.t1);
+    }
 }

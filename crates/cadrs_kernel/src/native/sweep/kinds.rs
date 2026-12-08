@@ -557,7 +557,7 @@ impl Turn {
                     }
                     if pts
                         .iter()
-                        .all(|q| q.y.abs() < std::f64::consts::FRAC_PI_2 - 1e-6)
+                        .all(|q| q.y.abs() < std::f64::consts::FRAC_PI_2 - tol::ANGULAR_POINT)
                     {
                         let pc =
                             crate::native::nurbs::NurbsCurve::interpolate(&pts, &ts, 3, None, None);

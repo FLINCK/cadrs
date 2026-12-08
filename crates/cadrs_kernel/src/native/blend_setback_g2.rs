@@ -36,6 +36,7 @@ use super::curve::Curve;
 use super::math::*;
 use super::nurbs::{H, NurbsCurve, NurbsSurface, basis_ders, find_span};
 use super::surface::Surface;
+use super::tol;
 use super::topo::{Body, Coedge, Face};
 use crate::*;
 
@@ -369,7 +370,7 @@ pub(crate) fn close_corner(
     let place = |m: usize| {
         move |l: [f64; 3]| at + a[(m + 1) % 3] * l[0] + a[(m + 2) % 3] * l[1] + a[m] * l[2]
     };
-    let near = 1e-6 * (1.0 + s);
+    let near = tol::REL_POINT * (1.0 + s);
     let found = |b: &Body, p: P3| {
         (0..b.verts.len())
             .find(|&v| (b.verts[v].p - p).norm() <= near)

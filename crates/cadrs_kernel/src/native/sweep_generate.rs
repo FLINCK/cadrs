@@ -82,6 +82,7 @@ use super::math::*;
 use super::mesh_distance::MeshDistance;
 use super::nurbs::NurbsCurve;
 use super::surface::Surface;
+use super::tol;
 use super::topo::Body;
 use crate::*;
 use nalgebra::Rotation3;
@@ -92,7 +93,23 @@ const SHEET_FIT: f64 = 1e-8;
 
 /// Faces whose normals differ by less than this (radians) all along an edge join smoothly
 /// there: a contact passes over it (a sweep's faces, piece after piece along its path).
-const SMOOTH: f64 = 1e-3;
+const SMOOTH: f64 = tol::TANGENT;
+
+/// A slice equation's residual under this share of its scale has converged.
+const SLICE_MISS: f64 = 1e-13;
+
+/// The step in time of a difference, as a share of the sweep's step.
+const DT_STEP: f64 = 1e-3;
+
+/// The step in time a speed is measured over, as a share of the sweep's step.
+const SPEED_STEP: f64 = 1e-2;
+
+/// The shares of the range past a stop, nearest first, at which a fresh slice is tried.
+const FRESH: [f64; 3] = [1e-3, 4e-3, 1.6e-2];
+
+/// A link one outline has and the other lacks matters when longer than this (a share of the
+/// tool's size).
+const LINK_LONG: f64 = 1e-5;
 
 /// The share of a sheet's point's slide along its fitted surface that counts against the fit.
 const SLIDE: f64 = 0.02;
@@ -189,9 +206,10 @@ impl Chart {
         let (x, y, z) = self.local(p);
         match self.kind {
             Slices::Height => self.z,
-            Slices::Radius => (self.x * x + self.y * y) / x.hypot(y).max(1e-300),
+            Slices::Radius => (self.x * x + self.y * y) / x.hypot(y).max(tol::TINY),
             Slices::Sphere => {
-                (self.x * x + self.y * y + self.z * z) / (x * x + y * y + z * z).sqrt().max(1e-300)
+                (self.x * x + self.y * y + self.z * z)
+                    / (x * x + y * y + z * z).sqrt().max(tol::TINY)
             }
         }
     }
@@ -261,7 +279,7 @@ impl Run {
             let (e, _) = self.parts[0];
             return Some((0, b.edges[e].t[0] + sigma, 1.0));
         }
-        let slack = 1e-9 * self.span();
+        let slack = tol::REL * self.span();
         if sigma < -slack || sigma > self.span() + slack {
             return None;
         }
@@ -566,7 +584,7 @@ impl<'a> Tool<'a> {
         // part in 10¹² of the tool: an exact edge's is, and needs no projection onto the
         // face; a fitted one's is the hint the projection starts from.)
         if let Some((u, v)) = hint
-            && (face.surf.eval(u, v) - p).norm() <= 1e-12 * self.size
+            && (face.surf.eval(u, v) - p).norm() <= tol::REL_FINE * self.size
         {
             return P2::new(u, v);
         }
@@ -641,14 +659,14 @@ fn newton2_sided(
         let (axx, bxx) = slopes(f(x + h.0, y), f(x - h.0, y), h.0)?;
         let (ayy, byy) = slopes(f(x, y + h.1), f(x, y - h.1), h.1)?;
         let det = axx * byy - ayy * bxx;
-        if det.abs() < 1e-300 || !det.is_finite() {
+        if det.abs() < tol::TINY || !det.is_finite() {
             return None;
         }
         let dx = (-a * byy + b * ayy) / det;
         let dy = (-b * axx + a * bxx) / det;
         // (A step past the reach is cut to it: far from the root the slopes mislead.)
-        let k = (reach.0 / dx.abs().max(1e-300))
-            .min(reach.1 / dy.abs().max(1e-300))
+        let k = (reach.0 / dx.abs().max(tol::TINY))
+            .min(reach.1 / dy.abs().max(tol::TINY))
             .min(1.0);
         x += dx * k;
         y += dy * k;
@@ -886,11 +904,11 @@ impl Gen<'_> {
             let (_, _, p, d1, _) = self.tool.on_run(r, sigma)?;
             let x = P3::from(rot * p.coords + d);
             let miss = self.chart.c(&x) - c;
-            if miss.abs() <= 1e-13 * self.tool.size.max(c.abs()) {
+            if miss.abs() <= SLICE_MISS * self.tool.size.max(c.abs()) {
                 return Some(sigma);
             }
             let slope = self.chart.grad(&x).dot(&(rot * d1));
-            if slope.abs() < 1e-300 {
+            if slope.abs() < tol::TINY {
                 return None;
             }
             sigma -= (miss / slope).clamp(-reach, reach);
@@ -924,8 +942,8 @@ impl Gen<'_> {
         let (sigma, t) = newton2_sided(
             &eq,
             guess,
-            (1e-7 * self.tool.size, 1e-3 * self.dt),
-            1e-12 * self.tool.size,
+            (tol::REL_CONFUSION * self.tool.size, DT_STEP * self.dt),
+            tol::REL_FINE * self.tool.size,
             (0.02 * span, 4.0 * self.dt),
             self.near_joint < 1.0,
         )?;
@@ -946,8 +964,8 @@ impl Gen<'_> {
         let (mu, mv) = surf.metric();
         // (A parameter's step as a length on the surface.)
         let h = (
-            1e-6 * self.tool.size / mu.max(1e-300),
-            1e-6 * self.tool.size / mv.max(1e-300),
+            tol::DIFF_STEP * self.tool.size / mu.max(tol::TINY),
+            tol::DIFF_STEP * self.tool.size / mv.max(tol::TINY),
         );
         let eq = |u: f64, v: f64| -> Option<(f64, f64)> {
             let uv = P2::new(u, v);
@@ -959,8 +977,8 @@ impl Gen<'_> {
         // (No farther than a small share of the tool's size in all: a contact is looked for
         // near where it was, and another of the same face, a thread's a turn on, is not it.)
         let reach = (
-            HOP / 8.0 * self.tool.size / mu.max(1e-300),
-            HOP / 8.0 * self.tool.size / mv.max(1e-300),
+            HOP / 8.0 * self.tool.size / mu.max(tol::TINY),
+            HOP / 8.0 * self.tool.size / mv.max(tol::TINY),
         );
         // By the surface's own second derivatives first (one evaluation a step); by
         // differences where that finds nothing (a pole, where the normal has no slope).
@@ -968,7 +986,13 @@ impl Gen<'_> {
         // differences would only take forty steps more to say so.)
         let (u, v) = match self.face_in_slice_exact(f, t, c, guess, &tw, reach) {
             Ok(found) => found,
-            Err(true) => newton2(&eq, (guess.x, guess.y), h, 1e-12 * self.tool.size, reach)?,
+            Err(true) => newton2(
+                &eq,
+                (guess.x, guess.y),
+                h,
+                tol::REL_FINE * self.tool.size,
+                reach,
+            )?,
             Err(false) => return None,
         };
         let found = P2::new(u, v);
@@ -997,7 +1021,7 @@ impl Gen<'_> {
         let surf = &face.surf;
         let (rot, shift) = self.motion.place(t);
         let scale = self.tool.size / self.speed;
-        let tol = 1e-12 * self.tool.size;
+        let tol = tol::REL_FINE * self.tool.size;
         let sense = if face.sense { 1.0 } else { -1.0 };
         let (mut u, mut v) = (guess.x, guess.y);
         for _ in 0..40 {
@@ -1005,7 +1029,7 @@ impl Gen<'_> {
             let (p, su, sv) = (d[0], d[1], d[2]);
             let m = su.cross(&sv);
             let len = m.norm();
-            if !(len > 1e-12 * su.norm() * sv.norm()) || !len.is_finite() {
+            if !(len > tol::ANGULAR_FINE * su.norm() * sv.norm()) || !len.is_finite() {
                 return Err(true);
             }
             // (The face's normal as the kernel has it: the surface's, by the face's sense.)
@@ -1033,14 +1057,14 @@ impl Gen<'_> {
                 (nv.dot(&w) + n.dot(&tw.0.cross(&sv))) * scale,
             );
             let det = au * bv - av * bu;
-            if det.abs() < 1e-300 || !det.is_finite() {
+            if det.abs() < tol::TINY || !det.is_finite() {
                 return Err(true);
             }
             let du = (-a * bv + b * av) / det;
             let dv = (-b * au + a * bu) / det;
             // (A step past the reach is cut to it, as the differences' Newton does.)
-            let k = (reach.0 / du.abs().max(1e-300))
-                .min(reach.1 / dv.abs().max(1e-300))
+            let k = (reach.0 / du.abs().max(tol::TINY))
+                .min(reach.1 / dv.abs().max(tol::TINY))
                 .min(1.0);
             u += du * k;
             v += dv * k;
@@ -1094,15 +1118,15 @@ impl Gen<'_> {
     fn corner(&self, v: usize, c: f64, guess: f64) -> Option<(f64, P3)> {
         let q = self.tool.b.verts[v].p;
         let miss = |t: f64| self.chart.c(&self.world(t, &q)) - c;
-        let h = 1e-3 * self.dt;
+        let h = DT_STEP * self.dt;
         let mut t = guess;
         for _ in 0..40 {
             let m = miss(t);
-            if m.abs() <= 1e-13 * self.tool.size.max(c.abs()) {
+            if m.abs() <= SLICE_MISS * self.tool.size.max(c.abs()) {
                 return Some((t, self.world(t, &q)));
             }
             let slope = (miss(t + h) - miss(t - h)) / (2.0 * h);
-            if slope.abs() < 1e-300 || !slope.is_finite() {
+            if slope.abs() < tol::TINY || !slope.is_finite() {
                 return None;
             }
             t -= (m / slope).clamp(-4.0 * self.dt, 4.0 * self.dt);
@@ -1391,7 +1415,9 @@ impl Gen<'_> {
                         else {
                             return none(pts);
                         };
-                        if (tv - t) * dir < -1e-9 * self.dt || (tn - tv) * dir < -1e-9 * self.dt {
+                        if (tv - t) * dir < -tol::REL * self.dt
+                            || (tn - tv) * dir < -tol::REL * self.dt
+                        {
                             return none(pts);
                         }
                         let tw = self.motion.twist(tv);
@@ -1495,7 +1521,9 @@ impl Gen<'_> {
                             self.tool.runs[r].sigma(b, k, s)
                         };
                         if entry.is_some_and(|n| {
-                            n.r == r && (sigma - n.sigma).abs() < 1e-6 * self.tool.size && step == 1
+                            n.r == r
+                                && (sigma - n.sigma).abs() < tol::REL_POINT * self.tool.size
+                                && step == 1
                         }) {
                             continue;
                         }
@@ -1535,7 +1563,7 @@ impl Gen<'_> {
         }
         let other = 1 - from.side;
         let go = self.g_run(r, other, from.sigma, &self.motion.twist(from.t))?;
-        if go.abs() < 1e-9 * self.tool.size {
+        if go.abs() < tol::REL * self.tool.size {
             return None;
         }
         // The side of the node (earlier or later) where this face's g is against the other's.
@@ -1682,14 +1710,14 @@ impl Gen<'_> {
 
     /// A vector at a point of a slice, in the slice's own coordinates (as lengths).
     fn within(&self, p: &P3, v: &V3, about: f64) -> (f64, f64) {
-        let h = 1e-6 * self.tool.size;
+        let h = tol::DIFF_STEP * self.tool.size;
         let (a0, b0) = self.chart.inner(p, about);
         let (c, _) = (self.chart.c(p), 0.0);
         let ea = self.chart.point(c, (a0 + h, b0)) - self.chart.point(c, (a0 - h, b0));
         let eb = self.chart.point(c, (a0, b0 + h)) - self.chart.point(c, (a0, b0 - h));
         (
-            v.dot(&ea) / ea.norm().max(1e-300),
-            v.dot(&eb) / eb.norm().max(1e-300),
+            v.dot(&ea) / ea.norm().max(tol::TINY),
+            v.dot(&eb) / eb.norm().max(tol::TINY),
         )
     }
 
@@ -1729,8 +1757,8 @@ impl Gen<'_> {
         let (ta, tb) = newton2_sided(
             &eq,
             (ta, tb),
-            (1e-3 * self.dt, 1e-3 * self.dt),
-            1e-12 * self.tool.size,
+            (DT_STEP * self.dt, DT_STEP * self.dt),
+            tol::REL_FINE * self.tool.size,
             (4.0 * self.dt, 4.0 * self.dt),
             self.near_joint < 1.0,
         )?;
@@ -1870,7 +1898,7 @@ impl Gen<'_> {
                 .map(|cand| {
                     cand.pts
                         .iter()
-                        .any(|p| (p.1 - q).norm() < 1e-6 * self.tool.size)
+                        .any(|p| (p.1 - q).norm() < tol::REL_POINT * self.tool.size)
                 })
                 .collect()
         };
@@ -1908,7 +1936,13 @@ impl Gen<'_> {
                     let db = sub(b1, b0);
                     let det = cross(da, db);
                     let size = (da.0.hypot(da.1)) * (db.0.hypot(db.1));
-                    if det.abs() <= if through { 1e-12 } else { 1e-3 } * size {
+                    if det.abs()
+                        <= if through {
+                            tol::ANGULAR_FINE
+                        } else {
+                            tol::TANGENT
+                        } * size
+                    {
                         continue;
                     }
                     let w = sub(b0, a0);
@@ -1925,7 +1959,7 @@ impl Gen<'_> {
                         continue;
                     }
                     let x = pa.1 + (reach.pts[i + 1].1 - pa.1) * al;
-                    let joined = |q: &P3| (x - q).norm() < 1e-6 * self.tool.size;
+                    let joined = |q: &P3| (x - q).norm() < tol::REL_POINT * self.tool.size;
                     if joined(&reach.pts[0].1) || joined(&reach.pts[reach.pts.len() - 1].1) {
                         continue;
                     }
@@ -2361,7 +2395,11 @@ impl Gen<'_> {
             // (Under a roof a link is carried to where it comes to nothing, as nearly as its
             // sheet's side there is to be a point.)
             (w[1].t(false) - w[0].t(true)) * way
-                > if self.near_joint < 1.0 { 1e-9 } else { 1e-6 } * self.dt
+                > if self.near_joint < 1.0 {
+                    tol::REL
+                } else {
+                    tol::REL_POINT
+                } * self.dt
         }) && row
             .iter()
             .all(|m| self.in_span(m.t(false)) && self.in_span(m.t(true)))
@@ -2413,7 +2451,7 @@ impl Gen<'_> {
         let mut rows: Vec<(f64, Vec<Joint>)> = vec![(from, chain.joints.clone())];
         for (dir, end) in [(1.0, hi), (-1.0, lo)] {
             let (mut c, mut row, mut h) = (from, chain.joints.clone(), step);
-            while (end - c) * dir > 1e-9 * step {
+            while (end - c) * dir > tol::REL * step {
                 let cn = if (end - c) * dir <= h {
                     end
                 } else {
@@ -2427,7 +2465,7 @@ impl Gen<'_> {
                     }
                     None => {
                         h *= 0.5;
-                        if h < 1e-6 * (hi - lo) {
+                        if h < tol::REL_POINT * (hi - lo) {
                             if self.trace {
                                 // Which joint can't be followed on.
                                 let tried: Vec<Option<Joint>> = row
@@ -2550,7 +2588,7 @@ impl Gen<'_> {
                 };
                 let mut stride = (rows.len() / 12).max(1);
                 let (mut smooth, mut leap) = through_some(stride);
-                while stride > 2 && leap > 1e-6 * self.dt {
+                while stride > 2 && leap > tol::REL_POINT * self.dt {
                     let (finer, less) = through_some(stride / 2);
                     if less > 0.7 * leap {
                         break;
@@ -2561,10 +2599,10 @@ impl Gen<'_> {
                 // same.)
                 // (Under a roof, a node found to a hair is bounded where it is: a run that comes
                 // to nothing at a vertex of the tool, where its stretch ends, must do so there.)
-                let past = if self.near_joint < 1.0 && leap < 1e-9 * self.dt {
+                let past = if self.near_joint < 1.0 && leap < tol::REL * self.dt {
                     0.0
                 } else {
-                    1e-6 * self.dt
+                    tol::REL_POINT * self.dt
                 };
                 let shift = -run_way[j] * (1.5 * leap + past);
                 if self.trace {
@@ -2592,7 +2630,7 @@ impl Gen<'_> {
                         // Its two contacts' speed through it.
                         let link = Link::Face(self.tool.runs[m.r].groups[m.side]);
                         let start = self.place_at(m, link)?;
-                        let eta = 1e-2 * self.dt;
+                        let eta = SPEED_STEP * self.dt;
                         let at = |t: f64| self.at_place(link, t, self.place(link, t, c, start)?);
                         let speed = match (at(m.t), at(m.t + eta).or_else(|| at(m.t - eta))) {
                             (Some(a), Some(b)) => (b - a).norm() / eta,
@@ -2647,12 +2685,12 @@ impl Gen<'_> {
                             };
                             let v = (ahead - x) / eta;
                             speed = v.norm();
-                            if speed < 1e-300 {
+                            if speed < tol::TINY {
                                 return None;
                             }
                             let dtt = (edge - x).dot(&v) / (speed * speed);
                             t += dtt;
-                            if dtt.abs() < 1e-9 * self.dt {
+                            if dtt.abs() < tol::REL * self.dt {
                                 break;
                             }
                         }
@@ -2665,7 +2703,7 @@ impl Gen<'_> {
                     }
                     Joint::Cross { before, after, .. } => {
                         let speed_of = |link: Link, (place, t): (Place, f64)| -> Option<f64> {
-                            let eta = 1e-2 * self.dt;
+                            let eta = SPEED_STEP * self.dt;
                             let a = self.at_place(link, t, self.place(link, t, c, place)?)?;
                             let b = self
                                 .at_place(link, t + eta, self.place(link, t + eta, c, place)?)
@@ -2693,7 +2731,7 @@ impl Gen<'_> {
                         Some((before.1, after.1, speed))
                     }
                     Joint::Corner(k) => {
-                        let eta = 1e-2 * self.dt;
+                        let eta = SPEED_STEP * self.dt;
                         let q = self.tool.b.verts[k.v].p;
                         let speed = (self.world(k.t + eta, &q) - k.p).norm() / eta;
                         Some((k.t, k.t, speed))
@@ -2755,7 +2793,7 @@ impl Gen<'_> {
         let fine: Vec<f64> = (0..n)
             .map(|j| {
                 let speed = bounds.iter().map(|b| b.2[j].2).fold(0.0, f64::max);
-                0.05 * SHEET_FIT * self.tool.size / speed.max(1e-300)
+                0.05 * SHEET_FIT * self.tool.size / speed.max(tol::TINY)
             })
             .collect();
         let mut fitted: Option<(Vec<NurbsCurve>, Vec<NurbsCurve>)> = None;
@@ -3385,7 +3423,7 @@ impl Gen<'_> {
         // the tool (a distance changes no faster than its point moves): those are passed over
         // (half as many, to be sure), each of them a step that would have found nothing.
         let stride = self.speed * (z - a) / n as f64;
-        let clear = |room: f64| (0.5 * room / stride.max(1e-300)).floor().max(0.0) as usize;
+        let clear = |room: f64| (0.5 * room / stride.max(tol::TINY)).floor().max(0.0) as usize;
         let mut i = 0;
         while i <= n {
             let t = a + (z - a) * i as f64 / n as f64;
@@ -3441,7 +3479,7 @@ fn fit_sheet(
             let (p, su, sv) = surf.ders1(u, v);
             let d = p - at(u, v);
             let n = su.cross(&sv);
-            let off = if n.norm() > 1e-300 {
+            let off = if n.norm() > tol::TINY {
                 d.dot(&n).abs() / n.norm()
             } else {
                 d.norm()
@@ -3530,7 +3568,7 @@ fn fit_sheet(
                     .map(|k| {
                         let left = if k > 0 { h(k - 1) } else { f64::INFINITY };
                         let right = if k + 1 < n { h(k + 1) } else { f64::INFINITY };
-                        h(k) > 2.0 * left.min(right) * (1.0 + 1e-9)
+                        h(k) > 2.0 * left.min(right) * (1.0 + tol::REL)
                     })
                     .collect();
                 if !split.iter().any(|s| *s) {
@@ -4182,9 +4220,9 @@ impl Gen<'_> {
                     ((hand, here.c.1), (o0, hand))
                 };
                 let reaches = if dir > 0.0 {
-                    (hi - o1) <= 1e-9 * (hi - lo)
+                    (hi - o1) <= tol::REL * (hi - lo)
                 } else {
-                    (o0 - lo) <= 1e-9 * (hi - lo)
+                    (o0 - lo) <= tol::REL * (hi - lo)
                 };
                 if !(reaches && mine.0 < mine.1 && theirs.0 < theirs.1 && hand >= o0 && hand <= o1)
                 {
@@ -4254,7 +4292,7 @@ impl Gen<'_> {
                     (spans[at].c.0, lo, inner.0)
                 };
                 // (Far enough: past the target's own slices by most of the way asked.)
-                if (end - limit) * dir <= 1e-9 * whole
+                if (end - limit) * dir <= tol::REL * whole
                     || (limit - last) * dir >= 0.5 * (end - last) * dir
                 {
                     break;
@@ -4822,7 +4860,7 @@ impl Gen<'_> {
             let on = self.place(link, t, c, near)?;
             Some((roof.past(&self.chart, &self.at_place(link, t, on)?), on))
         };
-        let h = 1e-3 * self.dt;
+        let h = DT_STEP * self.dt;
         let why = |what: &str, t: f64| {
             if self.trace {
                 eprintln!(
@@ -4840,7 +4878,7 @@ impl Gen<'_> {
         for _ in 0..60 {
             // (On the roof as nearly as numbers tell, where the link meets it at so slight an
             // angle that the instant itself won't settle.)
-            if v.abs() <= 1e-12 {
+            if v.abs() <= tol::ROUNDOFF_FINE {
                 return Some((t, on));
             }
             let slope = match (at(t + h, on), at(t - h, on)) {
@@ -4852,7 +4890,7 @@ impl Gen<'_> {
                     return None;
                 }
             };
-            if !(slope.abs() > 1e-300) {
+            if !(slope.abs() > tol::TINY) {
                 why("the link runs along the roof", t);
                 return None;
             }
@@ -5177,7 +5215,13 @@ impl Gen<'_> {
             // the crossing comes to the node the contact crosses itself beside it, over less of
             // the slices than is worth a stretch of its own, and the run, a hair past the
             // node, stands in for the contact's other branch.)
-            let slack = |edge: bool| if edge { -0.1 * self.dt } else { 1e-6 * self.dt };
+            let slack = |edge: bool| {
+                if edge {
+                    -0.1 * self.dt
+                } else {
+                    tol::REL_POINT * self.dt
+                }
+            };
             let run_first = matches!(chain.links[j], Link::Edge(_));
             if (node.t - before.1) * came <= slack(run_first)
                 || (after.1 - node.t) * goes <= slack(!run_first)
@@ -5187,8 +5231,9 @@ impl Gen<'_> {
         }
         let cut0 = self.cut_at(roof, c, chain.links[0], from.2[0])?;
         let cut1 = self.cut_at(roof, c, chain.links[k - 1], from.2[1])?;
-        let runs = (cut0.0 - joints[0].t(false)) * chain.out[0] > 1e-6 * self.dt
-            && (cut1.0 - joints[joints.len() - 1].t(true)) * chain.out[1] > 1e-6 * self.dt;
+        let runs = (cut0.0 - joints[0].t(false)) * chain.out[0] > tol::REL_POINT * self.dt
+            && (cut1.0 - joints[joints.len() - 1].t(true)) * chain.out[1]
+                > tol::REL_POINT * self.dt;
         runs.then_some((c, joints, [cut0, cut1]))
     }
 
@@ -5225,7 +5270,7 @@ impl Gen<'_> {
         let mut rows = vec![from.clone()];
         for (dir, end) in [(1.0, hi), (-1.0, lo)] {
             let (mut row, mut h) = (from.clone(), step);
-            while (end - row.0) * dir > 1e-12 * step {
+            while (end - row.0) * dir > tol::REL_FINE * step {
                 let cn = if (end - row.0) * dir <= h {
                     end
                 } else {
@@ -5239,7 +5284,7 @@ impl Gen<'_> {
                     }
                     None => {
                         h *= 0.5;
-                        if h < 1e-9 * (hi - lo) {
+                        if h < tol::REL * (hi - lo) {
                             break;
                         }
                     }
@@ -5379,7 +5424,7 @@ impl Gen<'_> {
                 eprintln!("generated cut: an outline {}", told(p));
             }
         }
-        let tol = 1e-7 * range;
+        let tol = tol::REL_CONFUSION * range;
         // The outline before the first of them and after the last, where those stop within
         // reach of the target: found a little beyond where they stop.
         let near = |row: &Row| {
@@ -5405,7 +5450,7 @@ impl Gen<'_> {
                 if (stop - if end == 0 { all.0 } else { all.1 }).abs() <= tol || !near(at_end) {
                     break;
                 }
-                let fresh = [1e-3, 4e-3, 1.6e-2].into_iter().find_map(|share| {
+                let fresh = FRESH.into_iter().find_map(|share| {
                     let cm = stop + out * share * range;
                     let (ch, cut) =
                         self.outline(roof, cm, &self.full_chains(cm, &like.links, like.about))?;
@@ -5541,13 +5586,13 @@ impl Gen<'_> {
                             ..node.chain.clone()
                         };
                         let rows = self.rows_under(roof, &chain, &(nrow.0, joints, nrow.2), all);
-                        if debug && rows[rows.len() - 1].0 - rows[0].0 <= 1e-6 * range {
+                        if debug && rows[rows.len() - 1].0 - rows[0].0 <= tol::REL_POINT * range {
                             eprintln!(
                                 "generated cut: with the crossing of {:?} at joint {jn}, {:?} isn't carried from slice {x:.6}",
                                 cross.chain.links, node.chain.links
                             );
                         }
-                        if rows[rows.len() - 1].0 - rows[0].0 > 1e-6 * range {
+                        if rows[rows.len() - 1].0 - rows[0].0 > tol::REL_POINT * range {
                             let p = Piece {
                                 chain,
                                 rows,
@@ -5588,7 +5633,7 @@ impl Gen<'_> {
             let hand = match (fail_a, fail_b) {
                 (true, false) => Some((la, la)),
                 (false, true) => Some((lb, lb)),
-                (true, true) if (la - lb).abs() <= 1e-6 * range => Some((la, lb)),
+                (true, true) if (la - lb).abs() <= tol::REL_POINT * range => Some((la, lb)),
                 (true, true) => {
                     // Both stop short of the other: the slice between is one's (they overlap
                     // there, and the other's stop is where they hand over), or neither's: a
@@ -5711,8 +5756,8 @@ impl Gen<'_> {
                     .fold(0.0, f64::max)
             };
             let (ua, ub) = unmatched(&a.chain.links, &b.chain.links);
-            if long(a, hand.0, &ua).max(long(b, hand.1, &ub)) > 1e-5 * self.tool.size {
-                let fresh = [1e-3, 4e-3, 1.6e-2]
+            if long(a, hand.0, &ua).max(long(b, hand.1, &ub)) > LINK_LONG * self.tool.size {
+                let fresh = FRESH
                     .into_iter()
                     .flat_map(|share| [hand.0 - share * range, hand.1 + share * range])
                     .find_map(|cm| {
@@ -5752,7 +5797,7 @@ impl Gen<'_> {
         // it would have been, is none.)
         let mut i = 1;
         while i + 1 < pieces.len() {
-            if hands[i].0 - hands[i - 1].1 <= 1e-9 * range
+            if hands[i].0 - hands[i - 1].1 <= tol::REL * range
                 && hands[i - 1].1 - hands[i].0 <= 1e-5 * range
             {
                 hands[i - 1] = (hands[i - 1].0, hands[i].1);
@@ -5874,7 +5919,7 @@ impl Gen<'_> {
                         (Some(a), Some(b)) => (a - b).norm(),
                         _ => f64::INFINITY,
                     };
-                    if long > 1e-5 * self.tool.size {
+                    if long > LINK_LONG * self.tool.size {
                         if debug {
                             eprintln!(
                                 "generated cut: declined: where the outline {:?} meets the next in slice {:.6} its link {l} ({:?}), which the other lacks, is {long:.3e} long",
@@ -5993,8 +6038,8 @@ fn two_turns(steps: &[RigidStep]) -> Option<(Axis, Axis)> {
     else {
         return None;
     };
-    let turning = (a1 - a0).abs() > 1e-9 && (b1 - b0).abs() > 1e-9;
-    let apart = a.dir.cross(&b.dir).norm() > 1e-6;
+    let turning = (a1 - a0).abs() > tol::ANGULAR && (b1 - b0).abs() > tol::ANGULAR;
+    let apart = a.dir.cross(&b.dir).norm() > tol::ANGULAR_POINT;
     (turning && apart).then_some((*a, *b))
 }
 
@@ -6091,8 +6136,8 @@ pub(super) fn cut(
     // target turns a whole number of turns in all: (how many times, the turn about the target's
     // axis from one to the next).
     let turns = (a1 - a0).abs() / TAU;
-    let whole = |x: f64| (x - x.round()).abs() < 1e-9;
-    let repeats = (turns >= 2.0 - 1e-9 && whole(turns) && whole((b1 - b0).abs() / TAU))
+    let whole = |x: f64| (x - x.round()).abs() < tol::ROUNDOFF;
+    let repeats = (turns >= 2.0 - tol::ROUNDOFF && whole(turns) && whole((b1 - b0).abs() / TAU))
         .then(|| (turns.round() as usize, (b1 - b0) / turns.round()));
     let defl = 2e-4 * tsize;
     let dist = MeshDistance::new(&tb, defl)?;
@@ -6194,7 +6239,7 @@ pub(super) fn cut(
             .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), c| {
                 (l.min(c), h.max(c))
             });
-        if !(hi - lo > 1e-6 * tsize) {
+        if !(hi - lo > tol::REL_POINT * tsize) {
             continue;
         }
         let pad = 0.02 * (hi - lo);
@@ -6780,7 +6825,8 @@ pub(super) fn cut(
             [turns, copies - turns].iter().all(|&j| {
                 let m = about(j);
                 points.par_iter().all(|p| {
-                    classifier.classify(&m.point(p), 1e-6 * size) == crate::PointClass::Outside
+                    classifier.classify(&m.point(p), tol::REL_POINT * size)
+                        == crate::PointClass::Outside
                 })
             })
         };
@@ -7015,7 +7061,7 @@ fn sector_pattern(
     for id in temp {
         k.release(id);
     }
-    let joined = super::pattern::pattern_faces(&sb, o, z, n, pitch, 1e-6 * size.max(1.0));
+    let joined = super::pattern::pattern_faces(&sb, o, z, n, pitch, tol::REL_POINT * size.max(1.0));
     let Some(super::pattern::Patterned { body, from, copies }) = joined else {
         if debug {
             eprintln!("generated cut: the sector's copies don't join");

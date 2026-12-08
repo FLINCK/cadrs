@@ -470,7 +470,7 @@ impl Parser {
     }
 
     fn atom(&mut self) -> CqResult<Selector> {
-        const TOL: f64 = 1e-4;
+        const TOL: f64 = super::CQ_TOL;
         match self.peek().cloned() {
             Some(Tok::Op(op)) => {
                 self.at += 1;

@@ -397,7 +397,7 @@ pub fn fit_edge_ends(b: &mut Body) {
             continue;
         }
         let curve = match &e.curve {
-            Curve::Line { .. } if (e.t[1] - e.t[0]).abs() > 1e-300 && (p1 - p0).norm() > 0.0 => {
+            Curve::Line { .. } if (e.t[1] - e.t[0]).abs() > tol::TINY && (p1 - p0).norm() > 0.0 => {
                 let d = (p1 - p0) / (e.t[1] - e.t[0]);
                 Some(Curve::Line {
                     o: p0 - d * e.t[0],
@@ -959,7 +959,7 @@ fn reproject(b: &Body, fi: usize, s: &Surface) -> Option<Vec<Vec<Coedge>>> {
             let a = prev.pc.point(co_range(pe, prev.fwd).1);
             let z = next.pc.point(co_range(ne, next.fwd).0);
             let (ts, te) = co_range(e, out[k].fwd);
-            if (te - ts).abs() < 1e-300 {
+            if (te - ts).abs() < tol::TINY {
                 continue;
             }
             let d = (z - a) / (te - ts);
@@ -1219,7 +1219,7 @@ pub fn reintersect_spline_edges(b: &mut Body) -> usize {
                     let q = ed.curve.point(ed.mid_t());
                     let other = surfs.iter().copied().find(|&f| {
                         super::ssi::sdist(&b.faces[f].surf, &q).abs()
-                            > 1e-9 * (1.0 + q.coords.norm())
+                            > tol::REL * (1.0 + q.coords.norm())
                     })?;
                     Some((e, other))
                 })
@@ -1237,12 +1237,12 @@ pub fn reintersect_spline_edges(b: &mut Body) -> usize {
                     return false;
                 };
                 let slope = g.dot(&d1);
-                if slope.abs() < 1e-12 * d1.norm() {
+                if slope.abs() < tol::DEGENERATE * d1.norm() {
                     return false;
                 }
                 let dt = -super::ssi::sdist(s, &q) / slope;
                 t += dt;
-                if dt.abs() < 1e-15 * (1.0 + t.abs()) {
+                if dt.abs() < tol::STALL * (1.0 + t.abs()) {
                     break;
                 }
             }
@@ -1253,6 +1253,7 @@ pub fn reintersect_spline_edges(b: &mut Body) -> usize {
             if along(&mut x) {
                 break;
             }
+            // Damping, so fewer than three independent gradients still solve.
             let mut m = nalgebra::Matrix3::<f64>::identity() * 1e-12;
             let mut r = V3::zeros();
             for &f in &surfs {
@@ -1265,7 +1266,7 @@ pub fn reintersect_spline_edges(b: &mut Body) -> usize {
             }
             let Some(dx) = m.lu().solve(&r) else { break };
             x += dx;
-            if dx.norm() < 1e-14 * (1.0 + x.coords.norm()) {
+            if dx.norm() < tol::EXACT * (1.0 + x.coords.norm()) {
                 break;
             }
         }
@@ -1287,7 +1288,7 @@ pub fn reintersect_spline_edges(b: &mut Body) -> usize {
                 surfs.len()
             );
         }
-        if miss > 1e-9 * scale || moved > 0.25 * reach || moved < 1e-12 * scale {
+        if miss > tol::REL * scale || moved > 0.25 * reach || moved < tol::REL_FINE * scale {
             continue;
         }
         tent.insert(v, x);
@@ -1326,6 +1327,7 @@ pub fn reintersect_spline_edges(b: &mut Body) -> usize {
                     hint = Some((u, v));
                     (u0, u1, v0, v1) = (u0.min(u), u1.max(u), v0.min(v), v1.max(v));
                 }
+                // (The 1e-6 widens a box of no width.)
                 let (pu, pv) = (0.25 * (u1 - u0) + 1e-6, 0.25 * (v1 - v0) + 1e-6);
                 ((u0 - pu, u1 + pu), (v0 - pv, v1 + pv))
             };
@@ -1344,7 +1346,7 @@ pub fn reintersect_spline_edges(b: &mut Body) -> usize {
                     .fold(0.0, f64::max)
             };
             let file_off = off(&ed.curve, t0, t1);
-            let near = 1e-9 * (1.0 + p0.coords.norm());
+            let near = tol::REL * (1.0 + p0.coords.norm());
             if file_off <= near {
                 return None;
             }
@@ -1367,7 +1369,8 @@ pub fn reintersect_spline_edges(b: &mut Body) -> usize {
             for (i, a) in splines.iter().enumerate() {
                 for (j, b) in splines.iter().enumerate() {
                     if i / 2 == j / 2
-                        || (a.point(a.range().1) - b.point(b.range().0)).norm() > 1e-6 * len
+                        || (a.point(a.range().1) - b.point(b.range().0)).norm()
+                            > tol::REL_POINT * len
                     {
                         continue;
                     }
@@ -1476,7 +1479,7 @@ pub fn reintersect_spline_edges(b: &mut Body) -> usize {
                     }
                     let dt = (x - q).dot(&d1) / l;
                     t += dt;
-                    if dt.abs() < 1e-15 * (1.0 + t.abs()) {
+                    if dt.abs() < tol::STALL * (1.0 + t.abs()) {
                         break;
                     }
                 }

@@ -369,7 +369,10 @@ fn curve_on_surface(uv: &NurbsCurve, s: &NurbsSurface) -> NurbsCurve {
         && s.dv == 1
         && s.cps.len() == 2
         && s.cps[0].len() == 2
-        && s.cps.iter().flatten().all(|h| (h.w - 1.0).abs() < 1e-14)
+        && s.cps
+            .iter()
+            .flatten()
+            .all(|h| (h.w - 1.0).abs() < tol::EXACT)
         && {
             let c = |i: usize, j: usize| s.cps[i][j].xyz();
             (c(1, 1) - c(1, 0) - c(0, 1) + c(0, 0)).norm() < tol::REL_FINE * (1.0 + c(0, 0).norm())

@@ -6,6 +6,7 @@ mod meta_common;
 mod smlib_common;
 mod springrep_port;
 
+mod affine_maps;
 mod analytic_blocks;
 mod ball_pass;
 mod basics;
@@ -101,6 +102,7 @@ mod swept_cut_corpus;
 mod swept_exact;
 mod tess_quality;
 mod thicken_parity;
+mod tolerance_literals;
 mod usd_brep_files;
 mod validity;
 mod variable_fillet;

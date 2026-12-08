@@ -46,11 +46,30 @@ mod fan;
 mod seam;
 use fan::{Fan, FanPlan, fan_corner, fan_face};
 
+/// A solve along the spine has converged when its residual is under this times the scale (1
+/// plus the coordinates and radius, mm).
+const SOLVED: f64 = tol::REL_TIGHT;
+/// [`SOLVED`] for residuals of balls solved directly, which settle to about this.
+const SOLVED_FINE: f64 = 1e-11;
+/// The first step of a bracket along the spine, a fraction of the radius.
+const BRACKET: f64 = 1e-3;
+/// A mitre ending short of its rail (u = 1) by more than this fraction doesn't reach it.
+const RAIL_SHORT: f64 = 1e-4;
+/// Whether unit tangents `a` (arriving) and `b` (leaving) meet smoothly: at an angle under
+/// [`tol::TANGENT`].
+fn meet_smoothly(a: &V3, b: &V3) -> bool {
+    a.dot(b) > 0.0 && a.cross(b).norm() < tol::TANGENT
+}
+/// A step in the mitre's (t1, u1) plane this short is none.
+const NO_STEP: f64 = tol::STALL;
+
 /// A hair, a fraction of the radius (plus one): how near a crossing found again to the strip's
 /// own start, or an edge's end, still counts as there. Well past a point's tolerance (a
 /// crossing found again a hair off moves its contact 1e-5 of the radius or so), well short of
 /// any piece of strip worth building.
 const HAIR: f64 = 1e-4;
+/// The fraction of an arc from its end at which its direction there is taken.
+const ARC_DIR: f64 = 1e-4;
 
 /// A traced strip's steps along its spine, as a fraction of the radius: a contact moves about as
 /// far as the spine does (more round a tight turn), so a quarter radius a step misses no face a
@@ -496,7 +515,7 @@ impl EdgeFillet {
     /// ball the roll from the middle can't reach is taken as it is.)
     fn on_the_rail(&self, b: &Body, t: f64, ball: &Ball, k: usize) -> bool {
         self.ball_from(b, &self.mid, self.tm, t)
-            .is_none_or(|r| (r.q[k].p - ball.q[k].p).norm() <= 1e-4 * (1.0 + self.r()))
+            .is_none_or(|r| (r.q[k].p - ball.q[k].p).norm() <= HAIR * (1.0 + self.r()))
     }
 
     /// Bisected between balls `a` (spine parameter, ball) where `keep` holds and `z` where it
@@ -921,6 +940,7 @@ fn edge_fillet(
     let theta = (0..=8)
         .filter_map(|i| wedge(b, &ef, ed.t[0] + (ed.t[1] - ed.t[0]) * i as f64 / 8.0).map(|w| w.2))
         .fold(std::f64::consts::PI, f64::min);
+    // The floor keeps a nearly flat wedge's reach finite.
     ef.reach = ef.reach.max(2.0 * rr / (theta / 2.0).tan().max(1e-3) + rr);
     ef.mid = ef.ball(b, tm, None).ok_or_else(|| too_large(NO_BALL))?;
     // The centre on the side the faces' normals say (inside a convex edge, outside a concave
@@ -1003,7 +1023,9 @@ fn folded_centres(b: &Body, ef: &EdgeFillet) -> Option<P3> {
             .filter_map(|w| {
                 let ((ta, ca), (tb, cb)) = (w[0]?, w[1]?);
                 let s = cb - ca;
-                Some(s.dot(&ed.curve.tangent(0.5 * (ta + tb)).normalize()) / s.norm().max(1e-300))
+                Some(
+                    s.dot(&ed.curve.tangent(0.5 * (ta + tb)).normalize()) / s.norm().max(tol::TINY),
+                )
             })
             .fold(f64::INFINITY, f64::min);
         format!(
@@ -1023,7 +1045,7 @@ fn folded_centres(b: &Body, ef: &EdgeFillet) -> Option<P3> {
         // offset p + D of a curve turns back where its curvature κ and principal normal N have
         // κ (D · N) > 1. (Not at a corner of the edge, where the centres jump back too: that's
         // where the strips either side meet and are trimmed, as round any convex corner.)
-        if step.dot(&along) >= -1e-9 * (len + step.norm()) {
+        if step.dot(&along) >= -tol::REL * (len + step.norm()) {
             continue;
         }
         let d = [ca - ed.point(ta), cb - ed.point(tb)];
@@ -1740,6 +1762,7 @@ fn rim_corners(b: &Body, edges: &[RadiusLaw]) -> Vec<RimCorner> {
         let mut solved = false;
         for _ in 0..50 {
             let f = [g1.dist(&c) + sg * r, g2.dist(&c) + sg * r];
+            // Two distances solved to near double precision of the scale.
             if f[0].abs().max(f[1].abs()) <= 1e-13 * (1.0 + r + c.coords.abs().max()) {
                 solved = true;
                 break;
@@ -2079,21 +2102,21 @@ fn square_end(b: &Body, ef: &EdgeFillet, j: usize) -> Result<End> {
     let lost = || failed("end", "the fillet's ball doesn't reach its square end");
     let ball = ef.ball_from(b, &ef.mid, ef.tm, te).ok_or_else(lost)?;
     let sc = 1.0 + vp.coords.abs().max() + ef.r();
-    let h = 1e-3 * ef.r() / ef.spine.curve.d2(te).1.norm().max(tol::DEGENERATE);
+    let h = BRACKET * ef.r() / ef.spine.curve.d2(te).1.norm().max(tol::DEGENERATE);
     let mut t = [te; 2];
     let mut balls = [ball; 2];
     for k in 0..2 {
         let f = |bl: &Ball| (bl.q[k].p - vp).dot(&n);
         let (mut ta, mut ba) = (te, ball);
         let mut fa = f(&ba);
-        if fa.abs() > 1e-11 * sc {
+        if fa.abs() > SOLVED_FINE * sc {
             let mut tb = te + h;
             let mut bb = ef
                 .ball(b, tb, Some([ba.q[0].uv, ba.q[1].uv]))
                 .ok_or_else(lost)?;
             let mut fb = f(&bb);
             for _ in 0..60 {
-                if fb.abs() < 1e-11 * sc {
+                if fb.abs() < SOLVED_FINE * sc {
                     break;
                 }
                 if (fb - fa).abs() < tol::TINY {
@@ -2569,7 +2592,7 @@ fn welds(b: &Body, efs: &mut [EdgeFillet], rim_verts: &[usize]) -> Result<Vec<We
                             Surface::Plane { f: fr } if f != face => {
                                 let n = fr.x.cross(&fr.y).normalize()
                                     * if b.faces[f].sense { 1.0 } else { -1.0 };
-                                -n.dot(&(pc - fr.o)) < a.r() * (1.0 - 1e-6)
+                                -n.dot(&(pc - fr.o)) < a.r() * (1.0 - tol::REL_POINT)
                             }
                             _ => false,
                         })
@@ -2888,6 +2911,7 @@ fn first_contact(b: &Body, ef: &EdgeFillet, k: usize, x: Exit) -> Exit {
         let tv = ef.spine.param_of(&p, hi);
         if let Some(bl) = ef
             .ball_from(b, &hi_ball, hi, tv)
+            // Far inside the bisection's tolerance: the contact is the vertex itself.
             .filter(|bl| (bl.q[k].p - p).norm() < 1e-3 * tol)
         {
             return Exit {
@@ -3279,6 +3303,7 @@ fn rail_rail_bridge(p0: P2, d0: V2, p1: P2, d1: V2, n: usize) -> (Vec<P2>, bool)
         let m = p0 + a * t0;
         // As far from both: a circular arc, its weight the cosine of the chord's angle to the
         // tangent.
+        // Equal within this fraction of the distance: the arc's tangents are symmetric.
         let circular = (t0 + t1).abs() < 1e-8 * (1.0 + dist);
         let w = if circular { a.dot(&chord) / dist } else { 1.0 };
         let pts = ss
@@ -3882,7 +3907,8 @@ fn mitre_marching(
     let mut f_bad: Option<f64> = None;
     let mut side = 0i32;
     for _ in 0..60 {
-        if (t_bad - t_good).abs() <= 1e-15 * (1.0 + t_good.abs() + (t1e - t1s).abs()) {
+        // The bracket at double precision of the parameters.
+        if (t_bad - t_good).abs() <= tol::STALL * (1.0 + t_good.abs() + (t1e - t1s).abs()) {
             break;
         }
         let tm = match f_bad {
@@ -3914,7 +3940,8 @@ fn mitre_marching(
             }
             side = -1;
         }
-        if good_end.0.max(good_end.2) - 1.0 > -1e-14 {
+        // On the rail but for round-off.
+        if good_end.0.max(good_end.2) - 1.0 > -tol::EXACT {
             break;
         }
     }
@@ -3923,7 +3950,7 @@ fn mitre_marching(
     // past the turn: traced on as a curve in (t1, u1) instead, each step predicted along the
     // curve and corrected across it, to where it reaches a rail.
     let mut traced: Option<Vec<MitrePt>> = None;
-    if good_end.0.max(good_end.2) < 1.0 - 1e-4 && marched.len() >= 2 {
+    if good_end.0.max(good_end.2) < 1.0 - RAIL_SHORT && marched.len() >= 2 {
         traced = mitre_past_turn(
             &marched,
             t1e - t1s,
@@ -3948,7 +3975,7 @@ fn mitre_marching(
     }
     let (u1, end_p, u2, bl1, t1q) = good_end;
     debug(|| format!("vertex {v}: mitre ends at t1 {t1q}: u1 {u1}, u2 {u2}"));
-    if u1.max(u2) < 1.0 - 1e-4 {
+    if u1.max(u2) < 1.0 - RAIL_SHORT {
         return Err(unsupported(
             "a mitre that turns back before it reaches a rail",
         ));
@@ -4001,11 +4028,11 @@ fn mitre_marching(
             let d0 = off(&p0);
             // (The ball's contacts are on their faces to about 1e-12, which no step along the
             // rail removes.)
-            if d0.norm() <= 1e-10 * scale {
+            if d0.norm() <= SOLVED * scale {
                 done = true;
                 break;
             }
-            let h = 1e-6 * (1.0 + t.abs() + (t1e - t1s).abs());
+            let h = tol::DIFF_STEP * (1.0 + t.abs() + (t1e - t1s).abs());
             let Some(bh) = s1.ball_from(b, &bl, t, t + h) else {
                 break;
             };
@@ -4013,7 +4040,7 @@ fn mitre_marching(
             // The rail's step that cancels the offset across it (the edge crossed at an angle).
             let et = ed.curve.tangent(ed.curve.closest(&p0, lo, hi)).normalize();
             let along = dir - et * dir.dot(&et);
-            if along.norm_squared() <= 1e-12 * dir.norm_squared() {
+            if along.norm_squared() <= tol::REL_FINE * dir.norm_squared() {
                 break;
             }
             let dt = -d0.dot(&along) / along.norm_squared();
@@ -4274,7 +4301,7 @@ fn rail_cross(
     let sc = 1.0 + ba.c.coords.abs().max() + a.r();
     for _ in 0..60 {
         let r = ba.q[ka].p - bb.q[kb].p;
-        if r.norm() < 1e-10 * sc {
+        if r.norm() < SOLVED * sc {
             return Some((ta, ba, tb, bb));
         }
         // The rails' directions: the balls' contacts' velocities (blends card 1).
@@ -4990,7 +5017,7 @@ fn patch_corner(
             .find(|x| {
                 x.1.q
                     .iter()
-                    .any(|q| (q.p - end).norm() < 1e-6 * (1.0 + ef.r()))
+                    .any(|q| (q.p - end).norm() < tol::REL_POINT * (1.0 + ef.r()))
             })
             .copied()
         else {
@@ -5525,6 +5552,7 @@ fn end_chain(b: &Body, ef: &EdgeFillet, j: usize, exits: &[Exit; 2]) -> Result<V
     // well over 1; on the arc to 1, up to how far the point is out of the section's plane).
     let on_strip = |m: &Mark| {
         (-tol::REL_POINT..=1.0 + tol::REL_POINT).contains(&m.w)
+            // The slack for the point's distance out of the section's plane.
             && (m.w + m.ball.frac(1, &m.p) - 1.0).abs() < 1e-2
     };
     for _ in 0..edges.len() + 8 {
@@ -5971,7 +5999,7 @@ fn first_roll(
                 // (Not the crossing the strip starts at, found again a hair off: where the rail
                 // runs nearly along the edge it rolled over, its contact hardly moved.)
                 if !(t > lo + tol::REL * span && t < hi - tol::REL * span)
-                    || (t - t0).abs() < 1e-6 * whole
+                    || (t - t0).abs() < tol::REL_POINT * whole
                     || (ball.q[k].p - from.q[k].p).norm() < HAIR * (1.0 + ef.r())
                 {
                     continue;
@@ -6273,7 +6301,7 @@ fn pieces_of(
             ed.curve.tangent(ed.t[0]).normalize(),
             ed.curve.tangent(ed.t[1]).normalize(),
         );
-        if d0.dot(&d1) < 1.0 - 1e-7 && base.law.is_none() {
+        if !meet_smoothly(&d0, &d1) && base.law.is_none() {
             debug(|| format!("edge {e}: closed with a corner at its vertex: opened there"));
             // (Its spine open too: running straight on past the corner each way, not round.)
             return Ok(vec![(
@@ -6909,7 +6937,7 @@ fn plan(
                 let (da, db) = (away(ea.e, ja), away(eb.e, jb));
                 if (ea.k[0] < 0.0) != (eb.k[0] < 0.0) {
                     // At an angle at a vertex of three edges: a mixed corner.
-                    if all.len() != 3 || da.dot(&-db) > 1.0 - 1e-7 {
+                    if all.len() != 3 || meet_smoothly(&da, &-db) {
                         return Err(unsupported("a convex and a concave fillet meeting"));
                     }
                     let third = all
@@ -6948,7 +6976,7 @@ fn plan(
                     knees.push(kn);
                     continue;
                 }
-                if da.dot(&-db) < 1.0 - 1e-7 {
+                if !meet_smoothly(&da, &-db) {
                     if ends_here != 3 {
                         debug(|| {
                             format!(
@@ -7485,10 +7513,10 @@ fn march_on(b: &Body, ef: &EdgeFillet, a: &Mark, z: &Mark, g: &Face) -> Result<V
         let sc = 1.0 + ball.c.coords.abs().max() + r;
         // On the face already (a face holding the strip's lines, as a plane holds a cylinder's
         // rulings): there, not a step on (the steps would add up past the end).
-        if ga.abs() < 1e-10 * sc {
+        if ga.abs() < SOLVED * sc {
             return Ok((ta, ba));
         }
-        let h = 1e-3 * r / ef.spine.curve.d2(ta).1.norm().max(tol::DEGENERATE);
+        let h = BRACKET * r / ef.spine.curve.d2(ta).1.norm().max(tol::DEGENERATE);
         let mut tb = ta + h;
         let mut bb = ef
             .ball(b, tb, Some([ba.q[0].uv, ba.q[1].uv]))
@@ -7496,7 +7524,8 @@ fn march_on(b: &Body, ef: &EdgeFillet, a: &Mark, z: &Mark, g: &Face) -> Result<V
         let mut gb = sd(&bb.arc_point(w));
         for _ in 0..60 {
             let stalled = (tb - ta).abs() <= tol::REL_FINE * (1.0 + tb.abs());
-            if gb.abs() < 1e-10 * sc || (stalled && gb.abs() < 1e-8 * sc) {
+            // A stalled bracket takes a residual a hundred times coarser.
+            if gb.abs() < SOLVED * sc || (stalled && gb.abs() < 1e-8 * sc) {
                 return Ok((tb, bb));
             }
             if (gb - ga).abs() < tol::TINY || stalled {
@@ -7607,6 +7636,7 @@ fn trace_cut(
         }
         // The curve's tangent in the plane: across the gradient of the distance there.
         let grad = |t: f64, w: f64, ball: &Ball| -> Option<(f64, f64, f64)> {
+            // (Difference steps a hundred-thousandth of the radius, and of w's range.)
             let (et, ew) = (1e-5 * r / lt(t), 1e-5);
             let (g0, _) = at(t, w, ball, t)?;
             let (gt, _) = at(t + et, w, ball, t)?;
@@ -7630,6 +7660,7 @@ fn trace_cut(
         }
         // A step, corrected back on to the curve (Newton along the gradient).
         let mut done = None;
+        // (No step under a thousandth of the radius.)
         'shrink: while h >= 1e-3 * r {
             let (mut tn, mut wn) = (t + h * tau.0 / lt(t), w + h * tau.1 / lw);
             let mut bn = ball;
@@ -7640,8 +7671,8 @@ fn trace_cut(
                     continue 'shrink;
                 };
                 (bn, tf) = (bl, tn);
-                if g.abs() < 1e-10 * sc {
-                    if !(-1e-9..=1.0 + 1e-9).contains(&wn)
+                if g.abs() < SOLVED * sc {
+                    if !(-tol::REL..=1.0 + tol::REL).contains(&wn)
                         || (tn - t).abs() * lt(t) > 2.0 * h
                         || (wn - w).abs() * lw > 2.0 * h
                     {
@@ -7819,6 +7850,7 @@ fn build_strip(
             let fresh: Vec<f64> = bad
                 .iter()
                 .copied()
+                // Stations within this fraction of the span of a kink are the kink's.
                 .filter(|t| !kinks.iter().any(|k| (k - t).abs() < 1e-5 * span))
                 .collect();
             if fresh.is_empty() {
@@ -8252,7 +8284,14 @@ fn quick_fit(s: &Surface, c: &Curve, t0: f64, t1: f64, pieces: &[f64], k: usize)
             if d.is_nan() { f64::INFINITY } else { d }
         })
         .fold(0.0, f64::max);
-    (gap <= 1.5 * off + 1e-6 * (1.0 + size)).then_some(pc)
+    pcurve_close_enough(gap, off, size).then_some(pc)
+}
+
+/// Whether a p-curve whose image misses its curve by `gap` at most is kept, the curve lying
+/// `off` off the surface itself and `size` from the origin: as close as the curve allows, to the
+/// merge level of the size. One rule for fitted and given p-curves.
+fn pcurve_close_enough(gap: f64, off: f64, size: f64) -> bool {
+    gap <= 1.5 * off + tol::REL_POINT * (1.0 + size)
 }
 
 /// A p-curve the strip gives for curve `c` on [t0, t1] on `s`, brought into the face's chart
@@ -8274,15 +8313,16 @@ fn given_pcurve(
         .abs()
         .max()
         .max(c.point(t1).coords.abs().max());
-    let gap = (0..=N)
-        .map(|i| {
-            let t = t0 + (t1 - t0) * i as f64 / N as f64;
-            let uv = pc.point(t);
-            let d = (s.eval(uv.x, uv.y) - c.point(t)).norm();
-            if d.is_nan() { f64::INFINITY } else { d }
-        })
-        .fold(0.0, f64::max);
-    (gap <= 1e-5 * (1.0 + size)).then_some(pc)
+    let (mut gap, mut off) = (0.0f64, 0.0f64);
+    for i in 0..=N {
+        let t = t0 + (t1 - t0) * i as f64 / N as f64;
+        let (uv, p) = (pc.point(t), c.point(t));
+        let d = (s.eval(uv.x, uv.y) - p).norm();
+        gap = gap.max(if d.is_nan() { f64::INFINITY } else { d });
+        let (u, v) = s.project(&p, Some((uv.x, uv.y)));
+        off = off.max((s.eval(u, v) - p).norm());
+    }
+    pcurve_close_enough(gap, off, size).then_some(pc)
 }
 
 /// The arcs of a face's loops (for [`split_face`]).
@@ -8342,12 +8382,12 @@ fn one_chart_loop(arcs: &mut [Arc], periods: [Option<f64>; 2]) {
         // at the vertex, a seam's own other coedge only when nothing else starts there, and of
         // two starting at the same point (a vertex the loop passes twice) the one turning most
         // to the left (the face's material is on the left).
-        let din = end - arcs[cur].uv_at(1.0 - 1e-4);
+        let din = end - arcs[cur].uv_at(1.0 - ARC_DIR);
         let key = |k: usize| {
             let s = arcs[k].uv_at(0.0);
             let (du, dv) = (end.x - s.x, end.y - s.y);
             let d = (du - shift(du, periods[0])).hypot(dv - shift(dv, periods[1]));
-            let dep = arcs[k].uv_at(1e-4) - s;
+            let dep = arcs[k].uv_at(ARC_DIR) - s;
             (
                 arcs[k].edge == arcs[cur].edge,
                 (d / tol::REL_POINT).round(),
@@ -8785,6 +8825,7 @@ fn section_cut(
                 let (p, su, sv) = f.surf.d1(uv.x, uv.y);
                 let g = (p - o).dot(n);
                 let grad = V2::new(su.dot(n), sv.dot(n));
+                // The foot's distance at near double precision of the scale.
                 if g.abs() < 1e-13 * sc || grad.norm_squared() < tol::TINY {
                     break;
                 }
@@ -9492,8 +9533,8 @@ fn trace_to(
             // Going on the way it came.
             None if let Some(hd) = head => ((pp - pm) * tan.0 + (pwp - pwm) * tan.1).dot(&hd) < 0.0,
             // From a rail the curve goes onto the strip (unless it runs along the rail).
-            None if a.w <= tol::ROUNDOFF && tan.1.abs() > 1e-3 => tan.1 < 0.0,
-            None if a.w >= 1.0 - tol::ROUNDOFF && tan.1.abs() > 1e-3 => tan.1 > 0.0,
+            None if a.w <= tol::ROUNDOFF && tan.1.abs() > tol::TANGENT => tan.1 < 0.0,
+            None if a.w >= 1.0 - tol::ROUNDOFF && tan.1.abs() > tol::TANGENT => tan.1 > 0.0,
             None => tan.0 * to_end.0 + tan.1 * to_end.1 < 0.0,
         };
         if flip {
@@ -9516,7 +9557,7 @@ fn trace_to(
                 let (f0, x, p) = eval(tn, wn, &cur, tc).ok_or_else(lost)?;
                 cur = x;
                 tc = tn;
-                if f0.abs() < 1e-10 * (1.0 + r + p.coords.abs().max()) {
+                if f0.abs() < SOLVED * (1.0 + r + p.coords.abs().max()) {
                     ok = Some((tn, wn, x, p));
                     break;
                 }
@@ -9527,6 +9568,7 @@ fn trace_to(
             match ok {
                 Some(x)
                     if dir.is_none_or(|dp| tan.0 * dp.0 + tan.1 * dp.1 > 0.996)
+                        // A step shrunk to this fraction of the largest is taken anyway.
                         || h < 1e-3 * hmax =>
                 {
                     accepted = Some(x);
@@ -9584,7 +9626,7 @@ fn trace_to(
                 for _ in 0..8 {
                     let (f0, xb, pp) = eval(tc, wc, &cur, tb).ok_or_else(lost)?;
                     (cur, tb, pc) = (xb, tc, pp);
-                    if f0.abs() < 1e-11 * (1.0 + r + pp.coords.abs().max()) {
+                    if f0.abs() < SOLVED_FINE * (1.0 + r + pp.coords.abs().max()) {
                         break;
                     }
                     let k = f0 / (gn * gn);
@@ -9688,7 +9730,15 @@ fn cliff(
         // its box's side the projection would stop at).
         let grown = grown_face(&b.faces[g]);
         let face = grown.as_ref().unwrap_or(&b.faces[g]);
-        let pts = trace(b, ef, face, &ma, &mz)?;
+        // (From its other end where it starts at a pinch, the face's surface tangent to the
+        // strip there: no way along the cut to start with.)
+        let pts = if a.w == Some((1 - k) as f64) {
+            let mut pts = trace(b, ef, face, &mz, &ma)?;
+            pts.reverse();
+            pts
+        } else {
+            trace(b, ef, face, &ma, &mz)?
+        };
         let ce = fit(nb, pts, va, vz, face, centre(a), centre(z));
         if open.iter().any(Option::is_some) {
             let inside = inside_face(b, g, &nb.edges[ce]);
@@ -9704,6 +9754,7 @@ fn cliff(
                 inside,
             };
             return join_cut(
+                nb,
                 OpenCut {
                     runs: vec![run],
                     joints: Vec::new(),
@@ -9725,7 +9776,7 @@ fn cliff(
             if let Some(x) = grown {
                 nb.faces[g].surf = x.surf;
             }
-            fe.extend(grow_to_cut(nb, g, ce, out)?);
+            fe.extend(grow_to_cut(nb, g, &[(ce, true)], out)?);
         }
         return Ok(());
     }
@@ -9878,9 +9929,9 @@ fn cliff(
     }
     let cut = OpenCut { runs, joints, open };
     if open.iter().any(Option::is_some) {
-        join_cut(cut, out)
+        join_cut(nb, cut, out)
     } else {
-        apply_cut(&cut, out)
+        apply_cut(nb, &cut, out)
     }
 }
 
@@ -9955,7 +10006,7 @@ impl OpenCut {
 /// Adds a strip's piece of a cut running through tangent junctions to the pieces so far,
 /// joining it to those it meets at a junction's point; a cut reaching crossings at both ends is
 /// applied.
-fn join_cut(cut: OpenCut, out: &mut Pieces) -> Result<()> {
+fn join_cut(nb: &mut Body, cut: OpenCut, out: &mut Pieces) -> Result<()> {
     let mut cut = cut;
     while let Some(i) = out.open_cuts.iter().position(|x| {
         x.open
@@ -9976,7 +10027,7 @@ fn join_cut(cut: OpenCut, out: &mut Pieces) -> Result<()> {
         };
     }
     if cut.open.iter().all(Option::is_none) {
-        apply_cut(&cut, out)
+        apply_cut(nb, &cut, out)
     } else {
         out.open_cuts.push(cut);
         Ok(())
@@ -9986,9 +10037,15 @@ fn join_cut(cut: OpenCut, out: &mut Pieces) -> Result<()> {
 /// A cut by the faces beyond the rail's face put into them: inside them (a fillet removing
 /// material) it splits them; outside (adding material) they grow to it, joined round corners
 /// along their edges' extensions.
-fn apply_cut(cut: &OpenCut, out: &mut Pieces) -> Result<()> {
+fn apply_cut(nb: &mut Body, cut: &OpenCut, out: &mut Pieces) -> Result<()> {
     let runs = &cut.runs;
     let joints = &cut.joints;
+    // (On one face: round its seam where the cut passes it.)
+    if let [r] = &runs[..]
+        && !r.inside
+    {
+        return grow_to_cut(nb, r.face, &r.edges, out).map(|_| ());
+    }
     if runs.iter().all(|r| r.inside) && joints.iter().all(|j| matches!(j, Joint::OnEdge)) {
         for r in runs {
             out.cuts
@@ -10128,17 +10185,26 @@ fn seam_crossing_of(nb: &Body, g: usize, ce: usize, seam: usize) -> Option<(f64,
     let c0 = ed.point(tc);
     let tx = se.curve.closest(&c0, se.t[0] - 1e6, se.t[1] + 1e6);
     let at = se.curve.point(tx);
+    // The seam's line passes within this fraction of the size of the cut's middle.
     ((at - c0).norm() <= 1e-4 * (1.0 + c0.coords.abs().max())).then_some((tc, at, tx))
 }
 
-/// Face `g` grown to the cut `ce` outside it (from its boundary to its boundary): the stretch of
-/// its boundary between the cut's ends nearer the cut's middle replaced by the cut. Where that
-/// stretch goes round the face's seam (a boss's wall, the cut below its rim), the cut is split
-/// where it crosses the seam's line and the seam runs on to there. Returns the strip's edges
-/// along the cut.
-fn grow_to_cut(nb: &mut Body, g: usize, ce: usize, out: &mut Pieces) -> Result<Vec<usize>> {
+/// Face `g` grown to a cut outside it, the edges `path` in turn (forward or not) from its
+/// boundary to its boundary: the stretch of its boundary between the cut's ends nearer the cut's
+/// middle replaced by the cut. Where that stretch goes round the face's seam (a boss's wall, the
+/// cut below its rim), the seam runs on to where the cut meets its line: a vertex between the
+/// path's edges or, a single edge's, where it crosses, the edge split there. Returns the cut's
+/// edges.
+fn grow_to_cut(
+    nb: &mut Body,
+    g: usize,
+    path: &[(usize, bool)],
+    out: &mut Pieces,
+) -> Result<Vec<usize>> {
     let bad = || unsupported("a fillet's cut outside a face that doesn't meet its boundary");
-    let (va, vz) = (nb.edges[ce].v[0], nb.edges[ce].v[1]);
+    let start = |nb: &Body, &(e, fwd): &(usize, bool)| nb.edges[e].v[usize::from(!fwd)];
+    let (&head, &tail) = (path.first().ok_or_else(bad)?, path.last().ok_or_else(bad)?);
+    let (va, vz) = (start(nb, &head), start(nb, &(tail.0, !tail.1)));
     let face = &nb.faces[g];
     let l = face
         .loops
@@ -10164,8 +10230,10 @@ fn grow_to_cut(nb: &mut Body, g: usize, ce: usize, out: &mut Pieces) -> Result<V
         }
         v
     };
-    let ed = &nb.edges[ce];
-    let mid = ed.point(ed.mid_t());
+    let mid = match path {
+        [(ce, _)] => nb.edges[*ce].point(nb.edges[*ce].mid_t()),
+        _ => nb.verts[start(nb, &path[path.len() / 2])].p,
+    };
     let dist = |w: &[usize]| -> f64 {
         w.iter()
             .flat_map(|&i| {
@@ -10196,11 +10264,11 @@ fn grow_to_cut(nb: &mut Body, g: usize, ce: usize, out: &mut Pieces) -> Result<V
             face: g,
             from: va,
             to: vz,
-            path: vec![(ce, true)],
+            path: path.to_vec(),
             via: None,
             stretch,
         });
-        return Ok(vec![ce]);
+        return Ok(path.iter().map(|x| x.0).collect());
     }
     // Round the seam: the stretch up to it and on from it (the seam's two coedges, the far side
     // of the face between them, stay).
@@ -10215,50 +10283,63 @@ fn grow_to_cut(nb: &mut Body, g: usize, ce: usize, out: &mut Pieces) -> Result<V
     if pre.is_empty() || post.is_empty() || nb.co_end(&l[s1]) != sv {
         return Err(bad());
     }
-    let l0 = l[way[0]].clone();
-    let (tc, at, x_t) = seam_crossing_of(nb, g, ce, l[s0].edge).ok_or_else(bad)?;
+    let from_va = nb.co_start(&l[way[0]]) == va;
     let se = &nb.edges[l[s0].edge];
     let (seam_curve, se_t, se_v) = (se.curve.clone(), se.t, se.v);
-    let ed = nb.edges[ce].clone();
-    // The seam's curve run on to there from its end at the seam vertex.
-    let tsv = if se_v[0] == sv { se_t[0] } else { se_t[1] };
-    let tx = x_t;
-    let cv = nb.add_vertex(at);
-    let x = add_edge(nb, seam_curve, tsv, tx, sv, cv);
-    nb.edges[ce].t = [ed.t[0], tc];
-    nb.edges[ce].v = [va, cv];
-    let ce2 = nb.add_edge(ed.curve.clone(), tc, ed.t[1], cv, vz);
-    let to_sv = nb.edges[x].v[0] == cv;
-    // The way taken runs from va (the cut's start) or from vz.
-    let (pre_path, post_path) = if nb.co_start(&l0) == va {
-        (vec![(ce, true), (x, to_sv)], vec![(x, !to_sv), (ce2, true)])
+    // The cut up to the seam's line and on from it, the vertex there and its seam parameter.
+    let (mut before, mut after, cv, tx) = if let [(ce, true)] = *path {
+        let (tc, at, tx) = seam_crossing_of(nb, g, ce, l[s0].edge).ok_or_else(bad)?;
+        let ed = nb.edges[ce].clone();
+        let cv = nb.add_vertex(at);
+        nb.edges[ce].t = [ed.t[0], tc];
+        nb.edges[ce].v = [va, cv];
+        let ce2 = nb.add_edge(ed.curve.clone(), tc, ed.t[1], cv, vz);
+        (vec![(ce, true)], vec![(ce2, true)], cv, tx)
     } else {
+        let on_line = |x: &(usize, bool)| {
+            let q = nb.verts[start(nb, x)].p;
+            let t = seam_curve.closest(&q, se_t[0] - 1e6, se_t[1] + 1e6);
+            ((seam_curve.point(t) - q).norm() <= tol::point()).then_some(t)
+        };
+        let (i, tx) = (1..path.len())
+            .find_map(|i| on_line(&path[i]).map(|t| (i, t)))
+            .ok_or_else(bad)?;
         (
-            vec![(ce2, false), (x, to_sv)],
-            vec![(x, !to_sv), (ce, false)],
+            path[..i].to_vec(),
+            path[i..].to_vec(),
+            start(nb, &path[i]),
+            tx,
         )
     };
-    let (first, last) = (
-        nb.co_start(&l0),
-        if nb.co_start(&l0) == va { vz } else { va },
-    );
+    // The seam's curve run on to there from its end at the seam vertex.
+    let tsv = if se_v[0] == sv { se_t[0] } else { se_t[1] };
+    let x = add_edge(nb, seam_curve, tsv, tx, sv, cv);
+    let to_sv = nb.edges[x].v[0] == cv;
+    let cut: Vec<usize> = before.iter().chain(&after).map(|x| x.0).collect();
+    // The way taken runs from va (the cut's start) or from vz.
+    if !from_va {
+        let turned = |p: &[(usize, bool)]| p.iter().rev().map(|&(e, f)| (e, !f)).collect();
+        (before, after) = (turned(&after), turned(&before));
+    }
+    before.push((x, to_sv));
+    after.insert(0, (x, !to_sv));
     out.patches.push(Patch {
         face: g,
-        from: first,
+        from: if from_va { va } else { vz },
         to: sv,
-        path: pre_path,
+        path: before,
         via: None,
         stretch: pre,
     });
     out.patches.push(Patch {
         face: g,
         from: sv,
-        to: last,
-        path: post_path,
+        to: if from_va { vz } else { va },
+        path: after,
         via: None,
         stretch: post,
     });
-    Ok(vec![ce, ce2])
+    Ok(cut)
 }
 
 const WHOLE_STRIP: &str = "a fillet whose cut by a face crosses the whole strip";
@@ -10308,7 +10389,7 @@ impl StripRails<'_> {
             (c > x.min(y) && c < x.max(y)).then_some(c)
         };
         let n = 64;
-        let margin = 1e-6 * (t1 - t0).abs();
+        let margin = tol::REL_POINT * (t1 - t0).abs();
         let mut prev = (t0, uv(t0, None));
         for i in 1..=n {
             let t = t0 + (t1 - t0) * i as f64 / n as f64;
@@ -10336,7 +10417,7 @@ impl StripRails<'_> {
     }
 
     /// Rail k's crossing `c` of its face's boundary: its vertex there and its rail parameter.
-    fn at(&self, nb: &mut Body, k: usize, c: &Crossing, near: f64) -> Result<(usize, f64)> {
+    fn at(&self, nb: &mut Body, k: usize, c: &Crossing) -> Result<(usize, f64)> {
         // A junction's point: the strip's end vertex there for this rail.
         if let Some(w) = c.w {
             let p = c.ball.arc_point(w);
@@ -10351,7 +10432,7 @@ impl StripRails<'_> {
                 "a fillet rail's crossing isn't on its face's boundary",
             )
         })?;
-        Ok((v, self.st.rail_param(k, &p, c.t, near)))
+        Ok((v, self.st.rail_param(k, &p, c.t, c.t)))
     }
 
     /// Rail k from vertex v0 (parameter t0) to v1 (t1): a cut in its face, an edge of the strip.
@@ -10538,8 +10619,8 @@ impl StripRails<'_> {
             // (No rail to or from a junction's point at an end: the rail is off its face there.)
             let mut tail = true;
             for (a, z) in &offs[k] {
-                let xa = self.at(nb, k, a, at.1)?;
-                let xz = self.at(nb, k, z, at.1)?;
+                let xa = self.at(nb, k, a)?;
+                let xz = self.at(nb, k, z)?;
                 if a.w.is_none() {
                     self.rail(nb, k, at, xa, &mut fe, given, out);
                 }
@@ -10577,8 +10658,8 @@ impl StripRails<'_> {
         let mut x = [[(0usize, 0.0f64); 2]; 2]; // [leave, return][rail]
         for k in 0..2 {
             let (a, z) = &offs[k][0];
-            x[0][k] = self.at(nb, k, a, self.rt[0][k])?;
-            x[1][k] = self.at(nb, k, z, self.rt[0][k])?;
+            x[0][k] = self.at(nb, k, a)?;
+            x[1][k] = self.at(nb, k, z)?;
             self.rail(
                 nb,
                 k,
@@ -10670,7 +10751,8 @@ fn open_cliffs(
     if hi <= lo && !junctions {
         return Ok(Vec::new());
     }
-    let margin = 1e-7 * (1.0 + (hi - lo));
+    // Crossings this fraction of the range from its ends are the ends.
+    let margin = tol::REL_CONFUSION * (1.0 + (hi - lo));
     let reach = ef.reach + ed_len(b, ef.e);
     let mut cs: Vec<Crossing> = Vec::new();
     for c in b.faces[fi].loops.iter().flatten() {
@@ -10717,6 +10799,7 @@ fn open_cliffs(
                 || cs.iter().any(|x| (x.t - t).abs() < margin)
                 || ends
                     .iter()
+                    // A crossing this fraction of the radius from an end is that end.
                     .any(|q| (q - ball.q[k].p).norm() < 1e-5 * (1.0 + ef.r()))
             {
                 continue;
@@ -10939,7 +11022,8 @@ fn fit_cut(xs: &[P3], g: Option<&Face>, centres: [Option<P3>; 2]) -> (Curve, f64
         };
         let size = xs.iter().fold(0.0f64, |m, p| m.max(p.coords.abs().max()));
         let e0 = off(&c, &chord);
-        if e0 > 1e-7 * (1.0 + size) {
+        // A chord-length fit off the face by less than this fraction of the size is kept.
+        if e0 > tol::REL_CONFUSION * (1.0 + size) {
             // Chord lengths, then a blend of them with even steps.
             let mut best = (e0, c, chord.clone());
             let mut len = vec![0.0; xs.len()];
@@ -11342,7 +11426,8 @@ struct Crossing {
     /// At an open strip's end at a tangent junction where the rail is off its face (the
     /// stretch off it runs on into the next strip): the fraction across the section, from the
     /// first contact, where the section leaves the faces beyond, there onto face `into`'s
-    /// surface; `edge` is then the edge between the rail's face and `into`. `None` on the rail.
+    /// surface (the other contact's where the strip is pinched to a point there); `edge` is
+    /// then the edge between the rail's face and `into`. `None` on the rail.
     w: Option<f64>,
 }
 
@@ -11365,8 +11450,8 @@ impl Crossing {
 /// beyond rail k's face, the rail being off that face there (its stretch off the face runs on
 /// into the next strip): going across from the rail, the first point on the surface of one of
 /// the faces the rail lies beyond (across their edges with its face, near it, and outside
-/// them: the walls of the pocket it hangs over). The fraction across from the rail, and that
-/// face.
+/// them: the walls of the pocket it hangs over). The fraction across from the rail (1 where
+/// the section only reaches such a face at its other contact), and that face.
 fn junction_point(b: &Body, ef: &EdgeFillet, ball: &Ball, k: usize) -> Option<(f64, usize)> {
     let fi = ef.faces[k];
     let f = &b.faces[fi];
@@ -11408,26 +11493,30 @@ fn junction_point(b: &Body, ef: &EdgeFillet, ball: &Ball, k: usize) -> Option<(f
     let n = 64;
     let mut best: Option<(f64, usize)> = None;
     for &g in &walls {
-        let Some(i) = (1..=n).find(|&i| sd(g, &at(i as f64 / n as f64)) <= 0.0) else {
-            continue;
+        let s = match (1..=n).find(|&i| sd(g, &at(i as f64 / n as f64)) <= 0.0) {
+            Some(i) => super::math::root_between(
+                |s| sd(g, &at(s)),
+                (i - 1) as f64 / n as f64,
+                i as f64 / n as f64,
+            ),
+            // Touching it at the other contact.
+            None if sd(g, &at(1.0)) <= tol::point() => 1.0,
+            None => continue,
         };
-        let s = super::math::root_between(
-            |s| sd(g, &at(s)),
-            (i - 1) as f64 / n as f64,
-            i as f64 / n as f64,
-        );
         if best.is_none_or(|x| s < x.0) {
             best = Some((s, g));
         }
     }
-    // (Short of the other contact: the strip keeps a piece of its section.)
-    best.filter(|x| x.0 < 1.0 - HAIR)
+    // (Within a hair of the other contact the section is cut to nothing: the strip ends there
+    // in a point.)
+    best.map(|x| if x.0 < 1.0 - HAIR { x } else { (1.0, x.1) })
 }
 
 /// Adds a closed strip's rails, seam and face. A rail may run off its face over an edge and
 /// back (a fillet round a boss near the end face's rim): the strip is cut there by the face
 /// beyond, which it hangs over (SMLib's cliff roll-over), from where the rail leaves to where it
-/// comes back.
+/// comes back; in two cuts where that face touches the other rail at the edge's vertex on the
+/// way (a boss's foot touching the rim of the face it stands on), the strip a point there.
 fn closed_strip(
     b: &Body,
     nb: &mut Body,
@@ -11550,6 +11639,7 @@ fn closed_strip(
             && cross
                 .iter()
                 .flatten()
+                // A point this fraction of the period from a crossing is clear of it.
                 .all(|c| (wrap(c.t - t, -PI, period)).abs() > 1e-3 * period))
     };
     if cliffs && !clear(ts)? {
@@ -11614,8 +11704,11 @@ fn closed_strip(
     enum Event {
         Seam(f64, Ball),
         Off(Box<(Crossing, Crossing)>),
+        /// The other rail's stretch off its face pinches the strip to a point on this one.
+        Pinch(f64, Ball),
     }
     let mut events: [Vec<Event>; 2] = [Vec::new(), Vec::new()];
+    let mut pinch: Option<usize> = None; // (its vertex)
     for k in 0..2 {
         if let Some(sb) = &seams[k] {
             let t = ts + wrap(ef.spine.param_of(&sb.c, ts) - ts, 0.0, period);
@@ -11659,11 +11752,39 @@ fn closed_strip(
                     "a closed fillet's rail crossings don't pair up",
                 ));
             }
-            events[k].push(Event::Off(Box::new((a, z))));
+            // The face beyond touching the other rail at the edge's vertex on the way (its
+            // edge there tangent to the picked one): the strip ends in a point there from
+            // both sides, the cut in two.
+            let tv = ts + wrap(ed.t[0] - ts, 0.0, period);
+            let touch = (a.into == z.into && a.t < tv && tv < z.t)
+                .then(|| ef.ball_from(b, &ef.mid, ef.tm, tv))
+                .flatten()
+                .filter(|x| junction_point(b, ef, x, k) == Some((1.0, a.into)));
+            let Some(ball) = touch else {
+                events[k].push(Event::Off(Box::new((a, z))));
+                continue;
+            };
+            let at = Crossing {
+                t: tv,
+                ball,
+                w: Some((1 - k) as f64),
+                ..a
+            };
+            events[k].push(Event::Off(Box::new((a, at))));
+            events[k].push(Event::Off(Box::new((at, z))));
+            let p = ball.q[1 - k].p;
+            let v = vertex_on_boundary(nb, ef.faces[1 - k], &p, tol)
+                .unwrap_or_else(|| nb.add_vertex(p));
+            pinch = Some(v);
+            if !seams[1 - k].is_some_and(|s| (s.c - ball.c).norm() <= tol) {
+                events[1 - k].push(Event::Pinch(tv, ball));
+            }
         }
-        events[k].sort_by(|a, b| {
+    }
+    for es in &mut events {
+        es.sort_by(|a, b| {
             let t = |e: &Event| match e {
-                Event::Seam(t, _) => *t,
+                Event::Seam(t, _) | Event::Pinch(t, _) => *t,
                 Event::Off(x) => x.0.t,
             };
             t(a).total_cmp(&t(b))
@@ -11801,24 +11922,33 @@ fn closed_strip(
                     rail_to(nb, tr, v, at_v, at_t, &mut fe, out);
                     (at_v, at_t) = (v, tr);
                 }
+                Event::Pinch(t, x) => {
+                    let Some(v) = pinch else { continue };
+                    let tr = st.rail_param(k, &x.q[k].p, *t, *t);
+                    rail_to(nb, tr, v, at_v, at_t, &mut fe, out);
+                    (at_v, at_t) = (v, tr);
+                }
                 Event::Off(x) => {
                     let (a, z) = &**x;
-                    let (pa, pz) = (a.ball.q[k].p, z.ball.q[k].p);
-                    let va = vertex_on_boundary(nb, ef.faces[k], &pa, tol).ok_or_else(|| {
-                        failed(
-                            "trimming",
-                            "a fillet rail's crossing isn't on its face's boundary",
-                        )
-                    })?;
-                    let vz = vertex_on_boundary(nb, ef.faces[k], &pz, tol).ok_or_else(|| {
-                        failed(
-                            "trimming",
-                            "a fillet rail's crossing isn't on its face's boundary",
-                        )
-                    })?;
-                    let ta = st.rail_param(k, &pa, a.t, a.t);
-                    let tz = st.rail_param(k, &pz, z.t, z.t);
-                    rail_to(nb, ta, va, at_v, at_t, &mut fe, out);
+                    // Its vertex and rail parameter: on its face's boundary or, where the
+                    // strip is pinched, the other rail's vertex there.
+                    let mut end = |c: &Crossing| -> Result<(usize, f64)> {
+                        let p = c.ball.q[k].p;
+                        let v = match (c.w, pinch) {
+                            (Some(_), Some(v)) => v,
+                            _ => vertex_on_boundary(nb, ef.faces[k], &p, tol).ok_or_else(|| {
+                                failed(
+                                    "trimming",
+                                    "a fillet rail's crossing isn't on its face's boundary",
+                                )
+                            })?,
+                        };
+                        Ok((v, st.rail_param(k, &p, c.t, c.t)))
+                    };
+                    let ((va, ta), (vz, tz)) = (end(a)?, end(z)?);
+                    if a.w.is_none() {
+                        rail_to(nb, ta, va, at_v, at_t, &mut fe, out);
+                    }
                     cliff(b, nb, ef, (k, a, va), (k, z, vz), &mut fe, out)?;
                     (at_v, at_t) = (vz, tz);
                 }
@@ -11956,11 +12086,12 @@ fn ring_corners(b: &Body, ef: &EdgeFillet, k: usize, period: f64) -> Result<Vec<
         for _ in 0..40 {
             let (fg, fh, x, p) = eval(t, w, &at)?;
             at = (t, x);
-            if fg.abs().max(fh.abs()) < 1e-10 * (1.0 + ef.r() + p.coords.abs().max()) {
+            if fg.abs().max(fh.abs()) < SOLVED * (1.0 + ef.r() + p.coords.abs().max()) {
                 found = Some(Mark { t, w, ball: x, p });
                 break;
             }
-            let (dt, dw) = (1e-7 * period, 1e-7);
+            // Finite-difference steps: a fraction of the period, and of w's unit range.
+            let (dt, dw) = (tol::DIFF_STEP_FINE * period, tol::DIFF_STEP_FINE);
             let (gt, ht, _, _) = eval(t + dt, w, &at)?;
             let (gw, hw, _, _) = eval(t, w + dw, &at)?;
             let j = [
@@ -12166,7 +12297,8 @@ fn sampled_laws(at: impl Fn(f64) -> Option<[f64; 2]>) -> Option<Vec<(f64, [f64; 
             let value = at(mid)?;
             let off = (0..2).any(|k| {
                 let straight = 0.5 * (prev.1[k] + end.1[k]);
-                (value[k] - straight).abs() > 1e-7 * value[k].abs().max(tol::TINY)
+                // Midpoints within this fraction of the straight line need no more subdivision.
+                (value[k] - straight).abs() > tol::REL_CONFUSION * value[k].abs().max(tol::TINY)
             });
             if depth < DEEPEST && off {
                 stack.push((end, depth + 1));
@@ -12702,7 +12834,7 @@ fn loops_in_chart(b: &Body) -> Option<Body> {
             let shift = |k: usize, (a, z): (f64, f64), (oa, oz): (f64, f64)| match periods[k] {
                 Some(p) if p > 0.0 => {
                     let d = ((0.5 * (oa + oz) - 0.5 * (a + z)) / p).round() * p;
-                    let slack = 1e-9 * (1.0 + p);
+                    let slack = tol::REL * (1.0 + p);
                     if d != 0.0 && a + d >= oa - slack && z + d <= oz + slack {
                         d
                     } else {
@@ -12873,7 +13005,9 @@ fn open_seam_hole(b: &Body, fi: usize, d: usize, p: f64) -> Option<Body> {
                 })
                 .collect();
             let at = uv(&h[0], false)[d];
-            let side = sides.iter().position(|x| (x.2 - at).abs() < 1e-6 * p)?;
+            let side = sides
+                .iter()
+                .position(|x| (x.2 - at).abs() < tol::REL_POINT * p)?;
             if placed.iter().any(|x| x.0 == side) {
                 return None;
             }
@@ -13159,7 +13293,7 @@ fn local_blend_as_is(
     // B-spline strips within 1e-6 of the size (their sections exact at the stations): a rail
     // 1e-5 off bounds its flat face's area by as much along the whole edge (an elliptic rim's
     // top short by 1.5e-6 of the volume), past the agreement a volume is held to.
-    let fit_tol = 1e-6 * (1.0 + size);
+    let fit_tol = tol::REL_POINT * (1.0 + size);
     let vtol = tol::REL_POINT * (1.0 + r);
     let out_of_work = || out_of_budget("the local fillet takes more work than its budget");
     let p = plan(b, edges, slopes, ratios, flat, &budget, true)
@@ -14094,7 +14228,7 @@ fn trim(
                             let vk = nb.add_vertex(q);
                             let (a, z) = (pts[0].0, pts[pts.len() - 1].0);
                             let inner = &pts[1..pts.len() - 1];
-                            let near = 1e-9 * (1.0 + (z - a).abs());
+                            let near = tol::REL * (1.0 + (z - a).abs());
                             // The marched points strictly on one side of the kink.
                             let side = |end: f64| {
                                 inner
@@ -14394,7 +14528,8 @@ fn trim(
                     // A rail off its face at a tangent junction (a stretch off it running on
                     // into the next strip): the strip's corner there is where its section
                     // leaves the faces beyond (shared with the next strip), the section cut
-                    // there.
+                    // there (to nothing where that is its other contact: the strip ends in a
+                    // point, the section's edge of no length [`collapse`]d).
                     let mut cut: Option<(usize, f64)> = None; // (side, fraction across)
                     if cliffs && matches!(key, SectionKey::Junction(_)) {
                         for k in 0..2 {
@@ -15302,7 +15437,7 @@ fn edge_crossing(c: &Curve, t: f64, e: &super::topo::Edge) -> Option<f64> {
         let (pc, dc, _) = c.d2(t);
         let (pe, de, _) = e.curve.d2(s);
         let r = pc - pe;
-        if r.norm() < 1e-12 * sc {
+        if r.norm() < tol::REL_FINE * sc {
             break;
         }
         // Least squares: [dc, −de] (dt, ds) = −r.
@@ -15793,7 +15928,8 @@ fn ribbon_triangle(
     for (i, dci) in dc.iter().enumerate() {
         for s in [0.0, 0.5, 1.0] {
             let (d, t) = (dci(s), across(i, s));
-            if d.cross(&t).norm() <= 1e-3 * d.norm() * t.norm() {
+            // Under this sine of the angle a way out runs along its side.
+            if d.cross(&t).norm() <= tol::TANGENT * d.norm() * t.norm() {
                 return None;
             }
         }
@@ -16465,7 +16601,7 @@ fn assemble(
             let z = last
                 .pc
                 .point(super::topo::co_range(&nb.edges[last.edge], last.fwd).1);
-            (a - z).norm() <= 1e-6 * (1.0 + a.coords.abs().max())
+            (a - z).norm() <= tol::REL_POINT * (1.0 + a.coords.abs().max())
         };
         if !closes(&coedges) {
             for i in 0..coedges.len() {
@@ -16560,11 +16696,12 @@ fn assemble(
     for fi in 0..nb.faces.len() {
         let mut loops = std::mem::take(&mut nb.faces[fi].loops);
         for l in loops.iter_mut() {
-            close_gaps(&nb, &nb.faces[fi].surf, l, 1e-5 * (1.0 + size));
+            close_gaps(&nb, &nb.faces[fi].surf, l, tol::LOOP_GAP * (1.0 + size));
         }
         nb.faces[fi].loops = loops;
     }
-    nb.fit_tolerances_searched(1e-4 * (1.0 + size));
+    // The largest tolerance the search may give an entity, of the size.
+    nb.fit_tolerances_searched(tol::fit_cap_fitted(size));
     debug(|| {
         let mut o = String::new();
         for (fi, f) in nb.faces.iter().enumerate() {
@@ -16630,7 +16767,7 @@ fn mitre_across(
     let (zx, zy) = (z.0 / scale, z.1);
     let (dx, dy) = (zx - ax, zy - ay);
     let len = dx.hypot(dy);
-    if len <= 1e-15 {
+    if len <= NO_STEP {
         return None;
     }
     let (nx, ny) = (-dy / len, dx / len);
@@ -16690,7 +16827,7 @@ fn mitre_past_turn(marched: &[MitrePt], span: f64, eval: &MitreEval) -> Option<V
         let (p, q) = (out[out.len() - 2], out[out.len() - 1]);
         let (dx, dy) = ((q.4 - p.4) / scale, q.0 - p.0);
         let len = dx.hypot(dy);
-        if len <= 1e-15 {
+        if len <= NO_STEP {
             return None;
         }
         // The predicted point a step on, and the point across from it on the curve: the chord
@@ -16734,11 +16871,12 @@ fn mitre_past_turn(marched: &[MitrePt], span: f64, eval: &MitreEval) -> Option<V
                 } else {
                     lo = m;
                 }
+                // The bisection at near double precision of the point.
                 if (hi.1 - lo.1).norm() <= 1e-13 * (1.0 + hi.1.coords.norm()) {
                     break;
                 }
             }
-            if lo.0.max(lo.2) < 1.0 - 1e-6 {
+            if lo.0.max(lo.2) < 1.0 - tol::REL_POINT {
                 return None;
             }
             out.push(lo);
@@ -16762,6 +16900,20 @@ fn mitre_past_turn(marched: &[MitrePt], span: f64, eval: &MitreEval) -> Option<V
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A p-curve the strip gives is kept on the same terms as a fitted one: one missing its
+    /// curve by more than the merge level of the size goes (to be fitted instead).
+    #[test]
+    fn given_pcurves_are_kept_as_fitted_ones_are() {
+        let s = Surface::Plane { f: Frame::world() };
+        let (c, l) = Curve::line(P3::origin(), P3::new(10.0, 0.0, 0.0));
+        let off_by = |v: f64| Curve::Line {
+            o: P3::new(0.0, v, 0.0),
+            d: V3::x(),
+        };
+        assert!(given_pcurve(&s, &c, 0.0, l, off_by(1e-6), None).is_some());
+        assert!(given_pcurve(&s, &c, 0.0, l, off_by(5e-5), None).is_none());
+    }
     use crate::Kernel;
     use crate::native::kernel::NativeKernel;
 

@@ -55,6 +55,12 @@ pub type D2 = [V3; 6];
 
 /// A side of the blocks of grid points a box is kept of ([`Surface::grid_points`]).
 const GRID_BLOCK: usize = 5;
+/// A cross product of the derivatives no longer than this gives no normal.
+const NO_NORMAL: f64 = 1e-14;
+/// The smallest fraction a Gauss–Newton step is halved to before the solve stops.
+const MIN_STEP: f64 = 1e-4;
+/// Squared distances (mm²) closer than this are a tie.
+const TIE: f64 = 1e-24;
 
 /// The surface a kept grid ([`Surface::grid_points`]) is of: a B-spline surface, or an extrusion
 /// of a B-spline curve along a direction.
@@ -207,7 +213,7 @@ impl Surface {
     pub fn normal_curvature(d: &D2, n: &V3, across: &V3) -> Option<f64> {
         let (e1, f1, g1) = (d[1].dot(&d[1]), d[1].dot(&d[2]), d[2].dot(&d[2]));
         let det = e1 * g1 - f1 * f1;
-        if det.abs() < 1e-300 {
+        if det.abs() < tol::TINY {
             return None;
         }
         let (ru, rv) = (across.dot(&d[1]), across.dot(&d[2]));
@@ -328,7 +334,7 @@ impl Surface {
         let d = self.d2(u, v);
         let n = d[1].cross(&d[2]);
         let l = n.norm();
-        if l > 1e-14 {
+        if l > NO_NORMAL {
             return n / l;
         }
         // Degenerate point (a pole or apex): look a little inside.
@@ -347,11 +353,12 @@ impl Surface {
                 d[1].cross(&d[2]).normalize()
             }
             _ => {
+                // A parameter step off the point where the derivatives fail.
                 let e = 1e-7;
                 for (du, dv) in [(e, 0.0), (0.0, e), (-e, 0.0), (0.0, -e), (e, e)] {
                     let d = self.d2(u + du, v + dv);
                     let n = d[1].cross(&d[2]);
-                    if n.norm() > 1e-14 {
+                    if n.norm() > NO_NORMAL {
                         return n.normalize();
                     }
                 }
@@ -510,10 +517,10 @@ impl Surface {
             };
             let here = r.norm_squared();
             let mut k = 1.0;
-            while k > 1e-4 && (self.eval(u + du * k, v + dv * k) - p).norm_squared() >= here {
+            while k > MIN_STEP && (self.eval(u + du * k, v + dv * k) - p).norm_squared() >= here {
                 k *= 0.5;
             }
-            if k <= 1e-4 {
+            if k <= MIN_STEP {
                 break;
             }
             (u, v) = (u + du * k, v + dv * k);
@@ -588,7 +595,7 @@ impl Surface {
                 look(first, &mut best);
                 for k in (0..blocks).filter(|k| *k != first) {
                     // (A little slack: the bound is rounded as the distances are.)
-                    if bound(k) <= best.0 * (1.0 + 1e-12) {
+                    if bound(k) <= best.0 * (1.0 + tol::REL_FINE) {
                         look(k, &mut best);
                     }
                 }
@@ -710,14 +717,14 @@ impl Surface {
                 let step = (nu - u).abs() + (nv - v).abs();
                 u = nu;
                 v = nv;
-                if step < 1e-15 {
+                if step < tol::STALL {
                     break;
                 }
             }
             (u, v)
         };
         let (mut u, mut v) = newton(u, v);
-        let near_enough = 1e-7 * (1.0 + p.coords.norm());
+        let near_enough = tol::CONFUSION * (1.0 + p.coords.norm());
         let more = if (self.eval(u, v) - p).norm() <= near_enough {
             Vec::new()
         } else {
@@ -740,10 +747,11 @@ impl Surface {
         if (self.eval(u, v) - p).norm() > near_enough {
             let d = self.d2(u, v);
             let size = d[1].norm().max(d[2].norm()).max(tol::TINY);
+            let sliver = 1e-2 * size;
             let (h_u, h_v) = ((u1 - u0) / n as f64, (v1 - v0) / n as f64);
             // (Nil there, or nearly: stopped a little short of the pole, where the derivative
             // across the row is a sliver of the other.)
-            let starts: Vec<(f64, f64)> = if d[1].norm() < 1e-2 * size {
+            let starts: Vec<(f64, f64)> = if d[1].norm() < sliver {
                 let v_in = if (v - v0).abs() < (v - v1).abs() {
                     v + h_v
                 } else {
@@ -752,7 +760,7 @@ impl Surface {
                 (0..n)
                     .map(|i| (u0 + h_u * i as f64, v_in.clamp(v0.min(v1), v0.max(v1))))
                     .collect()
-            } else if d[2].norm() < 1e-2 * size {
+            } else if d[2].norm() < sliver {
                 let u_in = if (u - u0).abs() < (u - u1).abs() {
                     u + h_u
                 } else {
@@ -1310,6 +1318,7 @@ impl Surface {
         match self {
             Surface::Plane { .. } => (1.0, 1.0),
             Surface::Cylinder { r, .. } => (*r, 1.0),
+            // (A micrometre at least: the reference radius is nil for a frame at the apex.)
             Surface::Cone { r, .. } => (r.abs().max(1e-3), 1.0),
             Surface::Sphere { r, .. } => (*r, *r),
             Surface::Torus { rmaj, rmin, .. } => (rmaj + rmin, *rmin),
@@ -1721,12 +1730,12 @@ pub fn meridian_azimuth(f: &Frame, m: &Curve, v: f64) -> f64 {
 /// along `d`, comes nearest `p` (its samples' nearest, refined by Newton steps; a line's in closed
 /// form), v the distance along `d` from there.
 fn project_extrusion(c: &Curve, d: &V3, p: &P3) -> (f64, f64) {
-    let dn = d.norm_squared().max(1e-300);
+    let dn = d.norm_squared().max(tol::TINY);
     let flat = |w: V3| w - d * (w.dot(d) / dn);
     let v_at = |u: f64| (p - c.point(u)).dot(d) / dn;
     if let Curve::Line { o, d: l } = c {
         let (w, fl) = (flat(o - p), flat(*l));
-        let u = -w.dot(&fl) / fl.norm_squared().max(1e-300);
+        let u = -w.dot(&fl) / fl.norm_squared().max(tol::TINY);
         return (u, v_at(u));
     }
     let (a, b) = c.nurbs_range().unwrap_or(if c.is_periodic() {
@@ -1744,11 +1753,11 @@ fn project_extrusion(c: &Curve, d: &V3, p: &P3) -> (f64, f64) {
             let (r, f1, f2) = (flat(q - p), flat(d1), flat(d2));
             let g = r.dot(&f1);
             let h = f1.norm_squared() + r.dot(&f2);
-            if h <= 1e-300 {
+            if h <= tol::TINY {
                 break;
             }
             let next = (u - g / h).clamp(a, b);
-            let done = (next - u).abs() <= 1e-15 * (1.0 + u.abs());
+            let done = (next - u).abs() <= tol::STALL * (1.0 + u.abs());
             u = next;
             if done {
                 break;
@@ -1769,7 +1778,7 @@ fn project_extrusion(c: &Curve, d: &V3, p: &P3) -> (f64, f64) {
     for i in starts {
         let u = newton(us[i]);
         let d = dist(u);
-        if d < best.0 - 1e-24 || (d <= best.0 + 1e-24 && u < best.1) {
+        if d < best.0 - TIE || (d <= best.0 + TIE && u < best.1) {
             best = (d, u);
         }
     }
@@ -1819,7 +1828,7 @@ fn project_off_plane(f: &Frame, m: &Curve, p: &P3, hint: Option<(f64, f64)>) -> 
             let nv = (v - g / gp).clamp(a, b);
             let step = (nv - v).abs();
             v = nv;
-            if step < 1e-15 * (1.0 + v.abs()) {
+            if step < tol::STALL * (1.0 + v.abs()) {
                 return (v, true);
             }
         }

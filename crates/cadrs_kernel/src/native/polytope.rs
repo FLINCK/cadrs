@@ -16,6 +16,7 @@ use super::boolean::BoolOut;
 use super::curve::Curve;
 use super::math::*;
 use super::surface::Surface;
+use super::tol;
 use super::topo::{Body, Coedge, Face, Shell, Solid};
 
 /// A face of a polytope: its plane (a point of it and its unit normal, out of the solid) and its
@@ -566,7 +567,7 @@ pub(crate) fn boolean(a: &Body, b: &Body, subtract: bool, eps: f64) -> Option<Bo
         }
     }
     let shared = common.volume();
-    if !(shared > 1e-9 * size * size * size) {
+    if !(shared > tol::REL * size * size * size) {
         return None;
     }
     // Each face on its body's face's own surface (the second's turned over where the first is
@@ -625,7 +626,7 @@ pub(crate) fn boolean(a: &Body, b: &Body, subtract: bool, eps: f64) -> Option<Bo
         .flat_map(|x| x.edges.iter().map(|e| (&e.curve, e.t)))
         .collect();
     let (body, volume) = assemble(&pieces, &lines, eps)?;
-    if (volume - want).abs() > 1e-9 * size * size * size {
+    if (volume - want).abs() > tol::REL * size * size * size {
         return None;
     }
     Some(BoolOut {
