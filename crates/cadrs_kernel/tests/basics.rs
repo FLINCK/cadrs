@@ -18,8 +18,17 @@ use nalgebra::{Point2, Point3, Unit, Vector3};
 /// A combination slower than this (seconds) is named on stderr: these are a person's first
 /// models. (Not a failure: the tests share the machine with every other, so times vary.)
 const SLOW: f64 = 2.0;
-/// A combination with no result after this (seconds) hangs, and fails.
-const HANG: f64 = 60.0;
+/// A combination with no result after this (seconds) hangs, and fails; `CADRS_BASICS_HANG=<s>`
+/// sets another. The slowest takes 15 s on an idle machine and several times that on a CI runner
+/// sharing its cores with other jobs, where 60 s failed a different combination each run.
+const HANG: f64 = 600.0;
+
+fn hang() -> f64 {
+    std::env::var("CADRS_BASICS_HANG")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(HANG)
+}
 
 /// The height of every shape (z from 0 to H).
 const H: f64 = 30.0;
@@ -431,7 +440,7 @@ fn run(build: fn(&mut NativeKernel) -> Result<BodyId>, m: &str, f: &str) -> Outc
     Ok(Some(v))
 }
 
-/// [`run`] on a thread of its own, given up on (and left running) after [`HANG`] seconds: a
+/// [`run`] on a thread of its own, given up on (and left running) after [`hang`] seconds: a
 /// combination that hangs is reported with the rest instead of stopping the test.
 fn run_timed(
     build: fn(&mut NativeKernel) -> Result<BodyId>,
@@ -446,7 +455,8 @@ fn run_timed(
             .unwrap_or_else(|_| Err("panicked".into()));
         let _ = tx.send(out);
     });
-    match rx.recv_timeout(std::time::Duration::from_secs_f64(HANG)) {
+    let hang = hang();
+    match rx.recv_timeout(std::time::Duration::from_secs_f64(hang)) {
         Ok(out) => {
             let took = started.elapsed().as_secs_f64();
             if took > SLOW {
@@ -454,7 +464,7 @@ fn run_timed(
             }
             out
         }
-        Err(_) => Err(format!("hangs (no result in {HANG} s)")),
+        Err(_) => Err(format!("hangs (no result in {hang} s)")),
     }
 }
 
