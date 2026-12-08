@@ -4785,13 +4785,18 @@ fn draw_ghost_edges(
     cache: Res<PartCache>,
     section: Res<crate::section_view::SectionClip>,
     mut g: Gizmos<PreviewEdgeGizmos>,
+    mut consumed: Local<ConsumedEdges>,
 ) {
-    for part in cache.ghost_shown() {
-        let shown = cache.part(part.id);
-        for e in part.solid.edges.iter().filter(|e| !e.smooth) {
-            if shown.is_some_and(|s| s.solid.edge(&e.name).is_some()) {
-                continue;
-            }
+    let key = (cache.ghost_generation, cache.generation);
+    if consumed.key != Some(key) {
+        consumed.key = Some(key);
+        consumed.edges = consumed_edges(&cache);
+    }
+    for (at, edges) in &consumed.edges {
+        let Some(part) = cache.ghost.get(*at).filter(|p| !cache.is_hidden(p.id)) else {
+            continue;
+        };
+        for e in edges.iter().filter_map(|i| part.solid.edges.get(*i)) {
             strip(
                 &mut g,
                 section.clip_for(part.id),
@@ -4800,6 +4805,44 @@ fn draw_ghost_edges(
             );
         }
     }
+}
+
+/// The ghost's consumed edges, found once per change of the parts: looking every edge of an
+/// assembly up by name on every frame took tens of milliseconds (issue #607).
+#[derive(Default)]
+struct ConsumedEdges {
+    /// [`PartCache::ghost_generation`] and [`PartCache::generation`] the edges were found at.
+    key: Option<(u64, u64)>,
+    /// A part's place in [`PartCache::ghost`] and its consumed edges' places in its solid.
+    edges: Vec<(usize, Vec<usize>)>,
+}
+
+/// The edges of each ghost part that its shown part no longer has, by their places.
+fn consumed_edges(cache: &PartCache) -> Vec<(usize, Vec<usize>)> {
+    let mut out = Vec::new();
+    for (at, part) in cache.ghost.iter().enumerate() {
+        let shown = cache.part(part.id).map(|s| {
+            let names: HashSet<EdgeName> = s.solid.edges.iter().map(|e| e.name).collect();
+            (s, names)
+        });
+        let edges: Vec<usize> = part
+            .solid
+            .edges
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| !e.smooth)
+            .filter(|(_, e)| {
+                shown
+                    .as_ref()
+                    .is_none_or(|(s, names)| !names.contains(&s.solid.canonical_edge(&e.name)))
+            })
+            .map(|(i, _)| i)
+            .collect();
+        if !edges.is_empty() {
+            out.push((at, edges));
+        }
+    }
+    out
 }
 
 /// Re-colours a selected part (or face) in the selection's orange. The light is the GPU's
@@ -7708,6 +7751,43 @@ mod tests {
             construction: false,
         };
         assert_side_and_bottom_shared(&extruded(circle, &[10.0, 20.0]));
+    }
+
+    /// Issue 607: a ghost's consumed edges are those its shown part has no longer, and all of
+    /// them when the part is gone; a part the feature left alone has none.
+    #[test]
+    fn a_ghost_shows_only_the_edges_its_part_lost() {
+        let circle = cadrs_sketch::SketchOp::AddCircle {
+            center: cadrs_sketch::Vec2::new(0.0, 0.0),
+            radius: 10.0,
+            construction: false,
+        };
+        let a = extruded(circle, &[10.0]).remove(0);
+        let drawn = a.solid.edges.iter().filter(|e| !e.smooth).count();
+        assert!(drawn > 1);
+        let mut cache = PartCache {
+            ghost: vec![a.clone()],
+            ..Default::default()
+        };
+        cache.parts.set(vec![a.clone()]);
+        assert!(consumed_edges(&cache).is_empty());
+        let lost = a.solid.edges.iter().position(|e| !e.smooth).unwrap();
+        let mut solid = (*a.solid).clone();
+        solid.edges.remove(lost);
+        let less = Part {
+            solid: solid.into(),
+            ..a.clone()
+        };
+        cache.parts.set(vec![less]);
+        assert_eq!(consumed_edges(&cache), [(0, vec![lost])]);
+        cache.parts.set(Vec::new());
+        assert_eq!(
+            consumed_edges(&cache)
+                .iter()
+                .map(|e| e.1.len())
+                .sum::<usize>(),
+            drawn
+        );
     }
 
     /// Issue 400: a part and its settings are found by id through an index, which follows
