@@ -560,7 +560,7 @@ struct Ctx<'a> {
     region: Bbox,
     /// The size of the problem (the region's diagonal).
     size: f64,
-    /// The smaller surface's patch's size, which a march steps by: a curve found in a far
+    /// The smaller surface's patch's size, no less than the region's: a curve found in a far
     /// smaller region (boxes overlapping at a touching corner) is followed out over the patch.
     reach: f64,
     /// Cells smaller than this aren't cut further.
@@ -1535,7 +1535,10 @@ fn march(ctx: &Ctx, seed: Pt, traced: &[(Traced, Bbox)]) -> Option<Traced> {
         ((q - p0).dot(&t0), [qu.dot(&t0), qv.dot(&t0), 0.0, 0.0])
     })
     .unwrap_or(start);
-    let h_max = ctx.reach / 40.0;
+    let h_max = ctx.size / 40.0;
+    // (Past the region the steps go by the patch: what is small enough to need the region's
+    // lies within it.)
+    let h_far = ctx.reach / 40.0;
     let h_min = ctx.size * 1e-7;
     let mut halves: [Vec<Pt>; 2] = [Vec::new(), Vec::new()];
     let mut ends = [End::Stuck; 2];
@@ -1730,9 +1733,15 @@ fn march(ctx: &Ctx, seed: Pt, traced: &[(Traced, Bbox)]) -> Option<Traced> {
             }
             t_prev = t;
             s = next;
+            let cap = if ctx.region.contains(&s.p) {
+                h_max
+            } else {
+                h_far
+            };
             if turn < 0.03 {
-                h = (h * 1.5).min(h_max);
+                h = h * 1.5;
             }
+            h = h.min(cap.max(h_min));
         }
         halves[side] = out;
         ends[side] = end;
