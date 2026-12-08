@@ -60,7 +60,8 @@ pub fn project_curve(k: &NativeKernel, spec: &ProjectCurveSpec) -> Result<Vec<Bs
         size = size.max(s.start().coords.norm()).max(s.end().coords.norm());
     }
     let reach = 4.0 * size;
-    let near = 1e-7 * size;
+    // Rounding slack for the hits: a part in 10⁷ of the size.
+    let near = tol::REL_CONFUSION * size;
     let cast = |p: P3| -> Option<P3> {
         // The nearest hit along the direction, else the nearest the other way.
         let mut best: Option<(f64, P3)> = None;
@@ -100,7 +101,7 @@ pub fn project_curve(k: &NativeKernel, spec: &ProjectCurveSpec) -> Result<Vec<Bs
     let out: Vec<Bspline3> = pieces
         .into_iter()
         .filter(|p| p.len() >= 4)
-        .map(|pts| approximate(&pts, 1e-6 * size).to_bspline())
+        .map(|pts| approximate(&pts, tol::REL_POINT * size).to_bspline())
         .collect();
     if out.is_empty() {
         return Err(invalid("The curves don't land on the faces"));
@@ -162,7 +163,8 @@ impl Target {
             for _ in 0..40 {
                 let (q, su, sv) = f.surf.d1(u, v);
                 let r = q - (p + d * t);
-                if r.norm() < 1e-10 * (1.0 + q.coords.norm()) {
+                // Newton converged.
+                if r.norm() < tol::REL_TIGHT * (1.0 + q.coords.norm()) {
                     done = true;
                     break;
                 }
@@ -179,7 +181,7 @@ impl Target {
             if in_face(&self.polys, &f.surf, P2::new(u, v), tol) == InFace::Outside {
                 continue;
             }
-            if !out.iter().any(|(s, _)| (s - t).abs() < 1e-6) {
+            if !out.iter().any(|(s, _)| (s - t).abs() < tol::point()) {
                 out.push((t, q));
             }
         }
@@ -343,7 +345,7 @@ pub fn split_faces_by_curves(
     if !cut {
         return Err(invalid("The split curve doesn't run across the faces"));
     }
-    b.fit_tolerances(1e-3);
+    b.fit_tolerances(tol::fit_cap_fitted(b.bbox().diagonal()));
     let history = History {
         modified: from
             .iter()
@@ -505,7 +507,9 @@ fn split_in(
         for _ in 0..30 {
             let near = c.closest(&ed.point(s), (t - window).max(t0), (t + window).min(t1));
             let s2 = ed.curve.closest(&c.point(near), lo, hi);
-            let done = (near - t).abs() < 1e-14 * (1.0 + t.abs()) && (s2 - s).abs() < 1e-14;
+            // Converged to the double's resolution.
+            let done =
+                (near - t).abs() < tol::EXACT * (1.0 + t.abs()) && (s2 - s).abs() < tol::EXACT;
             t = near;
             s = s2;
             if done {
@@ -620,14 +624,14 @@ pub(crate) fn unpinch(b: &Body) -> Option<Body> {
                                 &face_polygons(b, face),
                                 &face.surf,
                                 P2::new(u, v),
-                                1e-9 * len,
+                                tol::REL * len,
                             ) != InFace::Inside
                         {
                             return false;
                         }
                         normals.push(face.surf.normal(u, v));
                     }
-                    normals[0].cross(&normals[1]).norm() < 1e-9
+                    normals[0].cross(&normals[1]).norm() < tol::TANGENT
                 });
                 if touches {
                     lines.push((*f, *g, va, vb));
@@ -654,8 +658,12 @@ pub(crate) fn unpinch(b: &Body) -> Option<Body> {
                 .find(|&i| {
                     let face = &trial.faces[i];
                     let (u, v) = face.surf.project(&mid, None);
-                    in_face(&face_polygons(trial, face), &face.surf, P2::new(u, v), 1e-9)
-                        == InFace::Inside
+                    in_face(
+                        &face_polygons(trial, face),
+                        &face.surf,
+                        P2::new(u, v),
+                        tol::ROUNDOFF,
+                    ) == InFace::Inside
                 })?;
             split_in(trial, on, &line, 0.0, 1.0, false)?;
             Some(trial.edges.len() - 1)

@@ -17,6 +17,9 @@ use super::tol;
 use super::topo::Body;
 use crate::{BoolOp, PointClass};
 
+/// Points along an edge closer than this share of the size are one cut.
+const CUT_GAP: f64 = 1e-5;
+
 /// An edge: its curve on [t0, t1].
 #[derive(Debug, Clone)]
 pub struct Piece {
@@ -150,13 +153,15 @@ fn samples(e: &Piece, size: f64) -> Vec<f64> {
     let (a, b) = (e.t0, e.t1);
     let mut ts: Vec<f64> = (0..=200).map(|i| a + (b - a) * i as f64 / 200.0).collect();
     let (lo, hi) = (a.min(b), a.max(b));
+    // Sampled to within a ten-thousandth of the size.
     ts.extend(e.curve.sample_params(lo, hi, size * 1e-4, 0.05));
     if b < a {
         ts.sort_by(|x, y| y.total_cmp(x));
     } else {
         ts.sort_by(|x, y| x.total_cmp(y));
     }
-    ts.dedup_by(|x, y| (*x - *y).abs() < 1e-14 * (1.0 + x.abs()));
+    // Repeats to rounding.
+    ts.dedup_by(|x, y| (*x - *y).abs() < tol::EXACT * (1.0 + x.abs()));
     ts
 }
 
@@ -172,19 +177,23 @@ fn argmin(a: f64, b: f64, f: impl Fn(f64) -> f64) -> f64 {
     super::math::minimize(f, a, b)
 }
 
-/// How much tighter than the tolerance a stretch where two edges run within it is measured
-/// again, to tell edges that coincide from edges that only touch tangentially.
+/// How much nearer their closest distance than the tolerance a stretch where two edges run
+/// within it is measured again, to tell edges that coincide from edges that only touch
+/// tangentially.
 pub(crate) const TIGHT: f64 = 1e-2;
 
 /// Whether the stretch [ra, rb] of `e` within `tol` of an edge (distance `df`) is only a
 /// tangential touch, and where it touches: two curves that coincide stay together at any
 /// tolerance, but two that touch tangentially (an arc ending on a line it is tangent to) part
-/// quadratically, so their stretch within the tolerance shrinks with its square root: at
-/// [`TIGHT`] times it, to a tenth. A stretch that shrinks to less than half is a touch.
+/// quadratically from their closest distance, so their stretch within the tolerance shrinks
+/// with the square root of the margin above it: at [`TIGHT`] times the margin, to a tenth. A
+/// stretch that shrinks to less than half is a touch. (Measured from the closest distance, not
+/// from zero, so edges a hair apart along their length still coincide.)
 fn tangent_touch(e: &Piece, ra: f64, rb: f64, tol: f64, df: impl Fn(f64) -> f64) -> Option<f64> {
     let tm = argmin(ra.min(rb), ra.max(rb), &df);
-    let tight = tol * TIGHT;
-    if df(tm) > tight {
+    let least = df(tm);
+    let tight = least + (tol - least) * TIGHT;
+    if least > tol {
         return Some(tm);
     }
     let on = |t: f64| df(t) <= tight;
@@ -248,7 +257,8 @@ fn edge_meets(
             continue;
         }
         let t = argmin(ts[i.saturating_sub(1)], ts[(i + 1).min(ts.len() - 1)], df);
-        let step = 1e-7 * (ts[ts.len() - 1] - ts[0]).abs();
+        // Off the minimum by a ten-millionth of the samples' span either way.
+        let step = tol::DIFF_STEP_FINE * (ts[ts.len() - 1] - ts[0]).abs();
         if df(t) <= tol && df(t - step) > tol && df(t + step) > tol {
             out.push(t);
         }
@@ -279,13 +289,14 @@ fn handovers(e: &Piece, ts: &[f64], edges: &[Piece], tol: f64, size: f64) -> Vec
         }
     });
     let any = |t: f64| edges.iter().any(|o| on(o, t));
-    let gap = size * 1e-5;
+    let gap = size * CUT_GAP;
     let mut out = Vec::new();
     let mut i = 0;
     while i < events.len() {
         let mut j = i + 1;
         while j < events.len()
             && (e.point(events[j].0) - e.point(events[i].0)).norm() <= gap
+            // A thousandth of the edge's parameter range apart at most.
             && (events[j].0 - events[i].0).abs() <= 1e-3 * (e.t1 - e.t0).abs()
         {
             j += 1;
@@ -401,7 +412,7 @@ fn splits(cx: &Ctx, e: &Piece, size: f64) -> Vec<f64> {
     // In order along the edge, without repeats or the ends.
     let (t0, t1) = (e.t0, e.t1);
     let fwd = t1 >= t0;
-    let gap = size * 1e-5;
+    let gap = size * CUT_GAP;
     out.retain(|&t| {
         (e.point(t) - e.point(t0)).norm() > gap
             && (e.point(t) - e.point(t1)).norm() > gap
@@ -472,7 +483,7 @@ fn pieces(edges: &[Piece], other: &Other, size: f64, tol: f64) -> Vec<(Piece, Si
                 t0: w[0],
                 t1: w[1],
             };
-            if p.length() <= size * 1e-5 {
+            if p.length() <= size * CUT_GAP {
                 continue;
             }
             let side = cx.side(&p.point((w[0] + w[1]) / 2.0));
@@ -513,7 +524,9 @@ pub fn edge_boolean(
     keep_shared: bool,
 ) -> Option<Vec<Piece>> {
     let size = size_of(edges, other);
-    let tol = (size * 1e-10).max(1e-7);
+    // Edges within the merge distance coincide, as faces do in a boolean of solids; a
+    // ten-billionth of the size above it only for parts over 10 km.
+    let tol = (size * tol::REL_TIGHT).max(tol::point());
     let mine = pieces(edges, other, size, tol);
     Some(match op {
         BoolOp::Intersect => mine
@@ -561,6 +574,30 @@ pub fn vertex_count(edges: &[(P3, P3)], tol: f64) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Edges closer than the merge distance coincide, as faces of solids do in a boolean: two
+    /// lines half a micron apart share the stretch where they overlap.
+    #[test]
+    fn edges_within_the_merge_distance_coincide() {
+        let line = |x0: f64, y: f64| Piece {
+            curve: Curve::Line {
+                o: P3::new(x0, y, 0.0),
+                d: V3::x(),
+            },
+            t0: 0.0,
+            t1: 10.0,
+        };
+        let (a, b) = (line(0.0, 0.0), line(5.0, 5e-7));
+        let r = edge_boolean(
+            BoolOp::Intersect,
+            std::slice::from_ref(&a),
+            &Other::Edges(std::slice::from_ref(&b)),
+            false,
+        )
+        .unwrap();
+        let len: f64 = r.iter().map(Piece::length).sum();
+        assert!((len - 5.0).abs() < 1e-6, "shared length {len}");
+    }
 
     /// An arc ending on a line it is tangent to stays within the tolerance of the line for a
     /// stretch beyond its end (√(2·r·tol)): a touch at the end, not an overlap, so neither edge

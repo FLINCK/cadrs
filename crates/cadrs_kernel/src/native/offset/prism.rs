@@ -393,7 +393,7 @@ fn curve2(p: &Piece2, whole: bool) -> Option<Curve2> {
         },
         Curve::Circle { c, x, y, r } => {
             let dir = if x.cross(y).z > 0.0 { 1.0 } else { -1.0 };
-            if whole && (p.t1 - p.t0).abs() >= std::f64::consts::TAU - 1e-9 {
+            if whole && (p.t1 - p.t0).abs() >= std::f64::consts::TAU - tol::ANGULAR {
                 return Some(Curve2::Circle {
                     center: q(c),
                     radius: r * dir,

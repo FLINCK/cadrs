@@ -97,8 +97,7 @@ pub struct Workplane {
     pub tag: Option<String>,
 }
 
-/// CadQuery's context tolerance.
-const CTX_TOL: f64 = 1e-4;
+use super::CQ_TOL as CTX_TOL;
 
 impl Workplane {
     /// `Workplane(plane)`.

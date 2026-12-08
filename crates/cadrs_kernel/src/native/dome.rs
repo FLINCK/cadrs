@@ -125,7 +125,7 @@ fn one(before: &Body, b: &mut Body, fi: usize, spec: &DomeSpec) -> Result<()> {
         loops: vec![lp2],
     };
     let size = b.bbox().diagonal().max(tol::ROUNDOFF);
-    b.fit_tolerances(1e-6 * size);
+    b.fit_tolerances(tol::fit_cap(size));
     keeps_clear(before, fi, &b.faces[fi].surf, domain, &n, h)
 }
 
@@ -541,7 +541,7 @@ fn polygon(b: &Body, lp: &[Coedge], n: V3, h: f64) -> Result<Built> {
             step *= 0.5;
         }
         p += step;
-        if step.norm() < 1e-15 * (1.0 + p.coords.norm()) {
+        if step.norm() < tol::STALL * (1.0 + p.coords.norm()) {
             break;
         }
     }
@@ -635,21 +635,24 @@ fn keeps_clear(
             );
             let p = dome.eval(u, v);
             let z = (p - plane).dot(n);
-            if z.abs() <= 1e-6 * size {
+            if z.abs() <= tol::REL_POINT * size {
                 continue;
             }
             let foot = p - n * z;
             // (A point of the polygon's patch outside the face isn't the dome's.)
             let uv = P2::new((foot - pf.o).dot(&pf.x), (foot - pf.o).dot(&pf.y));
-            if !matches!(in_face(&polys[fi], flat, uv, 1e-9 * size), InFace::Inside) {
+            if !matches!(
+                in_face(&polys[fi], flat, uv, tol::REL * size),
+                InFace::Inside
+            ) {
                 continue;
             }
             let room = ray_hits(before, &polys, &foot, &dir)
                 .into_iter()
-                .filter(|(t, f, _)| *f != fi && *t > 1e-9 * size)
+                .filter(|(t, f, _)| *f != fi && *t > tol::REL * size)
                 .map(|(t, _, _)| t)
                 .fold(f64::INFINITY, f64::min);
-            if room < z.abs() - 1e-6 * size {
+            if room < z.abs() - tol::REL_POINT * size {
                 return Err(bad(if h > 0.0 {
                     "The dome runs into the part; reduce its height"
                 } else {

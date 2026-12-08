@@ -18,6 +18,9 @@ use crate::native::tol;
 use crate::native::topo::Body;
 use crate::*;
 
+/// Exactly built geometry coincides within this fraction of the size it is measured against.
+const EXACT_REL: f64 = tol::REL_CONFUSION;
+
 /// A planar face swept along its outward normal by `d` (negative: inward).
 fn face_slab(b: &Body, fi: usize, d: f64) -> Result<Body> {
     face_slab_plugged(b, fi, d, None)
@@ -55,7 +58,7 @@ fn within_of_loop(l: &crate::native::profile::Loop2, t: f64) -> bool {
             .map(|i| {
                 let (a, b) = (pts[i], pts[(i + 1) % n]);
                 let (e, w) = ([b[0] - a[0], b[1] - a[1]], [q[0] - a[0], q[1] - a[1]]);
-                let u = ((w[0] * e[0] + w[1] * e[1]) / (e[0] * e[0] + e[1] * e[1]).max(1e-300))
+                let u = ((w[0] * e[0] + w[1] * e[1]) / (e[0] * e[0] + e[1] * e[1]).max(tol::TINY))
                     .clamp(0.0, 1.0);
                 (w[0] - u * e[0]).hypot(w[1] - u * e[1])
             })
@@ -1166,7 +1169,7 @@ fn grown_round(b: &Body, d: f64) -> Option<Body> {
         let at = |k: usize, t: f64| sides[k].0 + sides[k].1 * t.cos() + sides[k].2 * t.sin();
         // The tube round the edge: the face of it both moved curves lie on.
         let tube = edge_tube(b, e, d).ok()?;
-        let near = 1e-6 * (1.0 + d);
+        let near = tol::REL_POINT * (1.0 + d);
         let on = |s: &Surface| {
             (0..2).all(|k| {
                 (0..8).all(|i| {
@@ -1265,7 +1268,7 @@ fn grown_round(b: &Body, d: f64) -> Option<Body> {
     let (mut g, problems) = out.finish();
     // (A spline tube is a fit: the curves it is trimmed along lie off it by the fit's error,
     // which the edges record, as a union's would: up to a part in 10⁵ of the size.)
-    g.fit_tolerances_searched(1e-5 * g.bbox().diagonal());
+    g.fit_tolerances_searched(tol::fit_cap(g.bbox().diagonal()));
     let checked = g.check_with(CheckLevel::Full);
     if crate::native::env_flag!("CADRS_OFFSET_DEBUG") {
         eprintln!(
@@ -1493,7 +1496,7 @@ fn combine_batched(mut acc: Body, mut todo: Vec<(Body, String)>, op: BoolOp) -> 
     // several solids, so each union pays its fixed costs (the body's import, its check) once
     // for the batch, not once a piece. A batch the union fails on goes piece by piece below.
     {
-        let pad = 1e-6 * (1.0 + acc.bbox().diagonal());
+        let pad = tol::REL_POINT * (1.0 + acc.bbox().diagonal());
         let mut batches: Vec<Batch> = Vec::new();
         for (piece, what) in todo {
             // (Grown by a hundredth of its size too: a box sampled off curved faces may fall a
@@ -1634,7 +1637,7 @@ pub fn shell(k: &mut NativeKernel, body: BodyId, spec: &ShellSpec) -> Result<OpR
             // meet (a hair thinner would leave a cavity) leave the body itself; a shell thicker
             // than that is as thick as the part, and refused, as Onshape and OCCT do.
             None => {
-                let thinner = t - tol::point().max(1e-9 * size);
+                let thinner = t - tol::point().max(tol::REL * size);
                 let meeting =
                     || matches!(cavity_of_supports(&b, &remove, thinner), Some(Ok(Some(_))));
                 match spec.nothing_hollowed {
@@ -1831,7 +1834,8 @@ pub fn shell(k: &mut NativeKernel, body: BodyId, spec: &ShellSpec) -> Result<OpR
                 if moved
                     && i == 0
                     && let Some(fv) = flush_volume
-                    && v0 - v1 > fv + 1e-7 * v0.max(1.0)
+                    // (Past round-off: a part in 10⁷ of the volume.)
+                    && v0 - v1 > fv + tol::REL_CONFUSION * v0.max(1.0)
                 {
                     return Err(KernelError::InvalidResult {
                         op: "shell",
@@ -2129,7 +2133,7 @@ pub fn offset_sources(
         if !matches!(f.surf, Surface::Plane { .. }) {
             return Vec::new();
         }
-        let tol = 1e-7 * size;
+        let tol = EXACT_REL * size;
         let polys = crate::native::classify::face_polygons(out, f);
         (0..b.edges.len())
             .filter(|&e| !b.edges[e].degenerate)
@@ -2178,7 +2182,7 @@ pub fn offset_sources(
                     < if matches!(s, Surface::Nurbs(_)) {
                         1e-5
                     } else {
-                        1e-7
+                        tol::CONFUSION
                     } * size
             };
             let faces: Vec<FaceSrc> = (0..b.faces.len())
@@ -2614,10 +2618,11 @@ fn cavity_of_supports(b: &Body, remove: &[usize], t: f64) -> Option<Result<Optio
     // Points of the body's faces, a chord's sag of a thousandth of its size apart at most:
     // sampled straight off its faces where they are planes, cylinders, cones, spheres and
     // tori (their loops' points and a grid inside them), else its mesh's.
-    let pts: Vec<P3> = match face_samples(b, 1e-3 * size) {
+    let sag = 1e-3 * size;
+    let pts: Vec<P3> = match face_samples(b, sag) {
         Some(pts) => pts,
         None => {
-            let (meshes, _) = crate::native::tess::mesh_body(b, 1e-3 * size, 0.2);
+            let (meshes, _) = crate::native::tess::mesh_body(b, sag, 0.2);
             meshes
                 .iter()
                 .flat_map(|m| m.positions.iter().copied())
@@ -3037,7 +3042,8 @@ fn collapsed_round(b: &Body, fi: usize, t: f64) -> Result<Option<Body>> {
                 let Curve::Circle { c: cc, x, y, r: rc } = &e.curve else {
                     return Ok(None);
                 };
-                if (cc - o).norm() > 1e-7 * (1.0 + r) || (rc - r).abs() > 1e-7 * (1.0 + r) {
+                if (cc - o).norm() > EXACT_REL * (1.0 + r) || (rc - r).abs() > EXACT_REL * (1.0 + r)
+                {
                     return Ok(None);
                 }
                 let n = x.cross(y).normalize();
@@ -3212,8 +3218,8 @@ fn cylinder_domain(b: &Body, fi: usize) -> Option<(f64, f64, f64, f64)> {
                 Curve::Circle { c: cc, x, y, r: rc } => {
                     let w = cc - fr.o;
                     x.cross(y).normalize().cross(&fr.z).norm() < tol::ANGULAR
-                        && (w - fr.z * w.dot(&fr.z)).norm() < 1e-7 * size
-                        && (rc - r).abs() < 1e-7 * size
+                        && (w - fr.z * w.dot(&fr.z)).norm() < EXACT_REL * size
+                        && (rc - r).abs() < EXACT_REL * size
                 }
                 _ => false,
             }
@@ -3704,7 +3710,7 @@ fn grown_closed_holes(b: &Body, d: f64) -> Option<Body> {
         return None;
     }
     let got = crate::native::mass::body_volume(&g);
-    ((whole - dimples - got).abs() <= 1e-9 * whole.abs().max(1.0)).then_some(g)
+    ((whole - dimples - got).abs() <= tol::REL * whole.abs().max(1.0)).then_some(g)
 }
 
 #[cfg(test)]

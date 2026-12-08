@@ -281,7 +281,7 @@ fn fan_apex(
             .map(|i| {
                 let (m, jm) = chains[i][pick[i]];
                 let te = ps.end(m, jm)?.0;
-                let h = 1e-6 * (1.0 + ts[i].abs()) * (te - efs[m].tm).signum();
+                let h = tol::DIFF_STEP * (1.0 + ts[i].abs()) * (te - efs[m].tm).signum();
                 let x = ball_at(&pick, i, ts[i] + h)?;
                 Some((x.q[ks[i]].p - q[i]) / h * if i == 0 { 1.0 } else { -1.0 })
             })

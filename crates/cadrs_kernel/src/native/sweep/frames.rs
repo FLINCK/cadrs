@@ -33,6 +33,12 @@ const SECTION_TOL: f64 = crate::native::tol::LOOP_GAP;
 /// principal normal (Frenet frames, for threads); else frames are rotation-minimizing.
 const FRENET_SPREAD: f64 = 2.0;
 
+/// A squared length below this is zero: a step or a spread of nothing.
+const ZERO_SQ: f64 = 1e-24;
+
+/// How closely a helix fitted to a path follows it, a fraction of the path's size (plus 1 mm).
+const HELIX_FIT: f64 = 1e-4;
+
 /// A sweep along a run of path segments meeting tangentially; s ∈ [0, 1] runs along them by
 /// length.
 pub struct PathSweep {
@@ -231,14 +237,14 @@ impl ExactFrames {
                 let (r0, t0) = (self.refs[i], self.tans[i]);
                 let v1 = p - sweep.pts[i];
                 let c1 = v1.norm_squared();
-                if c1 < 1e-24 {
+                if c1 < ZERO_SQ {
                     r0
                 } else {
                     let rl = r0 - v1 * (2.0 / c1) * v1.dot(&r0);
                     let tl = t0 - v1 * (2.0 / c1) * v1.dot(&t0);
                     let v2 = t - tl;
                     let c2 = v2.norm_squared();
-                    if c2 < 1e-24 {
+                    if c2 < ZERO_SQ {
                         rl
                     } else {
                         rl - v2 * (2.0 / c2) * v2.dot(&rl)
@@ -456,7 +462,8 @@ pub(crate) fn spiral_through(pts: &[P3], tans: &[V3], tol: f64) -> Option<crate:
         let r = resid(&q, &th)?;
         let mut jac = DMatrix::zeros(3 * n, 8);
         for j in 0..8 {
-            let h = 1e-7 * (1.0 + q[j].abs());
+            // The finite-difference step of the Jacobian.
+            let h = tol::DIFF_STEP_FINE * (1.0 + q[j].abs());
             let mut qp = q.clone();
             qp[j] += h;
             let rp = resid(&qp, &th)?;
@@ -468,7 +475,7 @@ pub(crate) fn spiral_through(pts: &[P3], tans: &[V3], tol: f64) -> Option<crate:
         for j in 0..8 {
             q[j] += step[j];
         }
-        if step.norm() < 1e-14 * (1.0 + q.iter().map(|v| v.abs()).fold(0.0, f64::max)) {
+        if step.norm() < tol::EXACT * (1.0 + q.iter().map(|v| v.abs()).fold(0.0, f64::max)) {
             break;
         }
     }
@@ -535,6 +542,7 @@ pub(crate) fn helix_through(pts: &[P3], tans: &[V3], tol: f64) -> Option<crate::
         t1 = h.angle(p, t1);
     }
     let rise = h.c * (t1 - t0);
+    // A helix that rises nothing or turns under a milliradian is no helix.
     if rise.abs() <= tol || (t1 - t0).abs() < 1e-3 {
         return None;
     }
@@ -579,7 +587,7 @@ pub fn fit_helix_segs(segs: &[Seg]) -> Option<Helix> {
     // The segments' ends: a Bézier approximation of a helix passes through it there and strays
     // between (a rational arc's height isn't linear in its angle), so its rise is fitted there.
     let nodes: Vec<usize> = (0..=segs.len()).map(|k| k * 64).collect();
-    let h = fit_helix(&pts, &tans, Some(&nodes), 1e-4 * (1.0 + size));
+    let h = fit_helix(&pts, &tans, Some(&nodes), HELIX_FIT * (1.0 + size));
     if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
         eprintln!("helix fit over {} segments: {h:?}", segs.len());
     }
@@ -650,7 +658,7 @@ fn fit_helix(pts: &[P3], tans: &[V3], nodes: Option<&[usize]>, tol: f64) -> Opti
     .unwrap();
     let mut a = null.try_normalize(tol::TINY).map(|n| {
         // (Shifted a hair off λ, so the solve is regular; the null direction dominates.)
-        let off = (m - nalgebra::Matrix3::identity() * (lam - 1e-9 * (1.0 + m.norm())))
+        let off = (m - nalgebra::Matrix3::identity() * (lam - tol::REL * (1.0 + m.norm())))
             .lu()
             .solve(&n);
         off.and_then(|x| x.try_normalize(tol::TINY)).unwrap_or(n)
@@ -839,7 +847,7 @@ impl PathSweep {
                 }
                 None => {
                     let size = pts.iter().map(|p| (p - pts[0]).norm()).fold(0.0, f64::max);
-                    fit_helix(&pts, &tans, None, 1e-4 * (1.0 + size))
+                    fit_helix(&pts, &tans, None, HELIX_FIT * (1.0 + size))
                 }
             };
         }
@@ -955,7 +963,7 @@ impl PathSweep {
                         for i in 0..fine {
                             let v1 = pts[i + 1] - pts[i];
                             let c1 = v1.norm_squared();
-                            if c1 < 1e-24 {
+                            if c1 < ZERO_SQ {
                                 frames.push(frame_of(&tans[i + 1], &r));
                                 continue;
                             }
@@ -963,7 +971,7 @@ impl PathSweep {
                             let tl = tans[i] - v1 * (2.0 / c1) * v1.dot(&tans[i]);
                             let v2 = tans[i + 1] - tl;
                             let c2 = v2.norm_squared();
-                            r = if c2 < 1e-24 {
+                            r = if c2 < ZERO_SQ {
                                 rl
                             } else {
                                 rl - v2 * (2.0 / c2) * v2.dot(&rl)
@@ -1165,6 +1173,7 @@ impl PathSweep {
                 return None;
             }
             let kn = (d2 - d1 * (d1.dot(&d2) / l2)) / l2;
+            // A stretch bending under a thousandth over the path's size is straight.
             if kn.norm() * size.max(tol::ROUNDOFF) < 1e-3 {
                 return None;
             }
@@ -1367,8 +1376,8 @@ impl PathSweep {
             let sim = fit_similarity(faces, sf, back).ok_or(KernelError::Unsupported(
                 "a sweep section that isn't the profile scaled, turned or moved in its plane",
             ))?;
-            if best <= out.last().expect("one").0 + 1e-9 {
-                if best < 1e-9 && out.len() == 1 {
+            if best <= out.last().expect("one").0 + tol::REL {
+                if best < tol::REL && out.len() == 1 {
                     // (a section where the profile is: it must be the profile)
                     continue;
                 }
@@ -1591,6 +1600,7 @@ fn fit_similarity(
     }
     let circle = |l: &Vec<Piece>| match (&l[..], l.first().map(|p| &p.c)) {
         ([p], Some(Curve::Circle { c, r, .. }))
+            // A circle whole but for a milliradian.
             if (p.te() - p.ts()).abs() > std::f64::consts::TAU - 1e-3 =>
         {
             Some((P2::new(c.x, c.y), *r))
@@ -1639,7 +1649,7 @@ fn fit_similarity(
             im += p.x * q.y - p.y * q.x;
             nn += p.norm_squared();
         }
-        if nn < 1e-24 {
+        if nn < ZERO_SQ {
             return None;
         }
         let (ar, ai) = (re / nn, im / nn);
@@ -1653,7 +1663,8 @@ fn fit_similarity(
             best = Some(([ar.hypot(ai), ai.atan2(ar), d.x, d.y], worst));
         }
     }
-    best.filter(|(_, w)| *w <= 1e-6 * size).map(|(s, _)| s)
+    best.filter(|(_, w)| *w <= tol::REL_POINT * size)
+        .map(|(s, _)| s)
 }
 
 /// The quintic B-spline through points at `sites` with their first and second derivatives
@@ -1700,8 +1711,9 @@ fn hermite_quintic(sites: &[f64], jets: &[[H; 3]]) -> (Vec<f64>, Vec<H>) {
 }
 
 /// How far (mm, per mm of the profile's reach from the path, plus one) a screw's sides and
-/// rails may stray from the true helicoids and helices between their sections.
-const SCREW_TOL: f64 = 1e-9;
+/// rails may stray from the true helicoids and helices between their sections (not the bound on
+/// the faces cut from them in `sweep_faces`, which is per unit of the body's size).
+const SCREW_TOL: f64 = tol::REL;
 
 /// Splits section intervals in halves until each is at most twice as long as its neighbours (or
 /// there are [`MAX_SECTIONS`]).
@@ -1980,7 +1992,7 @@ fn iso_pcurve_span(
             }
             let step = f / df;
             u = (u - step).clamp(lo, hi);
-            if step.abs() < 1e-15 * (1.0 + u.abs()) {
+            if step.abs() < tol::STALL * (1.0 + u.abs()) {
                 break;
             }
         }

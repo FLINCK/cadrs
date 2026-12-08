@@ -74,7 +74,7 @@ impl Section {
                 for i in 0..n {
                     let (a, b) = (p[i], p[(i + 1) % n]);
                     let cr = (b.0 - a.0) * (q.1 - a.1) - (b.1 - a.1) * (q.0 - a.0);
-                    if cr.abs() < 1e-14 {
+                    if cr.abs() < tol::EXACT {
                         continue;
                     }
                     if sign == 0.0 {
@@ -162,7 +162,7 @@ fn revolved(b: &Body) -> Option<Revolved> {
     let mut add = |q: (f64, f64)| {
         if !corners
             .iter()
-            .any(|c| (c.0 - q.0).hypot(c.1 - q.1) < 1e-9 * (1.0 + q.0.abs() + q.1.abs()))
+            .any(|c| (c.0 - q.0).hypot(c.1 - q.1) < tol::REL * (1.0 + q.0.abs() + q.1.abs()))
         {
             corners.push(q);
         }
@@ -205,7 +205,7 @@ fn revolved(b: &Body) -> Option<Revolved> {
     let n = corners.len();
     for i in 0..n {
         let (p, q, r) = (corners[i], corners[(i + 1) % n], corners[(i + 2) % n]);
-        if (q.0 - p.0) * (r.1 - q.1) - (q.1 - p.1) * (r.0 - q.0) < -1e-12 {
+        if (q.0 - p.0) * (r.1 - q.1) - (q.1 - p.1) * (r.0 - q.0) < -tol::ROUNDOFF_FINE {
             return None;
         }
     }
@@ -220,7 +220,7 @@ fn revolved(b: &Body) -> Option<Revolved> {
     let volume = TAU * moment / 6.0;
     let v = super::mass::body_volume(b);
     let _ = area;
-    if !((volume - v).abs() <= 1e-6 * v.abs().max(1e-12)) {
+    if !((volume - v).abs() <= tol::REL_POINT * v.abs().max(tol::DEGENERATE)) {
         return None;
     }
     let (o, a, e1, e2) = frame(o, a);
@@ -324,11 +324,11 @@ impl Slicer<'_> {
                 Section::Disk { c, r } => {
                     // g(c + r(cos t, sin t)) = g(c) + r (ar cos t + ah sin t) = 0.
                     let m = r * ar.hypot(ah);
-                    if m < 1e-300 {
+                    if m < tol::TINY {
                         return vec![];
                     }
                     let x = -g(*c) / m;
-                    if !(x.abs() <= 1.0 + 1e-9) {
+                    if !(x.abs() <= 1.0 + tol::ANGULAR) {
                         return vec![];
                     }
                     let (x, phi) = (x.clamp(-1.0, 1.0), ah.atan2(ar));
@@ -408,7 +408,7 @@ impl Slicer<'_> {
                         let (mut lo, mut hi, mut flo, mut fhi) = (fa, fb, ka - target, kb - target);
                         let mut side = 0i8;
                         for _ in 0..60 {
-                            if flo == fhi || hi - lo <= 1e-15 {
+                            if flo == fhi || hi - lo <= tol::STALL {
                                 break;
                             }
                             let mid = lo + (hi - lo) * flo / (flo - fhi);
@@ -428,7 +428,7 @@ impl Slicer<'_> {
                                 }
                                 side = 1;
                             }
-                            if fm.abs() < 1e-15 {
+                            if fm.abs() < tol::STALL {
                                 lo = mid;
                                 hi = mid;
                                 break;
@@ -456,7 +456,7 @@ impl Slicer<'_> {
                 for _ in 0..60 {
                     let m = lo + (hi - lo) * flo / (flo - fhi);
                     let fm = f(m);
-                    if fm == 0.0 || hi - lo <= 1e-15 {
+                    if fm == 0.0 || hi - lo <= tol::STALL {
                         lo = m;
                         hi = m;
                         break;
@@ -476,7 +476,7 @@ impl Slicer<'_> {
                         }
                         side = 1;
                     }
-                    if fm.abs() < 1e-15 {
+                    if fm.abs() < tol::STALL {
                         lo = m;
                         hi = m;
                         break;
@@ -577,11 +577,13 @@ fn outline(sl: &Slicer, lo: Extreme, hi: Extreme, n: usize) -> Option<Outline> {
     // At each end: the two sides just inside it; one point when they close on it.
     let end = |q: f64, at: Extreme| -> ((f64, f64), (f64, f64)) {
         match (sl.extreme(q, true, at.w), sl.extreme(q, false, at.w)) {
-            (Some((f, _)), Some((nr, _))) if f - nr > 1e-6 * scale => ((f, at.key), (nr, at.key)),
+            (Some((f, _)), Some((nr, _))) if f - nr > tol::REL_POINT * scale => {
+                ((f, at.key), (nr, at.key))
+            }
             _ => ((at.r, at.key), (at.r, at.key)),
         }
     };
-    let eps = 1e-9 * span;
+    let eps = tol::REL * span;
     let (lo_far, lo_near) = end(lo.key + eps, lo);
     let (hi_far, hi_near) = end(hi.key - eps, hi);
     // The slices in runs, side by side (each slice's two sides found together, each from the
@@ -695,13 +697,13 @@ impl Section {
                     .iter()
                     .fold(0.0f64, |m, c| m.max(c.0.abs()).max(c.1.abs()))
                     .max(tol::point());
-                let on_axis = |i: usize| cs[i % n].0.abs() <= 1e-9 * size;
+                let on_axis = |i: usize| cs[i % n].0.abs() <= tol::REL * size;
                 // Edge i's outward normal (to the right of a counter-clockwise boundary).
                 let normal = |i: usize| -> Option<(f64, f64)> {
                     let (p, q) = (cs[i % n], cs[(i + 1) % n]);
                     let (dx, dy) = (q.0 - p.0, q.1 - p.1);
                     let l = dx.hypot(dy);
-                    (l > 1e-12 * size).then(|| (dy / l, -dx / l))
+                    (l > tol::REL_FINE * size).then(|| (dy / l, -dx / l))
                 };
                 let mut out = Vec::new();
                 for i in 0..n {
@@ -716,7 +718,7 @@ impl Section {
                     if !on_axis(i + 1) {
                         let nj = normal(i + 1)?;
                         let da = (ni.0 * nj.1 - ni.1 * nj.0).atan2(ni.0 * nj.0 + ni.1 * nj.1);
-                        if da > 1e-12 {
+                        if da > tol::ANGULAR_FINE {
                             out.push(Strip::Fan {
                                 p: cs[(i + 1) % n],
                                 a0: ni.1.atan2(ni.0),
@@ -848,7 +850,7 @@ impl Fold<'_> {
     fn merges(&self, strip: usize, u: f64) -> bool {
         let (a, b, c, _) = self.coefs(&self.strips[strip], u);
         let m = a.hypot(b);
-        m > self.tiny && 1.0 - c.abs() / m < 1e-9
+        m > self.tiny && 1.0 - c.abs() / m < tol::ANGULAR
     }
 
     /// The (distance, key) of trace `t` at u.
@@ -984,7 +986,7 @@ impl Fold<'_> {
             nodes[0].x = P3::new(x.x, x.y, 0.0);
         }
         let size = nodes.iter().fold(tol, |m, n| m.max(n.x.coords.norm()));
-        let apart = 1e-12 * size;
+        let apart = tol::REL_FINE * size;
         nodes.dedup_by(|b, a| (b.x - a.x).norm() <= apart);
         if nodes.len() < 2 {
             return None;
@@ -1127,12 +1129,12 @@ fn exact_outline(
         near,
         lead,
         zxa: sl.z.cross(&b.a),
-        tiny: 1e-12 * (lead.norm() + size),
+        tiny: tol::REL_FINE * (lead.norm() + size),
     };
     let x_at = |t: &Trace, u: f64| p2(fold.rq(t, u));
     // The traces as arcs with their polylines; one whose image is a point goes.
     let reach = (b.o - sl.origin).norm() + 2.0 * size;
-    let (dev, longest) = (1e-6 * reach, reach / 64.0);
+    let (dev, longest) = (tol::REL_POINT * reach, reach / 64.0);
     let vertex_gap = 1e-8 * reach;
     let mut arcs: Vec<Arc> = Vec::new();
     for (trace, u0, u1) in fold.traces(c == 0.0) {
@@ -1201,7 +1203,7 @@ fn exact_outline(
             let (p0, p1, q0, q1) = (a.xs[k], a.xs[k + 1], c2.xs[l], c2.xs[l + 1]);
             let (d, e) = (p1 - p0, q1 - q0);
             let den = d.x * e.y - d.y * e.x;
-            if den.abs() <= 1e-14 * d.norm() * e.norm() {
+            if den.abs() <= tol::EXACT * d.norm() * e.norm() {
                 continue;
             }
             let w = q0 - p0;
@@ -1220,14 +1222,15 @@ fn exact_outline(
                 let f = x_at(&a.trace, u) - x_at(&c2.trace, v);
                 let (du, dv) = (ddu(a, u), ddu(c2, v));
                 let det = -du.x * dv.y + du.y * dv.x;
-                if f.norm() <= 1e-12 * reach {
+                if f.norm() <= tol::REL_FINE * reach {
                     let sin = det.abs() / (du.norm() * dv.norm()).max(f64::MIN_POSITIVE);
+                    // (A crossing, not a touch.)
                     if sin > 1e-7 {
                         found = Some(x_at(&a.trace, u));
                     }
                     break;
                 }
-                if det.abs() <= 1e-300 {
+                if det.abs() <= tol::TINY {
                     break;
                 }
                 // [du, −dv] (δu, δv) = −f.
@@ -1240,7 +1243,7 @@ fn exact_outline(
                 continue;
             };
             // (One trace through one point at two of its own parameters, not at one.)
-            if i == j && (u - v).abs() <= 1e-9 * (a.u1 - a.u0) {
+            if i == j && (u - v).abs() <= tol::REL * (a.u1 - a.u0) {
                 continue;
             }
             if crosses.iter().any(|x| {
@@ -1365,7 +1368,7 @@ fn exact_outline(
             }
             ul = u + 0.5 * (ul - u);
         }
-        (x_at(&a.trace, ul) - from).try_normalize(1e-300)
+        (x_at(&a.trace, ul) - from).try_normalize(tol::TINY)
     };
     // From the point farthest along x, up it (what isn't swept on the right).
     let (mut start_arc, mut start_k, mut best) = (0usize, 0usize, f64::NEG_INFINITY);
@@ -1387,7 +1390,7 @@ fn exact_outline(
         let clear = |u: f64| {
             sa.events
                 .iter()
-                .all(|e| (e.0 - u).abs() > 1e-9 * (sa.u1 - sa.u0))
+                .all(|e| (e.0 - u).abs() > tol::REL * (sa.u1 - sa.u0))
         };
         if clear(start_u) {
             start_u
@@ -1452,7 +1455,7 @@ fn exact_outline(
                 };
                 let turn = turn_from(&coming, &d);
                 // (Not straight back along a trace lying on this one.)
-                if turn.abs() > PI - 1e-6 {
+                if turn.abs() > PI - tol::ANGULAR_POINT {
                     continue;
                 }
                 if pick.is_none_or(|p| turn < p.0) {
@@ -1509,6 +1512,7 @@ fn exact_outline(
         }
         pieces.last_mut()?.push(*s);
     }
+    // (Each side's B-spline keeps within this of the outline.)
     let tol = 2e-11 * reach;
     let mut sides: Vec<Vec<(f64, f64)>> = Vec::new();
     for segs in &pieces {
@@ -1538,7 +1542,8 @@ fn exact_outline(
             sides.iter().map(|p| p.len()).collect::<Vec<_>>()
         );
     }
-    if (qlo - keys.0).abs() > 1e-4 * span || (qhi - keys.1).abs() > 1e-4 * span || !(area > 0.0) {
+    let slack = 1e-4 * span;
+    if (qlo - keys.0).abs() > slack || (qhi - keys.1).abs() > slack || !(area > 0.0) {
         return None;
     }
     if debug {
@@ -1722,7 +1727,7 @@ pub(crate) fn grown_revolved(b: &Body, d: f64) -> Option<Body> {
             // own half plane, so the grown disc as far as the axis, revolved; touching it, the
             // whole circle; crossing it, the arc out from the axis and the axis between.
             let s = r + d;
-            if c.0 > 0.0 && c.0 < s * (1.0 - 1e-12) {
+            if c.0 > 0.0 && c.0 < s * (1.0 - tol::REL_FINE) {
                 let hh = (s * s - c.0 * c.0).sqrt();
                 let beta = hh.atan2(-c.0);
                 let curves = vec![
@@ -1770,7 +1775,7 @@ pub(crate) fn grown_revolved(b: &Body, d: f64) -> Option<Body> {
             let size = cs
                 .iter()
                 .fold(1.0f64, |m, c| m.max(c.0.abs()).max(c.1.abs()));
-            let on_axis = |i: usize| cs[i % n].0.abs() <= 1e-9 * size;
+            let on_axis = |i: usize| cs[i % n].0.abs() <= tol::REL * size;
             // The one edge along the axis, i → i + 1 (counter-clockwise: running down it).
             let axis: Vec<usize> = (0..n).filter(|&i| on_axis(i) && on_axis(i + 1)).collect();
             let &[i] = axis.as_slice() else {
@@ -1790,7 +1795,7 @@ pub(crate) fn grown_revolved(b: &Body, d: f64) -> Option<Body> {
             // The axis edge runs down it (the section to its left, off the axis): c(i) is its
             // top, c(i + 1) its bottom. The edges either side face away from the axis.
             let (before, after) = (normal(i + n - 1), normal(i + 1));
-            if before.0 < -1e-12 || after.0 < -1e-12 {
+            if before.0 < -tol::ANGULAR_FINE || after.0 < -tol::ANGULAR_FINE {
                 return None;
             }
             let (top, bottom) = (c(i), c(i + 1));
@@ -1799,7 +1804,7 @@ pub(crate) fn grown_revolved(b: &Body, d: f64) -> Option<Body> {
             }
             let arc = |at: (f64, f64), a0: f64, a1: f64| {
                 let sweep = (a1 - a0).rem_euclid(TAU);
-                (sweep > 1e-12 && sweep < PI).then(|| Curve2::Arc {
+                (sweep > tol::ANGULAR_FINE && sweep < PI).then(|| Curve2::Arc {
                     center: pt(at.0, at.1),
                     radius: d,
                     start_angle: a0,
@@ -1864,11 +1869,11 @@ pub(crate) fn offset_meridian(b: &Body, d: f64) -> Option<Body> {
         return None;
     };
     let ((u0, u1), (v0, v1)) = super::heal_split::face_uv_box(b, 0)?;
-    if (u1 - u0) < TAU * (1.0 - 1e-9) || !(v1 > v0) {
+    if (u1 - u0) < TAU * (1.0 - tol::REL) || !(v1 > v0) {
         return None;
     }
     let size = b.bbox().diagonal();
-    let near = 1e-9 * size.max(tol::point());
+    let near = tol::REL * size.max(tol::point());
     let z = f.z.normalize();
     let x = f.x.normalize();
     let sense = if face.sense { 1.0 } else { -1.0 };
@@ -1905,7 +1910,7 @@ pub(crate) fn offset_meridian(b: &Body, d: f64) -> Option<Body> {
     let ends = [(0.0, h0 - up * d), (0.0, h1 + up * d)];
     // Square to the axis: just inside each end the parallel curve is off the axis by about as
     // much as the meridian, not more than the step.
-    let eps = 1e-6 * (v1 - v0);
+    let eps = tol::DIFF_STEP * (v1 - v0);
     for (v, h) in [(v0 + eps, ends[0].1), (v1 - eps, ends[1].1)] {
         let (_, (qr, qh)) = section(v)?;
         if (qh - h).abs() > 1e-3 * d.abs() || qr < -near {
@@ -1951,7 +1956,7 @@ pub(crate) fn offset_meridian(b: &Body, d: f64) -> Option<Body> {
                 Some((c.point(v) - P3::new(qr, qh, 0.0)).norm())
             })
             .fold(0.0, f64::max);
-        if worst <= 1e-10 * size {
+        if worst <= tol::REL_TIGHT * size {
             break c;
         }
         if n >= 4096 {
@@ -2040,7 +2045,7 @@ fn whole_turn_of_round(
     let radial = w - z * h;
     let d = radial.norm();
     // The axis must clear the body by a margin (else the shadow reaches it, or wraps it).
-    if !(d > rmaj + rmin + tol::point().max(1e-9 * d)) {
+    if !(d > rmaj + rmin + tol::point().max(tol::REL * d)) {
         return None;
     }
     let x = radial / d;
@@ -2171,7 +2176,7 @@ fn ellipsoid_of(b: &Body) -> Option<(P3, nalgebra::Matrix3<f64>)> {
     let r = c.dot(&(sym * c)) - q[9];
     let a_n = sym / r;
     let eig = a_n.symmetric_eigen();
-    if eig.eigenvalues.iter().any(|&l| !(l > 1e-12)) {
+    if eig.eigenvalues.iter().any(|&l| !(l > tol::DEGENERATE)) {
         return None;
     }
     // m = A^(-1/2), back in model units.
@@ -2235,7 +2240,7 @@ fn polyhedron_turned(k: &mut NativeKernel, b: &Body, axis: Axis) -> Option<Resul
         return None;
     }
     let size = b.bbox().diagonal().max(tol::point());
-    let eps = 1e-9 * size;
+    let eps = tol::REL * size;
     let poly = super::polytope::Polytope::of_flat_body(b, eps)?;
     let faces = poly.rings();
     let o = axis.origin;
@@ -2303,7 +2308,7 @@ fn polyhedron_turned(k: &mut NativeKernel, b: &Body, axis: Axis) -> Option<Resul
         let nr = n - z * nz;
         let g2 = nr.norm_squared();
         let c = n.dot(&(ring[0] - o));
-        if nz.abs() > 1e-12 {
+        if nz.abs() > tol::ANGULAR_FINE {
             if nz > 0.0 {
                 in_hi = in_hi.min(c / nz);
             } else {
@@ -2312,6 +2317,7 @@ fn polyhedron_turned(k: &mut NativeKernel, b: &Body, axis: Axis) -> Option<Resul
         } else if c < 0.0 {
             (in_lo, in_hi) = (f64::INFINITY, f64::NEG_INFINITY);
         }
+        // (A face square to the axis: no feet.)
         if g2 < 1e-18 {
             continue;
         }
@@ -2322,7 +2328,7 @@ fn polyhedron_turned(k: &mut NativeKernel, b: &Body, axis: Axis) -> Option<Resul
             // (Inside the side a → e of a ring that runs counter-clockwise about n.)
             let m = n.cross(&(e - a));
             let (k0, k1) = ((p0 - a).dot(&m), d.dot(&m));
-            if k1.abs() <= 1e-14 * m.norm() {
+            if k1.abs() <= tol::EXACT * m.norm() {
                 if k0 < 0.0 {
                     (lo, hi) = (f64::INFINITY, f64::NEG_INFINITY);
                 }
@@ -2347,7 +2353,7 @@ fn polyhedron_turned(k: &mut NativeKernel, b: &Body, axis: Axis) -> Option<Resul
         heights().fold(f64::INFINITY, f64::min),
         heights().fold(f64::NEG_INFINITY, f64::max),
     );
-    if top - bottom <= 1e-6 * size {
+    if top - bottom <= tol::REL_POINT * size {
         return None;
     }
     // The upper or lower envelope of `lines` from the height `bottom` to `top`: (line, from, to).
@@ -2370,7 +2376,7 @@ fn polyhedron_turned(k: &mut NativeKernel, b: &Body, axis: Axis) -> Option<Resul
                 let scale = d[0].abs() * h.abs().max(l.abs()).powi(2)
                     + d[1].abs() * h.abs().max(l.abs())
                     + d[2].abs();
-                if d[0].abs() * (h - l).powi(2) > 1e-12 * scale.max(f64::MIN_POSITIVE) {
+                if d[0].abs() * (h - l).powi(2) > tol::REL_FINE * scale.max(f64::MIN_POSITIVE) {
                     let disc = d[1] * d[1] - 4.0 * d[0] * d[2];
                     if disc >= 0.0 {
                         let s = disc.sqrt();
@@ -2426,7 +2432,7 @@ fn polyhedron_turned(k: &mut NativeKernel, b: &Body, axis: Axis) -> Option<Resul
     let spans: Vec<(f64, f64)> = if through {
         [(bottom, in_lo), (in_hi, top)]
             .into_iter()
-            .filter(|(a, c)| c - a > 1e-6 * size)
+            .filter(|(a, c)| c - a > tol::REL_POINT * size)
             .collect()
     } else {
         vec![(bottom, top)]
@@ -2438,7 +2444,8 @@ fn polyhedron_turned(k: &mut NativeKernel, b: &Body, axis: Axis) -> Option<Resul
     let radius = |lines: &[&Along], piece: &(usize, f64, f64), h: f64| {
         value(&lines[piece.0].q, h).max(0.0).sqrt()
     };
-    let nil = 1e-7 * size;
+    // Radii and gaps under this are nil.
+    let nil = tol::REL_CONFUSION * size;
     // (Off the axis but at an end, where a piece may come to a point on it.)
     let on_axis = |lines: &[&Along], p: &(usize, f64, f64)| {
         (1..8).any(|i| radius(lines, p, p.1 + (p.2 - p.1) * i as f64 / 8.0) <= nil)
@@ -2670,7 +2677,7 @@ fn ring_moved_flat(
     let at = nalgebra::Point2::new;
     let line = |a: P2, b: P2| Curve2::Line { a, b, source: None };
     let size = b.bbox().diagonal().max(tol::point());
-    let nil = 1e-9 * size;
+    let nil = tol::REL * size;
     // The section's far side from its lowest point to its highest, and its near side from
     // its highest back down, each as curves in (ρ, h) with its ends; the near side none
     // where it lies along the axis (no hole).
@@ -2705,7 +2712,7 @@ fn ring_moved_flat(
                 .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), c| {
                     (l.min(c.1), h.max(c.1))
                 });
-            let level = 1e-9 * size;
+            let level = tol::REL * size;
             let (at_low, at_high) = (
                 |i: usize| corners[i % n].1 <= low + level,
                 |i: usize| corners[i % n].1 >= high - level,
@@ -2798,7 +2805,7 @@ fn ring_moved_flat(
         RigidStep::Slide { from, to } => {
             let d = to - from;
             let len = d.norm();
-            if len <= 1e-6 * big || d.dot(&z).abs() > tol::ANGULAR * len {
+            if len <= tol::REL_POINT * big || d.dot(&z).abs() > tol::ANGULAR * len {
                 return None;
             }
             (d / len, d / len, None)
@@ -2806,7 +2813,7 @@ fn ring_moved_flat(
         RigidStep::Turn { axis, from, to } => {
             let angle = (to - from).abs();
             let a = axis.dir.into_inner() * (to - from).signum();
-            if z.cross(&a).norm() > tol::ANGULAR || angle <= 1e-6 || !upright {
+            if z.cross(&a).norm() > tol::ANGULAR || angle <= tol::ANGULAR_POINT || !upright {
                 return None;
             }
             let out = |c: P3| {
@@ -2815,7 +2822,9 @@ fn ring_moved_flat(
             };
             let reach = out(c0).norm();
             // (Clear of the axis, and its end clear of its start the long way round.)
-            if reach <= big * (1.0 + 1e-6) || TAU - angle <= 2.0 * (big / reach).asin() + 1e-3 {
+            if reach <= big * (1.0 + tol::REL_POINT)
+                || TAU - angle <= 2.0 * (big / reach).asin() + 1e-3
+            {
                 return None;
             }
             let origin = axis.origin;
@@ -2917,7 +2926,7 @@ fn ring_moved_flat(
         };
         let mut whole = first(s.boolean(BoolOp::Union, back, &[between, fore])?)?;
         if let (Some(inner), Some(hole)) = (&inner, hole)
-            && (c1 - c0).norm() < 2.0 * hole * (1.0 - 1e-9)
+            && (c1 - c0).norm() < 2.0 * hole * (1.0 - tol::REL)
         {
             // The hole: its meridian from the axis to the section's near side.
             let spool = |s: &mut NativeKernel, o: P3| -> Result<BodyId> {
@@ -3045,7 +3054,7 @@ fn screwed_ball(k: &mut NativeKernel, b: &Body, steps: &[RigidStep]) -> Option<R
     };
     let z = axis.dir.into_inner();
     let rise = slide.dot(&z);
-    if turn <= 1e-9 || (slide - z * rise).norm() > tol::point() {
+    if turn <= tol::ANGULAR || (slide - z * rise).norm() > tol::point() {
         return None;
     }
     let pose = |t: f64| {
@@ -3059,7 +3068,7 @@ fn screwed_ball(k: &mut NativeKernel, b: &Body, steps: &[RigidStep]) -> Option<R
     let start = first.point(&centre);
     let foot = axis.origin + z * (start - axis.origin).dot(&z);
     let a = (start - foot).norm();
-    if a <= 1e-6 * r {
+    if a <= tol::REL_POINT * r {
         return None;
     }
     // The helix: its radius a, rising c a radian.
@@ -3123,7 +3132,7 @@ fn screwed_ball(k: &mut NativeKernel, b: &Body, steps: &[RigidStep]) -> Option<R
                 } else {
                     0.5 * (lo + hi)
                 };
-                if (next - w).abs() <= 1e-15 * (1.0 + w.abs()) {
+                if (next - w).abs() <= tol::STALL * (1.0 + w.abs()) {
                     w = next;
                     break;
                 }
@@ -3145,7 +3154,7 @@ fn screwed_ball(k: &mut NativeKernel, b: &Body, steps: &[RigidStep]) -> Option<R
     // the strip between them (nearer that centre) is inside the solid all along. The circle is
     // cut there, and that strip left out.
     let rho = (a * a + c * c) / a;
-    let fold = (rho < r * (1.0 - 1e-9)).then(|| (rho / r).acos());
+    let fold = (rho < r * (1.0 - tol::REL)).then(|| (rho / r).acos());
     let curves: Vec<Curve2> = match fold {
         Some(f) => std::iter::once(Curve2::arc(o2, r, -f, 2.0 * f))
             .chain((0..4).map(|i| {
@@ -3288,8 +3297,10 @@ fn screwed_ball(k: &mut NativeKernel, b: &Body, steps: &[RigidStep]) -> Option<R
                     // (The branch that shows: its points no nearer the rest of the arc.)
                     let shows =
                         leaving(at_start, branch, 0.5 * step).is_some_and(|(phi, o, nn, bn)| {
-                            from_arc(&(o + (nn * phi.cos() + bn * phi.sin()) * r)) >= r - 1e-6
+                            from_arc(&(o + (nn * phi.cos() + bn * phi.sin()) * r))
+                                >= r - tol::point()
                         });
+                    // (Just in from the end: the side the branch leaves to.)
                     let Some((near, ..)) = leaving(at_start, branch, 1e-3) else {
                         continue;
                     };
@@ -3305,7 +3316,8 @@ fn screwed_ball(k: &mut NativeKernel, b: &Body, steps: &[RigidStep]) -> Option<R
                     let mut at = Vec::new();
                     for j in 0..=ALONG {
                         let d = step * j as f64 / ALONG as f64;
-                        let Some((phi, o, nn, bn)) = leaving(at_start, branch, d.max(1e-9)) else {
+                        let Some((phi, o, nn, bn)) = leaving(at_start, branch, d.max(tol::ANGULAR))
+                        else {
                             break;
                         };
                         let phi = if j == 0 { side * f } else { phi };
@@ -3469,7 +3481,7 @@ fn screwed_ball(k: &mut NativeKernel, b: &Body, steps: &[RigidStep]) -> Option<R
             })
         };
         let seen: Vec<bool> = sheets.iter().map(|x| !buried(x)).collect();
-        let boxes: Vec<Bbox> = sheets.iter().map(|x| x.bbox().grow(1e-6)).collect();
+        let boxes: Vec<Bbox> = sheets.iter().map(|x| x.bbox().grow(tol::point())).collect();
         if debug {
             eprintln!(
                 "screwed ball: {n} stretches, {} sheets, {} not buried",
@@ -3527,7 +3539,7 @@ fn screwed_ball(k: &mut NativeKernel, b: &Body, steps: &[RigidStep]) -> Option<R
                 }
             };
             let on_it: Vec<usize> = (0..cur.faces.len())
-                .filter(|&f| inside(&cur, f).is_some_and(|p| from_arc(&p) >= r - 1e-6))
+                .filter(|&f| inside(&cur, f).is_some_and(|p| from_arc(&p) >= r - tol::point()))
                 .collect();
             if debug {
                 eprintln!(
@@ -3546,6 +3558,7 @@ fn screwed_ball(k: &mut NativeKernel, b: &Body, steps: &[RigidStep]) -> Option<R
         for x in kept.iter().flatten() {
             whole.append(x);
         }
+        // (The pieces' cut edges meet within this.)
         super::surfacing::sewn_solid(whole, 1e-5)
     })();
     if debug {
@@ -3580,7 +3593,7 @@ fn sweep_solid_at(k: &mut NativeKernel, body: BodyId, motion: &SolidMotion) -> R
         }
         // A convex polyhedron turned a whole turn: the solid of revolution of its shadow.
         if let [RigidStep::Turn { axis, from, to }] = steps.as_slice()
-            && (to - from).abs() >= TAU - 1e-9
+            && (to - from).abs() >= TAU - tol::ANGULAR
             && let Some(Ok(r)) = polyhedron_turned(k, &b, *axis)
         {
             return Ok(r);
@@ -3900,7 +3913,7 @@ fn cut_screwed_rod(
     let z = axis.dir.into_inner().normalize();
     let rod = std::sync::Arc::clone(k.get(target).ok()?);
     let size = rod.bbox().diagonal().max(tol::point());
-    let near = 1e-9 * (1.0 + size + (axis.origin - P3::origin()).norm());
+    let near = tol::REL * (1.0 + size + (axis.origin - P3::origin()).norm());
     if rod.solids.len() != 1 {
         return None;
     }
@@ -3909,7 +3922,7 @@ fn cut_screwed_rod(
         match &f.surf {
             Surface::Cylinder { f: fr, r } => {
                 let w = fr.o - axis.origin;
-                if fr.z.cross(&z).norm() > 1e-12
+                if fr.z.cross(&z).norm() > tol::ANGULAR_FINE
                     || (w - z * w.dot(&z)).norm() > near
                     || radius.is_some_and(|q: f64| (q - r).abs() > near)
                 {
@@ -3918,7 +3931,7 @@ fn cut_screwed_rod(
                 radius = Some(*r);
             }
             Surface::Plane { f: fr } => {
-                if fr.x.cross(&fr.y).normalize().cross(&z).norm() > 1e-12 {
+                if fr.x.cross(&fr.y).normalize().cross(&z).norm() > tol::ANGULAR_FINE {
                     return None;
                 }
                 heights.push((fr.o - axis.origin).dot(&z));
@@ -3935,7 +3948,7 @@ fn cut_screwed_rod(
     // (The whole rod, its side's pieces all of one cylinder: its volume the cylinder's.)
     let want = std::f64::consts::PI * r * r * (h1 - h0);
     let got = k.mass_properties(target).ok()?.volume;
-    if (got - want).abs() > 1e-9 * want {
+    if (got - want).abs() > tol::REL * want {
         return None;
     }
     let rev = revolved(tool)?;
@@ -4088,7 +4101,7 @@ fn sliced_outline(
                 let (e, g) = (side[i + 1], side[i + 2]);
                 let (u, v) = ((d.0 - p.0, d.1 - p.1), (g.0 - e.0, g.1 - e.1));
                 let den = u.0 * v.1 - u.1 * v.0;
-                if den.abs() < 1e-300 {
+                if den.abs() < tol::TINY {
                     b
                 } else {
                     let t = ((e.0 - p.0) * v.1 - (e.1 - p.1) * v.0) / den;
@@ -4238,6 +4251,9 @@ pub(super) fn rigid_at(steps: &[RigidStep], t: f64) -> (nalgebra::Rotation3<f64>
 /// marching tetrahedra made: 0, none (the solid's coplanar triangles merge into faces anyway; a
 /// coarser mesh's long slivers leave booleans with it open).
 const DECIMATE: f64 = 0.0;
+
+/// The deflection of the meshes distances to a body are measured on, as a fraction of its size.
+const DEFLECTION: f64 = 1e-3;
 
 /// The closed mesh, made solid, of where `depth` (positive inside, changing no faster than the
 /// distance) is positive, on the grid of `n` points `h` apart from `lo`: the depth found from
@@ -4394,7 +4410,7 @@ fn contour(
             let mut side = 0i8;
             for _ in 0..12 {
                 let fx = depth(&(pa + (pb - pa) * x));
-                if fx.abs() < 1e-6 * h {
+                if fx.abs() < tol::REL_POINT * h {
                     break;
                 }
                 if (fx > 0.0) == (fa > 0.0) {
@@ -4476,11 +4492,13 @@ pub fn offset_meshed(k: &mut NativeKernel, body: BodyId, distance: f64) -> Resul
         ));
     }
     let b = std::sync::Arc::clone(k.get(body)?);
-    let md =
-        super::mesh_distance::MeshDistance::new(&b, 1e-3 * b.bbox().diagonal().max(tol::point()))
-            .ok_or(KernelError::Unsupported(
-            "offsetting a solid whose mesh doesn't close",
-        ))?;
+    let md = super::mesh_distance::MeshDistance::new(
+        &b,
+        DEFLECTION * b.bbox().diagonal().max(tol::point()),
+    )
+    .ok_or(KernelError::Unsupported(
+        "offsetting a solid whose mesh doesn't close",
+    ))?;
     let bb = b.bbox().grow(distance.max(0.0));
     let ext = bb.max - bb.min;
     let h = ext.max() / 100.0;
@@ -4527,7 +4545,7 @@ fn endless_within(target: &Body, tool: &Body, motion: &SolidMotion) -> Option<So
         .diagonal()
         .max(tool.bbox().diagonal())
         .max(tol::point());
-    let defl = 1e-3 * size;
+    let defl = DEFLECTION * size;
     let points = |b: &Body| -> Vec<P3> {
         let (meshes, _) = super::tess::mesh_body(b, defl, 0.3);
         meshes
@@ -4627,6 +4645,7 @@ fn endless_within(target: &Body, tool: &Body, motion: &SolidMotion) -> Option<So
                         at = k;
                     }
                 }
+                // (Past the meshes' deflection at the least radius, with a milliradian to spare.)
                 let widen = 4.0 * defl / rmin.max(tol::point()) + 1e-3;
                 let len = TAU - gap + 2.0 * widen;
                 (len < TAU).then_some((angles[at] - widen, len))
@@ -4936,7 +4955,7 @@ fn cut_by_leads(
     let height = |p: &P3| (p - o).dot(&z);
     let t = std::sync::Arc::clone(k.get(target).ok()?);
     let size = t.bbox().diagonal().max(tol::point());
-    let near = 1e-9 * size;
+    let near = tol::REL * size;
     if t.solids.len() != 1 || t.verts.is_empty() {
         return None;
     }
@@ -4951,8 +4970,8 @@ fn cut_by_leads(
     if !t.verts.iter().all(|v| level(height(&v.p))) {
         return None;
     }
-    let along = |d: &V3| d.cross(&z).norm() <= 1e-9 * d.norm();
-    let across = |d: &V3| d.dot(&z).abs() <= 1e-9 * d.norm();
+    let along = |d: &V3| d.cross(&z).norm() <= tol::ANGULAR * d.norm();
+    let across = |d: &V3| d.dot(&z).abs() <= tol::ANGULAR * d.norm();
     let prism = t.faces.iter().all(|f| match &f.surf {
         Surface::Plane { f } => {
             let n = f.x.cross(&f.y);
@@ -4986,7 +5005,7 @@ fn cut_by_leads(
     if !(hb1 + d0 < t0 - near && hb0 + d1 > t1 + near) {
         return None;
     }
-    let whole = ((t1 - t0) / lead + 1e-9).floor() as usize;
+    let whole = ((t1 - t0) / lead + tol::ROUNDOFF).floor() as usize;
     if whole < 2 {
         return None;
     }
@@ -5081,7 +5100,8 @@ fn cut_by_leads(
         })
     };
     let mut all: Vec<Body> = (0..whole).map(moved).collect();
-    if rest > 1e-7 * size {
+    // (A part of a lead longer than a sliver of the size is one more piece.)
+    if rest > tol::REL_CONFUSION * size {
         let copy = k.insert(moved(whole));
         let last = less(k, copy, t1, lead + size);
         k.release(copy);
@@ -5423,7 +5443,7 @@ fn cut_end_mill_program(
     }
     let size = b.bbox().diagonal().max(tol::point());
     let near = tol::REL_POINT * size;
-    let along = |v: &V3| v.normalize().cross(&up).norm() < 1e-9;
+    let along = |v: &V3| v.normalize().cross(&up).norm() < tol::ANGULAR;
     let (mut ends, mut radius) = (Vec::new(), None);
     for f in &b.faces {
         match &f.surf {
@@ -6075,11 +6095,13 @@ fn cut_swept_in(
     // Else meshed: inside the target, in none of the tool's places.
     meshing("a cut by a swept solid")?;
     let t = std::sync::Arc::clone(k.get(target)?);
-    let tdist =
-        super::mesh_distance::MeshDistance::new(&t, 1e-3 * t.bbox().diagonal().max(tol::point()))
-            .ok_or(KernelError::Unsupported(
-            "cutting from a target whose mesh doesn't close",
-        ))?;
+    let tdist = super::mesh_distance::MeshDistance::new(
+        &t,
+        DEFLECTION * t.bbox().diagonal().max(tol::point()),
+    )
+    .ok_or(KernelError::Unsupported(
+        "cutting from a target whose mesh doesn't close",
+    ))?;
     let td = |p: &P3| -tdist.distance(p);
     let within = Some((t.bbox(), &td as &(dyn Fn(&P3) -> f64 + Sync)));
     let rev = revolved(&b);
@@ -6089,7 +6111,7 @@ fn cut_swept_in(
         None => {
             md = super::mesh_distance::MeshDistance::new(
                 &b,
-                1e-3 * b.bbox().diagonal().max(tol::point()),
+                DEFLECTION * b.bbox().diagonal().max(tol::point()),
             )
             .ok_or(KernelError::Unsupported(
                 "sweeping a solid whose mesh doesn't close",
@@ -6152,7 +6174,7 @@ fn end_mill_along(
         let d = p - p0;
         (d - up * d.dot(&up)).norm()
     };
-    let parallel = |v: &V3| v.normalize().cross(&up).norm() < 1e-9;
+    let parallel = |v: &V3| v.normalize().cross(&up).norm() < tol::ANGULAR;
     // Its faces: two flat ends, the cylinder, and at most the corner's torus.
     let (mut flats, mut radius, mut corner) = (Vec::new(), None, None);
     for f in &b.faces {
@@ -6184,7 +6206,7 @@ fn end_mill_along(
     // The path in the frame it lies flat in.
     let x = {
         let d = segs.first()?.dir(0.0);
-        (d - up * d.dot(&up)).try_normalize(1e-12)?
+        (d - up * d.dot(&up)).try_normalize(tol::DEGENERATE)?
     };
     let y = up.cross(&x);
     let to_flat = Affine {
@@ -6284,7 +6306,7 @@ fn torus_along(
     let frame = |t: f64| -> Option<(nalgebra::Matrix3<f64>, P3)> {
         let (p, d1, _) = s.c.d2(ta + (tb - ta) * t);
         let d1 = d1 * (tb - ta).signum();
-        let x = (d1 - up * d1.dot(&up)).try_normalize(1e-12)?;
+        let x = (d1 - up * d1.dot(&up)).try_normalize(tol::DEGENERATE)?;
         Some((nalgebra::Matrix3::from_columns(&[x, up.cross(&x), up]), p))
     };
     // (Every frame along it, and a little past its ends, must stand.)
@@ -6308,11 +6330,13 @@ fn torus_along(
 /// [`meshed`] with the body's distance from its own mesh (closed, within a thousandth of its
 /// reach).
 fn meshed_body(k: &mut NativeKernel, b: &Body, place: &Place) -> Result<OpResult> {
-    let md =
-        super::mesh_distance::MeshDistance::new(b, 1e-3 * b.bbox().diagonal().max(tol::point()))
-            .ok_or(KernelError::Unsupported(
-                "sweeping a solid whose mesh doesn't close (for its distance)",
-            ))?;
+    let md = super::mesh_distance::MeshDistance::new(
+        b,
+        DEFLECTION * b.bbox().diagonal().max(tol::point()),
+    )
+    .ok_or(KernelError::Unsupported(
+        "sweeping a solid whose mesh doesn't close (for its distance)",
+    ))?;
     meshed(k, b, &|p| md.distance(p), place)
 }
 
@@ -6354,7 +6378,7 @@ fn upright_revolution_along(
         let d = p - p0;
         (d - up * d.dot(&up)).norm()
     };
-    let parallel = |v: &V3| v.normalize().cross(&up).norm() < 1e-9;
+    let parallel = |v: &V3| v.normalize().cross(&up).norm() < tol::ANGULAR;
     let about = |f: &Frame| parallel(&f.z) && off_axis(&f.o) <= near;
     for f in &b.faces {
         let ok = match &f.surf {
@@ -6471,7 +6495,7 @@ fn upright_revolution_along(
     let hb = k.get(half).ok()?.as_ref().clone();
     let face = (0..hb.faces.len()).find(|&fi| match &hb.faces[fi].surf {
         Surface::Plane { f } => {
-            f.x.cross(&f.y).normalize().cross(&t0).norm() < 1e-9
+            f.x.cross(&f.y).normalize().cross(&t0).norm() < tol::ANGULAR
                 && (f.o - p0).dot(&t0).abs() <= near
         }
         _ => false,
@@ -6570,7 +6594,7 @@ fn path_screw(frames: &PathFrames, size: f64) -> Option<(P3, f64, super::sweep_f
     }
     let total = turns[n] - turns[0];
     // Turning one way all along.
-    if total.abs() < 1e-6
+    if total.abs() < tol::ANGULAR_POINT
         || turns
             .windows(2)
             .any(|w| (w[1] - w[0]) * total.signum() <= 0.0)
@@ -6592,7 +6616,7 @@ fn path_screw(frames: &PathFrames, size: f64) -> Option<(P3, f64, super::sweep_f
         b2 += m12 * dx + m22 * dy;
     }
     let det = a11 * a22 - a12 * a12;
-    if det.abs() < 1e-12 {
+    if det.abs() < tol::DEGENERATE {
         return None;
     }
     let (ox, oy) = ((a22 * b1 - a12 * b2) / det, (a11 * b2 - a12 * b1) / det);
@@ -6600,7 +6624,7 @@ fn path_screw(frames: &PathFrames, size: f64) -> Option<(P3, f64, super::sweep_f
         let (c, s_) = (turns[i].cos(), turns[i].sin());
         let (dx, dy) = (moves[i].dot(&ex), moves[i].dot(&ey));
         let off = ((1.0 - c) * ox + s_ * oy - dx).hypot(-s_ * ox + (1.0 - c) * oy - dy);
-        if off > 1e-6 * size {
+        if off > tol::REL_POINT * size {
             if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
                 eprintln!("path screw: the axis moves ({off:.2e} at {i} of {n})");
             }
@@ -6690,7 +6714,7 @@ fn path_sweep_exact(
     let planar = (0..=256).all(|i| {
         frames
             .frame(i as f64 / 256.0)
-            .is_ok_and(|(_, o)| (o - o0).dot(&up).abs() <= 1e-9 * size)
+            .is_ok_and(|(_, o)| (o - o0).dot(&up).abs() <= tol::REL * size)
     });
     if !planar {
         return None;
@@ -6772,7 +6796,7 @@ impl PathFrames {
         // (The way of travel: the samples' parameters' way.)
         let d1 = d1 * (row[row.len() - 1].0 - row[0].0).signum();
         let x = (d1 - self.up * d1.dot(&self.up))
-            .try_normalize(1e-12)
+            .try_normalize(tol::DEGENERATE)
             .ok_or_else(|| {
                 KernelError::InvalidParameter("The path runs along the frame's up direction".into())
             })?;
@@ -7040,7 +7064,7 @@ fn ball_along(k: &mut NativeKernel, b: &Body, steps: &[RigidStep]) -> Option<Res
     let curve = loop {
         let ts: Vec<f64> = (0..=n).map(|i| i as f64 / n as f64).collect();
         let xs: Vec<P3> = ts.iter().map(|&t| at(t)).collect();
-        let h = 1e-6;
+        let h = tol::DIFF_STEP;
         let d0 = (at(h) - at(0.0)) / h;
         let d1 = (at(1.0) - at(1.0 - h)) / h;
         let c = super::nurbs::NurbsCurve::interpolate(&xs, &ts, 3, Some(d0), Some(d1));
@@ -7050,7 +7074,7 @@ fn ball_along(k: &mut NativeKernel, b: &Body, steps: &[RigidStep]) -> Option<Res
                 (c.point(t) - at(t)).norm()
             })
             .fold(0.0, f64::max);
-        if worst <= 1e-9 * size {
+        if worst <= tol::REL * size {
             break c;
         }
         if n >= 4096 {
@@ -7065,11 +7089,11 @@ fn ball_along(k: &mut NativeKernel, b: &Body, steps: &[RigidStep]) -> Option<Res
         let t = i as f64 / m as f64;
         let (_, d1, d2) = cv.d2(t);
         let sp = d1.norm();
-        if sp <= 1e-9 * size {
+        if sp <= tol::REL * size {
             return None;
         }
         let kappa = d1.cross(&d2).norm() / (sp * sp * sp);
-        if kappa * r >= 1.0 - 1e-6 {
+        if kappa * r >= 1.0 - tol::REL_POINT {
             return None;
         }
     }
@@ -7170,7 +7194,7 @@ fn ball_turned_across_axis(
         || b.shells.len() != 1
         || !b.shells[0].closed
         || super::classify::outward_sign(f) != Some(1.0)
-        || !(span > 0.0 && span < TAU * (1.0 - 1e-9))
+        || !(span > 0.0 && span < TAU * (1.0 - tol::REL))
     {
         return None;
     }
@@ -7179,7 +7203,7 @@ fn ball_turned_across_axis(
     let out = fr.o - foot;
     let d = out.norm();
     // Across the axis, by more than a sliver (on it, the ball turns into itself).
-    if !(d > 1e-6 * r && d < r * (1.0 - 1e-6)) {
+    if !(d > tol::REL_POINT * r && d < r * (1.0 - tol::REL_POINT)) {
         return None;
     }
     let a = out / d;
@@ -7276,7 +7300,7 @@ fn upright_cylinder_turned(
     };
     let (lo, hi) = (from.min(*to), from.max(*to));
     let span = hi - lo;
-    if b.solids.len() != 1 || b.faces.len() != 3 || !(span > 0.0 && span < TAU * (1.0 - 1e-9)) {
+    if b.solids.len() != 1 || b.faces.len() != 3 || !(span > 0.0 && span < TAU * (1.0 - tol::REL)) {
         return None;
     }
     let rev = revolved(b)?;
@@ -7289,7 +7313,7 @@ fn upright_cylinder_turned(
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), c| {
             (a.min(c.1), b.max(c.1))
         });
-    let near = 1e-9 * (1.0 + (h1 - h0).max(r));
+    let near = tol::REL * (1.0 + (h1 - h0).max(r));
     if corners.len() != 4
         || !(r > near && h1 - h0 > near)
         || !corners.iter().all(|c| {
@@ -7301,14 +7325,14 @@ fn upright_cylinder_turned(
     }
     let z = axis.dir.into_inner();
     let a = rev.a.normalize();
-    if a.cross(&z).norm() > 1e-12 {
+    if a.cross(&z).norm() > tol::ANGULAR_FINE {
         return None;
     }
     // Its axis's foot on the turn axis, how far out it stands, and its ends' heights there.
     let foot = axis.origin + z * (rev.o - axis.origin).dot(&z);
     let out = rev.o - foot;
     let d = out.norm();
-    if !(d > 1e-6 * r) {
+    if !(d > tol::REL_POINT * r) {
         return None;
     }
     let dir0 = out / d;
@@ -7422,7 +7446,7 @@ fn radial_pin_turned(
             (a.min(c.1), b.max(c.1))
         });
     let size = (h1 - h0).max(r);
-    let near = 1e-9 * (1.0 + size);
+    let near = tol::REL * (1.0 + size);
     if corners.len() != 4
         || !(r > near && h1 - h0 > near)
         || !corners.iter().all(|c| {
@@ -7434,7 +7458,7 @@ fn radial_pin_turned(
     }
     let z = axis.dir.into_inner();
     let mut a = rev.a.normalize();
-    if a.dot(&z).abs() > 1e-12 {
+    if a.dot(&z).abs() > tol::ANGULAR_FINE {
         return None;
     }
     // Where the axes meet: the foot on the turn axis of the cylinder's axis, which must pass
@@ -7450,7 +7474,8 @@ fn radial_pin_turned(
         (x0, x1) = (-x1, -x0);
     }
     let w = (r / x0).atan();
-    if !(x0 > near) || span < 2.0 * w * (1.0 + 1e-9) || span + 2.0 * w >= TAU * (1.0 - 1e-9) {
+    if !(x0 > near) || span < 2.0 * w * (1.0 + tol::REL) || span + 2.0 * w >= TAU * (1.0 - tol::REL)
+    {
         return None;
     }
     let rs = x1.hypot(r);
@@ -7555,7 +7580,7 @@ fn radial_pin_turned(
             + std::f64::consts::PI * r * r * (x1 - x0)
             + std::f64::consts::PI * cap * cap * (3.0 * rs - cap) / 3.0;
         let got = super::mass::body_volume(k.get(j)?);
-        if (got - want).abs() > 1e-9 * want {
+        if (got - want).abs() > tol::REL * want {
             k.release(j);
             return Err(KernelError::InvalidResult {
                 op: "sweep",
@@ -7590,7 +7615,7 @@ pub(crate) fn shelled_revolved(
     };
     let n = outer.len();
     let size = b.bbox().diagonal().max(t);
-    let near = 1e-9 * (1.0 + size);
+    let near = tol::REL * (1.0 + size);
     let on_axis = |p: V2| p.0.abs() <= near;
     let at = |p: V2| rev.o + rev.e1 * p.0 + rev.a * p.1;
     // Each edge's face (None along the axis); every face some edge's.
@@ -7603,7 +7628,7 @@ pub(crate) fn shelled_revolved(
         }
         let m = at((0.5 * (p.0 + q.0), 0.5 * (p.1 + q.1)));
         let on: Vec<usize> = (0..b.faces.len())
-            .filter(|&fi| b.faces[fi].surf.distance(&m) <= 1e-7 * (1.0 + size))
+            .filter(|&fi| b.faces[fi].surf.distance(&m) <= tol::CONFUSION * (1.0 + size))
             .collect();
         let [f] = on[..] else { return None };
         edge_face.push(Some(f));
@@ -7693,8 +7718,9 @@ pub(crate) fn shelled_revolved(
             let l2 = dx * dx + dy * dy;
             let s = ((v.0 - p.0) * dx + (v.1 - p.1) * dy) / l2;
             let (fx, fy) = (p.0 + dx * s, p.1 + dy * s);
-            ((fx - v.0).hypot(fy - v.1) <= near && (-1e-12..=1.0 + 1e-12).contains(&s))
-                .then_some((i, s))
+            ((fx - v.0).hypot(fy - v.1) <= near
+                && (-tol::REL_FINE..=1.0 + tol::REL_FINE).contains(&s))
+            .then_some((i, s))
         })
     };
     let (ps, pe) = (cav[cs].0, cav[ce].0);
@@ -7729,7 +7755,7 @@ pub(crate) fn shelled_revolved(
     }
     let (_, rv) = area(&ring);
     let (_, ov) = area(outer);
-    if (rv - (ov - cv)).abs() > 1e-9 * ov.abs() {
+    if (rv - (ov - cv)).abs() > tol::REL * ov.abs() {
         return None;
     }
     let pt = |p: V2| nalgebra::Point2::new(p.0, p.1);
@@ -7763,7 +7789,7 @@ pub(crate) fn shelled_revolved(
         .ok()?;
     let body = (**k.get(*r.bodies.first()?).ok()?).clone();
     let got = super::mass::body_volume(&body);
-    if !body.check().is_empty() || (got - rv).abs() > 1e-9 * rv.abs().max(1e-12) {
+    if !body.check().is_empty() || (got - rv).abs() > tol::REL * rv.abs().max(tol::DEGENERATE) {
         return None;
     }
     // Each face on a face of the body's surface, facing the same way: that face's.
@@ -7787,7 +7813,7 @@ pub(crate) fn shelled_revolved(
             (0..b.faces.len())
                 .find(|&g| {
                     let og = &b.faces[g];
-                    og.surf.distance(&p) <= 1e-7 * (1.0 + size) && {
+                    og.surf.distance(&p) <= tol::CONFUSION * (1.0 + size) && {
                         let (ou, ov) = og.surf.project(&p, None);
                         let no =
                             og.surf.normal(ou, ov).normalize() * if og.sense { 1.0 } else { -1.0 };

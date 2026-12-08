@@ -36,14 +36,16 @@ const TANGENT_SIN: f64 = 1e-7;
 /// The sine of the angle above which a point found by a closest-point solve is a crossing
 /// (marched from) rather than a touching point (such a solve stops within the tolerance, so a
 /// point of a tangent curve has its normals a little apart). Below it, see [`crosses`].
-pub(super) const TRANSVERSAL_SIN: f64 = 1e-3;
+pub(super) const TRANSVERSAL_SIN: f64 = tol::TANGENT;
 /// The angle (radians) by which two normal cones must clear each other to count as separated.
 const CONE_MARGIN: f64 = 1e-3;
 /// The size of a cell (a fraction of the region's) below which a pair isn't cut further.
 const TINY: f64 = 2e-3;
 /// How far apart the surfaces may be at a point of the intersection, relative to the region
 /// (at least that times 1 mm).
-const REL_TOL: f64 = 1e-9;
+const REL_TOL: f64 = tol::REL;
+/// The fraction of the tolerance a Newton solve's residual must fall below to stop.
+const RESIDUAL: f64 = 1e-3;
 
 use super::math::*;
 use super::surface::Surface;
@@ -644,7 +646,7 @@ fn edge_newton(
         let ds = s.d2(u, v);
         let dd = o.d2(ouv.0, ouv.1);
         let f = ds[0] - dd[0];
-        if f.norm() < tol * 1e-3 {
+        if f.norm() < tol * RESIDUAL {
             break;
         }
         let st = if fix_u { ds[2] } else { ds[1] };
@@ -726,7 +728,8 @@ fn edge_seeds(
                 // (Near enough for the exact solve that follows (`edge_newton`, quadratic from
                 // here): each step projects onto the other surface, and narrowing the bracket
                 // down to the tolerance took a fifth of a blend tool's boolean.)
-                if gm.abs() < 100.0 * ctx.tol || (b - a).abs() < 1e-14 * (1.0 + a.abs()) {
+                // (Or the bracket narrowed to a double's resolution of the parameter.)
+                if gm.abs() < 100.0 * ctx.tol || (b - a).abs() < tol::EXACT * (1.0 + a.abs()) {
                     a = m;
                     b = m;
                     break;
@@ -805,11 +808,12 @@ fn meet(ctx: &Ctx, mut a: (f64, f64), mut b: (f64, f64)) -> Option<Pt> {
         let da = sa.d2(a.0, a.1);
         let db = sb.d2(b.0, b.1);
         let f = da[0] - db[0];
-        if f.norm() < ctx.tol * 1e-3 {
+        if f.norm() < ctx.tol * RESIDUAL {
             break;
         }
         let j = nalgebra::Matrix3x4::from_columns(&[da[1], da[2], -db[1], -db[2]]);
         let jjt = j * j.transpose();
+        // Levenberg damping, just enough to keep a rank-deficient JJᵀ invertible.
         let lambda = 1e-14 * jjt.trace().max(tol::TINY);
         let y = (jjt + nalgebra::Matrix3::identity() * lambda)
             .lu()
@@ -1065,7 +1069,7 @@ fn solve(sa: &Surface, sb: &Surface, tol: f64, mut s: Pt, extra: &Extra<'_>) -> 
         let (pb, bu, bv) = sb.d1(s.b.0, s.b.1);
         let d = pa - pb;
         let (g, gr) = extra(&s, &pa);
-        let within = d.norm() < tol * 1e-3 && g.abs() < tol * 1e-3;
+        let within = d.norm() < tol * RESIDUAL && g.abs() < tol * RESIDUAL;
         let mut sine = 1.0;
         if within {
             s.p = pa;
@@ -1104,7 +1108,7 @@ fn solve(sa: &Surface, sb: &Surface, tol: f64, mut s: Pt, extra: &Extra<'_>) -> 
             // (No step longer than the last, or than the tolerance over the sine: the system is
             // then too flat to solve.)
             let step = (au * dx[0] + av * dx[1]).norm();
-            if step >= 0.5 * polished.unwrap_or(2.0 * tol * 1e-3 / sine)
+            if step >= 0.5 * polished.unwrap_or(2.0 * tol * RESIDUAL / sine)
                 || step <= f64::EPSILON * (1.0 + pa.coords.amax())
             {
                 return Some(s);
@@ -1135,7 +1139,8 @@ fn traced_at(
     t: Option<&V3>,
     traced: &[(Traced, Bbox)],
 ) -> Option<(usize, usize)> {
-    let floor = 1e-7 * ctx.size + ctx.tol;
+    // The on-curve distance at short segments: the tolerance and a ten-millionth of the region.
+    let floor = super::ssi::on_within(ctx.tol, ctx.size);
     traced.iter().enumerate().find_map(|(i, (c, bb))| {
         if !bb.contains(p) {
             return None;
@@ -1158,7 +1163,7 @@ fn traced_at(
 /// its end (a surface closed across its box without being periodic, as an extrusion of a closed
 /// spline: the curve left by the seam and runs on from the other side, a piece still to trace).
 fn across_an_end(ctx: &Ctx, p: &Pt, traced: &[(Traced, Bbox)]) -> bool {
-    let near = 1e-6 * ctx.size + 10.0 * ctx.tol;
+    let near = tol::REL_POINT * ctx.size + 10.0 * ctx.tol;
     let (da, db) = (&ctx.a.bx, &ctx.bt.bx);
     let half = [da.du() / 2.0, da.dv() / 2.0, db.du() / 2.0, db.dv() / 2.0];
     let x = [p.a.0, p.a.1, p.b.0, p.b.1];
@@ -1318,14 +1323,14 @@ fn branch_on_side(ctx: &Ctx, from: &Pt, at: &Pt, coord: usize) -> Option<Pt> {
         return None;
     }
     // Newton on the difference, its slope by a central difference, until its step is rounding.
-    let h = 1e-6 * (1.0 + t0.abs());
+    let h = tol::DIFF_STEP * (1.0 + t0.abs());
     let mut t = t0;
     let mut step = f64::INFINITY;
     for _ in 0..30 {
         let (g, _, _) = gap(t)?;
         let slope = (gap(t + h)?.0 - gap(t - h)?.0) / (2.0 * h);
         // (A flat difference has no root to speak of.)
-        if slope.abs() < 1e-6 * most {
+        if slope.abs() < tol::REL_POINT * most {
             return None;
         }
         step = (g / slope).abs();
@@ -1333,7 +1338,7 @@ fn branch_on_side(ctx: &Ctx, from: &Pt, at: &Pt, coord: usize) -> Option<Pt> {
             return None;
         }
         t -= g / slope;
-        if step < 1e-14 * (1.0 + t.abs()) {
+        if step < tol::EXACT * (1.0 + t.abs()) {
             break;
         }
     }
@@ -1539,7 +1544,8 @@ fn march(ctx: &Ctx, seed: Pt, traced: &[(Traced, Bbox)]) -> Option<Traced> {
     // (Past the region the steps go by the patch: what is small enough to need the region's
     // lies within it.)
     let h_far = ctx.reach / 40.0;
-    let h_min = ctx.size * 1e-7;
+    // The shortest marching step: a march failing at it ends there.
+    let h_min = ctx.size * tol::REL_CONFUSION;
     let mut halves: [Vec<Pt>; 2] = [Vec::new(), Vec::new()];
     let mut ends = [End::Stuck; 2];
     for (side, sign) in [1.0, -1.0].into_iter().enumerate() {
@@ -2207,7 +2213,8 @@ fn singular_point(ctx: &Ctx, mut p: Pt) -> Option<Pt> {
             }
             _ => {
                 for k in 0..4 {
-                    let h = 1e-7 * (1.0 + x[k].abs());
+                    // A central difference's step, about the cube root of a double's precision.
+                    let h = tol::DIFF_STEP_FINE * (1.0 + x[k].abs());
                     let (mut xp, mut xm) = (x, x);
                     xp[k] += h;
                     xm[k] -= h;
@@ -2231,7 +2238,8 @@ fn singular_point(ctx: &Ctx, mut p: Pt) -> Option<Pt> {
         for k in 0..4 {
             x[k] += dx[k];
         }
-        if dx.norm() < 1e-14 * (1.0 + x.iter().fold(0.0f64, |a, v| a.max(v.abs()))) {
+        // The step is at a double's resolution of the unknowns.
+        if dx.norm() < tol::EXACT * (1.0 + x.iter().fold(0.0f64, |a, v| a.max(v.abs()))) {
             break;
         }
     }

@@ -61,7 +61,7 @@ pub(crate) fn ball_mill(b: &Body, on: &P3, up: &V3) -> Option<(f64, f64, f64)> {
     // The half ball under the cylinder and nothing else: by its volume.
     let want = 2.0 / 3.0 * PI * r.powi(3) + PI * r * r * length;
     let got = super::mass::body_volume(b);
-    ((got - want).abs() <= 1e-9 * want).then_some((centre, r, length))
+    ((got - want).abs() <= tol::REL * want).then_some((centre, r, length))
 }
 
 /// What a ball of radius `r` under an upright shank of its radius fills as its centre runs
@@ -134,7 +134,7 @@ pub(crate) fn ball_pass(centres: &[P3], r: f64, up: &V3, top: f64) -> Option<Bod
         }
     };
     for (i, step) in dirs.iter().enumerate() {
-        if reach(i) + reach(i + 1) >= step.2 * (1.0 - 1e-6) {
+        if reach(i) + reach(i + 1) >= step.2 * (1.0 - tol::REL_POINT) {
             return None;
         }
     }
@@ -309,7 +309,8 @@ pub(crate) fn ball_pass(centres: &[P3], r: f64, up: &V3, top: f64) -> Option<Bod
     if crate::native::env_flag!("CADRS_SWEEP_DEBUG") && !warnings.is_empty() {
         eprintln!("ball pass: {warnings:?}");
     }
-    body.fit_tolerances_searched(1e-5 * (1.0 + size));
+    // The fitted curves' gaps are covered up to a part in 10⁵ of the size.
+    body.fit_tolerances_searched(tol::fit_cap(size));
     let sound = body.solids.len() == 1 && body.check().is_empty();
     if crate::native::env_flag!("CADRS_SWEEP_DEBUG") && !sound {
         eprintln!("ball pass: not sound: {:?}", body.check());

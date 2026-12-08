@@ -76,7 +76,7 @@ struct PFace {
 /// (By central differences, of second order at the ends too, where they look one way only: a
 /// first-order end would put the contacts' corners a hair off their paths there.)
 fn velocity(place: Place, t: f64) -> (V3, V3) {
-    let h = 1e-6;
+    let h = tol::DIFF_STEP;
     let (r, _) = place(t);
     let (rdot, ddot) = if t - h < 0.0 || t + h > 1.0 {
         let s = if t - h < 0.0 { 1.0 } else { -1.0 };
@@ -223,7 +223,7 @@ impl Sweep<'_> {
             }
         }
         out.sort_by(f64::total_cmp);
-        out.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+        out.dedup_by(|a, b| (*a - *b).abs() < tol::ROUNDOFF);
         out
     }
 }
@@ -267,7 +267,9 @@ impl<'a> Oracle<'a> {
     pub fn new(planes: Vec<(V3, f64)>, place: Place<'a>, samples: usize) -> Oracle<'a> {
         // (By unit normals the measure is a distance from the planes: it changes no faster
         // than the point moves.)
-        let unit = planes.iter().all(|(n, _)| (n.norm() - 1.0).abs() <= 1e-9);
+        let unit = planes
+            .iter()
+            .all(|(n, _)| (n.norm() - 1.0).abs() <= tol::ANGULAR);
         let mut oracle = Self::planes_measure(planes, place, samples);
         if unit {
             oracle.travel = Some(oracle.travelled());
@@ -316,7 +318,7 @@ impl<'a> Oracle<'a> {
             let (qa, qb) = (ra.transpose(), rb.transpose());
             // (A turn's change of a rotation moves a point by its largest singular value
             // times the point's distance: the Frobenius norm over √2, for two rotations.)
-            let rho = (qb.matrix() - qa.matrix()).norm() / 2f64.sqrt() * (1.0 + 1e-9);
+            let rho = (qb.matrix() - qa.matrix()).norm() / 2f64.sqrt() * (1.0 + tol::REL);
             let tau = (qb * db - qa * da).norm();
             turn[k + 1] = turn[k] + rho;
             shift[k + 1] = shift[k] + tau;
@@ -525,7 +527,7 @@ fn start_body(sw: &Sweep, size: f64) -> Result<(Body, Vec<u8>)> {
             for nd in &poly {
                 let p = sw.world(*nd, 0.0);
                 let v = *vert
-                    .entry(P3Key::of(&p, 1e-9 * size))
+                    .entry(P3Key::of(&p, tol::REL * size))
                     .or_insert_with(|| b.add_vertex(p));
                 if vs.last() != Some(&v) {
                     vs.push(v);
@@ -631,7 +633,7 @@ fn chunk_piece(sw: &Sweep, ta: f64, tb: f64, fit: f64, size: f64) -> Result<Opti
         for &(n, p) in &ps {
             let (lead, canon) = ps
                 .iter()
-                .filter(|(_, q)| (q - p).norm() < 1e-9 * size)
+                .filter(|(_, q)| (q - p).norm() < tol::REL * size)
                 .min_by_key(|(m, _)| *m)
                 .copied()
                 .unwrap_or((n, p));
@@ -753,7 +755,7 @@ fn chunk_piece(sw: &Sweep, ta: f64, tb: f64, fit: f64, size: f64) -> Result<Opti
         // (A side of no width all along: nothing to sweep.)
         if (0..=8).all(|i| {
             let t = ta + (tb - ta) * i as f64 / 8.0;
-            (pa.point(t) - pz.point(t)).norm() < 1e-9 * size
+            (pa.point(t) - pz.point(t)).norm() < tol::REL * size
         }) {
             continue;
         }
@@ -937,7 +939,7 @@ impl Cand {
             // over another range than the face's.)
             let (lo, hi) = grid_box(self);
             let into = |w: f64, lo: f64, hi: f64| -> f64 {
-                if w < lo - 1e-12 || w > hi + 1e-12 {
+                if w < lo - tol::ROUNDOFF_FINE || w > hi + tol::ROUNDOFF_FINE {
                     let up = w + TAU * ((lo - w) / TAU).ceil().max(0.0);
                     let down = w - TAU * ((w - hi) / TAU).ceil().max(0.0);
                     if (lo..=hi).contains(&up) {
@@ -977,7 +979,7 @@ impl Cand {
                 let (a, b, c) = (su.dot(&su), su.dot(&sv), sv.dot(&sv));
                 let (gu, gv) = (su.dot(&r), sv.dot(&r));
                 let det = a * c - b * b;
-                if det.abs() < 1e-300 {
+                if det.abs() < tol::TINY {
                     break;
                 }
                 let du = -(c * gu - b * gv) / det;
@@ -985,7 +987,7 @@ impl Cand {
                 let (nu, nv) = ((u + du).clamp(u0, u1), (v + dv).clamp(v0, v1));
                 let moved = (nu - u).abs() + (nv - v).abs();
                 (u, v) = (nu, nv);
-                if moved < 1e-15 * (1.0 + u.abs() + v.abs()) {
+                if moved < tol::STALL * (1.0 + u.abs() + v.abs()) {
                     break;
                 }
             }
@@ -1045,13 +1047,13 @@ fn nearest_uv(s: &Surface, mut uv: P2, x: &P3) -> P2 {
         let (a, b, c) = (su.dot(&su), su.dot(&sv), sv.dot(&sv));
         let (gu, gv) = (su.dot(&r), sv.dot(&r));
         let det = a * c - b * b;
-        if det.abs() < 1e-300 {
+        if det.abs() < tol::TINY {
             break;
         }
         let du = -(c * gu - b * gv) / det;
         let dv = -(a * gv - b * gu) / det;
         uv = P2::new(uv.x + du, uv.y + dv);
-        if du.abs() + dv.abs() < 1e-15 * (1.0 + uv.x.abs() + uv.y.abs()) {
+        if du.abs() + dv.abs() < tol::STALL * (1.0 + uv.x.abs() + uv.y.abs()) {
             break;
         }
     }
@@ -1105,7 +1107,7 @@ fn pair_tangent(a: &Surface, b: &Surface, q: &Q) -> Option<(Q, V3)> {
     ];
     let vel = j[0] * n[0] + j[1] * n[1];
     let s = vel.norm();
-    (s > 1e-300).then(|| (n.map(|x| x / s), vel / s))
+    (s > tol::TINY).then(|| (n.map(|x| x / s), vel / s))
 }
 
 /// A stretch of a curve along which two candidate faces meet: the faces, and points on it with
@@ -1194,8 +1196,8 @@ impl Tracer<'_> {
                     let again = out.iter().any(|(j, w)| {
                         *j == i && {
                             let c = &self.cands[i];
-                            (uv.x - w.x).abs() <= 1e-6 * c.uv_span.x
-                                && (uv.y - w.y).abs() <= 1e-6 * c.uv_span.y
+                            (uv.x - w.x).abs() <= tol::REL_POINT * c.uv_span.x
+                                && (uv.y - w.y).abs() <= tol::REL_POINT * c.uv_span.y
                         }
                     });
                     if !not.contains(&i)
@@ -1247,9 +1249,10 @@ impl Tracer<'_> {
                 let (p, dp, _) = e.curve.d2(s);
                 let (po, su, sv) = so.d1(u, v);
                 let f = p - po;
+                // (Converged: round-off of the size.)
                 if f.norm() <= 1e-13 * self.size {
                     let span = e.t[1] - e.t[0];
-                    if s < e.t[0] - 1e-9 * span || s > e.t[1] + 1e-9 * span {
+                    if s < e.t[0] - tol::REL * span || s > e.t[1] + tol::REL * span {
                         break;
                     }
                     let w = pc.point(s.clamp(e.t[0], e.t[1]));
@@ -1279,7 +1282,7 @@ impl Tracer<'_> {
         if a == b {
             return None;
         }
-        let tol = 1e-9 * self.size;
+        let tol = tol::REL * self.size;
         let (ca, cb) = (&self.cands[a].body, &self.cands[b].body);
         ca.verts
             .iter()
@@ -1330,8 +1333,8 @@ impl Tracer<'_> {
             pts: vec![self.entry(a, &q)],
         }];
         let hmax = 4e-3 * self.size;
-        let hmin = 1e-10 * self.size;
-        let ctol = 1e-12 * self.size;
+        let hmin = tol::REL_TIGHT * self.size;
+        let ctol = tol::REL_FINE * self.size;
         let mut h = 0.25 * hmax;
         let Some((_, v0)) = pair_tangent(self.cands[a].surf(), self.cands[b].surf(), &q) else {
             return (segs, End::Failed);
@@ -1366,7 +1369,7 @@ impl Tracer<'_> {
                 h *= 0.5;
                 if h < hmin {
                     // (Stuck where the faces touch: at a corner they share, its end.)
-                    if let Some((c, qc)) = self.shared_corner(a, b, &x, 1e-4 * self.size) {
+                    if let Some((c, qc)) = self.shared_corner(a, b, &x, CORNER_REACH * self.size) {
                         segs.last_mut()
                             .unwrap()
                             .pts
@@ -1379,8 +1382,8 @@ impl Tracer<'_> {
                     let merging = a == b && {
                         let c = &self.cands[a];
                         let (p, r) = (uv_of(&q, 0), uv_of(&q, 1));
-                        (p.x - r.x).abs() < 1e-3 * c.uv_span.x
-                            && (p.y - r.y).abs() < 1e-3 * c.uv_span.y
+                        (p.x - r.x).abs() < FOLD_TIP * c.uv_span.x
+                            && (p.y - r.y).abs() < FOLD_TIP * c.uv_span.y
                     };
                     let reach = if merging { 1e-3 } else { 1e-4 } * self.size;
                     if let Some(qe) = self.boundary_end(a, b, &q, reach) {
@@ -1403,7 +1406,8 @@ impl Tracer<'_> {
             if a == b {
                 let c = &self.cands[a];
                 let (p, r) = (uv_of(&qn, 0), uv_of(&qn, 1));
-                if (p.x - r.x).abs() < 1e-3 * c.uv_span.x && (p.y - r.y).abs() < 1e-3 * c.uv_span.y
+                if (p.x - r.x).abs() < FOLD_TIP * c.uv_span.x
+                    && (p.y - r.y).abs() < FOLD_TIP * c.uv_span.y
                 {
                     if let Some(qe) = self.boundary_end(a, b, &q, 1e-2 * self.size) {
                         segs.last_mut().unwrap().pts.push(self.entry(a, &qe));
@@ -1475,8 +1479,8 @@ impl Tracer<'_> {
                     c != f || {
                         let cand = &self.cands[c];
                         let w = uv_of(&qe, k);
-                        (uv.x - w.x).abs() > 1e-6 * cand.uv_span.x
-                            || (uv.y - w.y).abs() > 1e-6 * cand.uv_span.y
+                        (uv.x - w.x).abs() > tol::REL_POINT * cand.uv_span.x
+                            || (uv.y - w.y).abs() > tol::REL_POINT * cand.uv_span.y
                     }
                 };
                 if !ina {
@@ -1526,7 +1530,7 @@ impl Tracer<'_> {
                     );
                     let sin = n1.cross(&n2).norm();
                     let _ = &nq;
-                    if sin < 1e-6 {
+                    if sin < tol::ANGULAR_POINT {
                         if debug {
                             eprintln!("    option ({na}, {nb}): tangent (sin {sin:.2e})");
                         }
@@ -1542,6 +1546,7 @@ impl Tracer<'_> {
                     let first = if nv.dot(&vel) >= 0.0 { 1.0 } else { -1.0 };
                     let mut why = String::new();
                     for sg in [first, -first] {
+                        // Steps off, in the measure of the size, the shortest first.
                         for h1 in [1e-6, 1e-5, 1e-4] {
                             let h1 = h1 * self.size;
                             let Some(q1) = pair_correct(
@@ -1555,7 +1560,7 @@ impl Tracer<'_> {
                             };
                             // (Not along an edge the two faces share.)
                             let x1 = self.point(na, &q1);
-                            let etol = 1e-9 * self.size;
+                            let etol = tol::REL * self.size;
                             let shared_edge = na != nb
                                 && self.on_edge(na, &x1, etol)
                                 && self.on_edge(nb, &x1, etol);
@@ -1656,7 +1661,7 @@ impl Tracer<'_> {
             let xn = self.point(a, &qn);
             // Coming to a corner both faces have: the curve ends there (where the faces, meeting
             // at an event, may touch and the curve be hard to follow).
-            if let Some((c, qc)) = self.shared_corner(a, b, &xn, 1e-4 * self.size)
+            if let Some((c, qc)) = self.shared_corner(a, b, &xn, CORNER_REACH * self.size)
                 && (c - xn).norm() < (c - x).norm()
             {
                 segs.last_mut()
@@ -1717,7 +1722,21 @@ fn triple_point(s: [&Surface; 3], start: [P2; 3], tol: f64) -> Option<[P2; 3]> {
 }
 
 /// How near two ends of curves given whole are one vertex, in the measure of the size.
-const GIVEN_VERTEX: f64 = 1e-7;
+const GIVEN_VERTEX: f64 = tol::REL_CONFUSION;
+
+/// How near a corner both faces have (in the measure of the size) a traced curve ends on it.
+const CORNER_REACH: f64 = 1e-4;
+
+/// How near a point a face passes (in the measure of the size) to be one of the faces there.
+const FACES_REACH: f64 = 1e-5;
+
+/// How near a curve followed already (in the measure of the size) a point is on it: the sag of
+/// its chords.
+const ON_TRACED: f64 = 2e-4;
+
+/// How near (as a share of the face's (u, v) span) a face's two places of a crossing with
+/// itself come together at a fold's tip.
+const FOLD_TIP: f64 = 1e-3;
 
 /// A stretch of the network: where faces `a` and `b` meet between two of its vertices, the
 /// points traced along it (with their (u, v) on each face).
@@ -1873,7 +1892,10 @@ fn network(tr: &Tracer, mixed: &[usize], m: usize, given: Vec<Given>, complete: 
         places.sort_by_key(|p| p.1);
         for (i, p) in places.iter().enumerate() {
             for q in places[i + 1..].iter().take_while(|q| q.1 == p.1) {
-                if (p.2 - q.2).norm() <= 1e-7 * extent[p.1] && (p.3 - q.3).norm() <= 1e-4 * size {
+                // (One place: a ten-millionth of the face's (u, v) extent apart, near in space.)
+                if (p.2 - q.2).norm() <= tol::REL_CONFUSION * extent[p.1]
+                    && (p.3 - q.3).norm() <= 1e-4 * size
+                {
                     let (a, b) = (find(&mut root, p.0), find(&mut root, q.0));
                     root[a.max(b)] = a.min(b);
                 }
@@ -1895,7 +1917,7 @@ fn network(tr: &Tracer, mixed: &[usize], m: usize, given: Vec<Given>, complete: 
             pts[n - 1].0 = net.verts[v[1]];
             // (Back where it started over no length: nothing.)
             let len: f64 = pts.windows(2).map(|w| (w[1].0 - w[0].0).norm()).sum();
-            if v[0] == v[1] && len < 1e-9 * size {
+            if v[0] == v[1] && len < tol::REL * size {
                 continue;
             }
             net.stretches.push(Stretch {
@@ -1911,7 +1933,7 @@ fn network(tr: &Tracer, mixed: &[usize], m: usize, given: Vec<Given>, complete: 
         let on: Vec<bool> = g
             .pts
             .iter()
-            .map(|p| tr.oracle.depth(&p.0).0 > -1e-6 * size)
+            .map(|p| tr.oracle.depth(&p.0).0 > -tol::REL_POINT * size)
             .collect();
         let mut run: Vec<(P3, P2, P2)> = Vec::new();
         let mut run_ends: [bool; 2] = [false, false];
@@ -1950,7 +1972,7 @@ fn network(tr: &Tracer, mixed: &[usize], m: usize, given: Vec<Given>, complete: 
                             P2::from(0.5 * (lo.1.coords + hi.1.coords)),
                             P2::from(0.5 * (lo.2.coords + hi.2.coords)),
                         );
-                        if tr.oracle.depth(&m.0).0 > -1e-9 * size {
+                        if tr.oracle.depth(&m.0).0 > -tol::REL * size {
                             hi = m;
                         } else {
                             lo = m;
@@ -1968,7 +1990,7 @@ fn network(tr: &Tracer, mixed: &[usize], m: usize, given: Vec<Given>, complete: 
                         P2::from(0.5 * (lo.1.coords + hi.1.coords)),
                         P2::from(0.5 * (lo.2.coords + hi.2.coords)),
                     );
-                    if tr.oracle.depth(&m.0).0 > -1e-9 * size {
+                    if tr.oracle.depth(&m.0).0 > -tol::REL * size {
                         lo = m;
                     } else {
                         hi = m;
@@ -2017,12 +2039,12 @@ fn network(tr: &Tracer, mixed: &[usize], m: usize, given: Vec<Given>, complete: 
                 }
             })
         };
-        for (h, uh) in tr.faces_at(&x, &[], 1e-5 * size) {
+        for (h, uh) in tr.faces_at(&x, &[], FACES_REACH * size) {
             if !elsewhere(h, uh) {
                 continue;
             }
             let sf = [tr.cands[a].surf(), tr.cands[b].surf(), tr.cands[h].surf()];
-            let Some(t) = triple_point(sf, [ua, ub, uh], 1e-12 * size) else {
+            let Some(t) = triple_point(sf, [ua, ub, uh], tol::REL_FINE * size) else {
                 continue;
             };
             let d = (sf[0].eval(t[0].x, t[0].y) - x).norm();
@@ -2039,7 +2061,7 @@ fn network(tr: &Tracer, mixed: &[usize], m: usize, given: Vec<Given>, complete: 
         // runs on into smoothly across an edge. The curve goes on with the nearest other
         // face from where it stands.)
         let best = best.or_else(|| {
-            tr.faces_at(&x, &[], 1e-5 * size)
+            tr.faces_at(&x, &[], FACES_REACH * size)
                 .into_iter()
                 .filter(|(h, uh)| *h != a && *h != b && elsewhere(*h, *uh))
                 .map(|(h, uh)| {
@@ -2061,7 +2083,7 @@ fn network(tr: &Tracer, mixed: &[usize], m: usize, given: Vec<Given>, complete: 
                     .collect();
                 eprintln!(
                     "  no third face for faces ({a}, {b}) at {x:?} ({ua:?}, {ub:?}): instants {ls:?}; faces there {:?}",
-                    tr.faces_at(&x, &[], 1e-5 * size)
+                    tr.faces_at(&x, &[], FACES_REACH * size)
                 );
             }
             net.trouble
@@ -2099,7 +2121,7 @@ fn network(tr: &Tracer, mixed: &[usize], m: usize, given: Vec<Given>, complete: 
                     sf,
                     sg,
                     std::array::from_fn(|k| q[k] + dq[k] * sgn * h1),
-                    1e-12 * size,
+                    tol::REL_FINE * size,
                 ) && tr.inside(f, g, &q1, 0.0)
                     && tr.on_boundary(f, &q1)
                 {
@@ -2144,8 +2166,8 @@ fn network(tr: &Tracer, mixed: &[usize], m: usize, given: Vec<Given>, complete: 
                 }
                 // (A curve of these two faces already followed through there, from
                 // elsewhere: a little way along, on it.)
-                if let Some(dir) = way.try_normalize(1e-300)
-                    && net.near_pair(&(p + dir * (1e-3 * size)), 2e-4 * size, f, g)
+                if let Some(dir) = way.try_normalize(tol::TINY)
+                    && net.near_pair(&(p + dir * (1e-3 * size)), ON_TRACED * size, f, g)
                 {
                     continue;
                 }
@@ -2230,6 +2252,7 @@ fn network(tr: &Tracer, mixed: &[usize], m: usize, given: Vec<Given>, complete: 
                     uo = po;
                 }
                 let x = c.surf().eval(uo.x, uo.y);
+                // (On a curve already followed.)
                 if net.near(&x, 1e-4 * size) {
                     continue;
                 }
@@ -2244,8 +2267,8 @@ fn network(tr: &Tracer, mixed: &[usize], m: usize, given: Vec<Given>, complete: 
                     let why: &str;
                     'c: {
                         let same = |p: P2, r: P2| {
-                            (p.x - r.x).abs() < 1e-6 * c.uv_span.x
-                                && (p.y - r.y).abs() < 1e-6 * c.uv_span.y
+                            (p.x - r.x).abs() < tol::REL_POINT * c.uv_span.x
+                                && (p.y - r.y).abs() < tol::REL_POINT * c.uv_span.y
                         };
                         if j == i && same(uo, ug) {
                             why = "the same place";
@@ -2255,7 +2278,7 @@ fn network(tr: &Tracer, mixed: &[usize], m: usize, given: Vec<Given>, complete: 
                             c.surf(),
                             g.surf(),
                             [uo.x, uo.y, ug.x, ug.y],
-                            1e-12 * size,
+                            tol::REL_FINE * size,
                         ) else {
                             why = "no crossing found";
                             break 'c;
@@ -2268,7 +2291,7 @@ fn network(tr: &Tracer, mixed: &[usize], m: usize, given: Vec<Given>, complete: 
                         // share; a grazing crossing elsewhere is a crossing.)
                         let xq = tr.point(i, &q);
                         let sin = c.normal(uv_of(&q, 0)).cross(&g.normal(uv_of(&q, 1))).norm();
-                        if sin < 1e-6 {
+                        if sin < tol::ANGULAR_POINT {
                             why = "tangent";
                             break 'c;
                         }
@@ -2280,11 +2303,13 @@ fn network(tr: &Tracer, mixed: &[usize], m: usize, given: Vec<Given>, complete: 
                                 c.surf(),
                                 g.surf(),
                                 std::array::from_fn(|k| q[k] + dq[k] * 1e-5 * size),
-                                1e-12 * size,
+                                tol::REL_FINE * size,
                             )
                         {
                             let x1 = tr.point(i, &q1);
-                            if tr.on_edge(i, &x1, 1e-9 * size) && tr.on_edge(j, &x1, 1e-9 * size) {
+                            if tr.on_edge(i, &x1, tol::REL * size)
+                                && tr.on_edge(j, &x1, tol::REL * size)
+                            {
                                 why = "along an edge they share";
                                 break 'c;
                             }
@@ -2294,7 +2319,7 @@ fn network(tr: &Tracer, mixed: &[usize], m: usize, given: Vec<Given>, complete: 
                             why = "too far";
                             break 'c;
                         }
-                        if !tr.inside(i, j, &q, 1e-9 * size) {
+                        if !tr.inside(i, j, &q, tol::REL * size) {
                             why = "outside a face";
                             break 'c;
                         }
@@ -2312,8 +2337,8 @@ fn network(tr: &Tracer, mixed: &[usize], m: usize, given: Vec<Given>, complete: 
                     }
                 };
                 if let Some(locate) = &tr.oracle.locate {
-                    for (v, t) in tr.oracle.leasts_within(&x, 1e-5 * size) {
-                        if v.abs() > 1e-5 * size {
+                    for (v, t) in tr.oracle.leasts_within(&x, FACES_REACH * size) {
+                        if v.abs() > FACES_REACH * size {
                             continue;
                         }
                         for (j, ug) in locate(t, &x) {
@@ -2355,7 +2380,7 @@ fn network(tr: &Tracer, mixed: &[usize], m: usize, given: Vec<Given>, complete: 
                     continue;
                 };
                 // (On a curve already followed: within the sag of its chords.)
-                if net.near(&tr.point(i, &q), 2e-4 * size) {
+                if net.near(&tr.point(i, &q), ON_TRACED * size) {
                     continue;
                 }
                 let start = tr.point(i, &q);
@@ -2541,7 +2566,7 @@ fn network(tr: &Tracer, mixed: &[usize], m: usize, given: Vec<Given>, complete: 
     }
     // A curve's end a hair from a corner of one of its faces (where an event brings corners
     // together) put on the corner, so that every face meeting there ends it at one vertex.
-    let snap = 1e-6 * size;
+    let snap = tol::REL_POINT * size;
     for vi in (0..net.verts.len()).filter(|_| !complete) {
         let p = net.verts[vi];
         let mut best: Option<(f64, P3)> = None;
@@ -2573,7 +2598,7 @@ fn network(tr: &Tracer, mixed: &[usize], m: usize, given: Vec<Given>, complete: 
     }
     // (Points crowding together, where a walk slowed to a stop or a curve's end was moved onto
     // a corner, thinned: a curve's points a hair apart make slivers of its faces' meshes.)
-    let gap = 1e-6 * size;
+    let gap = tol::REL_POINT * size;
     for st in &mut net.stretches {
         let n = st.pts.len();
         let last = st.pts[n - 1];
@@ -2588,7 +2613,7 @@ fn network(tr: &Tracer, mixed: &[usize], m: usize, given: Vec<Given>, complete: 
     }
     // Each stretch's points made dense enough that the curves fitted through them (and their
     // p-curves) stay on both faces: a point added between two where the fit strays.
-    let ftol = 1e-9 * size;
+    let ftol = tol::REL * size;
     for st in &mut net.stretches {
         if st.given {
             continue;
@@ -2611,6 +2636,7 @@ fn network(tr: &Tracer, mixed: &[usize], m: usize, given: Vec<Given>, complete: 
                     0.5 * (p.2.x + r.2.x),
                     0.5 * (p.2.y + r.2.y),
                 ];
+                // (Converged: round-off of the size.)
                 let Some(qm) = pair_correct(sa, sb, q, 1e-13 * size) else {
                     continue;
                 };
@@ -2635,7 +2661,7 @@ fn network(tr: &Tracer, mixed: &[usize], m: usize, given: Vec<Given>, complete: 
     }
     // (Where the faces graze, a point added slides along the curve onto its neighbour: points
     // within a millionth of the size of the one before thinned, the ends kept.)
-    let least = 1e-6 * size;
+    let least = tol::REL_POINT * size;
     for st in &mut net.stretches {
         let n = st.pts.len();
         let len: f64 = st.pts.windows(2).map(|w| (w[1].0 - w[0].0).norm()).sum();
@@ -2709,7 +2735,7 @@ fn moved_coedge(
     if !reversed && from.t == to.t && {
         let m = 0.5 * (to.t[0] + to.t[1]);
         (from.curve.point(m) - to.curve.point(m)).norm()
-            <= 1e-9 * (1.0 + to.curve.point(m).coords.norm())
+            <= tol::REL * (1.0 + to.curve.point(m).coords.norm())
     } {
         return Coedge {
             edge: c.edge,
@@ -2757,7 +2783,7 @@ fn moved_coedge(
                     (surf.eval(uv.x, uv.y) - to.curve.point(t)).norm()
                 })
                 .fold(0.0, f64::max);
-            if worst <= (1e-9 * scale).max(near) {
+            if worst <= (tol::REL * scale).max(near) {
                 return Coedge {
                     edge: c.edge,
                     fwd,
@@ -3007,7 +3033,8 @@ fn assemble(
             .collect();
         let volume: f64 = after.iter().sum();
         let sound = merged.faces.len() < b.faces.len()
-            && (volume - before).abs() <= 1e-7 * before.abs()
+            // (The volume unchanged to a part in 10⁷.)
+            && (volume - before).abs() <= tol::REL_CONFUSION * before.abs()
             && {
                 lap("volume after");
                 super::boolean::assemble_shells_with(&mut merged, Some(&after)).is_ok()
@@ -3158,6 +3185,7 @@ fn split_by(
                                 let (lo, hi) = grid_box(c);
                                 (*wuv - uv).norm() <= part * (hi - lo).norm()
                             }
+                            // (Near in space, through the surface's metric.)
                             None => metric(c, *wuv, uv) <= 1e-5 * size,
                         }
                 }) {
@@ -3680,7 +3708,7 @@ pub fn polyhedron(k: &mut NativeKernel, b: &Body, place: Place) -> Option<Result
         let o = b.verts[pf.corners[0]].p;
         if b.verts
             .iter()
-            .any(|v| (v.p - o).dot(&pf.n) > 1e-9 * b.bbox().diagonal())
+            .any(|v| (v.p - o).dot(&pf.n) > tol::REL * b.bbox().diagonal())
         {
             return None;
         }
@@ -3748,7 +3776,7 @@ fn swept(sw: &Sweep, size: f64) -> Result<Body> {
         .map(|(fi, _)| super::kernel::subset(&start, &[fi], false))
         .collect();
     super::par::start();
-    let fit = 1e-9 * size;
+    let fit = tol::REL * size;
     let pieces: Vec<Result<Option<Piece>>> = chunks
         .par_iter()
         .map(|&(ta, tb)| chunk_piece(sw, ta, tb, fit, size))
@@ -3830,14 +3858,15 @@ pub(crate) fn boundary_of_some(
     let t0 = web_time::Instant::now();
     let faces: Vec<Cand> = faces.into_iter().map(Cand::new).collect();
     let t_built = web_time::Instant::now();
-    let eps = 1e-7 * size;
+    // How far a sample is moved out along its normal to test whether it is covered.
+    let eps = tol::REL_CONFUSION * size;
     let shallow = 1e-8 * size;
     // A face's samples outside (or inside by less than `shallow`) and inside; one inside only
     // by a dip of less than twenty times `shallow` counts as outside: a pocket that shallow
     // changes the solid by nothing measurable, and the curve round it is ill-defined.
     // (A pocket shallower than a millionth of the size is left as it lies: faces dipping
     // inside by less are boundary.)
-    let pocket = 1e-6 * size;
+    let pocket = tol::REL_POINT * size;
     let judge = |i: usize, c: &Body, m: usize| -> (usize, usize) {
         if let Some(member) = member {
             let inn = face_sample_uvs(c, 0, m)
@@ -3958,7 +3987,7 @@ pub(crate) fn boundary_of_some(
                     l = P2::new(l.x.min(uv.x), l.y.min(uv.y));
                     h = P2::new(h.x.max(uv.x), h.y.max(uv.y));
                 }
-                let slack = 1e-6 * (hi - lo).norm();
+                let slack = tol::REL_POINT * (hi - lo).norm();
                 if l.x < lo.x - slack
                     || l.y < lo.y - slack
                     || h.x > hi.x + slack
@@ -4022,9 +4051,9 @@ pub(crate) fn boundary_of_some(
             let mut kept = Vec::new();
             // (Curves given whole end on a face's boundary exactly, in its own (u, v).)
             let (on, exact) = if member.is_some() {
-                ((1e-6 * size).max(8.0 * loose), Some(1e-7))
+                ((tol::REL_POINT * size).max(8.0 * loose), Some(1e-7))
             } else {
-                (1e-7 * size, None)
+                (tol::REL_CONFUSION * size, None)
             };
             let pieces = split_by(&faces[i], i, &net, &curves, size, on, exact)?;
             if pieces.is_empty() {
@@ -4124,7 +4153,7 @@ pub(crate) fn boundary_of_some(
         &keep,
         // (Curves given whole put their ends, and so the pieces' corners, where they are to
         // far within what makes two of them one vertex.)
-        (8.0 * loose).max(1e-9 * size),
+        (8.0 * loose).max(tol::REL * size),
         if member.is_some() {
             0.05 * GIVEN_VERTEX * size
         } else {
@@ -4133,7 +4162,8 @@ pub(crate) fn boundary_of_some(
         whole.map(|w| (w, 1e-5 * size)),
     )?;
     let t_tol = web_time::Instant::now();
-    solid.fit_tolerances_searched(1e-5 * size);
+    // The most an entity's tolerance may grow to.
+    solid.fit_tolerances_searched(tol::fit_cap(size));
     if debug {
         eprintln!(
             "moving sweep: tolerances fitted in {:.0} ms",
@@ -4286,7 +4316,7 @@ pub(crate) fn boundary_of_some(
             problems.first()
         )));
     }
-    if !(volume >= least * (1.0 - 1e-9) && volume <= most * (1.0 + 1e-9)) {
+    if !(volume >= least * (1.0 - tol::REL) && volume <= most * (1.0 + tol::REL)) {
         return Err(refused(format!(
             "volume {volume} outside what the body and the chunks bound ({least}, {most})"
         )));

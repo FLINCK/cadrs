@@ -7,6 +7,7 @@
 use super::curve::Curve;
 use super::math::*;
 use super::surface::Surface;
+use super::tol;
 use super::topo::Body;
 use super::xbuild::{XBuilder, XFace};
 use crate::{KernelError, Result};
@@ -20,7 +21,7 @@ pub(crate) fn similarity(m: &Affine) -> bool {
         return false;
     }
     let q = m.m.transpose() * m.m / (k * k);
-    (q - nalgebra::Matrix3::identity()).abs().max() < 1e-12
+    (q - nalgebra::Matrix3::identity()).abs().max() < tol::ANGULAR_FINE
 }
 
 /// The ellipse c + A cos t + B sin t (A and B conjugate semi-diameters, square or not) with its
@@ -93,9 +94,10 @@ fn face_box(b: &Body, fi: usize) -> ((f64, f64), (f64, f64)) {
         _ => false,
     };
     let fit = |lo: f64, hi: f64, periodic: bool, (a, z): (f64, f64)| {
-        if periodic && hi - lo >= TAU - 1e-9 {
+        if periodic && hi - lo >= TAU - tol::ANGULAR {
             return (lo, lo + TAU);
         }
+        // Padded a thousandth of the span either side.
         let pad = 1e-3 * (hi - lo).max(1e-6);
         let (lo, hi) = (lo - pad, hi + pad);
         if periodic {
@@ -111,9 +113,9 @@ fn face_box(b: &Body, fi: usize) -> ((f64, f64), (f64, f64)) {
         // (Exactly to a pole the face reaches: past it the meridian turns back.)
         Surface::Sphere { .. } => {
             let at = |x: f64| {
-                if (x + PI / 2.0).abs() < 1e-9 {
+                if (x + PI / 2.0).abs() < tol::ANGULAR {
                     -PI / 2.0
-                } else if (x - PI / 2.0).abs() < 1e-9 {
+                } else if (x - PI / 2.0).abs() < tol::ANGULAR {
                     PI / 2.0
                 } else {
                     x
@@ -160,7 +162,9 @@ fn surface(b: &Body, fi: usize, m: &Affine) -> Surface {
 /// when the body built again isn't valid.
 pub fn affine_body(b: &Body, m: &Affine) -> Result<Body> {
     let det = m.det();
-    if !(det.is_finite() && det.abs() > 1e-15) {
+    // (The map's least stretch against its greatest: scale-free, unlike the determinant.)
+    let sv = m.m.singular_values();
+    if !(det.is_finite() && sv.min() > tol::REL_CONFUSION * sv.max()) {
         return Err(KernelError::InvalidParameter(
             "The transform must not flatten the part".into(),
         ));
@@ -214,7 +218,8 @@ pub fn affine_body(b: &Body, m: &Affine) -> Result<Body> {
     }
     let (mut body, warnings) = xb.finish();
     let size = body.bbox().diagonal();
-    body.fit_tolerances_searched(1e-5 * (1.0 + size));
+    // The mapped curves' gaps are covered up to a part in 10⁵ of the size.
+    body.fit_tolerances_searched(tol::fit_cap(size));
     let issues = body.check();
     if !issues.is_empty() || body.faces.len() != b.faces.len() {
         return Err(KernelError::InvalidResult {

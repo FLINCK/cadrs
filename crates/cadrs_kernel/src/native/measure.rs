@@ -125,7 +125,7 @@ fn faces_pieces<'a>(b: &'a Body, polys: &'a [Vec<Vec<P2>>], faces: &[usize]) -> 
 
 /// How far apart the outward normals of faces meeting at a point may turn for the boundary to
 /// be smooth there (radians): a tangent edge's faces are tangent to rounding.
-const SMOOTH: f64 = 1e-6;
+const SMOOTH: f64 = tol::ANGULAR_POINT;
 
 /// [`Kernel::curvatures_at`]: for each point, the principal curvatures of the boundary at the
 /// point of it nearest, or `None` where that point is on a crease.
@@ -460,6 +460,7 @@ fn loops_area(b: &Body, loops: &[Vec<(usize, bool)>], o: P3, n: V3) -> f64 {
             a.abs()
         })
         .collect();
+    // Chords within a thousandth of the body's size.
     let polys: Vec<Vec<(f64, f64)>> = loop_polylines(b, loops, 1e-3 * b.bbox().diagonal().max(1.0))
         .into_iter()
         .map(|pl| pl.into_iter().map(flat).collect())
