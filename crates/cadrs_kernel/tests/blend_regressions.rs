@@ -1033,9 +1033,9 @@ fn integral(f: &dyn Fn(f64) -> f64, a: f64, b: f64, n: usize) -> f64 {
     (0..n).map(|i| f(a + (i as f64 + 0.5) * h)).sum::<f64>() * h
 }
 
-/// A Ø92 hole in a 100 mm square block's top rounded R30 (SMLib's cliff_4): the rail on the
+/// A Ø92 hole in a 100 mm square block's top rounded R30: the rail on the
 /// top (radius 76) lies outside the top face all round, so the top goes whole and the round is
-/// cut by the four sides, its cut on each running from one vertical edge to the next (SMLib's
+/// cut by the four sides, its cut on each running from one vertical edge to the next (a
 /// cliff roll-over). OCCT fails; checked against the round's exact volume and area (a torus
 /// quarter swept round the hole, clipped by the square).
 #[test]
@@ -1718,12 +1718,11 @@ fn fillet_over_a_bosss_foot_grows_the_boss() {
 }
 
 /// A 5 mm cube's top edge at x = 0 rounded R1 and a boss (radius 1.118) standing on its top in
-/// the middle, the boss's foot filleted R1 (SMLib's cyl_on_box_w_fillet, test 407): the rail
+/// the middle, the boss's foot filleted R1: the rail
 /// on the top reaches x = 0.382, over the round's tangent edge (x = 1), so the closed edge
 /// opens at its vertex and the ball rolls onto the round and back. The edge's middle, where the
 /// reference ball starts, is on the round's side: the reference moves to a station on the top
-/// first (from there the ball rolls off and back on). Against OCCT (SMLib: 135.461936,
-/// 162.494585).
+/// first (from there the ball rolls off and back on). Against OCCT.
 #[test]
 fn fillet_round_a_boss_whose_middle_is_on_a_round() {
     let mut k = NativeKernel::new();
@@ -1749,12 +1748,12 @@ fn fillet_round_a_boss_whose_middle_is_on_a_round() {
 }
 
 /// A block (223 by 129) with a blind hole (radius 23.9) whose rim is rounded R15, and a boss
-/// (radius 18.9) on its top near a corner and the hole, its foot filleted R10 (SMLib's
-/// cyl_on_box_w_tan_hole, test 417): the rail on the top rolls onto the hole's round and back
+/// (radius 18.9) on its top near a corner and the hole, its foot filleted R10:
+/// the rail on the top rolls onto the hole's round and back
 /// (the closed edge opens at its vertex) and runs off over the block's two sides by the
 /// corner. Each strip's cliffs are looked for between its own ends: the strip from the second
-/// roll on to the vertex ends a turn on from where the edge starts. OCCT fails; SMLib's result
-/// isn't a solid. Checked against the tool-and-boolean blend (0.01% in volume, 0.3% in area:
+/// roll on to the vertex ends a turn on from where the edge starts. OCCT fails.
+/// Checked against the tool-and-boolean blend (0.01% in volume, 0.3% in area:
 /// its sections over the round are coarser) and pinned.
 #[test]
 fn fillet_round_a_boss_rolling_over_a_hole_round_and_off_a_corner() {
@@ -2004,7 +2003,7 @@ fn doc_breville_chamfer2() {
 /// A wall standing on a floor through which a slot runs to the floor's far side, its inner end
 /// a half circle tangent to its sides (the cable organizer's comb, below): the inside edge
 /// rounded R10, its rail on the floor running over the slot. Over the slot the fillet is cut by
-/// the slot's sides and round end run on up (SMLib's cliff), the cut going from flat side to
+/// the slot's sides and round end run on up (a cliff), the cut going from flat side to
 /// round end where the faces are tangent (no sign change to stop at), on the way it came. Its
 /// exact volume: the round's section along the wall, less the part over the slot.
 #[test]

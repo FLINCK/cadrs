@@ -69,7 +69,7 @@ let step = k.export_step(&round.bodies)?;               // and import_step / imp
   loop nesting and orientation, shell connectivity and orientation, adaptive edge and vertex
   consistency, faces of a shell crossing each other away from their shared edges
   (`native::check_faces`), and void shells inside their solid; it is meant for tests, and
-  every generated suite (DRAW's `checkshape`, the SMLib suites' result checks) runs it.
+  every generated suite (DRAW's `checkshape`) runs it.
 - **Healing.** `Kernel::heal(body, &[HealOp])` makes an imported or damaged body sound and
   upgrades its geometry, step by step (`native::heal`, `native::heal_split`): fix (loops
   reordered and closed, small edges dropped, missing seams added, face senses and shell
@@ -103,13 +103,12 @@ No other cadrs crate names anything else.
 
 The internals are for the crate's own tests and tools: the `testkit` feature (which the crate's
 tests turn on through their dev-dependency) makes every module `pub` again and adds
-`cadrs_kernel::testkit`, which re-exports the modules the tests use (`draw`, `oracle`, `smb`,
+`cadrs_kernel::testkit`, which re-exports the modules the tests use (`draw`,
 `brep_occt`, `step`, `iges`, `ssi`, `classify`, `mass`, `tess`, `unify`, `features`, `evolved`,
 `surfacing`, ...). The tests still name them as `native::<module>`, which keeps working under
-`testkit`; they move to `testkit::` one file at a time (the SMLib generators switch their `use`
-lines in the same change), after which the `native::`
-paths can be sealed. Without `testkit`, what only the DRAW harness reaches (the BRep-text and
-SMLib readers, 2D offsets, wire tails, faces from loose edges, area splits) is unused code.
+`testkit`; they move to `testkit::` one file at a time, after which the `native::`
+paths can be sealed. Without `testkit`, what only the DRAW harness reaches (the BRep-text
+reader, 2D offsets, wire tails, faces from loose edges, area splits) is unused code.
 `cargo check -p cadrs_kernel` (no features) and `cargo check -p cadrs_core` are the gate.
 
 ## Persistent naming
@@ -188,9 +187,9 @@ orientation (`build::fix_senses`). Periodic faces have seams (an edge used twice
 | `loft_build` | Lofts: exact skinning of compatible section curves (two sections give ruled surfaces), or sampled interpolation with end conditions. `loft_pieces` skins sections that already correspond. |
 | `ssi` | Surface intersections: analytic cases (planes, quadrics, tori, coaxial surfaces of revolution, plane × extrusion, plane × cone as exact conics, a cone and a cone or cylinder about one ball as the two conics they meet in: `CADRS_NO_COMMON_SPHERE=1` leaves those to the marcher, to compare), and the numeric engine (`ssi_numeric`): the uv boxes cut into cells at knots and quarter turns, cell pairs subdivided while their boxes overlap until their normal cones hold no pair of parallel normals (Sederberg–Meyers' loop test), seeds where branches cross the cells' borders, each branch marched along n_a × n_b and corrected onto both surfaces, then fitted (projections hinted by the neighbouring point). Curve–curve and curve–surface hits. |
 | `boolean`, `boolean_kinds`, `split`, `classify`, `unify` | Booleans: a pool of the inputs' vertices and edges, split at vertex-on-edge, edge–edge, edge–face and face–face intersections; coincident faces imprinted and coincident pieces made one edge; faces split in uv; pieces classified by ray parity (against each face's exact surface, its boundary a polygon sampled along its p-curves); the kept faces assembled into shells; coplanar and same-surface faces merged (`unify`). Sheets, wires and points (`boolean_kinds`): sheets split by `imprint` and their pieces kept by a point inside each, solid − sheet a split into solids, wires through `edge_bop`; the result kind per operation is tabled in the module. |
-| `fillet`, `fillet_geom` | Constant-radius fillets by local trimming (SMLib's fillet executive): the rolling ball's contact curves on both faces, the strip imprinted into its faces in place of the edge (no boolean), three-edge corners a sphere patch, other corners (some of a vertex's edges filleted, or more than three) set back with one patch filling the hole; end faces that meet past the vertex grow over the fillet's end (also where they meet a step along a filleted face's boundary from it: a chamfer across a wall's end beside the wall's top), and end faces that only touch at the vertex (a corner whose next round an outward shell took away) are capped on that round's surface, one end edge swept along the other; faces the strip hangs over grow to its cut (seams run on to it); two strips rounding the same way either side of a face too narrow for both weld across it, each radius that of the ball touching all three faces where its full one would reach past the other's wall, their rails one edge where they meet (a full round where they meet all along); width fillets where the faces' angle varies take a law of radii, chamfers (equal or two distances) on a cylinder running along a straight edge measure round it, elsewhere where a face curves across the edge (and along a tangent chain with such an edge, so its sections meet) as the ball whose contacts on the faces' tangent planes lie that far; what it doesn't cover falls back to `blend`. |
+| `fillet`, `fillet_geom` | Constant-radius fillets by local trimming: the rolling ball's contact curves on both faces, the strip imprinted into its faces in place of the edge (no boolean), three-edge corners a sphere patch, other corners (some of a vertex's edges filleted, or more than three) set back with one patch filling the hole; end faces that meet past the vertex grow over the fillet's end (also where they meet a step along a filleted face's boundary from it: a chamfer across a wall's end beside the wall's top), and end faces that only touch at the vertex (a corner whose next round an outward shell took away) are capped on that round's surface, one end edge swept along the other; faces the strip hangs over grow to its cut (seams run on to it); two strips rounding the same way either side of a face too narrow for both weld across it, each radius that of the ball touching all three faces where its full one would reach past the other's wall, their rails one edge where they meet (a full round where they meet all along); width fillets where the faces' angle varies take a law of radii, chamfers (equal or two distances) on a cylinder running along a straight edge measure round it, elsewhere where a face curves across the edge (and along a tangent chain with such an edge, so its sections meet) as the ball whose contacts on the faces' tangent planes lie that far; what it doesn't cover falls back to `blend`. |
 | `blend`, `blend_chain`, `blend_corner` | Fillets and chamfers as tool bodies (an exact prism or revolution of the rolling-ball or chamfer section where the edge allows, a lofted chain tool otherwise) subtracted or added; corner tools where three blended edges meet; variable, partial, asymmetric, conic and curvature sections; overlap and fit checks. |
-| `local`, `offset_round`, `slab` | Offsets (sharp: the faces' new surfaces re-intersected; rounded: the body ∪ each face's slab ∪ a tube round each convex edge (none on smooth or concave edges) ∪ a ball at each vertex, a concave cylinder's slab its wedge out to the axis when the distance passes its radius; rounded insets: the body less each face's inward slab, a tube round each concave edge and a ball at each of its vertices), drafts, face replacement (`Kernel::replace_faces`, SMLib's local operation, the new surface's domain picking the crossings), shells (inward and outward, hollow, corners rounded or sharp; the cavity built from its definition: the body less each kept face's slab, tubes and balls). Slabs keep the body's edge and vertex tolerances. A convex polyhedron, and a convex body of planes and cylinders whose edges are whole circles and ellipses, grow face by face with no boolean (`grown_convex`, `grown_round`: the curves a round touches its faces along are known; `CADRS_NO_GROWN_ROUND=1` to compare). |
+| `local`, `offset_round`, `slab` | Offsets (sharp: the faces' new surfaces re-intersected; rounded: the body ∪ each face's slab ∪ a tube round each convex edge (none on smooth or concave edges) ∪ a ball at each vertex, a concave cylinder's slab its wedge out to the axis when the distance passes its radius; rounded insets: the body less each face's inward slab, a tube round each concave edge and a ball at each of its vertices), drafts, face replacement (`Kernel::replace_faces`, the new surface's domain picking the crossings), shells (inward and outward, hollow, corners rounded or sharp; the cavity built from its definition: the body less each kept face's slab, tubes and balls). Slabs keep the body's edge and vertex tolerances. A convex polyhedron, and a convex body of planes and cylinders whose edges are whole circles and ellipses, grow face by face with no boolean (`grown_convex`, `grown_round`: the curves a round touches its faces along are known; `CADRS_NO_GROWN_ROUND=1` to compare). |
 | `surfacing` | Thicken (a sewn sheet with flat open ends shelled as the solid it bounds), fill (planar; the Coons patch of four curves, in closed form where they are polynomial: four lines give the bilinear patch of four poles), sew, simplify, delete faces. |
 | `curve_loft` | Lofts through curves, with guides: one sheet face on a B-spline found by interpolation in the profiles' and guides' own space; two straight profiles in one plane give a flat face. |
 | `polytope` | Convex polytopes as their faces' polygons, cut by planes exactly: a flat-walled shell's cavity without a boolean a wall, and the boolean of two polytopes in closed form (their common part, and one less the other: each face a polygon found from the two's corners, on its body's own surface and edge lines), which the general boolean defers to where it plainly applies. `CADRS_NO_POLYTOPE=1` turns that off, to compare. |
@@ -319,9 +318,7 @@ otherwise):
 
 Test harness (tests only): `CADRS_OCCT_DATA` (OCCT's public dataset, whose STEP files a few
 tests read when it is there; default `../occt-dataset/opencascade-dataset-7.8.0` beside the
-checkout), `CADRS_SMLIB_ORACLE`
-(the SMLib oracle binary), `CADRS_USD_BREP` (a usd-brep checkout, for the ignored
-`smb::every_ssi_part_reads`, which skips without it),
+checkout),
 `CADRS_EXCHANGE_FILES` and `CADRS_EXPORT_DIR` (the ignored corpus tests in `exchange.rs`),
 `PROPTEST_CASES`, `FUZZ_TRACE`, `FUZZ_REPRO` (`tests/fuzz_readers.rs`) and the `CADRS_REPRO*`
 inputs of `tests/native_debug.rs`'s replays.
@@ -358,8 +355,7 @@ results, or with `--static`, it falls back to reading the suites' source, which 
   round end was made three ways, #297; every edge of a chamfered block filleted smaller and
   larger than the chamfer, #299), against closed forms and identities between results. A case
   that fails today is `#[ignore]`d with the gap it waits on; CI's fast gate runs the suite.
-- The generated suites run on a DRAW-style harness (`native::draw`) and the SMLib oracle's body
-  writer (`native::oracle`): test code, built only for tests and with the `testkit` feature
+- The generated suites run on a DRAW-style harness (`native::draw`): test code, built only for tests and with the `testkit` feature
   (the crate's own tests turn it on through a dev-dependency on itself), not kernel API.
 - `tests/fuzz_readers.rs`: property tests (proptest) that feed the STEP, IGES, BRep-text
   and body readers edited files (numbers swapped for extreme ones, bytes flipped, cut short) and
@@ -377,7 +373,7 @@ results, or with `--static`, it falls back to reading the suites' source, which 
   `tools/kernel_clippy.sh` is clean. Then
   it builds with `--profile kernel` and runs every test binary, `RUST_TEST_THREADS` (3) at a
   time, with every kind of ignored test that can run: the known failures, `slow`, and the ones
-  ignored with a reason (not debugging tools and tests that need a file, a checkout or the SMLib oracle they
+  ignored with a reason (not debugging tools and tests that need a file or a checkout they
   aren't given). Each case is a pass, a known failure still failing, STALE (a listed known
   failure that passes: take it off the list), STALE-IGNORE (an ignored test that passes:
   un-ignore it), a PANIC (a listed known failure that panicked instead of returning its
@@ -415,16 +411,16 @@ Speed is benchmarked against OpenCASCADE 7.8: `tools/kernel_perf.py` times both 
 operations and inputs and writes `PERF.md` (per case, per category, the 20 worst ratios). Both
 sides read one DRAW-like case file (`examples/kernel_bench.rs` runs it on the native kernel). The
 cases are the generated suites' boolean, blend, offset, pipe and draft cases that pass here,
-SMLib's fillet, boolean and offset cases, and STEP files of the public dataset; plus the
+and STEP files of the public dataset; plus the
 conformance suite against the earlier
 times recorded for it. Time is CPU time on one thread (the machine is shared). Geometric mean of
 native / reference per category (2026-10-21; fillets 2026-10-23, after the fillet passes):
 
 | Faster | About even | Slower |
 |---|---|---|
-| booleans 0.48 (occt_boolean), 0.17 (SMLib); 2D offsets and offset shapes 0.17; STEP export 0.16; mass properties 0.52 against adaptive integration to 1e-9; conformance 0.36 | meshing 0.97 | fillets about 1.1 (occt_blend) and 1.2 (SMLib), CPU times of each case run by both in turn; sweeps 2.4; drafts 1.9; STEP import 1.9; mass properties 11 against fixed Gauss rules (1e-3 off on the blade hubs) |
+| booleans 0.48 (occt_boolean); 2D offsets and offset shapes 0.17; STEP export 0.16; mass properties 0.52 against adaptive integration to 1e-9; conformance 0.36 | meshing 0.97 | fillets about 1.1 (occt_blend), CPU times of each case run by both in turn; sweeps 2.4; drafts 1.9; STEP import 1.9; mass properties 11 against fixed Gauss rules (1e-3 off on the blade hubs) |
 
-All 660 cases: 0.55; `PERF.md` lists the slowest. B-spline evaluation (`native::nurbs`) is
+`PERF.md` lists the slowest. B-spline evaluation (`native::nurbs`) is
 allocation-free up to degree 7, and mass properties contract a B-spline face along v once per
 inner integral (`NurbsSurface::iso_v`).
 
@@ -442,18 +438,6 @@ The expected values come from the Onshape course exercises (see `reference/onsha
 - Further primitive-level cases for each operation.
 
 The kernel must pass the suite; a case it can't do yet fails visibly (see "Status" above).
-
-### SMLib models
-The suites generated from NVIDIA's SMLib test program (usd-brep, Apache-2.0) and their models
-are gone, for a B-rep suite of our own. The reader stays.
-
-`native::smb` reads SMLib's ASCII formats:
-- B-reps (`.smb`), with the legacy B-spline layout and the versioned (38, 42) layout of
-  `Object Type` records: lines, circles, planes, cones and cylinders, surfaces of revolution
-  and of extrusion.
-- Parts (`.smp`: curves, surfaces, B-reps) and bare curves and surfaces (`.smc`, `.sms`).
-
-Free curves and surfaces keep SMLib's parametrisation. Faces get the exact analytic surface.
 
 **P3B.9 (assemblies: Check interference, assembly export).** No new `Kernel` operation: an
 assembly's interference is the existing `transform` of each part's body to its placement,

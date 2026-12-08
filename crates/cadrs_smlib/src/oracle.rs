@@ -1,6 +1,5 @@
-//! A body for the SMLib test oracle (`tools/smlib_oracle`, on NVIDIA's usd-brep SMLib,
-//! Apache-2.0), which runs the same operations on it to compare against: as an SMLib `.smb` file
-//! ([`smb_text`]).
+//! A body for an SMLib test oracle (a program on NVIDIA's usd-brep SMLib, Apache-2.0), which
+//! runs the same operations on it to compare against: as an SMLib `.smb` file ([`smb_text`]).
 //!
 //! The `.smb` is SMLib's version 42 layout (as `SmApiWriteBrepToFile` writes, its section
 //! headers' comment lines included: the reader skips them by count): an infinite void region and
@@ -14,18 +13,20 @@
 
 use std::fmt::Write;
 
-use super::math::P3;
-use super::nurbs::{NurbsCurve, NurbsSurface};
-use super::tol;
-use super::topo::Body;
+use cadrs_kernel::native::math::P3;
+use cadrs_kernel::native::nurbs::{NurbsCurve, NurbsSurface};
+use cadrs_kernel::native::tol;
+use cadrs_kernel::native::topo::Body;
 
 /// A face's surface over its p-curves' box (grown a little, inside the surface's range) as NURBS,
 /// u reversed where the face faces against its surface (so its normal is the face's).
-fn face_nurbs(b: &Body, f: &super::topo::Face) -> NurbsSurface {
-    let mut uv = super::math::Bbox::empty();
+fn face_nurbs(b: &Body, f: &cadrs_kernel::native::topo::Face) -> NurbsSurface {
+    let mut uv = cadrs_kernel::native::math::Bbox::empty();
     for c in f.loops.iter().flatten() {
         let e = &b.edges[c.edge];
-        uv.union(&super::boolean::curve_bbox(&c.pc, e.t[0], e.t[1]));
+        uv.union(&cadrs_kernel::native::boolean::curve_bbox(
+            &c.pc, e.t[0], e.t[1],
+        ));
     }
     let ((pu0, pu1), (pv0, pv1)) = f.surf.param_box();
     let (gu, gv) = ((uv.max.x - uv.min.x) * 0.01, (uv.max.y - uv.min.y) * 0.01);
@@ -78,8 +79,8 @@ fn invert(s: &NurbsSurface, p: &P3, guess: (f64, f64)) -> (f64, f64) {
 /// reversed with the surface), a cubic through them.
 fn uv_curve(
     b: &Body,
-    f: &super::topo::Face,
-    c: &super::topo::Coedge,
+    f: &cadrs_kernel::native::topo::Face,
+    c: &cadrs_kernel::native::topo::Coedge,
     s: &NurbsSurface,
 ) -> NurbsCurve {
     let e = &b.edges[c.edge];

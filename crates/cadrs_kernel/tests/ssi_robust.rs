@@ -223,10 +223,11 @@ fn crossing_spline_tori_symmetric() {
     assert!(l1 > 1.0 && (l1 - l2).abs() < 1e-5 * l1, "{l1} vs {l2}");
 }
 
-/// SMLib's ssi_cone_cyl1 with the cone analytic: a cone (apex (5, 0, 0), base radius 5 at x = 0,
+/// A cone (apex (5, 0, 0), base radius 5 at x = 0,
 /// its seam on +z) against a cylinder of radius 5 along x, touching it along the generator to
 /// the apex. The curve through the apex crosses the cone's seam; its two marches met there
-/// overlapping (14.517 against SMLib's 14.483). Regression: they meet at the earlier one's end.
+/// overlapping (14.517 long against a reference's 14.483). Regression: they meet at the earlier
+/// one's end.
 #[test]
 fn cone_seam_curves_meet_without_overlap() {
     let cone = Surface::Cone {

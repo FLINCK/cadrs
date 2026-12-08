@@ -1514,8 +1514,8 @@ pub struct ShellSpec {
     pub outward: bool,
     /// A closed hollow body: no face is removed, the inside becomes a void.
     pub hollow: bool,
-    /// The walls' corners extend sharp (faces meet where their offsets intersect: SMLib's
-    /// `bExtendCorners`, OCCT's intersection join) instead of rounded (OCCT's default arc join:
+    /// The walls' corners extend sharp (faces meet where their offsets intersect: OCCT's
+    /// intersection join) instead of rounded (OCCT's default arc join:
     /// outward, a cylinder round each convex edge and a ball at each corner; inward, the cavity
     /// rounded at the body's concave edges).
     #[serde(default)]
@@ -2304,7 +2304,7 @@ pub enum BodySweep {
     },
 }
 
-/// A cylindrical box (SMLib's `CreateCylindricalBox`): the piece of a thick-walled tube about
+/// A cylindrical box: the piece of a thick-walled tube about
 /// `frame`'s normal from `frame`'s origin, `length` long, between `inner_radius` and
 /// `outer_radius`, from `start_angle` to `end_angle` (radians, counter-clockwise about the
 /// normal from `frame`'s x direction): an annular sector extruded.

@@ -12,7 +12,6 @@
    - STEP import and export of a range of files of OCCT's dataset;
    - with `--known`, the known failures of the same suites too (category `known_<category>`), sampled
      alike: timed to their result or their error, reported apart and kept out of the means.
-   `kernel_bench prep` then writes the case files of each side.
 3. Runs each case in its own process (a hung case times out alone), `--reps` runs, medians:
    the native kernel on one thread (`RAYON_NUM_THREADS=1`) and on rayon's default pool, OCCT
    on one thread (as DRAW runs by default). The conformance suite is timed from its test binary
@@ -160,8 +159,6 @@ FLOOR_MS = 0.05
 # What each category times, and what to keep in mind reading it.
 NOTES = [
     "**The categories.**",
-    "  the native kernel wrote, the fillet's edges picked by their middle points; OCCT's own failures",
-    "  are listed below.",
     "- `step_read`, `step_write`: files of OCCT's dataset, read into bodies, and written back.",
     "",
 ]
@@ -361,14 +358,12 @@ def main():
             cases = [c for c in cases if c[1] in only or (c[1].startswith("known_") and c[1][6:] in only)]
         raw = os.path.join(a.out, "cases.txt")
         write_cases(raw, cases)
-        ours_f, occt_f = os.path.join(a.out, "cadrs.cases"), os.path.join(a.out, "occt.cases")
-        subprocess.run([bench, "prep", raw, ours_f, occt_f, os.path.join(a.out, "step")], check=True)
-        names = case_names(ours_f)
+        names = case_names(raw)
         if a.cases_only:
-            print(f"{len(names)} cases in {ours_f} and {occt_f}", file=sys.stderr)
+            print(f"{len(names)} cases in {raw}", file=sys.stderr)
             return
         one = dict(os.environ, RAYON_NUM_THREADS="1")
-        for key, cmd, f, env in [("cadrs_1t", [bench, "run"], ours_f, one), ("occt_1t", [occt_bin], occt_f, one), ("cadrs_mt", [bench, "run"], ours_f, dict(os.environ))]:
+        for key, cmd, f, env in [("cadrs_1t", [bench, "run"], raw, one), ("occt_1t", [occt_bin], raw, one), ("cadrs_mt", [bench, "run"], raw, dict(os.environ))]:
             res, loads = run_side(key, cmd, f, names, env, a.timeout, a.reps)
             old = {n: r for n, r in R.get(key, {}).items() if only and r["category"].removeprefix("known_") not in only}
             R[key] = {**old, **res}

@@ -3353,6 +3353,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadrs_smlib"
+version = "0.2.11"
+dependencies = [
+ "cadrs_kernel",
+]
+
+[[package]]
 name = "cadrs_social"
 version = "0.2.11"
 dependencies = [

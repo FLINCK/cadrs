@@ -33,13 +33,13 @@
 
 use std::sync::Arc;
 
-use super::curve::Curve;
-use super::math::*;
-use super::nurbs::{H, NurbsCurve, NurbsSurface};
-use super::surface::Surface;
-use super::tol;
-use super::topo::{Body, TOL_MIN};
-use super::xbuild::{XBuilder, XFace};
+use cadrs_kernel::native::curve::Curve;
+use cadrs_kernel::native::math::*;
+use cadrs_kernel::native::nurbs::{H, NurbsCurve, NurbsSurface};
+use cadrs_kernel::native::surface::Surface;
+use cadrs_kernel::native::tol;
+use cadrs_kernel::native::topo::{Body, TOL_MIN};
+use cadrs_kernel::native::xbuild::{XBuilder, XFace};
 
 /// The largest gap (mm) between a read model's curves and the p-curves read or fitted for them
 /// that its tolerances are raised to cover (OCCT's readers record the gaps they find the same
@@ -387,7 +387,9 @@ fn curve_on_surface(uv: &NurbsCurve, s: &NurbsSurface) -> NurbsCurve {
         let cps = uv
             .cps
             .iter()
-            .map(|h| super::nurbs::hom(&map(super::nurbs::dehom(h)), h.w))
+            .map(|h| {
+                cadrs_kernel::native::nurbs::hom(&map(cadrs_kernel::native::nurbs::dehom(h)), h.w)
+            })
             .collect();
         return NurbsCurve {
             degree: uv.degree,
@@ -547,7 +549,8 @@ fn surface_of(st: &mut Stream, fmt: Fmt, ty: i64) -> R<SurfRec> {
             let generator = curve_of(st, fmt, gty)?;
             st.nl();
             polar_conversion(st, fmt)?;
-            let m = super::recognize::curve(&generator).unwrap_or_else(|| Curve::nurbs(generator));
+            let m = cadrs_kernel::native::recognize::curve(&generator)
+                .unwrap_or_else(|| Curve::nurbs(generator));
             Some(Surface::Revolution {
                 f: Frame::from_xz(P3::from(o), x, x.cross(&y)),
                 m,
@@ -569,7 +572,8 @@ fn surface_of(st: &mut Stream, fmt: Fmt, ty: i64) -> R<SurfRec> {
             st.nl();
             let (gty, _) = st.read_type(true)?;
             let generator = curve_of(st, fmt, gty)?;
-            let c = super::recognize::curve(&generator).unwrap_or_else(|| Curve::nurbs(generator));
+            let c = cadrs_kernel::native::recognize::curve(&generator)
+                .unwrap_or_else(|| Curve::nurbs(generator));
             Some(Surface::Extrusion { c, d })
         }
         _ => return Err(format!("a surface of type {ty}")),
@@ -610,7 +614,7 @@ fn face_surface(rec: &SurfRec, warnings: &mut Vec<String>, k: usize) -> (Surface
     // A B-spline cone (a side collapsed to its apex) is the analytic one
     // (`recognize::surface_through_poles`); the other kinds are recognised after the build.
     let poled = || {
-        super::recognize::surface_through_poles(&rec.nurbs)
+        cadrs_kernel::native::recognize::surface_through_poles(&rec.nurbs)
             .filter(|s| matches!(s, Surface::Cone { .. }))
     };
     let Some(exact) = &rec.exact.clone().or_else(poled) else {
@@ -633,7 +637,7 @@ fn face_surface(rec: &SurfRec, warnings: &mut Vec<String>, k: usize) -> (Surface
             .cps
             .iter()
             .flatten()
-            .map(|h| super::nurbs::dehom(h).coords.norm())
+            .map(|h| cadrs_kernel::native::nurbs::dehom(h).coords.norm())
             .fold(1.0, f64::max);
         if (q - p).norm() > tol::REL_POINT * size {
             warnings.push(format!(
@@ -909,8 +913,8 @@ fn build(t: Topo, curves: Vec<NurbsCurve>, surfs: Vec<SurfRec>) -> R<Brep> {
         } else {
             cur.clone()
         };
-        stretches.push(super::xbuild::nurbs_curve(cur.clone()));
-        let e = xb.edge(super::xbuild::nurbs_curve(cur), va, vb);
+        stretches.push(cadrs_kernel::native::xbuild::nurbs_curve(cur.clone()));
+        let e = xb.edge(cadrs_kernel::native::xbuild::nurbs_curve(cur), va, vb);
         if let Some(e) = e {
             xb.body.edges[e].tol = t.max(TOL_MIN);
         } else {
@@ -1026,7 +1030,7 @@ fn build(t: Topo, curves: Vec<NurbsCurve>, surfs: Vec<SurfRec>) -> R<Brep> {
                 }
             }
         }
-        super::xbuild::drop_unused_verts(&mut body);
+        cadrs_kernel::native::xbuild::drop_unused_verts(&mut body);
         body.chain_wires();
     }
     if body.faces.is_empty() && !faces.is_empty() {
@@ -1070,55 +1074,10 @@ fn build(t: Topo, curves: Vec<NurbsCurve>, surfs: Vec<SurfRec>) -> R<Brep> {
 }
 
 /// The area centroid of each face of `body`, from a fine tessellation (deflection 1e-3 of the
-/// body's size; exact integration of spline faces costs seconds each). What SMLib's tests'
-/// face indices are matched by: [`Brep::face_centroids`] are these of the read body.
+/// body's size). What SMLib's tests' face indices are matched by: [`Brep::face_centroids`] are
+/// these of the read body.
 pub fn face_centroids(body: &Body) -> Vec<P3> {
-    face_centroids_within(body, 1e-3)
-}
-
-/// [`face_centroids`] from a tessellation `rel` of the body's size off the surfaces: a coarse
-/// one where only a point well inside each face is wanted.
-pub fn face_centroids_within(body: &Body, rel: f64) -> Vec<P3> {
-    // The faces' boxes (surface-aware: a torus's vertices alone can be one point).
-    let mut bb = body.bbox();
-    for fi in 0..body.faces.len() {
-        bb.union(&body.face_bbox(fi));
-    }
-    let defl = if bb.is_empty() {
-        rel
-    } else {
-        (bb.diagonal() * rel).max(tol::point())
-    };
-    let es = super::tess::edge_samples(body, defl, 0.3);
-    body.faces
-        .iter()
-        .map(|f| {
-            let m = super::tess::mesh_face(body, f, &es, defl, 0.3);
-            let (mut a, mut c) = (0.0, V3::zeros());
-            for t in &m.indices {
-                let [p, q, r] = t.map(|i| m.positions[i as usize].coords);
-                let ta = (q - p).cross(&(r - p)).norm() / 2.0;
-                a += ta;
-                c += (p + q + r) * (ta / 3.0);
-            }
-            if a > 0.0 {
-                return P3::from(c / a);
-            }
-            // No triangles: the middle of its edges' middles.
-            let ms: Vec<V3> = f
-                .loops
-                .iter()
-                .flatten()
-                .filter(|co| !body.edges[co.edge].degenerate)
-                .map(|co| {
-                    body.edges[co.edge]
-                        .point(body.edges[co.edge].mid_t())
-                        .coords
-                })
-                .collect();
-            P3::from(ms.iter().sum::<V3>() / ms.len().max(1) as f64)
-        })
-        .collect()
+    cadrs_kernel::native::tess::face_centroids_within(body, 1e-3)
 }
 
 /// The format of an `.smb` file: its `Version N` (and `Healer Version N`) lines, 30 without.

@@ -9,7 +9,7 @@
 use cadrs_kernel::exchange::ExchangeFormat;
 use cadrs_kernel::native::math::P3;
 use cadrs_kernel::native::nurbs::{H, NurbsCurve, NurbsSurface};
-use cadrs_kernel::native::{NativeKernel, bodyio, brep_occt, iges, smb, step};
+use cadrs_kernel::native::{NativeKernel, bodyio, brep_occt, iges, step};
 use cadrs_kernel::*;
 use proptest::prelude::*;
 
@@ -368,10 +368,6 @@ fn replay() {
     );
     eprintln!("step: {:?}", step::read(&bytes).map(|m| m.parts.len()));
     eprintln!("iges: {:?}", iges::read(&bytes).map(|m| m.parts.len()));
-    eprintln!(
-        "smb: {:?}",
-        smb::read(&bytes).map(|(b, w)| (b.faces.len(), w))
-    );
     eprintln!("body: {:?}", bodyio::read(&bytes).map(|b| b.faces.len()));
 }
 

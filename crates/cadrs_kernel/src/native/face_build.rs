@@ -1,4 +1,4 @@
-//! A sheet face from a bare surface (SMLib's `SmBrep::CreateFaceFromSurface`): the surface over
+//! A sheet face from a bare surface: the surface over
 //! its natural uv domain, or a given rectangle of it, bounded by its four iso-curves.
 //!
 //! The rectangle's sides (counter-clockwise in uv: v = v0, u = u1, v = v1, u = u0) become the

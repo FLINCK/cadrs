@@ -1,7 +1,7 @@
 //! B-splines that are exactly simple geometry, recognised so the exact algorithms (analytic
 //! intersections, blend sections, offsets) apply to them: curves that are lines or circular
 //! arcs, surfaces that are planes, cylinders, cones, spheres or tori. Files from systems that write
-//! everything as NURBS (SMLib's, many STEP exporters') then model like native geometry.
+//! everything as NURBS (many STEP exporters') then model like native geometry.
 //!
 //! Each test samples the B-spline on a grid and accepts the candidate only when every sample
 //! lies on it within `1e-7` of the shape's size (rational B-splines represent these shapes
@@ -495,12 +495,9 @@ mod tests {
     use super::*;
     use crate::native::nurbs::H;
 
-    /// A whole circle in five unequal rational pieces (as SMLib writes them) is a circle.
+    /// A whole circle in five unequal rational pieces (as some systems write them) is a circle.
     #[test]
-    #[allow(
-        clippy::approx_constant,
-        reason = "SMLib's weights, as written in its file"
-    )]
+    #[allow(clippy::approx_constant, reason = "the weights as a file gives them")]
     fn uneven_rational_circle_is_a_circle() {
         let w = [
             1.0,

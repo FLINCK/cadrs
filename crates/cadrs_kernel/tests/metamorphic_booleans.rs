@@ -718,7 +718,7 @@ fn spheres_loops_cross_at_seam() {
     );
 }
 
-// --- Soak findings (the build box's worker, research/SMLIB_COVERAGE.md item 1 of review 5), replayed
+// --- Soak findings (the build box's worker), replayed
 // at kernel-perf d0bcb72 and still failing, pinned by class: each test asserts every pair of its
 // class keeps the metamorphic relations (`check_pair`), and is a known failure until they all do.
 

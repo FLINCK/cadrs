@@ -92,8 +92,7 @@ pub fn offset_surface(s: &Surface, sense: bool, d: f64) -> Option<Surface> {
             // The grid doubled until the surface holds the offset at the cells' middles too.
             // It spans a fifth more of the surface past each side where the surface is open
             // there (its polynomial continuation): a face moved in must reach its neighbours'
-            // offsets past its old edges (SMLib extends the surfaces too,
-            // `GetCreateExtendedSurface`). Not past a side the surface closes up across, nor
+            // offsets past its old edges. Not past a side the surface closes up across, nor
             // past a pole (a side collapsed to a point).
             let ((a0, a1), (b0, b1)) = n.range();
             let size = 1.0
@@ -767,7 +766,7 @@ fn positive_region(raw: &[P2], tol: f64) -> Vec<Vec<P2>> {
 
 /// The sharp offset of a prism (a polygon's extrusion: two parallel planar caps, flat sides
 /// along the extrusion) when its faces' moves change its topology: the profile's sides moved by
-/// their distances as a wavefront (OCCT's intersection offset and SMLib's offset executive trim
+/// their distances as a wavefront (OCCT's intersection offset trims
 /// the offset faces against each other the same way): a side whose moved neighbours cross over
 /// it vanishes and they meet instead, and of two sides left parallel and adjacent facing the
 /// same way, the one the other moved past vanishes; then the trimmed profile extruded between

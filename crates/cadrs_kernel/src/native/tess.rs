@@ -2813,6 +2813,52 @@ pub fn check_triangles(tris: impl IntoIterator<Item = [P3; 3]>) -> MeshCheck {
     c
 }
 
+/// The area centroid of each face of `body`, from a tessellation `rel` of the body's size off
+/// the surfaces (exact integration of spline faces costs seconds each): a coarse one where only
+/// a point well inside each face is wanted.
+pub fn face_centroids_within(body: &Body, rel: f64) -> Vec<P3> {
+    // The faces' boxes (surface-aware: a torus's vertices alone can be one point).
+    let mut bb = body.bbox();
+    for fi in 0..body.faces.len() {
+        bb.union(&body.face_bbox(fi));
+    }
+    let defl = if bb.is_empty() {
+        rel
+    } else {
+        (bb.diagonal() * rel).max(tol::point())
+    };
+    let es = edge_samples(body, defl, 0.3);
+    body.faces
+        .iter()
+        .map(|f| {
+            let m = mesh_face(body, f, &es, defl, 0.3);
+            let (mut a, mut c) = (0.0, V3::zeros());
+            for t in &m.indices {
+                let [p, q, r] = t.map(|i| m.positions[i as usize].coords);
+                let ta = (q - p).cross(&(r - p)).norm() / 2.0;
+                a += ta;
+                c += (p + q + r) * (ta / 3.0);
+            }
+            if a > 0.0 {
+                return P3::from(c / a);
+            }
+            // No triangles: the middle of its edges' middles.
+            let ms: Vec<V3> = f
+                .loops
+                .iter()
+                .flatten()
+                .filter(|co| !body.edges[co.edge].degenerate)
+                .map(|co| {
+                    body.edges[co.edge]
+                        .point(body.edges[co.edge].mid_t())
+                        .coords
+                })
+                .collect();
+            P3::from(ms.iter().sum::<V3>() / ms.len().max(1) as f64)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

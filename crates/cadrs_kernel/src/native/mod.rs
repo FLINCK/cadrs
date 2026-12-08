@@ -33,8 +33,8 @@ pub(crate) fn any_par_switch() -> bool {
 }
 
 // The kernel's internal modules: `pub(crate)`, or `pub` with the `testkit` feature.
-// Without it, what only the test kit reaches (the DRAW harness's commands: the OCCT BRep and
-// SMLib readers, 2D offsets, tails, faces from edges, ...) is unused; with it (the crate's
+// Without it, what only the test kit reaches (the DRAW harness's commands: the OCCT BRep
+// reader, 2D offsets, tails, faces from edges, ...) is unused; with it (the crate's
 // tests and clippy gate) dead code is found as before.
 // Written out (not through a macro) so that rustfmt and other tools see the modules.
 #[cfg(feature = "testkit")]
@@ -333,11 +333,6 @@ pub mod silhouette;
 #[allow(dead_code, reason = "items only the test kit uses")]
 pub(crate) mod silhouette;
 #[cfg(feature = "testkit")]
-pub mod smb;
-#[cfg(not(feature = "testkit"))]
-#[allow(dead_code, reason = "items only the test kit uses")]
-pub(crate) mod smb;
-#[cfg(feature = "testkit")]
 pub mod snap;
 #[cfg(not(feature = "testkit"))]
 #[allow(dead_code, reason = "items only the test kit uses")]
@@ -460,9 +455,6 @@ pub(crate) mod xbuild;
 /// for tests and with the `testkit` feature.
 #[cfg(any(test, feature = "testkit"))]
 pub mod draw;
-/// Bodies for the SMLib test oracle (test kit, as `draw`).
-#[cfg(any(test, feature = "testkit"))]
-pub mod oracle;
 
 pub use boolean::take_invalid_results;
 pub use curve::Curve;

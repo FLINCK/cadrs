@@ -1,8 +1,7 @@
-//! Times kernel operations on the OCCT and SMLib corpora for `tools/kernel_perf.py`, which
-//! runs the same cases through OCCT (`tools/occt_bench`) and compares.
+//! Times kernel operations for `tools/kernel_perf.py`, which runs the same cases through OCCT
+//! (`tools/occt_bench`) and compares.
 //!
 //!     cargo run -r -p cadrs_kernel --example kernel_bench -- run <cases> [--case NAME] [--reps N] [--budget SECS] [--min-time SECS]
-//!     cargo run -r -p cadrs_kernel --example kernel_bench -- prep <cases> <cadrs out> <occt out> <step dir>
 //!
 //! **Cases.** A case file holds blocks `case <name> <category>` … `end`, one command a line,
 //! DRAW-like: `var = command args…` (or `command args…` for one that makes nothing). A line
@@ -20,11 +19,6 @@
 //! costs), so under load it stays comparable while the wall time doesn't; the kernel updates it
 //! at each tick (1 ms) for a running thread, hence the mean over many runs of a fast case.
 //! Threads: rayon's pool, `RAYON_NUM_THREADS=1` for one.
-//!
-//! **prep** resolves what OCCT can't read: `v = smb file[#n]` (an SMLib model) becomes
-//! `v = stepread <step dir>/….step` (the model written as STEP), and `r = smbfillet v rad
-//! include a-b …` (SMLib's edges by index ranges, all others when `include` is 0) becomes
-//! `r = fillet_at v rad x y z …` (the edges' middle points) in both outputs.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -32,7 +26,6 @@ use std::time::{Duration, Instant};
 use cadrs_kernel::native::NativeKernel;
 use cadrs_kernel::native::draw::Shape;
 use cadrs_kernel::native::math::P3;
-use cadrs_kernel::native::smb;
 use cadrs_kernel::{EdgeId, Kernel, OffsetSpec, Tessellation};
 
 type R<T> = std::result::Result<T, String>;
@@ -414,10 +407,6 @@ impl Ctx {
                     .collect();
                 s(self.time(|k| k.depouille(&sh, dir, &refs)).map_err(e)?)
             }
-            "smb" => {
-                let m = read_smb(arg(0)?)?;
-                s(Shape::Body(self.time(|k| k.insert(m.body))))
-            }
             "stepread" => {
                 let bytes =
                     std::fs::read(arg(0)?).map_err(|x| format!("{}: {x}", arg(0).unwrap_or("")))?;
@@ -461,7 +450,7 @@ impl Ctx {
                 ))
             }
             "offset" => {
-                // shape distance: every face moved, edges rounded (SMLib's offset).
+                // shape distance: every face moved, edges rounded.
                 let b = self.body(arg(0)?)?;
                 let d = self.num(arg(1)?)?;
                 let res = self
@@ -512,24 +501,7 @@ impl Ctx {
     }
 }
 
-fn read_smb(spec: &str) -> R<smb::Brep> {
-    let (file, n) = match spec.rsplit_once('#') {
-        Some((f, n)) => (f, n.parse::<usize>().map_err(|x| x.to_string())?),
-        None => (spec, 0),
-    };
-    let bytes = std::fs::read(file).map_err(|x| format!("{file}: {x}"))?;
-    if file.ends_with(".smp") {
-        let mut p = smb::read_part(&bytes)?;
-        if n >= p.breps.len() {
-            return Err(format!("{file} has {} B-reps", p.breps.len()));
-        }
-        Ok(p.breps.swap_remove(n))
-    } else {
-        smb::read_brep(&bytes)
-    }
-}
-
-/// The body's edges nearest each point, each once (as the SMLib suites pick them).
+/// The body's edges nearest each point, each once.
 fn pick_edges(body: &cadrs_kernel::native::topo::Body, pts: &[P3]) -> R<Vec<EdgeId>> {
     let mut ids = Vec::new();
     for p in pts {
@@ -633,110 +605,6 @@ fn run(cases: &[Case], only: Option<&str>, reps: usize, budget: f64, min_time: f
     }
 }
 
-/// `prep`: the case files for each side (see the module docs).
-fn prep(cases: &[Case], step_dir: &str) -> R<(String, String)> {
-    std::fs::create_dir_all(step_dir).map_err(|x| x.to_string())?;
-    let (mut ours, mut occt) = (String::new(), String::new());
-    let mut written: HashMap<String, String> = HashMap::new();
-    for c in cases {
-        let (mut o, mut t) = (
-            format!("case {} {}\n", c.name, c.category),
-            format!("case {} {}\n", c.name, c.category),
-        );
-        let mut models: HashMap<String, smb::Brep> = HashMap::new();
-        let mut ok = true;
-        for l in &c.lines {
-            let star = if l.timed { "*" } else { "" };
-            let lhs = l
-                .out
-                .as_ref()
-                .map(|v| format!("{v} = "))
-                .unwrap_or_default();
-            match l.cmd.as_str() {
-                "smb" => {
-                    let spec = &l.args[0];
-                    let m = read_smb(spec)?;
-                    let path = match written.get(spec) {
-                        Some(p) => p.clone(),
-                        None => {
-                            let base = spec
-                                .rsplit('/')
-                                .next()
-                                .unwrap_or(spec)
-                                .replace(['#', '.'], "_");
-                            let path = format!("{step_dir}/{base}.step");
-                            let mut k = NativeKernel::new();
-                            let id = k.insert(m.body.clone());
-                            match k.export_step(&[id]) {
-                                Ok(bytes) => {
-                                    std::fs::write(&path, bytes).map_err(|x| x.to_string())?
-                                }
-                                Err(x) => {
-                                    eprintln!("{}: {spec} can't be written as STEP: {x:?}", c.name);
-                                    ok = false;
-                                }
-                            }
-                            written.insert(spec.clone(), path.clone());
-                            path
-                        }
-                    };
-                    o += &format!("{star}{lhs}smb {spec}\n");
-                    t += &format!("{star}{lhs}stepread {path}\n");
-                    if let Some(v) = &l.out {
-                        models.insert(v.clone(), m);
-                    }
-                }
-                "smbfillet" => {
-                    // r = smbfillet v rad include a-b …
-                    let m = models
-                        .get(&l.args[0])
-                        .ok_or(format!("{}: smbfillet of an unknown model", c.name))?;
-                    let include = l.args[2] == "1";
-                    let ranges = l.args[3..]
-                        .iter()
-                        .map(|r| {
-                            let (x, y) = r.split_once('-').unwrap_or((r, r));
-                            Ok((
-                                x.parse::<usize>().map_err(|e| e.to_string())?,
-                                y.parse::<usize>().map_err(|e| e.to_string())?,
-                            ))
-                        })
-                        .collect::<R<Vec<_>>>()?;
-                    let pts: Vec<String> = (0..m.edge_mids.len())
-                        .filter(|i| ranges.iter().any(|&(x, y)| (x..=y).contains(i)) == include)
-                        .map(|i| {
-                            format!(
-                                "{:.17e} {:.17e} {:.17e}",
-                                m.edge_mids[i].x, m.edge_mids[i].y, m.edge_mids[i].z
-                            )
-                        })
-                        .collect();
-                    let line = format!(
-                        "{star}{lhs}fillet_at {} {} {}\n",
-                        l.args[0],
-                        l.args[1],
-                        pts.join(" ")
-                    );
-                    o += &line;
-                    t += &line;
-                }
-                _ => {
-                    let line = format!("{star}{lhs}{} {}\n", l.cmd, l.args.join(" "));
-                    o += &line;
-                    t += &line;
-                }
-            }
-        }
-        if ok {
-            ours += &o;
-            ours += "end\n";
-            occt += &t;
-            occt += "end\n";
-        }
-    }
-    Ok((ours, occt))
-}
-
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let flag = |name: &str| {
@@ -745,7 +613,8 @@ fn main() {
             .and_then(|i| args.get(i + 1))
             .cloned()
     };
-    let usage = "kernel_bench run <cases> [--case NAME] [--reps N] [--budget SECS] | prep <cases> <cadrs out> <occt out> <step dir>";
+    let usage =
+        "kernel_bench run <cases> [--case NAME] [--reps N] [--budget SECS] [--min-time SECS]";
     let (Some(mode), Some(file)) = (args.first(), args.get(1)) else {
         eprintln!("{usage}");
         std::process::exit(2);
@@ -771,18 +640,6 @@ fn main() {
                 .unwrap_or(1.0);
             run(&cases, flag("--case").as_deref(), reps, budget, min_time);
         }
-        ("prep", [ours, occt, dir, ..]) => match prep(&cases, dir) {
-            Ok((a, b)) => {
-                if let Err(e) = std::fs::write(ours, a).and_then(|_| std::fs::write(occt, b)) {
-                    eprintln!("{e}");
-                    std::process::exit(1);
-                }
-            }
-            Err(e) => {
-                eprintln!("{e}");
-                std::process::exit(1);
-            }
-        },
         _ => {
             eprintln!("{usage}");
             std::process::exit(2);

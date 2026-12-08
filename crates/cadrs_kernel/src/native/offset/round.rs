@@ -564,7 +564,7 @@ fn convex(b: &Body, e: usize) -> Option<bool> {
 /// through it tangentially (a circle's seam vertex) and the rest are smooth. A vertex with a
 /// point edge (an apex, a pole), an edge of unknown kind or one of the other kind keeps its
 /// ball: by the rule it needs none either, but without it the slabs meeting there leave the
-/// booleans tangent configurations they can't settle (SMLib's offset_bracket2 by 3.5).
+/// booleans tangent configurations they can't settle.
 fn needs_ball(b: &Body, kinds: &[Dihedral], v: usize, rounded: Dihedral) -> bool {
     let mut leaving: Vec<V3> = Vec::new();
     let mut others_smooth = true;
@@ -2860,8 +2860,7 @@ fn cavity_of_supports(b: &Body, remove: &[usize], t: f64) -> Option<Result<Optio
 
 /// The body shrunk by a ball of radius `d` (every face moved in by d, the concave edges and
 /// corners rounded: the points farther than d inside the body), the faces at distance 0 left
-/// where they are (SMLib's inset with its convex edges, the body's concave ones, rounded:
-/// `SmOffsetExecutive` with `SetExtendConvexEdges(FALSE)`). A body with no concave edge
+/// where they are. A body with no concave edge
 /// shrinks to its sharp inset.
 pub fn inset_rounded(b: &Body, dist: &[f64]) -> Result<Body> {
     let t = -dist.iter().copied().fold(0.0, f64::min);

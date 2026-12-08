@@ -163,8 +163,7 @@ fn rounded_offset_of_a_cylinder() {
     close(volume(&k, out), want, 1e-9);
 }
 
-/// An L-shaped block (a 10 × 10 square less its 5 × 5 corner, 8 tall) inset by 1, rounded
-/// (SMLib's inset, `SetExtendConvexEdges(FALSE)`):
+/// An L-shaped block (a 10 × 10 square less its 5 × 5 corner, 8 tall) inset by 1, rounded:
 /// the faces move in by 1 and the concave edge, which every point within 1 of keeps away,
 /// becomes a quarter round of radius 1 about it: the sharp inset plus the square corner less
 /// the quarter disc, (1 − π/4), over the inset height 6.
@@ -246,7 +245,7 @@ fn rounded_inset_keeps_a_face() {
     );
 }
 
-/// An outward shell with sharp corners (SMLib's `bExtendCorners`): the open bottom stays where
+/// An outward shell with sharp corners: the open bottom stays where
 /// it was, the other faces move out by 4 and meet where they cross: (108 · 68 · 44) − the body.
 #[test]
 fn outward_shell_with_sharp_corners() {
@@ -364,7 +363,7 @@ fn rounded_shell_of_a_cube_with_a_lip() {
 
 /// A cube's top replaced by a cylinder across it whose axis lies above the top: the side
 /// planes cut the cylinder twice, and the domain (the upper half) picks the arcs. The result
-/// is the 10 × 10 × 12 block under a half round of radius 5 (SMLib's local operation 3).
+/// is the 10 × 10 × 12 block under a half round of radius 5.
 #[test]
 fn replace_face_takes_the_arc_in_the_domain() {
     let mut k = NativeKernel::new();

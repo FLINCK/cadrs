@@ -2396,8 +2396,8 @@ impl XBuilder {
             }
         }
         // A whole sphere or torus bounded only by slits (a seam and a cut, each edge used both
-        // ways: loops enclosing no area, as SMLib writes some spheres) is bounded by its seams
-        // instead, as SMLib reads it; the slits' edges are dropped.
+        // ways: loops enclosing no area, as some files write spheres) is bounded by its seams
+        // instead; the slits' edges are dropped.
         for fi in 0..nf {
             if dropped[fi]
                 || self.faces[fi].loops.is_empty()

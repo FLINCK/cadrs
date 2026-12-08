@@ -247,7 +247,7 @@ impl Inner {
                 // collapsed edge): 16 points a span, and one or two long spans cut in four (the GPU
                 // kernel's `inner_job` does the same); more on a polynomial surface of degree 7 or
                 // more, whose inertia integrands need ⌈5p/2⌉. (8 points a bicubic span, exact for
-                // the rest, leave the area 1e-9 to 2e-4 off on SMLib's models: card 2's distortion
+                // the rest, leave the area 1e-9 to 2e-4 off on some models: card 2's distortion
                 // check, |N| varying 4 times over a span's points, misses those spans.)
                 let n = if polynomial(ns) {
                     (5 * ns.du).div_ceil(2).max(16)

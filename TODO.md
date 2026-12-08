@@ -45,7 +45,7 @@ Differences without errors, still to check:
 ### Kernel correctness (independent review 4, 7.45/10 at `b589424`)
 
 - [ ] Fillets and blends:
-  - the fillets the SMLib suite left failing (tangent chains whose face pair changes at a vertex,
+  - the fillets that still fail (tangent chains whose face pair changes at a vertex,
     a rail running off a face) want cases in our own B-rep suite;
 - [ ] Booleans: a boolean checks that its result's faces don't cross, and fails where they do and
   no retry betters it (`CADRS_BOOL_LENIENT=1` returns the result flagged instead, counted by
@@ -53,7 +53,7 @@ Differences without errors, still to check:
   volumemaker_f5, shape_type_a_a1 and nightlight's Boolean 7.
 - [ ] The BRep-text reader: 5 dataset files the reference reads; CFI_5_b12fgg.rle edge count.
 - [ ] STEP/IGES: 52 of the 389 dataset files don't read clean (`tests/exchange_corpus.rs`).
-- [ ] Fillet speed: 1.17× the reference on smlib_fillet (CPU times, each
+- [ ] Fillet speed: 1.17× the reference on the last fillet benchmark (CPU times, each
   case run by both in turn: the shared machine's load moves either side alone by tens of
   percent); the goal is at or below it. The result's check is about 40% of a local fillet's time.
 

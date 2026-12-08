@@ -1,6 +1,5 @@
 //! Minimum and maximum distances between points, edges, faces and bodies, with the points
-//! where they are reached (SMLib's `SmTopologySolver::BrepBrepSolve` with `SM_SO_MINIMIZE` and
-//! `SM_SO_MAXIMIZE`).
+//! where they are reached.
 //!
 //! An entity is cut into pieces of each dimension: a face is its surface over its trimmed
 //! domain, its edges' curves and its vertices; an edge is its curve and its end vertices; a

@@ -11,7 +11,7 @@ use cadrs_kernel::native::surface::Surface;
 /// offset curve fitted through many points has) and three lines. Its volume is the profile's area × 7 and its
 /// B-spline side's area the curve's length × 7, both taken from 200 000 points of the curve.
 /// The side's integral along the curve was cut in four pieces whatever the curve's knots (the
-/// side of SMLib's offset_06 inset came out 3e-3 small).
+/// side of an inset's spline face came out 3e-3 small).
 #[test]
 fn extrusion_of_a_many_span_spline() {
     let n = 1003;

@@ -6,9 +6,7 @@
 //! k·n(u, v)` (n the outward unit normal, k = −r inside a convex edge's material, +r outside a
 //! concave one). With a fourth condition the centre is a point: the plane square to the edge
 //! (a section), a third face (a corner ball touching three faces) or a point of a face boundary
-//! (where a rail leaves its face). Each is solved by Newton's method in the faces' (u, v), as
-//! SMLib's fillet solver does (NVIDIA usd-brep, Apache-2.0: `SmConstantRadiusFS::LoadJacobian`,
-//! SmFilletStandardSolver.cpp, and `SmFilletSphereSolveENFO::Evaluate`, SmFilletSolver.cpp),
+//! (where a rail leaves its face). Each is solved by Newton's method in the faces' (u, v),
 //! with the offset surfaces' derivatives from the surfaces' second derivatives (Weingarten).
 //!
 //! The fillet surface is exact where it has a closed form: a cylinder along a straight edge
@@ -45,8 +43,7 @@ pub struct Contact {
 }
 
 /// A ball touching two faces: its centre and the contacts (on the first face, on the second).
-/// A flat ball's section is the straight line between its contacts (a chamfer: SMLib's
-/// constant-radius solver with a linear cross section, `SmLinearCrossSectionFSG`).
+/// A flat ball's section is the straight line between its contacts (a chamfer).
 #[derive(Debug, Clone, Copy)]
 pub struct Ball {
     pub c: P3,
@@ -429,8 +426,7 @@ pub type Turning<'a> = &'a dyn Fn(&P3, &V3) -> V3;
 /// Where the rail on face `f[side]` (the ball touching `f[0]` and `f[1]`, offsets `k`) crosses
 /// boundary curve `bd` of that face: each crossing's parameter on the boundary and the ball
 /// there. Found from the sign changes of the other offset's signed distance along the boundary
-/// (sampled), each refined by Newton on (t, u, v of the other face) as SMLib's
-/// `SmFilletSolver::RailEdgeuseIntersect` (SmFilletSolver.cpp) does.
+/// (sampled), each refined by Newton on (t, u, v of the other face).
 #[allow(clippy::too_many_arguments)]
 pub fn rail_crossings(
     f: [&Face; 2],
