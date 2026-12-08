@@ -508,6 +508,20 @@ impl RollingBall {
         ]
     }
 
+    /// The natural (Su × Sv) unit normal: along the ball's radius, as a section is the
+    /// ball's own circle of contact.
+    pub fn normal(&self, u: f64, v: f64) -> V3 {
+        let (_, e1, e2, theta) = self.frame(u);
+        let (sin, cos) = (theta * v).sin_cos();
+        (e1 * cos + e2 * sin) * self.out
+    }
+
+    /// Whether `m` keeps a ball a ball: a rigid motion, a mirror or an even scale.
+    pub fn keeps(m: &Affine) -> bool {
+        let sv = m.m.singular_values();
+        sv.max() - sv.min() <= tol::REL_POINT * sv.max()
+    }
+
     /// The surface's point.
     pub fn point(&self, u: f64, v: f64) -> P3 {
         let (c, e1, e2, theta) = self.frame(u);
@@ -588,10 +602,7 @@ impl RollingBall {
     /// The surface moved by `m` (a rigid motion, a mirror or an even scale).
     pub fn transformed(&self, m: &Affine) -> RollingBall {
         debug_assert!(
-            {
-                let sv = m.m.singular_values();
-                sv.max() - sv.min() <= tol::REL_POINT * sv.max()
-            },
+            RollingBall::keeps(m),
             "a rolling ball's surface under an uneven map is no rolling ball's"
         );
         let mut s = RollingBall::made(
@@ -749,6 +760,41 @@ mod tests {
     /// inside it.
     fn between(rc: f64, r: f64, away: bool) -> Result<RollingBall, &'static str> {
         leaning(N.normalize(), rc, r, away)
+    }
+
+    /// The normal along the radius is the derivatives' cross product's, inside a cylinder
+    /// and outside one.
+    #[test]
+    fn the_normal_is_the_derivatives_cross_product() {
+        for away in [false, true] {
+            let s = between(if away { 4.0 } else { 8.0 }, 1.5, away).unwrap();
+            for (u, v) in [(0.3, 0.0), (1.7, 0.4), (3.9, 1.0), (5.5, 0.7)] {
+                let d = s.d2(u, v);
+                let n = d[1].cross(&d[2]).normalize();
+                assert!(
+                    (s.normal(u, v) - n).norm() < tol::REL_POINT,
+                    "{away} at {u}, {v}"
+                );
+            }
+        }
+    }
+
+    /// Under an uneven map the surface is its B-spline, mapped: no ball's any more.
+    #[test]
+    fn an_uneven_map_takes_the_surfaces_b_spline() {
+        use crate::native::surface::Surface;
+        let s = between(8.0, 1.5, false).unwrap();
+        let mut m = Affine::identity();
+        m.m[(0, 0)] = 2.0;
+        let whole = Surface::RollingBall(std::sync::Arc::new(s.clone()));
+        let mapped = whole.transformed(&m);
+        assert!(matches!(mapped, Surface::Nurbs(_)));
+        let p = s.point(1.2, 0.4);
+        let q = P3::new(2.0 * p.x, p.y, p.z);
+        let (u, v) = mapped.project(&q, None);
+        assert!((mapped.eval(u, v) - q).norm() < tol::REL_POINT * s.size());
+        m.m[(0, 0)] = 1.0;
+        assert!(matches!(whole.transformed(&m), Surface::RollingBall(_)));
     }
 
     /// [`between`] with the plane square to the unit `n`.

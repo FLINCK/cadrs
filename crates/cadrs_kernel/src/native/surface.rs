@@ -341,6 +341,9 @@ impl Surface {
 
     /// The natural (Su × Sv) normal, unit length; falls back to neighbouring points at poles.
     pub fn normal(&self, u: f64, v: f64) -> V3 {
+        if let Surface::RollingBall(b) = self {
+            return b.normal(u, v);
+        }
         let d = self.d2(u, v);
         let n = d[1].cross(&d[2]);
         let l = n.norm();
@@ -1327,7 +1330,11 @@ impl Surface {
                 d: m.vector(d),
             },
             Surface::Nurbs(n) => Surface::Nurbs(Arc::new(n.transformed(m))),
-            Surface::RollingBall(b) => Surface::RollingBall(Arc::new(b.transformed(m))),
+            Surface::RollingBall(b) if super::rolling::RollingBall::keeps(m) => {
+                Surface::RollingBall(Arc::new(b.transformed(m)))
+            }
+            // (Under an uneven map no ball's: its B-spline, mapped.)
+            Surface::RollingBall(_) => self.as_spline(None).transformed(m),
         }
     }
 

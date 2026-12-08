@@ -198,8 +198,13 @@ const ROLLED_APART: usize = 4;
 /// fitted strips.
 pub(super) fn rolling_or_fitted<T>(make: impl Fn(&Rounds) -> Result<T>) -> Result<T> {
     let rounds = Rounds::asked();
+    // (A refusal of the request, or a budget spent, is no strip's doing.)
     let first = match make(&rounds) {
-        Err(e) if rounds.rolled() => e,
+        Err(e @ (KernelError::BlendFailed { .. } | KernelError::InvalidResult { .. }))
+            if rounds.rolled() =>
+        {
+            e
+        }
         made => return made,
     };
     let rolled = rounds.edges();
