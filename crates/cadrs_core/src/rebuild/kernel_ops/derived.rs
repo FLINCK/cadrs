@@ -423,6 +423,7 @@ impl Rebuilder {
                         .part
                         .filter(|p| selected.iter().any(|s| s.part.id == *p))
                         .map(|p| d.part_of(id, p, k)),
+                    in_bom: q.in_bom,
                 });
             }
         }

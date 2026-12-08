@@ -166,13 +166,16 @@ fn before<'a>(
 
 /// The curves the edited sketch may use: those the features in `earlier` built (a Helix, a
 /// Projected curve, a package's edges), and the packages' curves its Derived features brought
-/// in.
+/// in. `shown`: not hidden with its eye in the feature list (a Derived feature's eye hides
+/// what it brought in).
 fn curves_before<'a>(
     earlier: &[Feature],
     cache: &'a PartCache,
+    shown: Shown,
 ) -> Vec<(FeatureId, &'a cadrs_core::surfacing::CurveGeom)> {
     earlier
         .iter()
+        .filter(|f| shown(f.id))
         .flat_map(|f| {
             let derived = cache
                 .derived
@@ -181,11 +184,16 @@ fn curves_before<'a>(
                 .flat_map(|o| o.curves.iter().map(|(id, _)| *id));
             std::iter::once(f.id).chain(derived)
         })
+        .filter(|id| shown(*id))
         .filter_map(|id| Some((id, cache.curves.get(&id)?)))
         .collect()
 }
 
+/// Whether a feature's eye in the feature list leaves it shown.
+type Shown<'a> = &'a dyn Fn(FeatureId) -> bool;
+
 /// The edge or curve under the pointer: its link and its polyline in space.
+#[allow(clippy::too_many_arguments)]
 fn curve_under(
     earlier: &[Feature],
     solids: &[(FeatureId, &Solid)],
@@ -194,6 +202,7 @@ fn curve_under(
     rect: &ViewportRect,
     cursor: Vec2,
     accept: &dyn Fn(Link) -> bool,
+    shown: Shown,
 ) -> Option<(Link, Vec<Vec3>)> {
     let screen = |p: Vec3| rect.to_screen(view.project(p));
     let back = view.back();
@@ -228,7 +237,7 @@ fn curve_under(
             );
         }
     }
-    for (id, g) in curves_before(earlier, cache) {
+    for (id, g) in curves_before(earlier, cache, shown) {
         for (piece, line) in g.polylines().into_iter().enumerate() {
             consider(
                 Link::Curve {
@@ -265,6 +274,7 @@ fn curve_under(
 
 /// A straight part edge (or another sketch's line) under the pointer that a sketch pattern can
 /// step along: its projection in the sketch plane is a line with a length.
+#[allow(clippy::too_many_arguments)]
 fn edge_line_hover(
     features: &[Feature],
     sketch: FeatureId,
@@ -273,6 +283,7 @@ fn edge_line_hover(
     view: &ViewState,
     rect: &ViewportRect,
     cursor: Vec2,
+    shown: Shown,
 ) -> Option<LinkHover> {
     let (earlier, solids) = before(features, sketch, cache);
     let ctx = LinkContext {
@@ -284,7 +295,7 @@ fn edge_line_hover(
         Some(Projected::Line(a, b)) => a.distance(b) > 1e-6,
         _ => false,
     };
-    let (link, pts) = curve_under(&earlier, &solids, cache, view, rect, cursor, &line)?;
+    let (link, pts) = curve_under(&earlier, &solids, cache, view, rect, cursor, &line, shown)?;
     let shape = ctx.shape(link, &frame)?;
     Some(LinkHover {
         items: vec![(shape, link)],
@@ -304,6 +315,7 @@ fn use_hover(
     view: &ViewState,
     rect: &ViewportRect,
     cursor: Vec2,
+    shown: Shown,
 ) -> Option<LinkHover> {
     let (earlier, solids) = before(features, sketch, cache);
     let ctx = LinkContext {
@@ -312,7 +324,9 @@ fn use_hover(
         features: &earlier,
     };
     let usable = |l: Link| ctx.shape(l, &frame).is_some();
-    if let Some((link, pts)) = curve_under(&earlier, &solids, cache, view, rect, cursor, &usable) {
+    if let Some((link, pts)) =
+        curve_under(&earlier, &solids, cache, view, rect, cursor, &usable, shown)
+    {
         let shape = ctx.shape(link, &frame)?;
         return Some(LinkHover {
             items: vec![(shape, link)],
@@ -509,6 +523,7 @@ pub fn sketch_vertex_at<'a>(
 }
 
 /// What Pierce would take under the pointer: an edge or curve that crosses the plane.
+#[allow(clippy::too_many_arguments)]
 fn pierce_hover(
     features: &[Feature],
     sketch: FeatureId,
@@ -517,6 +532,7 @@ fn pierce_hover(
     view: &ViewState,
     rect: &ViewportRect,
     cursor: Vec2,
+    shown: Shown,
 ) -> Option<(Link, LinkHover)> {
     let (earlier, solids) = before(features, sketch, cache);
     let ctx = LinkContext {
@@ -525,7 +541,9 @@ fn pierce_hover(
         features: &earlier,
     };
     let crosses = |l: Link| ctx.pierce(l, &frame, cadrs_sketch::Vec2::ZERO).is_some();
-    let (link, pts) = curve_under(&earlier, &solids, cache, view, rect, cursor, &crosses)?;
+    let (link, pts) = curve_under(
+        &earlier, &solids, cache, view, rect, cursor, &crosses, shown,
+    )?;
     let at = ctx.pierce(link, &frame, cadrs_sketch::Vec2::ZERO)?;
     Some((
         link,
@@ -601,6 +619,7 @@ fn link_pointer(
         return;
     };
     let target = (s.element, s.feature);
+    let shown = |id: FeatureId| el.sketch_visibility(id) != Some(false);
     let over = over_viewport(&hover_map, &q_area);
     let mut clicked = None;
     for input in inputs.read() {
@@ -652,15 +671,20 @@ fn link_pointer(
         own.map(|_| ()).or(axis.then_some(()))
     };
     let hover = match pick.cursor.filter(|_| over) {
-        Some(c) if using => use_hover(features, s.feature, frame, &cache, &view.view, &rect, c),
+        Some(c) if using => use_hover(
+            features, s.feature, frame, &cache, &view.view, &rect, c, &shown,
+        ),
         // (The sketch's own lines and axes are picked as ever.)
         Some(c) if direction => match own_point(c) {
-            None => edge_line_hover(features, s.feature, frame, &cache, &view.view, &rect, c),
+            None => edge_line_hover(
+                features, s.feature, frame, &cache, &view.view, &rect, c, &shown,
+            ),
             Some(_) => None,
         },
-        Some(c) if own_point(c).is_none() => {
-            pierce_hover(features, s.feature, frame, &cache, &view.view, &rect, c).map(|(_, h)| h)
-        }
+        Some(c) if own_point(c).is_none() => pierce_hover(
+            features, s.feature, frame, &cache, &view.view, &rect, c, &shown,
+        )
+        .map(|(_, h)| h),
         _ => None,
     };
     if pick.hover != hover {
@@ -686,8 +710,9 @@ fn link_pointer(
                 execute(&mut commands, target, use_op(h.items, tool.construction));
             }
         } else if own_point(c).is_none()
-            && let Some((link, _)) =
-                pierce_hover(features, s.feature, frame, &cache, &view.view, &rect, c)
+            && let Some((link, _)) = pierce_hover(
+                features, s.feature, frame, &cache, &view.view, &rect, c, &shown,
+            )
         {
             match point {
                 Some(p) => {

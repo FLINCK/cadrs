@@ -697,6 +697,9 @@ pub struct DerivedPackage {
     /// Its part here, if the package has bodies or faces.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<PartId>,
+    /// [`crate::publish::PublishFeature::in_bom`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_bom: bool,
 }
 
 impl DerivedOutput {
