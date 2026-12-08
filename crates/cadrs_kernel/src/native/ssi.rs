@@ -10,6 +10,39 @@ use super::nurbs::NurbsCurve;
 use super::surface::Surface;
 use super::tol;
 
+/// A central difference's step relative to `1 + |t|`, near the cube root of a double's precision.
+const CENTRAL_STEP: f64 = tol::DIFF_STEP_FINE;
+/// Rational weights within this fraction of one another are one weight.
+const SAME_WEIGHT: f64 = tol::EXACT;
+/// A fit's tolerance as a fraction of the curve's size, where a tenth of [`tol::point`] would
+/// take too many points.
+const FIT_REL: f64 = tol::REL_TIGHT;
+/// Crossings closer than this fraction of the march step are one point.
+const JOIN: f64 = 1e-3;
+/// How near a point or curve must come to a surface or curve for SSI to take it as on it,
+/// touching or traced already: the merge distance `tol`, or a ten-millionth of the `size` it is
+/// measured against where that is more. One rule for every stage, so a curve on the surface for
+/// one is on it for the next.
+pub(crate) fn on_within(tol: f64, size: f64) -> f64 {
+    tol.max(tol::REL_CONFUSION * size)
+}
+
+/// A curve whose distance stays within this fraction of its scale over three samples runs along
+/// the surface. Far finer than [`on_within`] on purpose: a curve crossing at a shallow angle
+/// stays within the merge distance for a stretch (an edge circle through an equal cylinder
+/// 1e-5 off its axis, for a tenth of a radian either side), and taken as running along it there
+/// the crossing itself would be lost.
+const ALONG: f64 = 1e-8;
+/// A coefficient below this fraction of the distance's natural scale is zero.
+const NIL_COEF: f64 = 1e-11;
+/// Lines whose Gram determinant is below this fraction of `|a|²|b|²` are parallel.
+const PARALLEL: f64 = tol::EXACT;
+/// A discriminant within this fraction of the tolerance's is a tangency: one point.
+const TOUCH: f64 = 1e-3;
+/// A residual or coefficient below this fraction of its scale (or mm, for a distance) is zero but
+/// for round-off.
+const AT_ROUNDOFF: f64 = 1e-13;
+
 /// A piece of an intersection curve.
 #[derive(Debug, Clone)]
 pub struct IntCurve {
@@ -40,7 +73,7 @@ pub fn pcurve_from(
             (0..=8).all(|k| {
                 let t = t0 + (t1 - t0) * k as f64 / 8.0;
                 let q = pc.point(t);
-                (s.eval(q.x, q.y) - c.point(t)).norm() <= 1e-7 * size
+                (s.eval(q.x, q.y) - c.point(t)).norm() <= tol::CONFUSION * size
             })
         })
         .cloned()
@@ -301,7 +334,7 @@ fn screw_cylinder(a: &Surface, b: &Surface, bb: &Bbox) -> Option<Vec<IntCurve>> 
     let size = bb.diagonal().max(*r).max(tol::point());
     let z = f.z.normalize();
     let off = f.o - w.o;
-    if z.cross(&w.z).norm() > tol::ANGULAR || (off - w.z * off.dot(&w.z)).norm() > 1e-9 * size {
+    if z.cross(&w.z).norm() > tol::ANGULAR || (off - w.z * off.dot(&w.z)).norm() > tol::REL * size {
         return None;
     }
     let ((u0, u1), (v0, v1)) = ns.range();
@@ -312,7 +345,7 @@ fn screw_cylinder(a: &Surface, b: &Surface, bb: &Bbox) -> Option<Vec<IntCurve>> 
         (q - z * q.dot(&z)).norm() - r
     };
     // The first curve on the cylinder over a stretch: the pair is traced.
-    let near = 1e-7 * size;
+    let near = on_within(tol::point(), size);
     if (0..=16)
         .filter(|i| gap(u0 + (u1 - u0) * *i as f64 / 16.0).abs() <= near)
         .count()
@@ -329,7 +362,7 @@ fn screw_cylinder(a: &Surface, b: &Surface, bb: &Bbox) -> Option<Vec<IntCurve>> 
     let mut out = Vec::new();
     for &t in &roots {
         // Crossing, not touching: the first curve's distance from the axis changes there.
-        let h = 1e-6 * (u1 - u0);
+        let h = tol::DIFF_STEP * (u1 - u0);
         let (ga, gb) = (gap((t - h).max(u0)), gap((t + h).min(u1)));
         if !(ga * gb < 0.0) {
             return None;
@@ -382,7 +415,7 @@ fn screw_screw(a: &Surface, b: &Surface, bb: &Bbox) -> Option<Vec<IntCurve>> {
     // (How far each turns, about `z`.)
     let (ta, tb) = (wa.rate * (va1 - va0), sigma * wb.rate * (vb1 - vb0));
     let lift = wa.lift;
-    let near = 1e-9 * size;
+    let near = tol::REL * size;
     if z.cross(&wb.z).norm() > tol::ANGULAR
         || (off - z * off.dot(&z)).norm() > near
         || lift.abs() < tol::DEGENERATE
@@ -409,7 +442,7 @@ fn screw_screw(a: &Surface, b: &Surface, bb: &Bbox) -> Option<Vec<IntCurve>> {
         for i in 0..=N {
             let u = u0 + (u1 - u0) * i as f64 / N as f64;
             let (rho, mut phi, h) = polar(c.point(u));
-            if rho < 1e-6 * size {
+            if rho < tol::REL_POINT * size {
                 return None;
             }
             if let Some(l) = last {
@@ -480,11 +513,12 @@ fn screw_screw(a: &Surface, b: &Surface, bb: &Bbox) -> Option<Vec<IntCurve>> {
                 let mut ok = false;
                 for _ in 0..30 {
                     let (f0, f1) = f(s, t);
-                    if f0.hypot(f1) < 1e-13 * size {
+                    // (Converged: the residual at round-off of the region's size.)
+                    if f0.hypot(f1) < AT_ROUNDOFF * size {
                         ok = true;
                         break;
                     }
-                    let (hs, ht) = (1e-6 * (ua1 - ua0), 1e-6 * (ub1 - ub0));
+                    let (hs, ht) = (tol::DIFF_STEP * (ua1 - ua0), tol::DIFF_STEP * (ub1 - ub0));
                     let (fs0, fs1) = f(s + hs, t);
                     let (ft0, ft1) = f(s, t + ht);
                     let (j00, j10) = ((fs0 - f0) / hs, (fs1 - f1) / hs);
@@ -497,18 +531,21 @@ fn screw_screw(a: &Surface, b: &Surface, bb: &Bbox) -> Option<Vec<IntCurve>> {
                     t -= (f1 * j00 - f0 * j10) / det;
                 }
                 let inside = |v: f64, lo: f64, hi: f64| {
-                    v >= lo - 1e-9 * (hi - lo) && v <= hi + 1e-9 * (hi - lo)
+                    v >= lo - tol::REL * (hi - lo) && v <= hi + tol::REL * (hi - lo)
                 };
                 if !ok || !inside(s, ua0, ua1) || !inside(t, ub0, ub1) {
                     continue;
                 }
                 let (s, t) = (s.clamp(ua0, ua1), t.clamp(ub0, ub1));
+                // (One crossing found twice: within a ten-millionth of both ranges.)
                 if found.iter().any(|(fs, ft)| {
-                    (fs - s).abs() < 1e-7 * (ua1 - ua0) && (ft - t).abs() < 1e-7 * (ub1 - ub0)
+                    (fs - s).abs() < tol::REL_CONFUSION * (ua1 - ua0)
+                        && (ft - t).abs() < tol::REL_CONFUSION * (ub1 - ub0)
                 }) {
                     continue;
                 }
                 // Crossing, not touching: the curves' tangents there aren't parallel.
+                // The tangents' difference step, a fraction of each curve's range.
                 let h = 1e-5;
                 let tangent = |c: &Curve, u: f64, u0: f64, u1: f64| {
                     let d = h * (u1 - u0);
@@ -520,7 +557,7 @@ fn screw_screw(a: &Surface, b: &Surface, bb: &Bbox) -> Option<Vec<IntCurve>> {
                 let (la, lb) = (da.0.hypot(da.1), db.0.hypot(db.1));
                 if la < tol::TINY
                     || lb < tol::TINY
-                    || (da.0 * db.1 - da.1 * db.0).abs() < 1e-6 * la * lb
+                    || (da.0 * db.1 - da.1 * db.0).abs() < tol::ANGULAR_POINT * la * lb
                 {
                     return None;
                 }
@@ -533,7 +570,7 @@ fn screw_screw(a: &Surface, b: &Surface, bb: &Bbox) -> Option<Vec<IntCurve>> {
                 let (a_lo, a_hi) = order(0.0, ta);
                 let (b_lo, b_hi) = order(-delta, tb - delta);
                 let (lo, hi) = (a_lo.max(b_lo), a_hi.min(b_hi));
-                if hi - lo <= 1e-12 * (1.0 + ta.abs()) {
+                if hi - lo <= tol::REL_FINE * (1.0 + ta.abs()) {
                     continue;
                 }
                 // (As a's v: `rate` radians a unit of it.)
@@ -562,7 +599,7 @@ fn screw_screw(a: &Surface, b: &Surface, bb: &Bbox) -> Option<Vec<IntCurve>> {
     }
     // Curves that come within a hair of one another where no crossing was found touch, or run
     // along one another (two passes at one depth, their floors one surface): traced.
-    let touch = 1e-7 * size;
+    let touch = on_within(tol::point(), size);
     for k in k0..=k1 {
         let shift = k as f64 * period;
         for (i, a0) in pa.iter().enumerate() {
@@ -763,7 +800,7 @@ fn nurbs_extrusion(s: &Surface) -> Option<(Curve, V3, bool, (f64, f64))> {
         .map(|h| dehom(h).coords.norm())
         .fold(d.norm(), f64::max);
     let same = rows[0].iter().zip(&rows[1]).all(|(a, b)| {
-        (a.w - b.w).abs() <= 1e-14 * a.w.abs()
+        (a.w - b.w).abs() <= SAME_WEIGHT * a.w.abs()
             && ((dehom(b) - dehom(a)) - d).norm() <= tol::REL_FINE * (1.0 + size)
     });
     if !same || d.norm() <= tol::point() {
@@ -808,7 +845,7 @@ fn plane_nurbs_extrusion(
     };
     let bbig = bb.grow(bb.diagonal() * 0.01 + tol::point());
     let off = |t: f64| n.dot(&(c.point(t) - f.o));
-    let h = 1e-6 * (hi - lo).abs().max(1e-12);
+    let h = tol::DIFF_STEP * (hi - lo).abs().max(tol::DEGENERATE);
     let mut out = Ssi {
         work: 1,
         ..Ssi::default()
@@ -861,7 +898,7 @@ fn extrusion_along(
     // (No crossing, or one where the curve only touches the surface: the numeric engine, which
     // finds the points of contact.)
     let touching = |t: f64| {
-        let h = 1e-6 * (hi - lo).abs().max(1e-12);
+        let h = tol::DIFF_STEP * (hi - lo).abs().max(tol::DEGENERATE);
         match (
             s.signed_distance(&c.point(t - h)),
             s.signed_distance(&c.point(t + h)),
@@ -922,18 +959,18 @@ fn extrusion_along(
                 let df = match sdist_gradient(s, &at, &mut None) {
                     Some(n) => n.dot(&tangent),
                     None => {
-                        let h = 1e-7 * (1.0 + t.abs());
+                        let h = CENTRAL_STEP * (1.0 + t.abs());
                         (s.signed_distance(&c.point(t + h)).unwrap_or(0.0)
                             - s.signed_distance(&c.point(t - h)).unwrap_or(0.0))
                             / (2.0 * h)
                     }
                 };
-                if df.abs() < 1e-300 {
+                if df.abs() < tol::TINY {
                     break;
                 }
                 let step = f / df;
                 t = (t - step).clamp(lo, hi);
-                if step.abs() < 1e-15 * (1.0 + t.abs()) {
+                if step.abs() < tol::STALL * (1.0 + t.abs()) {
                     break;
                 }
             }
@@ -956,14 +993,16 @@ fn extrusion_along(
                 let ((ax, ay), (bx, by)) = (flat(&ta), flat(&tb));
                 // [ta, −tb] (dt, dw) = −f
                 let det = ax * -by - (-bx) * ay;
-                if det.abs() < 1e-300 {
+                if det.abs() < tol::TINY {
                     break;
                 }
                 let dt = (-fx * -by - (-bx) * -fy) / det;
                 let dw = (ax * -fy - (-fx) * ay) / det;
                 t = (t + dt).clamp(lo, hi);
                 w = (w + dw).clamp(s0, s1);
-                if dt.abs() < 1e-15 * (1.0 + t.abs()) && dw.abs() < 1e-15 * (1.0 + w.abs()) {
+                if dt.abs() < tol::STALL * (1.0 + t.abs())
+                    && dw.abs() < tol::STALL * (1.0 + w.abs())
+                {
                     break;
                 }
             }
@@ -1083,7 +1122,8 @@ fn plane_cone(fp: &Frame, fc: &Frame, r: f64, ang: f64, bb: &Bbox) -> Option<Vec
     let local_point = |u: f64| -> Option<P3> {
         let g = nl.x * u.cos() + nl.y * u.sin();
         let d = s * g + q;
-        if d.abs() < 1e-14 {
+        // (The plane along the ruling at u: no point.)
+        if d.abs() < tol::EXACT {
             return None;
         }
         let v = (c - r * g) / d;
@@ -1299,7 +1339,8 @@ fn bound_line(o: P3, d: V3, bb: &Bbox) -> Option<IntCurve> {
     let (mut t0, mut t1) = (f64::NEG_INFINITY, f64::INFINITY);
     for k in 0..3 {
         let (lo, hi) = (bb.min[k], bb.max[k]);
-        if d[k].abs() < 1e-14 {
+        // (Parallel to the slab: inside it or not at all.)
+        if d[k].abs() < tol::EXACT {
             if o[k] < lo - tol::ROUNDOFF || o[k] > hi + tol::ROUNDOFF {
                 return None;
             }
@@ -1417,7 +1458,12 @@ fn bilinear_corners(n: &super::nurbs::NurbsSurface) -> Option<[P3; 4]> {
         return None;
     }
     let w = n.cps[0][0].w;
-    if !(w > 0.0) || n.cps.iter().flatten().any(|h| (h.w - w).abs() > 1e-14 * w) {
+    if !(w > 0.0)
+        || n.cps
+            .iter()
+            .flatten()
+            .any(|h| (h.w - w).abs() > SAME_WEIGHT * w)
+    {
         return None;
     }
     let p = |i: usize, j: usize| super::nurbs::dehom(&n.cps[i][j]);
@@ -1441,7 +1487,7 @@ fn plane_bilinear(fp: &Frame, n: &super::nurbs::NurbsSurface) -> Option<Vec<IntC
         .max((p01 - p00).norm())
         .max((p11 - p00).norm())
         .max(tol::point());
-    let nil = 1e-12 * size;
+    let nil = tol::REL_FINE * size;
     if [al, be, ga, de].iter().all(|x| x.abs() <= nil) {
         return None;
     }
@@ -1464,7 +1510,7 @@ fn plane_bilinear(fp: &Frame, n: &super::nurbs::NurbsSurface) -> Option<Vec<IntC
             pcs: None,
         })
     };
-    let inside = |x: f64| (-1e-12..=1.0 + 1e-12).contains(&x);
+    let inside = |x: f64| (-tol::REL_FINE..=1.0 + tol::REL_FINE).contains(&x);
     let mut out = Vec::new();
     // A saddle touched, or a ruling held: the patch's own lines.
     if de.abs() > nil && (al * de - be * ga).abs() <= nil * (de.abs() + be.abs() + ga.abs()) {
@@ -1498,7 +1544,7 @@ fn plane_bilinear(fp: &Frame, n: &super::nurbs::NurbsSurface) -> Option<Vec<IntC
     cut(-(al + ga), be + de);
     cuts.retain(|c| (0.0..=1.0).contains(c));
     cuts.sort_by(f64::total_cmp);
-    cuts.dedup_by(|a, b| (*a - *b).abs() < 1e-12);
+    cuts.dedup_by(|a, b| (*a - *b).abs() < tol::REL_FINE);
     let mut spans: Vec<(f64, f64)> = Vec::new();
     for w in cuts.windows(2) {
         let t = t_of(0.5 * (w[0] + w[1]));
@@ -1506,12 +1552,12 @@ fn plane_bilinear(fp: &Frame, n: &super::nurbs::NurbsSurface) -> Option<Vec<IntC
             continue;
         }
         match spans.last_mut() {
-            Some(last) if (last.1 - w[0]).abs() < 1e-12 => last.1 = w[1],
+            Some(last) if (last.1 - w[0]).abs() < tol::REL_FINE => last.1 = w[1],
             _ => spans.push((w[0], w[1])),
         }
     }
     for (sa, sb) in spans {
-        if sb - sa < 1e-9 {
+        if sb - sa < tol::REL {
             continue;
         }
         // The curve's homogeneous point at s: the patch's point at (s, t(s)) times γ + δ s, a
@@ -1570,8 +1616,9 @@ fn cylinder_bilinear(fc: &Frame, r: f64, n: &super::nurbs::NurbsSurface) -> Opti
         // h = s e + t f + s t g: crossed with e + t g, a quadratic in t.
         let (k2, k1, k0) = (cross(f, g), cross(f, e) - cross(h, g), -cross(h, e));
         let scale = k2.abs() + k1.abs() + k0.abs();
-        let ts: Vec<f64> = if k2.abs() <= 1e-13 * scale {
-            if k1.abs() <= 1e-13 * scale {
+        // (A coefficient at round-off of the others is zero.)
+        let ts: Vec<f64> = if k2.abs() <= AT_ROUNDOFF * scale {
+            if k1.abs() <= AT_ROUNDOFF * scale {
                 return None;
             }
             vec![-k0 / k1]
@@ -1618,7 +1665,7 @@ fn cylinder_bilinear(fc: &Frame, r: f64, n: &super::nurbs::NurbsSurface) -> Opti
                 + p11.coords * (s * t),
         )
     };
-    let fit_tol = (0.1 * tol::point()).max(1e-10 * r);
+    let fit_tol = (0.1 * tol::point()).max(FIT_REL * r);
     let mut ts: Vec<f64> = (0..64).map(|i| TAU * i as f64 / 64.0).collect();
     let mut fit = None;
     for _ in 0..14 {
@@ -1720,7 +1767,7 @@ fn equal_cylinders_crossing(
 fn cylinder_loops(f1: &Frame, r1: f64, f2: &Frame, r2: f64) -> Option<Vec<IntCurve>> {
     // (Equal radii only, the pair whose loops nearly meet at two points at once: a fillet's
     // cylinder crossing a smaller round near touching it is the numeric engine's, quicker by far.)
-    if (r1 - r2).abs() > 1e-6 * (r1 + r2) {
+    if (r1 - r2).abs() > tol::REL_POINT * (r1 + r2) {
         return None;
     }
     let (z1, z2) = (f1.z.normalize(), f2.z.normalize());
@@ -1739,7 +1786,7 @@ fn cylinder_loops(f1: &Frame, r1: f64, f2: &Frame, r2: f64) -> Option<Vec<IntCur
     };
     // (A tenth of the point tolerance, or a ten-billionth of the cylinders' size: a cylinder
     // 37 m across fitted to 1e-7 took tens of thousands of points.)
-    let fit_tol = (0.1 * tol::point()).max(1e-10 * (r1 + r2));
+    let fit_tol = (0.1 * tol::point()).max(FIT_REL * (r1 + r2));
     const N: usize = 2048;
     let discs: Vec<f64> = (0..N).map(|i| quad(TAU * i as f64 / N as f64).1).collect();
     let point = |t: f64, root: f64| {
@@ -1781,7 +1828,7 @@ fn cylinder_loops(f1: &Frame, r1: f64, f2: &Frame, r2: f64) -> Option<Vec<IntCur
             pcs: None,
         })
     };
-    let room = 1e-12 * a * r2 * r2;
+    let room = tol::REL_FINE * a * r2 * r2;
     // Only near touching: where some generator comes within a hair of touching the second
     // cylinder (the loops nearly meet there, two equal cylinders a hair off crossing), which the
     // numeric engine follows badly; elsewhere it is faster and as good.
@@ -1964,7 +2011,7 @@ fn analytic(a: &Surface, b: &Surface, bb: &Bbox, run_tol: f64) -> Option<Vec<Int
                     // The plane's trace in the section plane: n projected square to z.
                     let np = (n - z * n.dot(&z)).try_normalize(tol::DEGENERATE)?;
                     let dd = d / n.dot(&np);
-                    if dd.abs() > *r + 1e-7 * r.max(tol::point()) {
+                    if dd.abs() > *r + on_within(tol::point(), r.abs()) {
                         return None;
                     }
                     let w = z.cross(&np).normalize();
@@ -1974,7 +2021,7 @@ fn analytic(a: &Surface, b: &Surface, bb: &Bbox, run_tol: f64) -> Option<Vec<Int
                 };
                 if let (Some(a), Some(b)) = (cuts(h0), cuts(h1)) {
                     let mut out = Vec::new();
-                    let tangent = (a[0] - a[1]).norm() < 1e-7 * r.max(tol::point());
+                    let tangent = (a[0] - a[1]).norm() < on_within(tol::point(), r.abs());
                     for i in 0..if tangent { 1 } else { 2 } {
                         if let Some(d) = (b[i] - a[i]).try_normalize(tol::DEGENERATE) {
                             out.extend(bound_line(a[i], d, &bbig));
@@ -1988,16 +2035,15 @@ fn analytic(a: &Surface, b: &Surface, bb: &Bbox, run_tol: f64) -> Option<Vec<Int
                 let d = (fc.o - fp.o).dot(&n); // signed distance of the axis from the plane
                 // (A plane touching within the tangency tolerance, outside as well as inside,
                 // meets the cylinder along one line.)
-                if d.abs() > r + 1e-7 * r.max(tol::point()) {
+                if d.abs() > r + on_within(tol::point(), r.abs()) {
                     return Some(vec![]);
                 }
                 let foot = fc.o - n * d;
                 let w = z.cross(&n).normalize();
                 let h = (r * r - d * d).max(0.0).sqrt();
                 let mut out = Vec::new();
-                // Tangent (to within a tenth of the boolean's tolerance in distance; the two lines
-                // of a plane 1e-16 inside are still 1.5e-8 apart): one line.
-                if h < tol::ROUNDOFF || r - d.abs() < 1e-7 * r.max(tol::point()) {
+                // Tangent (the two lines of a plane 1e-16 inside are still 1.5e-8 apart): one line.
+                if h < tol::ROUNDOFF || r - d.abs() < on_within(tol::point(), r.abs()) {
                     out.extend(bound_line(foot, z, &bbig));
                 } else {
                     out.extend(bound_line(foot + w * h, z, &bbig));
@@ -2083,7 +2129,7 @@ fn analytic(a: &Surface, b: &Surface, bb: &Bbox, run_tol: f64) -> Option<Vec<Int
                 } else {
                     let phi = nl.y.atan2(nl.x);
                     let x = g / m;
-                    if (x.abs() - 1.0).abs() < 1e-9 {
+                    if (x.abs() - 1.0).abs() < tol::ANGULAR {
                         vec![if x > 0.0 { phi } else { phi + PI }]
                     } else if x.abs() < 1.0 {
                         let w = x.acos();
@@ -2233,7 +2279,7 @@ fn analytic(a: &Surface, b: &Surface, bb: &Bbox, run_tol: f64) -> Option<Vec<Int
             let l = d.norm();
             // Touching within the run's tolerance or a relative 1e-7 (a gap or overlap that
             // small): a point of tangency, not a circle (one of radius √(2rδ) would cut a sliver cap).
-            let tol = run_tol.max(1e-7 * (r1 + r2));
+            let tol = on_within(run_tol, r1 + r2);
             if l < tol::DEGENERATE || l > r1 + r2 - tol || l < (r1 - r2).abs() + tol {
                 return Some(vec![]);
             }
@@ -2402,7 +2448,8 @@ fn meridian_points(a: Meridian, b: Meridian, tol: f64) -> Vec<(f64, f64)> {
     match (a, b) {
         (Meridian::Line { p: p1, d: d1 }, Meridian::Line { p: p2, d: d2 }) => {
             let den = d1.0 * d2.1 - d1.1 * d2.0;
-            if den.abs() < 1e-14 {
+            // (Parallel lines.)
+            if den.abs() < tol::EXACT {
                 return out;
             }
             let (wx, wy) = (p2.0 - p1.0, p2.1 - p1.1);
@@ -2433,7 +2480,8 @@ fn meridian_points(a: Meridian, b: Meridian, tol: f64) -> Vec<(f64, f64)> {
         (Meridian::Circle { c: c1, r: r1 }, Meridian::Circle { c: c2, r: r2 }) => {
             let (dx, dy) = (c2.0 - c1.0, c2.1 - c1.1);
             let d = (dx * dx + dy * dy).sqrt();
-            if d < 1e-14 {
+            // (Concentric circles.)
+            if d < tol::EXACT {
                 return out;
             }
             if d > r1 + r2 + tol || d < (r1 - r2).abs() - tol {
@@ -2443,6 +2491,7 @@ fn meridian_points(a: Meridian, b: Meridian, tol: f64) -> Vec<(f64, f64)> {
             let h2 = r1 * r1 - x * x;
             let (ex, ey) = (dx / d, dy / d);
             let base = (c1.0 + ex * x, c1.1 + ey * x);
+            // (The floor keeps a zero tolerance's exact tangency one point.)
             if h2 <= (r1 * tol * 2.0).max(1e-18) {
                 out.push(base);
             } else {
@@ -2461,7 +2510,7 @@ fn coaxial(a: &Surface, b: &Surface, o: &P3, z: &V3, bb: &Bbox) -> Vec<IntCurve>
     };
     let f = Frame::from_z(*o, *z);
     let _ = bb;
-    meridian_points(ma, mb, 1e-7)
+    meridian_points(ma, mb, tol::CONFUSION)
         .into_iter()
         .filter(|(r, _)| *r > tol::ROUNDOFF)
         .map(|(r, h)| IntCurve {
@@ -2496,7 +2545,7 @@ pub fn sdist_hint(s: &Surface, p: &P3, hint: &mut Option<(f64, f64)>) -> f64 {
     let ((u0, u1), (v0, v1)) = s.param_box();
     let along = |x: f64, (lo, hi): (f64, f64), d: &V3, across: &dyn Fn(f64) -> P3| -> f64 {
         let pull = r.dot(d) / d.norm().max(tol::TINY);
-        let at = 1e-12 * (hi - lo).abs();
+        let at = tol::REL_FINE * (hi - lo).abs();
         let (low, high) = (x <= lo + at && pull <= 0.0, x >= hi - at && pull >= 0.0);
         let open = (low || high)
             && (across(if low { hi } else { lo }) - q).norm()
@@ -2505,7 +2554,7 @@ pub fn sdist_hint(s: &Surface, p: &P3, hint: &mut Option<(f64, f64)>) -> f64 {
     };
     let tang =
         along(u, (u0, u1), &su, &|x| s.eval(x, v)) + along(v, (v0, v1), &sv, &|x| s.eval(u, x));
-    if hint.is_some() && tang > 1e-7 * (1.0 + r.norm()) {
+    if hint.is_some() && tang > tol::CONFUSION * (1.0 + r.norm()) {
         let (u2, v2) = s.project_coarse(p, 8);
         let (q2, su2, sv2) = s.d1(u2, v2);
         if (p - q2).norm() < r.norm() - tol::ROUNDOFF_FINE {
@@ -2557,12 +2606,12 @@ fn shared_circle(
         return None;
     };
     let n = x.cross(y);
-    let rel = 1e-9 * (1.0 + r.abs());
+    let rel = tol::REL * (1.0 + r.abs());
     // The other's direction, where it holds the circle: its sections square to n are circles
     // of this radius, and this one's centre is on the line of their centres.
     let d2 = match o {
         Surface::Cylinder { f, r: r2 } => ((r2 - r).abs() <= rel
-            && f.z.cross(&n).norm() <= 1e-9
+            && f.z.cross(&n).norm() <= tol::ANGULAR
             && (c - f.o).cross(&f.z).norm() <= rel)
             .then_some(f.z)?,
         Surface::Extrusion {
@@ -2575,19 +2624,19 @@ fn shared_circle(
                 },
             d: d2,
         } => ((r2 - r).abs() <= rel
-            && x2.cross(y2).cross(&n).norm() <= 1e-9
+            && x2.cross(y2).cross(&n).norm() <= tol::ANGULAR
             && (c - c2).cross(d2).norm() <= rel * d2.norm())
         .then_some(*d2)?,
         _ => return None,
     };
     let (nd1, nd2) = (n.dot(d), n.dot(&d2));
-    if nd1.abs() < 1e-6 * d.norm() || nd2.abs() < 1e-6 * d2.norm() {
+    if nd1.abs() < tol::ANGULAR_POINT * d.norm() || nd2.abs() < tol::ANGULAR_POINT * d2.norm() {
         return None;
     }
     let (e1, e2) = (d / nd1, d2 / nd2);
     let m = n * (e1.norm_squared() - e2.norm_squared()) - (e1 - e2) * 2.0;
     // (One direction: the same surface.)
-    let m = m.try_normalize(1e-9)?;
+    let m = m.try_normalize(tol::ROUNDOFF)?;
     let plane = Surface::Plane {
         f: Frame::from_z(*c, m),
     };
@@ -2623,7 +2672,7 @@ fn may_meet(a: &Surface, b: &Surface, bb: &Bbox) -> bool {
     if !measured(a) || !measured(b) || bb.is_empty() {
         return true;
     }
-    let pad = 1e-6 + 1e-9 * bb.diagonal();
+    let pad = tol::point() + tol::REL * bb.diagonal();
     let least = bb.diagonal() / 256.0;
     let mut budget = 192;
     let mut parts = vec![(bb.min, bb.max)];
@@ -2768,7 +2817,7 @@ fn numeric(
         let (sides, w) = super::ssi_coincident::crossing_sides(a, ta, b, tb, tc);
         work += w;
         if !sides.is_empty() {
-            let near = (10.0 * tc).max(1e-7 * bb.diagonal());
+            let near = on_within(10.0 * tc, bb.diagonal());
             polys = off_sides(polys, &sides, a, b, near, &mut side_ends);
             side_curves = sides.into_iter().map(|s| s.curve).collect();
         }
@@ -2807,10 +2856,10 @@ fn numeric(
                 .collect::<Vec<_>>()
         );
     }
-    join_polylines(&mut polys, h * 1e-3, |q| q.p);
+    join_polylines(&mut polys, h * JOIN, |q| q.p);
     // Crossings on both sides of a periodic seam are one point in space: a polyline made only of
     // such (all its points at one place) is no curve.
-    polys.retain(|(p, _)| p.iter().any(|q| (q.p - p[0].p).norm() > h * 1e-3));
+    polys.retain(|(p, _)| p.iter().any(|q| (q.p - p[0].p).norm() > h * JOIN));
     if dbg {
         eprintln!(
             "numeric: {} after: {:?}",
@@ -3052,7 +3101,7 @@ pub fn sdist_gradient(s: &Surface, p: &P3, hint: &mut Option<(f64, f64)>) -> Opt
 
 pub fn refine_point_uv(a: &Surface, b: &Surface, uv: P2) -> (P3, P2) {
     let (mut u, mut v) = (uv.x, uv.y);
-    let e = 1e-7;
+    let e = CENTRAL_STEP;
     let mut hint: Option<(f64, f64)> = if b.signed_distance(&P3::origin()).is_some() {
         None
     } else {
@@ -3061,7 +3110,8 @@ pub fn refine_point_uv(a: &Surface, b: &Surface, uv: P2) -> (P3, P2) {
     for _ in 0..30 {
         let p = a.eval(u, v);
         let g0 = sdist_hint(b, &p, &mut hint);
-        if g0.abs() < 1e-13 {
+        // (Converged: the distance at round-off, which grows with the point's coordinates.)
+        if g0.abs() < AT_ROUNDOFF * (1.0 + p.coords.amax()) {
             break;
         }
         let (_, su, sv) = a.d1(u, v);
@@ -3237,7 +3287,7 @@ fn fit_curve(
     let tol = {
         let mut bb = Bbox::empty();
         pts.iter().for_each(|q| bb.add(&q.p));
-        1e-9f64.max(2e-10 * bb.diagonal())
+        tol::ROUNDOFF.max(2e-10 * bb.diagonal())
     };
     let is_fixed = |q: &super::ssi_numeric::Pt| fixed.contains(&q.p);
     let fixed_ends = [
@@ -3292,7 +3342,7 @@ fn fit_curve(
             let between = |x: &super::ssi_numeric::Pt| {
                 let near = (x.p - pts[k].p).norm() <= chord && (x.p - pts[k + 1].p).norm() <= chord;
                 let within = |x: f64, lo: f64, hi: f64| {
-                    let pad = 1e-9 * (1.0 + lo.abs().max(hi.abs()));
+                    let pad = tol::REL * (1.0 + lo.abs().max(hi.abs()));
                     x >= lo.min(hi) - pad && x <= lo.max(hi) + pad
                 };
                 let (p0, p1) = (pts[k].a, pts[k + 1].a);
@@ -3307,7 +3357,7 @@ fn fit_curve(
             let exact = super::ssi_numeric::refine_between(a, b, &pts[k], &pts[k + 1], &q)
                 .filter(|x| (x.p - q).norm() < 0.5 * chord || between(x));
             if crate::native::env_flag!("CADRS_FIT_DEBUG")
-                && a.distance(&q).max(b.distance(&q)) > 1e-6
+                && a.distance(&q).max(b.distance(&q)) > tol::point()
             {
                 eprintln!(
                     "fit: span {k} of {}: the fit off by {:.1e} on a chord of {chord:.1e}, {}",
@@ -3471,7 +3521,7 @@ fn thinned(
                             break;
                         }
                         s = ns;
-                        if step.abs() <= 1e-12 * (t1 - t0) {
+                        if step.abs() <= tol::REL_FINE * (t1 - t0) {
                             found = true;
                             break;
                         }
@@ -3590,7 +3640,7 @@ fn closed_profile_distance(c: &Curve, d: &V3) -> Option<impl Fn(&P3) -> f64 + Sy
     let n = n.try_normalize(tol::TINY)?;
     let o = pts[0];
     let nd = n.dot(d);
-    if nd.abs() <= 1e-9 * d.norm()
+    if nd.abs() <= tol::ANGULAR * d.norm()
         || nc
             .cps
             .iter()
@@ -3630,7 +3680,7 @@ pub fn curve_surface(c: &Curve, t0: f64, t1: f64, s: &Surface) -> Vec<f64> {
         };
         let (a, b, k) = (n.dot(&ax), n.dot(&ay), n.dot(&(cc - f.o)));
         let r = (a * a + b * b).sqrt();
-        if r < 1e-14 {
+        if r < tol::EXACT {
             return vec![]; // in a plane parallel to it
         }
         let phi = b.atan2(a);
@@ -3639,6 +3689,7 @@ pub fn curve_surface(c: &Curve, t0: f64, t1: f64, s: &Surface) -> Vec<f64> {
         if q.abs() > 1.0 + tol::ANGULAR_FINE {
             return ts;
         }
+        // (Or the discriminant a² + b² − k² at round-off: a tangency.)
         if (q.abs() - 1.0).abs() <= tol::ANGULAR_FINE * 4.0 || (1.0 - q * q) * r * r < 1e-20 {
             ts.push(if q > 0.0 { phi } else { phi + PI });
         } else {
@@ -3734,7 +3785,7 @@ pub fn curve_surface(c: &Curve, t0: f64, t1: f64, s: &Surface) -> Vec<f64> {
         } if !crate::native::env_flag!("CADRS_NO_QUADRIC_ROOTS") => {
             let n = x.cross(y);
             let nd = n.dot(d);
-            (nd.abs() > 1e-9 * d.norm()).then(|| {
+            (nd.abs() > tol::ANGULAR * d.norm()).then(|| {
                 let (o, d, r) = (*o, *d, *r);
                 Box::new(move |p: &P3| {
                     let w = p - o;
@@ -3750,7 +3801,7 @@ pub fn curve_surface(c: &Curve, t0: f64, t1: f64, s: &Surface) -> Vec<f64> {
         } if !crate::native::env_flag!("CADRS_NO_QUADRIC_ROOTS") => {
             let n = x.cross(y);
             let nd = n.dot(d);
-            (nd.abs() > 1e-9 * d.norm()).then(|| {
+            (nd.abs() > tol::ANGULAR * d.norm()).then(|| {
                 let (o, d, x, y, a, b) = (*o, *d, *x, *y, *a, *b);
                 Box::new(move |p: &P3| {
                     let w = p - o;
@@ -3821,6 +3872,7 @@ pub fn curve_surface(c: &Curve, t0: f64, t1: f64, s: &Surface) -> Vec<f64> {
         length += last.map_or(0.0, |q| (p - q).norm());
         last = Some(p);
     }
+    // Samples within `on` lie on the surface; a touch is sought at minima within `near`.
     let (on, near) = (1e-10 * tol::small(length), 1e-3 * tol::small(length));
     // On an exact distance (1-Lipschitz in space), two samples of one sign can still have a
     // crossing pair between them where the curve runs no farther between them than their
@@ -3845,7 +3897,7 @@ pub fn curve_surface(c: &Curve, t0: f64, t1: f64, s: &Surface) -> Vec<f64> {
                 let reach = (b.2 - a.2).norm() * 1.1;
                 // (Not near a touch: both samples well off the surface; a midpoint that comes
                 // near it is the touching search's below.)
-                let near = 1e-6 * (1.0 + a.2.coords.norm());
+                let near = tol::REL_POINT * (1.0 + a.2.coords.norm());
                 if budget == 0
                     || a.1.signum() != b.1.signum()
                     || a.1.abs() + b.1.abs() > reach
@@ -3941,7 +3993,7 @@ pub fn curve_surface(c: &Curve, t0: f64, t1: f64, s: &Surface) -> Vec<f64> {
             .iter()
             .map(|(t, _)| c.point(*t).coords.norm())
             .fold(0.0, f64::max);
-    let on: Vec<bool> = vals.iter().map(|(_, v)| v.abs() <= 1e-8 * scale).collect();
+    let on: Vec<bool> = vals.iter().map(|(_, v)| v.abs() <= ALONG * scale).collect();
     let mut i = 0;
     while i < on.len() {
         if !on[i] {
@@ -4040,7 +4092,7 @@ fn conic_on_round(c: &Curve, t0: f64, t1: f64, s: &Surface) -> Option<Vec<f64>> 
         coef[3] += v * (2.0 * t).cos() * w;
         coef[4] += v * (2.0 * t).sin() * w;
     }
-    if coef.iter().all(|x| x.abs() <= 1e-11 * natural) {
+    if coef.iter().all(|x| x.abs() <= NIL_COEF * natural) {
         return None;
     }
     // Turned so that the parameter the tangent's half angle sends to infinity (π) is where g
@@ -4062,7 +4114,7 @@ fn conic_on_round(c: &Curve, t0: f64, t1: f64, s: &Surface) -> Option<Vec<f64>> 
         a0 - a1 + a2,
     ];
     let lead = quartic[4];
-    if !(lead.abs() > 1e-11 * natural) {
+    if !(lead.abs() > NIL_COEF * natural) {
         return None;
     }
     let bound = 1.0
@@ -4136,7 +4188,7 @@ fn conic_on_round(c: &Curve, t0: f64, t1: f64, s: &Surface) -> Option<Vec<f64>> 
     let n = (((hi - lo) / (PI / 32.0)).ceil() as usize).max(8);
     let mut run = 0;
     for i in 0..=n {
-        if dist(lo + (hi - lo) * i as f64 / n as f64).abs() <= 1e-8 * scale {
+        if dist(lo + (hi - lo) * i as f64 / n as f64).abs() <= ALONG * scale {
             run += 1;
             if run >= 3 {
                 return None;
@@ -4198,6 +4250,7 @@ fn touching_root(c: &Curve, s: &Surface, t: f64) -> f64 {
         return t;
     }
     let speed = c.d2(t).1.norm().max(tol::TINY);
+    // The slope's difference step, a fixed length along the curve.
     let h = 1e-5 / speed;
     // (The distance's slope along the curve in closed form, the surface's normal at the foot
     // along the curve's tangent; only the slope's own rate is differenced.)
@@ -4205,7 +4258,8 @@ fn touching_root(c: &Curve, s: &Surface, t: f64) -> f64 {
         let (p, d1, _) = c.d2(x);
         s.signed_distance_gradient(&p).map_or(0.0, |n| n.dot(&d1))
     };
-    if slope(t).abs() > 1e-3 * speed {
+    // (A crossing, not a touch: the curve leaves the surface at more than 1e-3 of its speed.)
+    if slope(t).abs() > tol::TANGENT * speed {
         return t;
     }
     let mut x = t;
@@ -4217,7 +4271,7 @@ fn touching_root(c: &Curve, s: &Surface, t: f64) -> f64 {
         }
         let dx = -g / g2;
         x += dx;
-        if dx.abs() < 1e-15 * (1.0 + x.abs()) {
+        if dx.abs() < tol::STALL * (1.0 + x.abs()) {
             break;
         }
     }
@@ -4364,7 +4418,7 @@ fn segment_gap(a: (&P3, &V3, f64, f64), b: (&P3, &V3, f64, f64)) -> f64 {
     let w = a.0 - b.0;
     let (aa, bb, cc) = (da.dot(da), da.dot(db), db.dot(db));
     let den = aa * cc - bb * bb;
-    if den > 1e-14 * aa * cc {
+    if den > PARALLEL * aa * cc {
         let (dd, ee) = (da.dot(&w), db.dot(&w));
         let s = (bb * ee - cc * dd) / den;
         let t = (aa * ee - bb * dd) / den;
@@ -4392,7 +4446,7 @@ fn curve_curve_closed(
         let (aa, bb, cc) = (da.dot(da), da.dot(db), db.dot(db));
         let (dd, ee) = (da.dot(&w), db.dot(&w));
         let den = aa * cc - bb * bb;
-        if den.abs() < 1e-14 * aa * cc {
+        if den.abs() < PARALLEL * aa * cc {
             return out; // parallel: overlaps are found from the end points
         }
         let s = (bb * ee - cc * dd) / den;
@@ -4430,7 +4484,7 @@ fn curve_curve_closed(
                 if disc < -2.0 * r * tol {
                     return Some(vec![]);
                 }
-                if disc.abs() <= 2.0 * r * tol * 1e-3 || disc <= 0.0 {
+                if disc.abs() <= 2.0 * r * tol * TOUCH || disc <= 0.0 {
                     hits.push(o + du * (-b));
                 } else {
                     let q = disc.sqrt();
@@ -4502,7 +4556,7 @@ fn curve_curve_closed(
             let x = ((dl * dl + ra * ra - rb * rb) / (2.0 * dl)).clamp(-ra, ra);
             let h2 = ra * ra - x * x;
             let w = na.cross(&u);
-            if h2 <= (ra * tol * 1e-3).max(0.0) {
+            if h2 <= (ra * tol * TOUCH).max(0.0) {
                 hits.push(ca + u * x);
             } else {
                 let h = h2.sqrt();
@@ -4565,7 +4619,7 @@ fn line_extrusion(c: &Curve, t0: f64, t1: f64, s: &Surface) -> Option<Vec<f64>> 
     let e = ed.normalize();
     let lp = ld - e * ld.dot(&e);
     let l2 = lp.norm_squared();
-    if l2 <= 1e-12 * ld.norm_squared() {
+    if l2 <= tol::REL_FINE * ld.norm_squared() {
         return None;
     }
     // The signed distance in the plane square to the extrusion from the line to the profile
@@ -4589,7 +4643,7 @@ fn line_extrusion(c: &Curve, t0: f64, t1: f64, s: &Surface) -> Option<Vec<f64>> 
             } else {
                 b = mid;
             }
-            if b - a <= 1e-15 * (1.0 + b.abs()) {
+            if b - a <= tol::STALL * (1.0 + b.abs()) {
                 break;
             }
         }
@@ -4639,6 +4693,29 @@ fn line_extrusion(c: &Curve, t0: f64, t1: f64, s: &Surface) -> Option<Vec<f64>> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A plane within the merge distance of touching a cylinder meets it along one line, as the
+    /// boolean merging there takes it: not two lines a millimetre apart round a sliver.
+    #[test]
+    fn a_plane_grazing_a_cylinder_within_the_merge_distance_meets_it_once() {
+        let cyl = Surface::Cylinder {
+            f: Frame::from_z(P3::origin(), V3::x()),
+            r: 1.0,
+        };
+        let bb = {
+            let mut bb = Bbox::empty();
+            bb.add(&P3::new(-5.0, -2.0, -2.0));
+            bb.add(&P3::new(5.0, 2.0, 2.0));
+            bb
+        };
+        for gap in [-5e-7, 5e-7] {
+            let plane = Surface::Plane {
+                f: Frame::from_z(P3::new(0.0, 0.0, 1.0 + gap), V3::z()),
+            };
+            let curves = analytic(&plane, &cyl, &bb, tol::point()).expect("closed form");
+            assert_eq!(curves.len(), 1, "a plane {gap} off touching");
+        }
+    }
 
     /// A saddle (the patch z = 10 + xy/8 between four corners) cut by planes and by a drum
     /// about z, in closed form: every point of every curve on both surfaces. Level through its

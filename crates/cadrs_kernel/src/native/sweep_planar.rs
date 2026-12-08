@@ -75,12 +75,12 @@ impl Motion2<'_> {
 
     /// The instantaneous centre of rotation at t (None for a pure slide).
     fn centre(&self, t: f64) -> Option<Q> {
-        let h = 1e-6;
+        let h = tol::DIFF_STEP;
         let ((ta, da), (tb, db)) = (self.at(t - h), self.at(t + h));
         let (_, d) = self.at(t);
         let dth = (tb - ta) / (2.0 * h);
         let dd = (db - da) / (2.0 * h);
-        if dth.abs() < 1e-12 {
+        if dth.abs() < tol::DEGENERATE {
             return None;
         }
         // v(X) = θ' J (X − d) + d' = θ' J (X − I): I = d + J d' / θ'.
@@ -211,6 +211,7 @@ fn pieces_of(
 /// Where two candidates cross near the parameters `a` and `b`: Newton's method on both.
 fn crossing(ca: &Candidate, a: f64, cb: &Candidate, b: f64) -> Option<(Q, f64, f64)> {
     let (mut a, mut b) = (a, b);
+    // The central differences' step.
     let h = 1e-7;
     for _ in 0..40 {
         let (pa, pb) = (ca(a)?, cb(b)?);
@@ -222,7 +223,7 @@ fn crossing(ca: &Candidate, a: f64, cb: &Candidate, b: f64) -> Option<(Q, f64, f
         let db = (cb(b + h)? - cb(b - h)?) / (2.0 * h);
         // f + da Δa − db Δb = 0.
         let det = da.x * (-db.y) - da.y * (-db.x);
-        if det.abs() < 1e-300 {
+        if det.abs() < tol::TINY {
             return None;
         }
         let x = (-f.x * (-db.y) + f.y * (-db.x)) / det;
@@ -231,7 +232,7 @@ fn crossing(ca: &Candidate, a: f64, cb: &Candidate, b: f64) -> Option<(Q, f64, f
         b += y;
     }
     let (pa, pb) = (ca(a)?, cb(b)?);
-    ((pa - pb).norm() < 1e-9 * (1.0 + pa.coords.norm())).then_some((pa, a, b))
+    ((pa - pb).norm() < tol::REL * (1.0 + pa.coords.norm())).then_some((pa, a, b))
 }
 
 /// A planar motion as given: turns and slides one after another, or the rotation about n and
@@ -363,8 +364,9 @@ fn planar(k: &mut NativeKernel, b: &Body, n: V3, motion: Planar) -> Result<OpRes
         .max(crate::native::tol::point());
     // Back where it started: turned whole turns, not moved.
     let turns = (t1.0 - t0.0) / (2.0 * PI);
-    let closed = (turns - turns.round()).abs() < 1e-9 && (t1.1 - t0.1).norm() < 1e-9 * size;
-    let deep = 1e-9 * (size + t0.1.norm() + t1.1.norm());
+    let closed =
+        (turns - turns.round()).abs() < tol::ROUNDOFF && (t1.1 - t0.1).norm() < tol::REL * size;
+    let deep = tol::REL * (size + t0.1.norm() + t1.1.norm());
     // Inside some place of the polygon: the first instant found deeper than rounding settles it;
     // instants where the point is off the polygon's bounding circle are passed over at once; the
     // instants nearest to holding it (within a step's travel) refined by golden-section search.
@@ -497,7 +499,7 @@ fn planar(k: &mut NativeKernel, b: &Body, n: V3, motion: Planar) -> Result<OpRes
         }
     }
     let samples = 2048;
-    let tol_join = 1e-6 * (size + t0.1.norm() + t1.1.norm());
+    let tol_join = tol::REL_POINT * (size + t0.1.norm() + t1.1.norm());
     let len = |q: &[Q]| q.windows(2).map(|w| (w[1] - w[0]).norm()).sum::<f64>();
     let mut pieces: Vec<Piece> = Vec::new();
     // Each candidate's runs outside the region (the inside tests, most of the work), the
@@ -546,6 +548,7 @@ fn planar(k: &mut NativeKernel, b: &Body, n: V3, motion: Planar) -> Result<OpRes
             let ds = (s.1 - s.0) / (n - 1).max(1) as f64;
             for w in cuts.windows(2) {
                 let part: Vec<Q> = pts[w[0]..=w[1]].to_vec();
+                // (Pieces under a thousandth of the size dropped.)
                 if len(&part) > 1e-3 * size {
                     let s = (s.0 + ds * w[0] as f64, s.0 + ds * w[1] as f64);
                     pieces.push(Piece {
@@ -566,7 +569,7 @@ fn planar(k: &mut NativeKernel, b: &Body, n: V3, motion: Planar) -> Result<OpRes
         let on = |o: &[Q], q: &Q| {
             o.windows(2).any(|w| {
                 let ab = w[1] - w[0];
-                let t = ((q - w[0]).dot(&ab) / ab.norm_squared().max(1e-300)).clamp(0.0, 1.0);
+                let t = ((q - w[0]).dot(&ab) / ab.norm_squared().max(tol::TINY)).clamp(0.0, 1.0);
                 (w[0] + ab * t - q).norm() < tol_join * 10.0
             })
         };
@@ -820,7 +823,7 @@ fn planar(k: &mut NativeKernel, b: &Body, n: V3, motion: Planar) -> Result<OpRes
         // (Points closer than a millionth of the size to the one before dropped, the last kept:
         // a step of almost nothing slows the spline to a near stop, where a point's parameter
         // on it is ill-defined.)
-        let close = 1e-6 * size;
+        let close = tol::REL_POINT * size;
         let mut ps: Vec<P3> = Vec::with_capacity(pts.len());
         for (i, q) in pts.iter().enumerate() {
             let p = P3::new(q.x, q.y, 0.0);

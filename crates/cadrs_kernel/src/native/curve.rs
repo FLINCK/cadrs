@@ -356,7 +356,7 @@ impl Curve {
             let d = samples[i].1;
             let minimum =
                 (i == 0 || samples[i - 1].1 >= d) && (i + 1 == n || samples[i + 1].1 >= d);
-            if !minimum || samples[i].0 == best.0 || d > 4.0 * best.1 + 1e-300 {
+            if !minimum || samples[i].0 == best.0 || d > 4.0 * best.1 + tol::TINY {
                 continue;
             }
             let t = self.closest_polished(p, lo, hi, samples[i].0);
@@ -423,7 +423,7 @@ impl Curve {
                 break;
             }
             let nt = (t - f / df).clamp(t0, t1);
-            if (nt - t).abs() < 1e-15 * (1.0 + t.abs()) {
+            if (nt - t).abs() < tol::STALL * (1.0 + t.abs()) {
                 t = nt;
                 break;
             }
@@ -657,6 +657,7 @@ pub fn arc_step(r: f64, defl: f64, ang: f64) -> f64 {
     } else {
         PI / 2.0
     };
+    // (Never under a milliradian, however small `defl` or `ang`.)
     d.min(ang * 0.5).max(1e-3)
 }
 

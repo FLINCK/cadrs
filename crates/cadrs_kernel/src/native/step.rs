@@ -809,7 +809,7 @@ impl<'a> Geo<'a> {
         let (a, b) = (P3::from(pt(t0)), P3::from(pt(t1)));
         let (da, db) = (d1(t0), d1(t1));
         let n = da.cross(&db);
-        let m = if n.norm() < 1e-14 {
+        let m = if n.norm() < tol::EXACT {
             P3::from((a.coords + b.coords) / 2.0)
         } else {
             let s = (b - a).cross(&db).dot(&n) / n.norm_squared();
@@ -2603,9 +2603,10 @@ fn build_shapes(
             )
             .map(|p| p.coords.amax().max(-p.coords.min()))
             .fold(1.0, f64::max);
+        // (A file stating no uncertainty is sewn at a ten-millionth of its size.)
         let tol = m
             .rep_uncertainty(*rep)
-            .unwrap_or(1e-7 * size)
+            .unwrap_or(tol::REL_CONFUSION * size)
             .max(tol::REL * size);
         if !loose.is_empty() {
             let (b, w) = super::xbuild::sew_loose(loose, tol, true);
@@ -3162,6 +3163,7 @@ impl std::fmt::Display for Real {
             return f.write_str("0.");
         }
         let a = x.abs();
+        // Exponent form outside this range, where plain digits run long.
         if (1e-4..1e15).contains(&a) {
             // (A whole number is written without a point, any other with one.)
             if x.fract() == 0.0 {
@@ -3350,7 +3352,7 @@ impl Writer {
         if let Curve::Nurbs(n) = c {
             let (a, z) = n.range();
             let (lo, hi) = (t[0].min(t[1]), t[0].max(t[1]));
-            let hair = 1e-9 * (z - a);
+            let hair = tol::REL * (z - a);
             // An end a hair from a knot is cut at the knot: cut beside it, the piece would
             // start with a span that narrow, which nothing downstream samples well (a reader
             // stepping along it takes hundreds of steps and gets nowhere).
@@ -3481,7 +3483,10 @@ impl Writer {
         let (kv, mv) = knot_mults(&n.kv);
         let rational = {
             let w0 = n.cps[0][0].w;
-            n.cps.iter().flatten().any(|h| (h.w - w0).abs() > 1e-14)
+            n.cps
+                .iter()
+                .flatten()
+                .any(|h| (h.w - w0).abs() > tol::EXACT)
         };
         let (du, dv, net) = (n.du, n.dv, rows.join(","));
         let kn = format!(

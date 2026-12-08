@@ -680,7 +680,7 @@ fn assemble(
 fn straight(c: NurbsCurve) -> Curve {
     if c.degree == 1
         && c.cps.len() == 2
-        && (c.cps[0].w - c.cps[1].w).abs() <= 1e-14 * c.cps[0].w.abs()
+        && (c.cps[0].w - c.cps[1].w).abs() <= tol::EXACT * c.cps[0].w.abs()
     {
         let (a, b) = c.range();
         let (p, q) = (dehom(&c.cps[0]), dehom(&c.cps[1]));
@@ -1135,7 +1135,10 @@ fn skinned_cylinder(s: &NurbsSurface) -> Option<Surface> {
     let size = r.max(1.0);
     for col in &s.cps {
         let w0 = col[0].w;
-        if col.iter().any(|h| (h.w - w0).abs() > 1e-12 * w0.abs()) {
+        if col
+            .iter()
+            .any(|h| (h.w - w0).abs() > tol::REL_FINE * w0.abs())
+        {
             return None;
         }
         let p0 = dehom(&col[0]);
@@ -1376,6 +1379,7 @@ pub fn loft_wires(
             let (a, b) = (&parts[i], &parts[(i + 1) % parts.len()]);
             let da = a.c.tangent(if a.rev { a.t0 } else { a.t1 }) * if a.rev { -1.0 } else { 1.0 };
             let db = b.c.tangent(if b.rev { b.t1 } else { b.t0 }) * if b.rev { -1.0 } else { 1.0 };
+            // Twice the confusion distance: OCCT's C1 test.
             (a.end() - b.start()).norm() < 2e-7 && (da - db).norm() <= 2e-7 * (1.0 + da.norm())
         })
     };
@@ -1576,7 +1580,7 @@ fn folds_along_v(s: &NurbsSurface) -> bool {
         let steps: Vec<V3> = pts.windows(2).map(|w| w[1] - w[0]).collect();
         let size = steps.iter().map(|d| d.norm()).fold(0.0, f64::max);
         steps.windows(2).any(|w| {
-            w[0].norm() > 1e-9 * size && w[1].norm() > 1e-9 * size && w[0].dot(&w[1]) < 0.0
+            w[0].norm() > tol::REL * size && w[1].norm() > tol::REL * size && w[0].dot(&w[1]) < 0.0
         })
     })
 }
@@ -1598,9 +1602,10 @@ fn wire_plane(parts: &[Part]) -> Option<Plane> {
     let nrm = nrm.try_normalize(tol::DEGENERATE)?;
     let o = pts[0];
     let size = pts.iter().map(|p| (p - o).norm()).fold(0.0, f64::max);
+    // Planar within a ten-millionth of the section's size.
     if pts
         .iter()
-        .any(|p| (p - o).dot(&nrm).abs() > 1e-7 * size.max(crate::native::tol::point()))
+        .any(|p| (p - o).dot(&nrm).abs() > tol::REL_CONFUSION * size.max(tol::point()))
     {
         return None;
     }
@@ -1643,7 +1648,8 @@ fn loft_exact_with(
             (Sec::Loop { parts: a, .. }, Sec::Loop { parts: b, .. }) => {
                 a.len() == b.len()
                     && a.iter().zip(b).all(|(p, q)| {
-                        (p.start() - q.start()).norm() < 1e-7 && (p.end() - q.end()).norm() < 1e-7
+                        (p.start() - q.start()).norm() < tol::CONFUSION
+                            && (p.end() - q.end()).norm() < tol::CONFUSION
                     })
             }
             _ => false,
@@ -1755,7 +1761,8 @@ fn loft_exact_with(
             (Sec::Loop { parts: a, .. }, Sec::Loop { parts: b, .. }) => {
                 a.len() == b.len()
                     && a.iter().zip(b).all(|(p, q)| {
-                        (p.start() - q.start()).norm() < 1e-7 && (p.end() - q.end()).norm() < 1e-7
+                        (p.start() - q.start()).norm() < tol::CONFUSION
+                            && (p.end() - q.end()).norm() < tol::CONFUSION
                     })
             }
             _ => false,
@@ -2412,7 +2419,7 @@ pub fn loft_guided(
     };
     let key = |g: usize| lead[g];
     order.sort_by(|&g, &h| key(g).total_cmp(&key(h)));
-    let same = |x: f64, y: f64| (x - y).abs() < 1e-9;
+    let same = |x: f64, y: f64| (x - y).abs() < tol::ROUNDOFF;
     let other_fwd = |order: &[usize], o: &[f64], len: f64| -> Option<bool> {
         // Steps round the other loop between consecutive guides, each way.
         let fwd: f64 = (0..n)
@@ -2421,6 +2428,7 @@ pub fn loft_guided(
         let back: f64 = (0..n)
             .map(|i| (o[order[i]] - o[order[(i + 1) % n]]).rem_euclid(len))
             .sum();
+        // Round once, to a millionth of a curve.
         if (fwd - len).abs() < 1e-6 {
             Some(true)
         } else if (back - len).abs() < 1e-6 {
@@ -2671,7 +2679,7 @@ fn loop_place(plane: &Plane, curves: &[Curve2], q: &P3, near: f64) -> Option<f64
     for (i, c) in curves.iter().enumerate() {
         if let Some(t) = exact(c) {
             if (c.point_at(t) - p).norm() <= near {
-                return Some(if t > 1.0 - 1e-12 {
+                return Some(if t > 1.0 - tol::REL_FINE {
                     ((i + 1) % curves.len()) as f64
                 } else {
                     i as f64 + t
@@ -2703,7 +2711,7 @@ fn loop_place(plane: &Plane, curves: &[Curve2], q: &P3, near: f64) -> Option<f64
         let t = 0.5 * (lo + hi);
         if (c.point_at(t) - p).norm() <= near {
             // (A curve's end is the next one's start.)
-            return Some(if t > 1.0 - 1e-9 {
+            return Some(if t > 1.0 - tol::REL {
                 ((i + 1) % curves.len()) as f64
             } else {
                 i as f64 + t
@@ -2721,7 +2729,7 @@ fn place_point(curves: &[Curve2], u: f64) -> nalgebra::Point2<f64> {
 
 /// The part of curve `c` from fraction `t0` to `t1` (t0 < t1), as a curve of its kind.
 pub(crate) fn curve_part(c: &Curve2, t0: f64, t1: f64) -> Option<Curve2> {
-    if t0 <= 1e-12 && t1 >= 1.0 - 1e-12 && !matches!(c, Curve2::Circle { .. }) {
+    if t0 <= tol::REL_FINE && t1 >= 1.0 - tol::REL_FINE && !matches!(c, Curve2::Circle { .. }) {
         return Some(c.clone());
     }
     Some(match *c {
@@ -2780,11 +2788,11 @@ fn loop_pieces(curves: &[Curve2], u: f64, w: f64, fwd: bool) -> Option<Vec<Curve
     let n = curves.len() as f64;
     let (from, to) = if fwd { (u, w) } else { (w, u) };
     let span = (to - from).rem_euclid(n);
-    let span = if span < 1e-9 { n } else { span };
+    let span = if span < tol::ROUNDOFF { n } else { span };
     let mut out = Vec::new();
     let mut at = from;
     let end = from + span;
-    while at < end - 1e-9 {
+    while at < end - tol::ROUNDOFF {
         let i = at.floor();
         let next = (i + 1.0).min(end);
         let c = &curves[(i as usize) % curves.len()];

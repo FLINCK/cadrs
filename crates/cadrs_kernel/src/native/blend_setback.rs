@@ -21,6 +21,7 @@ use super::math::*;
 use super::profile::{MergedFace, Src};
 use super::surface::Surface;
 use super::sweep::{self, Revolve};
+use super::tol;
 use super::topo::Body;
 use crate::*;
 
@@ -79,7 +80,7 @@ fn corners(b: &Body, all: &[usize]) -> Result<Vec<Corner>> {
             let other = if ed.v[0] == v { ed.v[1] } else { ed.v[0] };
             e[i] = (b.verts[other].p - p).normalize();
         }
-        if (0..3).any(|i| e[i].dot(&e[(i + 1) % 3]).abs() > 1e-9) {
+        if (0..3).any(|i| e[i].dot(&e[(i + 1) % 3]).abs() > tol::ANGULAR) {
             return Err(unsupported());
         }
         let flat = b.faces.iter().all(|f| {
@@ -335,7 +336,8 @@ fn setback_g2(
             let t = (q - a).dot(&d) / d.norm_squared();
             matches!(ce.curve, Curve::Line { .. })
                 && (0.0..=1.0).contains(&t)
-                && (a + d * t - q).norm() < 1e-7 * (1.0 + len)
+                // On the line to a ten-millionth of its length.
+                && (a + d * t - q).norm() < tol::CONFUSION * (1.0 + len)
         });
         let Some(e) = found else {
             return Err(KernelError::InvalidGeometry {

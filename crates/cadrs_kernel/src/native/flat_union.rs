@@ -5,6 +5,7 @@
 //! What an end mill fills at one depth of a pocket (every run's slot and every plunge's disc)
 //! is one such figure, cut once, where its solids united in space would be a boolean each.
 
+use super::tol;
 use crate::types::{Curve2, Loop, Region};
 use crate::{KernelError, Result};
 use std::f64::consts::TAU;
@@ -47,7 +48,7 @@ impl G {
         }
     }
     fn whole(&self) -> bool {
-        matches!(*self, G::Arc { sw, .. } if (sw.abs() - TAU).abs() < 1e-12)
+        matches!(*self, G::Arc { sw, .. } if (sw.abs() - TAU).abs() < tol::ANGULAR_FINE)
     }
     /// Where `p` lies along it (0 to 1), when it lies on it within `tol`.
     fn param(&self, p: &P2, tol: f64) -> Option<f64> {
@@ -169,7 +170,7 @@ fn carriers_meet(p: &G, q: &G, tol: f64) -> (Vec<P2>, bool) {
             let cross = u.x * v.y - u.y * v.x;
             let w = c - a;
             let off = (u.x * w.y - u.y * w.x).abs();
-            if cross.abs() < 1e-12 {
+            if cross.abs() < tol::ANGULAR_FINE {
                 return (vec![], off <= tol);
             }
             let t = (w.x * v.y - w.y * v.x) / cross;
@@ -195,7 +196,7 @@ fn carriers_meet(p: &G, q: &G, tol: f64) -> (Vec<P2>, bool) {
             if d <= tol && (r - r2).abs() <= tol {
                 return (vec![], true);
             }
-            if d > r + r2 + tol || d < (r - r2).abs() - tol || d < 1e-300 {
+            if d > r + r2 + tol || d < (r - r2).abs() - tol || d < tol::TINY {
                 return (vec![], false);
             }
             let u = v / d;
@@ -335,7 +336,7 @@ pub fn union(regions: &[Region], from: Option<usize>) -> Result<(Vec<Region>, bo
     if !size.is_finite() || size <= 0.0 {
         return Err(KernelError::Unsupported("a union of no regions"));
     }
-    let tol = 1e-9 * size;
+    let tol = tol::REL * size;
     // Every piece, with its region, and where the other regions' pieces meet it.
     let index: Vec<(usize, usize)> = flats
         .iter()
@@ -516,12 +517,12 @@ fn fused(l: Vec<G>, tol: f64) -> Vec<G> {
             ) => ((c - c2).norm() <= tol
                 && (r - r2).abs() <= tol
                 && (sw > 0.0) == (sw2 > 0.0)
-                && (sw + sw2).abs() <= TAU + 1e-9)
+                && (sw + sw2).abs() <= TAU + tol::ANGULAR)
                 .then(|| G::Arc {
                     c,
                     r,
                     a0,
-                    sw: if ((sw + sw2).abs() - TAU).abs() <= 1e-9 {
+                    sw: if ((sw + sw2).abs() - TAU).abs() <= tol::ANGULAR {
                         TAU.copysign(sw)
                     } else {
                         sw + sw2

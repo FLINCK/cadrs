@@ -89,6 +89,9 @@ pub type EdgeSamples = Vec<(Vec<f64>, Vec<P3>)>;
 /// measure, the longest side over the height onto it.
 pub const MIN_ASPECT: f64 = 1.154_700_538_379_251_7; // 2 / √3
 
+/// The least sine between a surface's two derivatives at which it has a normal of its own.
+const NORMAL_SIN: f64 = 1e-10;
+
 /// The mesher's controls.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TessParams {
@@ -351,10 +354,10 @@ fn refine_by_faces(
                 let n = su.cross(&sv);
                 let (l, lu, lv) = (n.norm(), su.norm(), sv.norm());
                 (l.is_finite()
-                    && l > 1e-10 * lu * lv
+                    && l > NORMAL_SIN * lu * lv
                     && l > tol::TINY
-                    && lu > 1e-9 * lv
-                    && lv > 1e-9 * lu)
+                    && lu > tol::REL * lv
+                    && lv > tol::REL * lu)
                     .then(|| n / l)
             })
             .collect()
@@ -964,7 +967,7 @@ fn steps_at(dom: &Domain, u: f64, v: f64, span: (f64, f64), defl: f64, ang: f64)
     let cm = d[4].dot(&nn).abs();
     let (lu, lv) = (d[1].norm(), d[2].norm());
     let narrow = |l: f64, w: f64| l * w <= 2.0 * defl;
-    if cm > 1e-9 * lu * lv && lu > tol::DEGENERATE && lv > tol::DEGENERATE {
+    if cm > tol::REL * lu * lv && lu > tol::DEGENERATE && lv > tol::DEGENERATE {
         match (su < span.0, sv < span.1) {
             (true, false) if narrow(lv, span.1) => {}
             (false, true) if narrow(lu, span.0) => {}
@@ -1069,7 +1072,7 @@ fn at_least(s: &mut Vec<f64>, lo: f64, hi: f64, n: usize) {
         return;
     }
     let even = (hi - lo) / (s.len() + 1) as f64;
-    if (0..s.len()).all(|i| (s[i] - (lo + even * (i + 1) as f64)).abs() <= 1e-9 * (hi - lo)) {
+    if (0..s.len()).all(|i| (s[i] - (lo + even * (i + 1) as f64)).abs() <= tol::REL * (hi - lo)) {
         *s = uniform(lo, hi, n);
         return;
     }
@@ -1376,7 +1379,7 @@ fn vx(dom: &Domain, uv: P2, p: Option<P3>, (mu, mv): (f64, f64)) -> Vx {
     // 1e-15 long and may point either way, its normal the other nappe's (turned by π against its
     // neighbours', which the angle refinement then splits for ever). Against the face's mean
     // speeds, such a point has no normal of its own.
-    let smooth = l > 1e-10 * su.norm() * sv.norm()
+    let smooth = l > NORMAL_SIN * su.norm() * sv.norm()
         && l > tol::TINY
         && su.norm() > tol::REL * mu
         && sv.norm() > tol::REL * mv;
@@ -1391,6 +1394,7 @@ fn vx(dom: &Domain, uv: P2, p: Option<P3>, (mu, mv): (f64, f64)) -> Vx {
     }
 }
 
+/// `x`, or 0 where it is a remnant of round-off.
 fn tiny(x: f64) -> f64 {
     if x.abs() < 1e-30 { 0.0 } else { x }
 }
@@ -2202,7 +2206,11 @@ fn pole_normals(out: &mut FaceMesh, surf: &Surface, sign: f64) {
         let (_, su, sv) = surf.d1(u, v);
         let n = su.cross(&sv);
         let (l, lu, lv) = (n.norm(), su.norm(), sv.norm());
-        (l.is_finite() && l > 1e-10 * lu * lv && l > tol::TINY && lu > 1e-9 * lv && lv > 1e-9 * lu)
+        (l.is_finite()
+            && l > NORMAL_SIN * lu * lv
+            && l > tol::TINY
+            && lu > tol::REL * lv
+            && lv > tol::REL * lu)
             .then(|| n / l * sign)
     };
     let pole: Vec<bool> = out
@@ -2250,9 +2258,9 @@ fn pole_normals(out: &mut FaceMesh, surf: &Surface, sign: f64) {
             );
             let (_, su, sv) = surf.d1(p0.x, p0.y);
             let at = if su.norm() <= sv.norm() {
-                nalgebra::Vector2::new(side.x, p0.y + (mid.y - p0.y) * 1e-6)
+                nalgebra::Vector2::new(side.x, p0.y + (mid.y - p0.y) * tol::DIFF_STEP)
             } else {
-                nalgebra::Vector2::new(p0.x + (mid.x - p0.x) * 1e-6, side.y)
+                nalgebra::Vector2::new(p0.x + (mid.x - p0.x) * tol::DIFF_STEP, side.y)
             };
             if let Some(n) = normal(at.x, at.y) {
                 uses.entry(t[c]).or_default().push((k, c, n));
@@ -2504,7 +2512,7 @@ fn moved_mesh(
             if pa.len() != pb.len() {
                 return None;
             }
-            let near = (50.0 * ea.tol.max(eb.tol)).max(1e-9 * size);
+            let near = (50.0 * ea.tol.max(eb.tol)).max(tol::REL * size);
             for (x, y) in pa.iter().zip(pb) {
                 if (r.point(x) - y).norm() > near {
                     return None;

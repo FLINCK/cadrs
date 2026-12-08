@@ -1065,7 +1065,7 @@ fn compatible(a: &NurbsCurve, b: &NurbsCurve) -> (NurbsCurve, NurbsCurve) {
     let inner = |c: &NurbsCurve| -> Vec<f64> {
         c.knots[c.degree + 1..c.knots.len() - c.degree - 1].to_vec()
     };
-    let same = |x: f64, y: f64| (x - y).abs() < 1e-9;
+    let same = |x: f64, y: f64| (x - y).abs() < tol::ROUNDOFF;
     let give = |from: &NurbsCurve, mut to: NurbsCurve| {
         let mut done: Vec<f64> = Vec::new();
         for u in inner(from) {
@@ -1172,7 +1172,7 @@ fn inner_knots(c: &NurbsCurve) -> Vec<(f64, usize)> {
     let mut out: Vec<(f64, usize)> = Vec::new();
     for &k in &c.knots[c.degree + 1..c.knots.len() - c.degree - 1] {
         match out.last_mut() {
-            Some((u, n)) if (*u - k).abs() < 1e-9 => *n += 1,
+            Some((u, n)) if (*u - k).abs() < tol::ROUNDOFF => *n += 1,
             _ => out.push((k, 1)),
         }
     }
@@ -1194,7 +1194,7 @@ fn unified(curves: Vec<NurbsCurve>, degree: usize) -> Vec<NurbsCurve> {
     let mut all: Vec<(f64, usize)> = Vec::new();
     for c in &curves {
         for (u, n) in inner_knots(c) {
-            match all.iter_mut().find(|(k, _)| (*k - u).abs() < 1e-9) {
+            match all.iter_mut().find(|(k, _)| (*k - u).abs() < tol::ROUNDOFF) {
                 Some((_, most)) => *most = (*most).max(n),
                 None => all.push((u, n)),
             }
@@ -1207,7 +1207,7 @@ fn unified(curves: Vec<NurbsCurve>, degree: usize) -> Vec<NurbsCurve> {
             for &(u, n) in &all {
                 let have = inner_knots(&c)
                     .into_iter()
-                    .find(|(k, _)| (*k - u).abs() < 1e-9);
+                    .find(|(k, _)| (*k - u).abs() < tol::ROUNDOFF);
                 // (At the knot's own value where the curve has it already.)
                 let (at, count) = have.unwrap_or((u, 0));
                 for _ in count..n {
@@ -1476,7 +1476,7 @@ fn grid_body(surf: NurbsSurface, nu: usize, nv: usize) -> Body {
     ];
     let mut verts: Vec<(P3, usize)> = Vec::new();
     let mut vertex = |b: &mut Body, p: P3| -> usize {
-        if let Some((_, v)) = verts.iter().find(|(q, _)| (q - p).norm() < 1e-9) {
+        if let Some((_, v)) = verts.iter().find(|(q, _)| (q - p).norm() < tol::ROUNDOFF) {
             return *v;
         }
         let v = b.add_vertex(p);
@@ -1654,7 +1654,7 @@ pub fn sew_sheets(k: &mut NativeKernel, bodies: &[BodyId], tol: f64) -> Result<O
 /// consistently (the sheet may stay open), one shell per edge-connected piece and no solids;
 /// p-curves off their edges refitted and the tolerances fitted to the gaps left.
 pub fn sew_faces(mut b: Body, tol: f64) -> Result<Body> {
-    let tol = tol.max(1e-7);
+    let tol = tol.max(tol::CONFUSION);
     // Merge coincident vertices.
     let nv = b.verts.len();
     let mut vmap: Vec<usize> = (0..nv).collect();
@@ -1802,12 +1802,12 @@ pub fn sew_faces(mut b: Body, tol: f64) -> Result<Body> {
                 // projection of the edge onto the face again, a point at a time.
                 let alike = same
                     && !std::env::var("CADRS_SEW_REUSE").is_ok_and(|v| v == "0")
-                    && (old.t[0] - ed.t[0]).abs() <= 1e-12 * (1.0 + ed.t[0].abs())
-                    && (old.t[1] - ed.t[1]).abs() <= 1e-12 * (1.0 + ed.t[1].abs())
+                    && (old.t[0] - ed.t[0]).abs() <= tol::REL_FINE * (1.0 + ed.t[0].abs())
+                    && (old.t[1] - ed.t[1]).abs() <= tol::REL_FINE * (1.0 + ed.t[1].abs())
                     && (0..=16).all(|i| {
                         let t = ed.t[0] + (ed.t[1] - ed.t[0]) * i as f64 / 16.0;
                         (old.curve.point(t) - ed.curve.point(t)).norm()
-                            <= 1e-10 * (1.0 + ed.curve.point(t).coords.norm())
+                            <= tol::REL_TIGHT * (1.0 + ed.curve.point(t).coords.norm())
                     });
                 let mut pc = if alike {
                     c.pc.clone()

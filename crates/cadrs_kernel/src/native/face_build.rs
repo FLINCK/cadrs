@@ -247,6 +247,7 @@ pub fn face_from_surface(s: &Surface, domain: Option<UvBox>) -> Result<Body> {
         faces: vec![0],
         closed,
     });
+    // Tolerances may grow to a thousandth of the face's size to cover its fitted seams.
     b.fit_tolerances(tol.max(1e-3 * size));
     Ok(b)
 }

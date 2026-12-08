@@ -130,12 +130,13 @@ fn offset_edge(e: &Piece2, l: f64, size: f64) -> Option<(Piece2, f64)> {
                 let dv = tn * (sp * (1.0 - k * l));
                 (p + V3::new(n.x, n.y, 0.0) * l, V3::new(dv.x, dv.y, 0.0))
             };
-            let fit_tol = size * 1e-10;
+            // The fit keeps within a part in 10¹⁰ of the wire's size.
+            let fit_tol = size * tol::REL_TIGHT;
             // Evenly along each knot span (the piece is smooth: `cut_at_cusps` cut it where its
             // curvature may jump).
             let mut base: Vec<f64> = vec![e.t0];
             if let Curve::Nurbs(n) = &e.c {
-                let eps = 1e-9 * (e.t1 - e.t0);
+                let eps = tol::REL * (e.t1 - e.t0);
                 for &k in &n.knots {
                     if k > base[base.len() - 1] + eps && k < e.t1 - eps {
                         base.push(k);
@@ -1010,7 +1011,7 @@ fn cut_at_cusps(spine: Vec<Piece2>, side: f64, dist: f64) -> Vec<Piece2> {
         }
         let mut roots = Vec::new();
         if let Curve::Nurbs(c) = &e.c {
-            let eps = 1e-9 * (e.t1 - e.t0);
+            let eps = tol::REL * (e.t1 - e.t0);
             let mut i = c.degree + 1;
             while i < c.cps.len() {
                 let k = c.knots[i];
@@ -1100,7 +1101,8 @@ pub fn offset_wire(edges: &[(Curve, f64, f64)], d: f64) -> Result<Vec<Vec<Piece2
         ));
     }
     let size = bb.diagonal().max(d.abs());
-    let tol = size * 1e-7;
+    // The wire's tolerance: a part in 10⁷ of its size.
+    let tol = size * tol::REL_CONFUSION;
     // (Edges however short are kept: OCCT offsets them to edges of their own.)
     let spine = chained(prepare_spine(&flat));
     // The wire's own gaps between edges (vertex tolerances) set the closure and chaining.
@@ -1420,7 +1422,7 @@ pub fn offset_wire(edges: &[(Curve, f64, f64)], d: f64) -> Result<Vec<Vec<Piece2
         let mut run: Option<Piece2> = None;
         for w in ts.windows(2) {
             let (a, b) = (w[0], w[1]);
-            if b - a < 1e-14 * (1.0 + a.abs()) {
+            if b - a < tol::EXACT * (1.0 + a.abs()) {
                 continue;
             }
             // (By the piece's middle: a trim may have merged with a cut close by.)
@@ -1624,7 +1626,7 @@ fn seg_cross(a: &V2, b: &V2, c: &V2, d: &V2, slack: f64) -> Option<(f64, f64)> {
     let (r, s) = (b - a, d - c);
     let den = r.x * s.y - r.y * s.x;
     let (lr, ls) = (r.norm(), s.norm());
-    if den.abs() <= 1e-14 * lr * ls {
+    if den.abs() <= tol::EXACT * lr * ls {
         return None;
     }
     let q = c - a;

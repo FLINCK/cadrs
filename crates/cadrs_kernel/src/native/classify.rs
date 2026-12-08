@@ -69,6 +69,13 @@ fn loop_polygon(body: &Body, l: &[super::topo::Coedge], fine: f64) -> Vec<P2> {
 /// 1609 points, and a small solid's faces' polygons most of what it allocated.)
 const ARC_STEPS: f64 = 64.0;
 
+/// A root search stops when its bracket or value is this fraction of the root: a double's
+/// resolution.
+const CONVERGED: f64 = tol::STALL;
+
+/// Roots of a ray's equation nearer than this fraction of their size are one root.
+const DISTINCT_ROOT: f64 = tol::EXACT;
+
 /// How many straight steps [`loop_polygon`] takes a coedge's p-curve in over [a, b]: one for a
 /// line, else by its parameter's span. (The polygon then runs up to a circle's sagitta inside
 /// it, 2e-6 of its radius over a whole turn: a point between the two is put right by the
@@ -654,6 +661,7 @@ fn ray_surface_with(
         Surface::Plane { f } => {
             let n = f.x.cross(&f.y);
             let den = n.dot(d);
+            // A ray parallel to the plane misses it.
             if den.abs() > 1e-15 {
                 ts.push((f.o - o).dot(&n) / den);
             }
@@ -666,6 +674,7 @@ fn ray_surface_with(
                 2.0 * (l.x * ld.x + l.y * ld.y),
                 l.x * l.x + l.y * l.y - r * r,
             );
+            // A ray along the axis meets the cylinder nowhere.
             if ld.x * ld.x + ld.y * ld.y < 1e-24 {
                 ts.clear();
             }
@@ -796,7 +805,8 @@ fn ray_ruled(ns: &super::nurbs::NurbsSurface, o: &P3, d: &V3) -> Option<Vec<(f64
     if ns
         .cps
         .iter()
-        .any(|r| (r[0].w - r[1].w).abs() > 1e-14 * r[0].w.abs() || !(r[0].w > 0.0))
+        // Equal weights to rounding.
+        .any(|r| (r[0].w - r[1].w).abs() > tol::EXACT * r[0].w.abs() || !(r[0].w > 0.0))
     {
         return None;
     }
@@ -838,7 +848,7 @@ fn ray_ruled(ns: &super::nurbs::NurbsSurface, o: &P3, d: &V3) -> Option<Vec<(f64
     let f = |j: usize, u: f64| -> Option<f64> {
         let (a, dr) = ruling(j, u);
         let m = dr.cross(d);
-        if m.norm() <= 1e-9 * dr.norm() * dn {
+        if m.norm() <= tol::ANGULAR * dr.norm() * dn {
             return None;
         }
         Some((a - o).dot(&m))
@@ -870,7 +880,7 @@ fn ray_ruled(ns: &super::nurbs::NurbsSurface, o: &P3, d: &V3) -> Option<Vec<(f64
                     for _ in 0..60 {
                         let mid = 0.5 * (a + b);
                         let fm = f(j, mid)?;
-                        if fm == 0.0 || (b - a) <= 1e-15 * (1.0 + mid.abs()) {
+                        if fm == 0.0 || (b - a) <= CONVERGED * (1.0 + mid.abs()) {
                             a = mid;
                             b = mid;
                             break;
@@ -890,9 +900,9 @@ fn ray_ruled(ns: &super::nurbs::NurbsSurface, o: &P3, d: &V3) -> Option<Vec<(f64
                 let (dd, ds, ss) = (d.dot(d), d.dot(&dr), dr.dot(&dr));
                 let (wd, ws) = (w.dot(d), w.dot(&dr));
                 if let Some((t, sr)) = solve2(dd, -ds, ds, -ss, wd, ws)
-                    && (-1e-12..=1.0 + 1e-12).contains(&sr)
+                    && (-tol::REL_FINE..=1.0 + tol::REL_FINE).contains(&sr)
                     && out.last().is_none_or(|l: &(f64, f64, f64)| {
-                        (root - l.1).abs() > 1e-14 * (1.0 + root.abs())
+                        (root - l.1).abs() > DISTINCT_ROOT * (1.0 + root.abs())
                     })
                 {
                     out.push((t, root, v0 + (v1 - v0) * sr));
@@ -927,7 +937,7 @@ fn graph_frame(ns: &super::nurbs::NurbsSurface) -> Option<(P3, V3, V3, V3)> {
         let probes = [dd(nu - 1, nv - 1), dd(nu / 2, nv - 1), dd(nu - 1, nv / 2)];
         let size = (pt(nu - 1, nv - 1) - pt(0, 0)).norm().max(tol::TINY);
         let far = pt(0, 0).coords.abs().max();
-        let e = 1e-9 * (size + far);
+        let e = tol::REL * (size + far);
         let big = probes.iter().max_by(|a, b| a.norm().total_cmp(&b.norm()))?;
         if big.norm() > e {
             let n = big.normalize();
@@ -968,7 +978,7 @@ fn graph_frame(ns: &super::nurbs::NurbsSurface) -> Option<(P3, V3, V3, V3)> {
         .map(|(i, j)| pt(i, j) - (c + a * gu[i] + b * gv[j]))
         .collect();
     let big = res.iter().max_by(|x, y| x.norm().total_cmp(&y.norm()))?;
-    if big.norm() <= 1e-9 * size {
+    if big.norm() <= tol::REL * size {
         return None;
     }
     let n = big.normalize();
@@ -978,13 +988,13 @@ fn graph_frame(ns: &super::nurbs::NurbsSurface) -> Option<(P3, V3, V3, V3)> {
     });
     if res
         .iter()
-        .any(|r| r.cross(&n).norm() > 1e-12 * (size + far))
+        .any(|r| r.cross(&n).norm() > tol::REL_FINE * (size + far))
     {
         return None;
     }
     // a and b in the plane square to n (their parts along n are height, linear in u and v).
     let (a, b) = (a - n * a.dot(&n), b - n * b.dot(&n));
-    if a.cross(&b).norm() <= 1e-12 * a.norm() * b.norm() {
+    if a.cross(&b).norm() <= tol::ANGULAR_FINE * a.norm() * b.norm() {
         return None;
     }
     let c = c - n * (c - P3::origin()).dot(&n);
@@ -1009,7 +1019,7 @@ fn ray_graph(ns: &super::nurbs::NurbsSurface, o: &P3, d: &V3) -> Option<Vec<(f64
     let height = |u: f64, v: f64| (ns.point(u, v) - c).dot(&n);
     let mut out = Vec::new();
     let span = (u1 - u0).max(v1 - v0);
-    if q1.0.abs().max(q1.1.abs()) <= 1e-12 * span {
+    if q1.0.abs().max(q1.1.abs()) <= tol::REL_FINE * span {
         // Along n: the one point over the ray's foot.
         let (u, v) = q0;
         let dn = d.dot(&n);
@@ -1080,7 +1090,7 @@ fn ray_graph(ns: &super::nurbs::NurbsSurface, o: &P3, d: &V3) -> Option<Vec<(f64
                     if !(t > x.min(y) && t < x.max(y)) {
                         t = 0.5 * (x + y);
                     }
-                    if (y - x).abs() <= 1e-15 * (1.0 + t.abs()) {
+                    if (y - x).abs() <= CONVERGED * (1.0 + t.abs()) {
                         break;
                     }
                     let ft = f(t);
@@ -1102,14 +1112,13 @@ fn ray_graph(ns: &super::nurbs::NurbsSurface, o: &P3, d: &V3) -> Option<Vec<(f64
                         }
                         side = 1;
                     }
-                    if ft.abs() <= 1e-15 * (1.0 + t.abs()) {
+                    if ft.abs() <= CONVERGED * (1.0 + t.abs()) {
                         break;
                     }
                 }
-                if out
-                    .last()
-                    .is_none_or(|l: &(f64, f64, f64)| (t - l.0).abs() > 1e-12 * (1.0 + t.abs()))
-                {
+                if out.last().is_none_or(|l: &(f64, f64, f64)| {
+                    (t - l.0).abs() > tol::REL_FINE * (1.0 + t.abs())
+                }) {
                     let (u, v) = at(t);
                     out.push((t, u.clamp(u0, u1), v.clamp(v0, v1)));
                 }
@@ -1203,11 +1212,11 @@ fn nurbs_plane_crossings(c: &super::nurbs::NurbsCurve, n: &V3, o: &P3) -> Vec<f6
                         if !(t > a && t < b) {
                             t = 0.5 * (a + b);
                         }
-                        if (b - a) <= 1e-15 * (1.0 + t.abs()) {
+                        if (b - a) <= CONVERGED * (1.0 + t.abs()) {
                             break;
                         }
                         let ft = eval(j, t);
-                        if ft == 0.0 || ft.abs() <= 1e-15 * scale {
+                        if ft == 0.0 || ft.abs() <= CONVERGED * scale {
                             break;
                         }
                         if (ft < 0.0) == (fa < 0.0) {
@@ -1230,7 +1239,7 @@ fn nurbs_plane_crossings(c: &super::nurbs::NurbsCurve, n: &V3, o: &P3) -> Vec<f6
                 };
                 if out
                     .last()
-                    .is_none_or(|&l| root - l > 1e-14 * (1.0 + root.abs()))
+                    .is_none_or(|&l| root - l > DISTINCT_ROOT * (1.0 + root.abs()))
                 {
                     out.push(root);
                 }
@@ -1294,7 +1303,7 @@ fn ray_torus(
                 let Some(slope) = s.signed_distance_gradient(&(o + d * t)).map(|n| n.dot(d)) else {
                     break;
                 };
-                if !(slope.abs() > 1e-6) {
+                if !(slope.abs() > tol::ANGULAR_POINT) {
                     break;
                 }
                 let nt = t - g / slope;
@@ -1324,6 +1333,7 @@ fn ray_revolved_line(f: &Frame, lo: &P3, ld: &V3, o: &P3, d: &V3) -> Option<Vec<
         f.local(lo),
         V3::new(ld.dot(&f.x), ld.dot(&f.y), ld.dot(&f.z)),
     );
+    // A line nearly square to the axis: z does not give v.
     if b.z.abs() < 1e-3 * b.norm() {
         return None;
     }
@@ -1480,7 +1490,8 @@ fn ray_parametric(s: &Surface, g: &RayGrid, o: &P3, d: &V3) -> Vec<(f64, f64, f6
                     u += dx.x;
                     v += dx.y;
                     tt += dx.z;
-                    if dx.norm() < 1e-14 {
+                    // The Newton step converged.
+                    if dx.norm() < tol::EXACT {
                         ok = (s.eval(u, v) - (o + d * tt)).norm() < tol::ROUNDOFF;
                         break;
                     }
@@ -1796,7 +1807,7 @@ pub(crate) fn locally_convex(b: &Body) -> bool {
                 let polys = face_polygons(b, f);
                 let outer = |u: f64, v: f64| {
                     let l = fr.local(&f.surf.eval(u, v));
-                    l.x.hypot(l.y) >= rmaj * (1.0 - 1e-9)
+                    l.x.hypot(l.y) >= rmaj * (1.0 - tol::REL)
                 };
                 // (Its loops on the outer half, and the middle of the face's own range of v:
                 // a band whose circles are both outside may still run round the inside.)
@@ -1973,7 +1984,7 @@ impl<'a> Classifier<'a> {
                     sides.push((fi, sign));
                 }
                 let size = self.bbox.diagonal().max(tol::point());
-                let slack = 1e-9 * (size + self.bbox.center().coords.norm());
+                let slack = tol::REL * (size + self.bbox.center().coords.norm());
                 let outside = |q: &P3| {
                     sides.iter().any(|&(fi, sign)| {
                         b.faces[fi]
@@ -2154,7 +2165,7 @@ impl<'a> Classifier<'a> {
                     }
                     let polys = self.face(fi);
                     for uv in polys.candidates(&f.surf, u, v) {
-                        match polys.in_face(&f.surf, uv, 1e-7) {
+                        match polys.in_face(&f.surf, uv, tol::CONFUSION) {
                             InFace::Inside => {
                                 count += 1;
                                 break;

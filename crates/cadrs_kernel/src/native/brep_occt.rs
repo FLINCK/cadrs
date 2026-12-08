@@ -490,6 +490,7 @@ pub(crate) fn spline_curve(s: &Spline, t0: f64, t1: f64) -> R<NurbsCurve> {
 
 /// The curve on [a, b] (inside its domain) with clamped ends.
 fn clamp(c: NurbsCurve, a: f64, b: f64) -> NurbsCurve {
+    // Ends closer than this (relative) are one parameter.
     let eps = 1e-13 * (1.0 + a.abs().max(b.abs()));
     if !(b > a + eps) {
         // An empty range (a degenerate edge's): nothing to cut.
@@ -1623,8 +1624,10 @@ impl Builder<'_> {
                                 self.vertex(vs, &wloc.then(&self.f.locs[el]).then(&self.f.locs[vl]))
                         {
                             let p = self.xb.body.verts[v].p;
-                            if let Some(k) =
-                                self.degenerate.iter().position(|d| (d.1 - p).norm() < 1e-9)
+                            if let Some(k) = self
+                                .degenerate
+                                .iter()
+                                .position(|d| (d.1 - p).norm() < tol::ROUNDOFF)
                             {
                                 out.push(EdgeAt::Degenerate(k));
                             }
@@ -1799,7 +1802,7 @@ impl Direct<'_> {
                         c[2].saturating_add(dz),
                     ]) && let Some(&v) = vs
                         .iter()
-                        .find(|&&v| (self.body.verts[v].p - p).norm() < 1e-7)
+                        .find(|&&v| (self.body.verts[v].p - p).norm() < tol::CONFUSION)
                     {
                         found = Some(v);
                         break 'look;
@@ -2371,7 +2374,7 @@ pub fn read_ordered(bytes: &[u8]) -> R<BrepRead> {
         fn walk(f: &File, s: usize, loc: &Loc, out: &mut Vec<P3>) {
             if let Kind::Vertex(p) = f.shapes[s].kind {
                 let q = loc.m.point(&p);
-                if !out.iter().any(|x| (x - q).norm() < 1e-7) {
+                if !out.iter().any(|x| (x - q).norm() < tol::CONFUSION) {
                     out.push(q);
                 }
             }

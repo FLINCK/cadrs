@@ -1671,13 +1671,15 @@ pub fn merge_edges(b: &mut Body) {
             if fa != fc {
                 continue;
             }
-            // Same carrier.
-            let same = match (&a.curve, &c.curve) {
-                (Curve::Line { o: o1, d: d1 }, Curve::Line { o: o2, d: d2 }) => {
-                    d1.normalize().cross(&d2.normalize()).norm() < 1e-10 && {
-                        let w = o2 - o1;
-                        w.cross(&d1.normalize()).norm() < tol::ANGULAR
-                    }
+            // Same carrier, within the merge distance: how far c's carrier lies from a's over c.
+            let dev = match (&a.curve, &c.curve) {
+                (Curve::Line { o: o1, d: d1 }, Curve::Line { d: d2, .. }) => {
+                    let u = d1.normalize();
+                    (u.cross(&d2.normalize()).norm() < tol::ANGULAR_POINT).then(|| {
+                        c.t.iter()
+                            .map(|&t| (c.curve.point(t) - o1).cross(&u).norm())
+                            .fold(0.0, f64::max)
+                    })
                 }
                 (
                     Curve::Circle {
@@ -1692,16 +1694,20 @@ pub fn merge_edges(b: &mut Body) {
                         y: y2,
                         r: r2,
                     },
-                ) => {
-                    (c1 - c2).norm() < tol::ROUNDOFF
-                        && (r1 - r2).abs() < tol::ROUNDOFF
-                        && x1.cross(y1).cross(&x2.cross(y2)).norm() < 1e-10
-                }
-                _ => false,
+                ) => Some(
+                    (c1 - c2).norm()
+                        + (r1 - r2).abs()
+                        + x1.cross(y1)
+                            .normalize()
+                            .cross(&x2.cross(y2).normalize())
+                            .norm()
+                            * r1.max(*r2),
+                ),
+                _ => None,
             };
-            if !same {
+            let Some(dev) = dev.filter(|&d| d <= tol::point()) else {
                 continue;
-            }
+            };
             // The merged edge on a's curve: from a's far end to c's far end through v.
             let far_a = if a.v[0] == v { a.v[1] } else { a.v[0] };
             let far_c = if c.v[0] == v { c.v[1] } else { c.v[0] };
@@ -1738,7 +1744,7 @@ pub fn merge_edges(b: &mut Body) {
                 t: [t0, t1],
                 v: [v0, v1],
                 degenerate: false,
-                tol: super::topo::TOL_MIN,
+                tol: a.tol.max(c.tol).max(dev).max(super::topo::TOL_MIN),
             };
             let _ = closed;
             b.edges[e1] = ne.clone();
@@ -1850,7 +1856,7 @@ pub fn straighten(b: &mut Body) -> bool {
         }
         let d = (p1 - p0) / (t1 - t0);
         let o = p0 - d * t0;
-        let close = 1e-12 * (1.0 + len + p0.coords.norm());
+        let close = tol::REL_FINE * (1.0 + len + p0.coords.norm());
         if (1..16).all(|i| {
             let t = t0 + (t1 - t0) * i as f64 / 16.0;
             (n.point(t) - (o + d * t)).norm() <= close
@@ -1901,7 +1907,8 @@ pub fn planarize(b: &mut Body) -> bool {
                 .fold(0.0, f64::max);
             eprintln!("planarize face {fi}: deviation {dev:e} (net {net:e}, size {size})");
         }
-        if dev > 1e-10 * (1.0 + size) {
+        // Off its plane by rounding only.
+        if dev > tol::REL_TIGHT * (1.0 + size) {
             continue;
         }
         let x = su.normalize();
@@ -1978,6 +1985,7 @@ fn cylindrize_in(b: &mut Body, faces: &[usize], own_extent: bool) -> bool {
                 );
                 let (p, su, sv) = s.d1(u, v);
                 let nn = su.cross(&sv);
+                // A pole: no normal.
                 if nn.norm() < 1e-14 {
                     continue;
                 }
@@ -1998,6 +2006,7 @@ fn cylindrize_in(b: &mut Body, faces: &[usize], own_extent: bool) -> bool {
             .min_by(|&a, &c| eig.eigenvalues[a].total_cmp(&eig.eigenvalues[c]))
             .unwrap();
         let z = eig.eigenvectors.column(k).into_owned().normalize();
+        // Every normal square to the axis to 1e-7, or the face is no cylinder about it.
         if nrm.iter().any(|q| q.dot(&z).abs() > 1e-7) {
             continue;
         }
@@ -2103,6 +2112,39 @@ mod tests {
     use super::super::kernel::NativeKernel;
     use crate::*;
     use nalgebra::Point2;
+
+    /// Two edges through a vertex on lines half a micron apart, within the merge distance a
+    /// boolean took them as one at, are merged into one edge holding that gap as its tolerance.
+    #[test]
+    fn edges_on_carriers_within_the_merge_distance_merge() {
+        use super::super::curve::Curve;
+        let mut k = NativeKernel::new();
+        let id = k
+            .primitive(&Primitive::Box {
+                min: Point3::new(0.0, 0.0, 0.0),
+                max: Point3::new(10.0, 10.0, 10.0),
+            })
+            .unwrap()
+            .bodies[0];
+        let mut b = (**k.get(id).unwrap()).clone();
+        let n = b.edges.len();
+        let e = (0..n)
+            .find(|&e| matches!(b.edges[e].curve, Curve::Line { .. }) && !b.edges[e].degenerate)
+            .unwrap();
+        let mid = 0.5 * (b.edges[e].t[0] + b.edges[e].t[1]);
+        super::split_edge(&mut b, e, mid);
+        let Curve::Line { o, d } = b.edges[n].curve.clone() else {
+            unreachable!()
+        };
+        let side = d.cross(&nalgebra::Vector3::new(1.0, 2.0, 3.0)).normalize();
+        b.edges[n].curve = Curve::Line {
+            o: o + side * 5e-7,
+            d,
+        };
+        super::merge_edges(&mut b);
+        assert_eq!(b.edges.len(), n);
+        assert!(b.edges[e].tol >= 5e-7 * 0.99, "{}", b.edges[e].tol);
+    }
 
     /// Two prisms of a profile with a Bézier side stacked one on the other and united: one
     /// prism's faces (regression: the Bézier side stayed two faces, extrusions of one curve

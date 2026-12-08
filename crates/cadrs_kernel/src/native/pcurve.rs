@@ -111,7 +111,7 @@ pub fn project_along(
 ) -> P2 {
     let (u, v) = s.project(p, hint);
     let mut q = P2::new(u, v);
-    let near_enough = 1e-7 * (1.0 + p.coords.norm());
+    let near_enough = tol::REL_CONFUSION * (1.0 + p.coords.norm());
     // A curve within a tolerance of the surface (a fitted intersection) is off it by more
     // than `near_enough` everywhere: the hinted foot stands where it is the true foot (the
     // miss square to the surface there) and near, not only where it reaches the point.
@@ -123,7 +123,7 @@ pub fn project_along(
         let (x, su, sv) = s.d1(q.x, q.y);
         let d = p - x;
         let n = d.norm();
-        let square = (tol::REL_POINT * n).max(1e-9 * (1.0 + p.coords.norm()));
+        let square = (tol::REL_POINT * n).max(tol::REL * (1.0 + p.coords.norm()));
         n <= 1e-4 * (1.0 + p.coords.norm())
             && d.dot(&su).abs() <= square * su.norm()
             && d.dot(&sv).abs() <= square * sv.norm()
@@ -188,7 +188,7 @@ fn beyond_range(s: &Surface, p: &P3, q: P2) -> Option<P2> {
         let (du, dv) = ((-fu * c + fv * b) / det, (-fv * a + fu * b) / det);
         u += du;
         v += dv;
-        if du.abs() + dv.abs() < 1e-15 * (1.0 + u.abs() + v.abs()) {
+        if du.abs() + dv.abs() < tol::STALL * (1.0 + u.abs() + v.abs()) {
             break;
         }
     }
@@ -377,7 +377,7 @@ fn exact(s: &Surface, c: &Curve, t0: f64, t1: f64) -> Option<Curve> {
                 ))
             }
             Curve::Circle { c: cc, x, y, r: rc }
-                if coaxial_circle(f, cc, x, y) && (rc - r).abs() < 1e-7 =>
+                if coaxial_circle(f, cc, x, y) && (rc - r).abs() < tol::CONFUSION =>
             {
                 let sgn = x.cross(y).dot(&f.x.cross(&f.y)).signum();
                 Some(line2(P2::new(ang(f, x), f.local(cc).z), V2::new(sgn, 0.0)))
@@ -511,6 +511,7 @@ fn meridian_side(f: &Frame, x: &V3, y: &V3, radial: &V3) -> Option<Curve> {
 
 fn coaxial_circle(f: &Frame, cc: &P3, x: &V3, y: &V3) -> bool {
     let n = x.cross(y);
+    // Axes parallel within 1e-10 rad.
     if n.cross(&f.z).norm() > 1e-10 {
         return false;
     }
@@ -573,7 +574,8 @@ pub(super) fn iso_line(s: &Surface, c: &Curve, t0: f64, t1: f64) -> Option<Curve
     {
         return None;
     }
-    let tol = 1e-10 * (1.0 + a.coords.norm() + b.coords.norm());
+    // Affine within 1e-10 of the ends' size.
+    let tol = tol::REL_TIGHT * (1.0 + a.coords.norm() + b.coords.norm());
     for (i, q) in uv.iter().enumerate() {
         let t = t0 + (t1 - t0) * i as f64 / n as f64;
         let l = line.point(t);
@@ -726,7 +728,7 @@ pub(crate) fn carried(
                 let next = (w - r.dot(&d1) / h).clamp(lo, hi);
                 let step = (next - w).abs();
                 w = next;
-                if step <= 1e-14 * (1.0 + w.abs()) {
+                if step <= tol::EXACT * (1.0 + w.abs()) {
                     break;
                 }
             }
@@ -765,7 +767,7 @@ fn fitted_by_spans(
 ) -> Option<Curve> {
     let Curve::Nurbs(n) = c else { return None };
     let (lo, hi) = (t0.min(t1), t0.max(t1));
-    let pad = 1e-9 * (hi - lo).abs().max(tol::TINY);
+    let pad = tol::REL * (hi - lo).abs().max(tol::TINY);
     let mut cuts: Vec<f64> = Vec::new();
     let k = &n.knots;
     let mut i = 0;
@@ -846,7 +848,7 @@ fn fitted_by(
     ts.push(t1);
     // (A curve joined of pieces may have two of its knots a rounding apart: sites that close
     // make a fit of spans of no length, whose derivatives are no numbers.)
-    let apart = 1e-9 * (t1 - t0).abs();
+    let apart = tol::REL * (t1 - t0).abs();
     let mut kept: Vec<f64> = Vec::with_capacity(ts.len());
     for (i, &t) in ts.iter().enumerate() {
         let last = i + 1 == ts.len();
@@ -884,7 +886,7 @@ fn fitted_by(
         for k in 0..=8 {
             bb.add(&c.point(t0 + (t1 - t0) * k as f64 / 8.0));
         }
-        1e-9f64.max(2e-10 * bb.diagonal())
+        tol::ROUNDOFF.max(2e-10 * bb.diagonal())
     };
     // The surface's point at a followed (u, v): a B-spline closed without being periodic is
     // read inside its range (past it, it only extrapolates).

@@ -40,6 +40,7 @@ fn num(x: f64) -> String {
         return "0".into();
     }
     let a = x.abs();
+    // Exponent form outside this range, where plain digits run long.
     if a == 0.0 || (1e-5..1e15).contains(&a) {
         format!("{x}")
     } else {
@@ -61,7 +62,7 @@ fn unit(v: &V3) -> bool {
 
 /// A B-spline curve's record (type 7): 2D (x, y) or 3D poles, weights when rational.
 fn bspline(n: &NurbsCurve, dim2: bool) -> String {
-    let rational = n.cps.iter().any(|h| (h.w - 1.0).abs() > 1e-15);
+    let rational = n.cps.iter().any(|h| (h.w - 1.0).abs() > tol::STALL);
     let (k, m) = knot_mults(&n.knots);
     let mut s = format!(
         "7 {} 0 {} {} {}",
@@ -340,7 +341,11 @@ fn surface(s: &Surface) -> (String, UvMap) {
             )
         }
         Surface::Nurbs(n) => {
-            let rational = n.cps.iter().flatten().any(|h| (h.w - 1.0).abs() > 1e-15);
+            let rational = n
+                .cps
+                .iter()
+                .flatten()
+                .any(|h| (h.w - 1.0).abs() > tol::STALL);
             let (ku, mu) = knot_mults(&n.ku);
             let (kv, mv) = knot_mults(&n.kv);
             let r = u8::from(rational);

@@ -40,6 +40,7 @@ use super::curve::Curve;
 use super::math::*;
 use super::profile::{MergedFace, Piece, Src};
 use super::surface::Surface;
+use super::tol;
 use super::topo::*;
 use crate::{KernelError, Origin, Result};
 
@@ -414,7 +415,7 @@ pub fn sweep_full(
             };
             let scaled = |loops: &mut Vec<Vec<Coedge>>, m: &Affine| {
                 let k = m.scale();
-                if (k - 1.0).abs() > 1e-15 {
+                if (k - 1.0).abs() > tol::STALL {
                     let a = Affine {
                         m: nalgebra::Matrix3::from_diagonal(&V3::new(k, k, 1.0)),
                         t: V3::zeros(),

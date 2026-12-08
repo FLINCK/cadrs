@@ -82,7 +82,8 @@ pub fn edges_to_faces(edges: &[Edge3]) -> Result<Vec<PlaneFace>> {
         }
     }
     let size = bb.diagonal().max(tol::ROUNDOFF);
-    let tol = 1e-7 * size;
+    // Exact geometry coincides within a part in 10⁷ of the edges' size.
+    let tol = tol::REL_CONFUSION * size;
     // The planes: circles', and those of two lines that meet at an angle.
     let mut planes: Vec<(P3, V3)> = Vec::new();
     let mut add_plane = |o: P3, n: V3| {
@@ -198,7 +199,7 @@ fn meets(a: &Piece2, b: &Piece2, tol: f64) -> Vec<f64> {
         (Piece2::Seg(p, q), Piece2::Seg(r, s)) => {
             let (d1, d2) = (q - p, s - r);
             let den = d1.x * d2.y - d1.y * d2.x;
-            if den.abs() > 1e-14 * d1.norm() * d2.norm() {
+            if den.abs() > tol::EXACT * d1.norm() * d2.norm() {
                 let w = r - p;
                 let t = (w.x * d2.y - w.y * d2.x) / den;
                 pts.push(p + d1 * t);
@@ -219,7 +220,7 @@ fn meets(a: &Piece2, b: &Piece2, tol: f64) -> Vec<f64> {
         (Piece2::Arc(c1, r1, ..), Piece2::Arc(c2, r2, ..)) => {
             let dv = c2 - c1;
             let dd = dv.norm();
-            if dd > 1e-14 && dd <= r1 + r2 + tol && dd >= (r1 - r2).abs() - tol {
+            if dd > tol::EXACT && dd <= r1 + r2 + tol && dd >= (r1 - r2).abs() - tol {
                 let aa = (r1 * r1 - r2 * r2 + dd * dd) / (2.0 * dd);
                 let h = (r1 * r1 - aa * aa).max(0.0).sqrt();
                 let m = c1 + dv * (aa / dd);

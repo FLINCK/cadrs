@@ -58,7 +58,7 @@ pub(crate) fn chamfer(
     }
     // (The part's own size, however small: no floor at a millimetre.)
     let size = b.bbox().diagonal().max(tol::point());
-    let eps = 1e-9 * size;
+    let eps = tol::REL * size;
     // The faces' half-spaces.
     let mut halves: Vec<Half> = Vec::new();
     for (fi, f) in b.faces.iter().enumerate() {
@@ -144,7 +144,7 @@ pub(crate) fn chamfer(
                     let tan = e.curve.tangent(t);
                     let away = if e.v[0] == v { tan } else { -tan };
                     if let Some(u) = away.try_normalize(tol::TINY)
-                        && !dirs.iter().any(|x| (x - u).norm() < 1e-9)
+                        && !dirs.iter().any(|x| (x - u).norm() < tol::ANGULAR)
                     {
                         dirs.push(u);
                     }
@@ -244,7 +244,7 @@ fn polytope(halves: &[Half], eps: f64) -> Option<(Body, Vec<usize>)> {
                     halves[j].n.transpose(),
                     halves[l].n.transpose(),
                 ]);
-                if a.determinant().abs() < 1e-12 {
+                if a.determinant().abs() < tol::DEGENERATE {
                     continue;
                 }
                 let Some(x) = a

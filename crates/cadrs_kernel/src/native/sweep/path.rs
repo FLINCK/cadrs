@@ -76,7 +76,9 @@ impl Seg {
     }
 }
 
-const PATH_JOIN: f64 = 1e-5;
+/// Path edges whose ends are closer than this (mm) join.
+pub(crate) const PATH_JOIN: f64 = 1e-5;
+/// Path edges shorter than this (mm) are dropped.
 const MIN_PATH_EDGE: f64 = 1e-4;
 
 /// The path's curves as segments (not yet ordered).
@@ -277,7 +279,7 @@ pub(crate) fn spines(
     // falls just outside the path, and the next, a turn on, was taken).
     let last = path.len() - 1;
     for (i, end, p) in [(0, false, path[0].start()), (last, true, path[last].end())] {
-        if (p - o).dot(&n).abs() <= 1e-6 * (1.0 + p.coords.norm()) {
+        if (p - o).dot(&n).abs() <= tol::REL_POINT * (1.0 + p.coords.norm()) {
             let d = (p - center).norm();
             if best.is_none_or(|(bd, ..)| d < bd) {
                 best = Some((d, i, if end { 1.0 } else { 0.0 }));
@@ -485,7 +487,7 @@ fn sweep_spine(
                 let axis = d1.cross(&d2);
                 let centre = |g: &Seg| match &g.c {
                     Curve::Circle { c, x, y, .. }
-                        if x.cross(y).cross(&axis).norm() <= 1e-9 * axis.norm() =>
+                        if x.cross(y).cross(&axis).norm() <= tol::ANGULAR * axis.norm() =>
                     {
                         Some(*c)
                     }
@@ -1481,7 +1483,7 @@ fn exact_cylinders(b: &mut crate::native::topo::Body, o: P3, axis: V3) {
             w - axis * w.dot(&axis)
         };
         let r = radial(&pts[0].2).norm();
-        if !(r > 1e-6)
+        if !(r > tol::point())
             || pts
                 .iter()
                 .any(|(_, _, p)| (radial(p).norm() - r).abs() > tol)

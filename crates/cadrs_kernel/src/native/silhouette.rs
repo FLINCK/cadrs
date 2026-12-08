@@ -616,6 +616,7 @@ impl<'a> Tracer<'a> {
                         let centre = P2::new(lo.x + 0.5 * au.step, lo.y + 0.5 * av.step);
                         let sad = self.saddle(centre);
                         match sad {
+                            // A saddle with g this near zero is a crossing of the silhouette.
                             Some((p, gs)) if gs.abs() < 1e-8 => {
                                 let key = 2 * nu * nv + j * nu + i;
                                 saddles.insert(key, p);
@@ -680,6 +681,7 @@ impl<'a> Tracer<'a> {
     /// The saddle point of g near `c` (Newton on ∇g = 0, finite differences), within the cell
     /// round `c` grown by half a cell, and g there.
     fn saddle(&self, c: P2) -> Option<(P2, f64)> {
+        // Finite-difference steps of a thousandth of a cell, for second differences.
         let (hu, hv) = (1e-3 * self.au.step, 1e-3 * self.av.step);
         let mut q = c;
         for _ in 0..12 {
@@ -709,6 +711,7 @@ impl<'a> Tracer<'a> {
         let mut q = m;
         for _ in 0..8 {
             let g0 = self.g(q);
+            // g is of order one: this is round-off.
             if g0.abs() < 1e-13 {
                 break;
             }
@@ -832,7 +835,7 @@ fn closed_dirs(s: &Surface, ub: (f64, f64), vb: (f64, f64), size: f64) -> (bool,
                 let u = ub.0 + (ub.1 - ub.0) * f;
                 (s.eval(u, vb.0), s.eval(u, vb.1))
             };
-            (p - q).norm() <= 1e-7 * size
+            (p - q).norm() <= tol::REL_CONFUSION * size
         })
     };
     let wu = if s.u_periodic() {

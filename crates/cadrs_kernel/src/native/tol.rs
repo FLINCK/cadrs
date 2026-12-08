@@ -37,6 +37,14 @@
 //! - [`TINY`]: the guard of a division or a normalisation against an exact zero, far below any
 //!   meaningful value.
 //!
+//! - [`REL_TIGHT`] (1e-10): relative, a tenth of [`REL`]: fits and solves taken to near
+//!   round-off, and the relative floor under an absolute tolerance for a model past 10 km.
+//!
+//! At the exact-geometry level (1e-7, [`CONFUSION`]'s), relative and as a step:
+//! - [`REL_CONFUSION`]: [`CONFUSION`] as a fraction of the size, span or value it multiplies;
+//! - [`DIFF_STEP_FINE`]: the step of a central or one-sided finite difference (about the cube
+//!   root of a double's precision), relative to `1 + |t|` or a span.
+//!
 //! A thousandth of those (1e-12), for comparisons of values computed exactly (closed forms,
 //! knots, parameters of analytic curves) where 1e-9 would merge distinct ones:
 //! - [`REL_FINE`], [`ANGULAR_FINE`] and [`ROUNDOFF_FINE`]: as [`REL`], [`ANGULAR`] and
@@ -45,12 +53,21 @@
 //!   vector with no direction, `try_normalize(DEGENERATE)`; a span or a denominator of nothing):
 //!   values that cancel leave round-off of this order, far above [`TINY`].
 //!
+//! At a double's own resolution, for values computed in closed form and iterations run to the end:
+//! - [`EXACT`] (1e-14): values equal but for round-off (knots, weights, parameters, an exact
+//!   determinant), relative or for values of order one;
+//! - [`STALL`] (1e-15): an iteration's step or bracket this small has gone as far as a double
+//!   resolves.
+//!
 //! At the merge level (1e-6, [`POINT_DEFAULT`]'s), for what an operation takes as the same:
 //! - [`point`]: absolute distances (mm);
 //! - [`REL_POINT`]: a fraction of the size, span or parameter range it multiplies;
 //! - [`ANGULAR_POINT`]: directions taken as parallel or square, angles (radians) taken as 0 or π;
 //! - [`DIFF_STEP`]: the step of a finite difference, or of a nudge off a point into a face or
 //!   along a curve (a parameter step, or a fraction of the span it multiplies).
+//!
+//! [`TANGENT`] (1e-3 rad) is where two faces or edges meet tangentially rather than at an
+//! angle: a contact, not a crossing; a smooth joint, not a corner; faces too flat to round.
 
 /// Exact geometry: points closer than this are one point (mm). See the module docs.
 pub const CONFUSION: f64 = 1e-7;
@@ -97,6 +114,12 @@ pub const ANGULAR: f64 = 1e-9;
 /// The absolute round-off margin for lengths (mm) and parameters of order one. See the module
 /// docs.
 pub const ROUNDOFF: f64 = 1e-9;
+/// A tenth of [`REL`]: fits and solves to near round-off, relative. See the module docs.
+pub const REL_TIGHT: f64 = 1e-10;
+/// [`CONFUSION`] as a fraction of the size, span or value it multiplies. See the module docs.
+pub const REL_CONFUSION: f64 = 1e-7;
+/// The step of a central or one-sided finite difference, relative. See the module docs.
+pub const DIFF_STEP_FINE: f64 = 1e-7;
 /// The guard against dividing by (or normalising) an exact zero.
 pub const TINY: f64 = 1e-300;
 
@@ -110,6 +133,13 @@ pub const ROUNDOFF_FINE: f64 = 1e-12;
 /// by. See the module docs.
 pub const DEGENERATE: f64 = 1e-12;
 
+/// Values that differ by less than this (relative, or absolute for values of order one) are
+/// equal but for round-off. See the module docs.
+pub const EXACT: f64 = 1e-14;
+/// An iteration whose step or bracket is under this (relative, or absolute for values of order
+/// one) has converged as far as a double goes. See the module docs.
+pub const STALL: f64 = 1e-15;
+
 /// [`POINT_DEFAULT`] as a fraction of a size, span or range. See the module docs.
 pub const REL_POINT: f64 = 1e-6;
 /// Directions closer than this (radians, or `1 − cos`, `|sin|` for unit vectors) are the same at
@@ -117,6 +147,11 @@ pub const REL_POINT: f64 = 1e-6;
 pub const ANGULAR_POINT: f64 = 1e-6;
 /// The step of a finite difference, or of a nudge off a point. See the module docs.
 pub const DIFF_STEP: f64 = 1e-6;
+
+/// Faces or edges meeting at an angle under this (radians, or the sine of it for unit vectors)
+/// meet tangentially: a contact and not a crossing, a smooth joint and not a corner, too flat to
+/// round. See the module docs.
+pub const TANGENT: f64 = 1e-3;
 
 /// What a length that is absolute for a part of a millimetre or more is scaled by for a
 /// smaller part: 1 from a millimetre up, the part's size in mm below. A nudge of 1e-5 mm, a
@@ -129,6 +164,18 @@ pub fn small(size: f64) -> f64 {
     } else {
         1.0
     }
+}
+
+/// The largest gap [`Body::fit_tolerances`](super::topo::Body::fit_tolerances) records on a body
+/// built from exact geometry, for a body of this size (mm).
+pub fn fit_cap(size: f64) -> f64 {
+    LOOP_GAP * (1.0 + size)
+}
+
+/// [`fit_cap`] for a body with fitted curves or surfaces (blends, splits along a traced curve),
+/// whose gaps are the fits' own.
+pub fn fit_cap_fitted(size: f64) -> f64 {
+    1e-4 * (1.0 + size)
 }
 
 /// Whose rules the kernel follows where kernels legitimately differ, for comparing with another
@@ -300,6 +347,11 @@ mod tests {
             [REL_FINE, ANGULAR_FINE, ROUNDOFF_FINE, DEGENERATE],
             [1e-12; 4]
         );
+        assert_eq!([EXACT, STALL], [1e-14, 1e-15]);
+        assert_eq!(
+            [REL_TIGHT, REL_CONFUSION, DIFF_STEP_FINE],
+            [1e-10, 1e-7, 1e-7]
+        );
         assert_eq!(
             [POINT_DEFAULT, REL_POINT, ANGULAR_POINT, DIFF_STEP],
             [1e-6; 4]
@@ -345,5 +397,13 @@ mod tests {
         assert_eq!(k.tolerances().point, 2e-6);
         // (the process's default again for the other tests)
         k.set_tolerances(Tolerances::default()).unwrap();
+    }
+
+    #[test]
+    fn fit_caps_grow_with_the_part_and_a_fit_s_is_ten_times_an_exact_one_s() {
+        for size in [0.5, 10.0, 1000.0] {
+            assert!(fit_cap(size) >= LOOP_GAP && fit_cap(size) < fit_cap(2.0 * size));
+            assert!((fit_cap_fitted(size) / fit_cap(size) - 10.0).abs() < 1e-12);
+        }
     }
 }

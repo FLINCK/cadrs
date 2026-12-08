@@ -18,7 +18,7 @@ const SNAP_GRAZING: f64 = 1e-4;
 
 /// The sine of the angle at or below which two surfaces graze: within the point tolerance of
 /// each other for a tenth of a millimetre either side of where they cross.
-const TANGENT: f64 = 1e-6;
+const TANGENT: f64 = tol::ANGULAR_POINT;
 
 /// How far apart two faces may lie all over and be moved onto one surface whether they cross or
 /// not, mm: twice the point tolerance, past the gaps the boolean reads one way here and the
@@ -33,6 +33,7 @@ const MOST_MOVED: f64 = 10.0;
 
 /// Whether `s` and `t` are surfaces of one kind that might lie a hair apart, before any sampling.
 fn alike(s: &Surface, t: &Surface) -> bool {
+    // Axes within a milliradian.
     let parallel = |a: &V3, b: &V3| a.cross(b).norm() <= 1e-3;
     match (s, t) {
         (Surface::Plane { f: p }, Surface::Plane { f: q }) => parallel(&p.z, &q.z),

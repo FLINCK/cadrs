@@ -140,6 +140,15 @@ pub const FUZZY_MAX: f64 = 1e-5;
 /// the runaway runs it stops spend 30 million and more over minutes.
 pub const DEFAULT_WORK_BUDGET: u64 = 20_000_000;
 
+/// The shortest boundary edge (mm) that counts as one face's edge lying on the other face's
+/// surface, for faces whose boxes are `size` across: a micron, less on a part under a millimetre.
+fn shortest_contact(size: f64) -> f64 {
+    1e-3 * tol::small(size)
+}
+
+/// The shortest parameter interval of an intersection curve kept as a piece.
+const SHORTEST_PIECE: f64 = 1e-10;
+
 impl Default for BoolOptions {
     fn default() -> Self {
         BoolOptions {
@@ -352,6 +361,7 @@ impl Pool {
             return i;
         }
         if super::env_flag!("CADRS_VERTEX_DEBUG") {
+            // Debug: coordinates just off a half-millimetre grid.
             let near_round = |x: f64| {
                 let r = (x * 2.0).round() / 2.0;
                 (x - r).abs() > 1e-11 && (x - r).abs() < 1e-5
@@ -656,6 +666,7 @@ fn refine_param(c: &Curve, t0: f64, t1: f64, p: &P3, t: f64) -> f64 {
     match c {
         Curve::Line { .. } | Curve::Circle { .. } => {
             let tc = c.closest(p, t0 - (t1 - t0), t1 + (t1 - t0));
+            // A closed-form foot far from the guess is another foot of the curve.
             if (tc - t).abs() < 1e-4 * (1.0 + t.abs()) {
                 tc.clamp(t0, t1)
             } else {
@@ -673,6 +684,7 @@ fn refine_param(c: &Curve, t0: f64, t1: f64, p: &P3, t: f64) -> f64 {
                     break;
                 }
                 let nx = (x - f / df).clamp(t0, t1);
+                // Converged to the double's resolution.
                 if (nx - x).abs() < 1e-16 * (1.0 + x.abs()) {
                     x = nx;
                     break;
@@ -794,7 +806,7 @@ fn tangent_along_shared_edge(
     // intersection finds along such an edge again.)
     let tangent_at = |f: &WFace, g: &WFace, p: &P3| {
         let ((fu, fv), (gu, gv)) = (f.surf.project(p, None), g.surf.project(p, None));
-        f.surf.normal(fu, fv).cross(&g.surf.normal(gu, gv)).norm() < 1e-3
+        f.surf.normal(fu, fv).cross(&g.surf.normal(gu, gv)).norm() < tol::TANGENT
     };
     // (`other`: the edges of `g`. An edge `g` doesn't have lies inside it or across it, so `g`
     // reaches both sides of it: where the surfaces then cross along the edges (a half circle
@@ -811,7 +823,7 @@ fn tangent_along_shared_edge(
                     && e.curve.longer_than(
                         e.t[0],
                         e.t[1],
-                        1e-3 * tol::small(f.bbox.diagonal().max(g.bbox.diagonal())),
+                        shortest_contact(f.bbox.diagonal().max(g.bbox.diagonal())),
                     )
                     && [0.25, 0.5, 0.75]
                         .iter()
@@ -1057,6 +1069,7 @@ fn carried_pcurve(
     }
     let mid = pc.point(0.5 * (t[0] + t[1]));
     let (u0, v0) = (mid.x, mid.y);
+    // The parameter step of the finite differences that make the affine map.
     let h = 1e-2;
     let on = |u: f64, v: f64, hint: Option<(f64, f64)>| {
         let (a, b) = to.project(&from.eval(u, v), hint);
@@ -1075,7 +1088,7 @@ fn carried_pcurve(
         t: V3::new(o.x, o.y, 0.0) - m * V3::new(u0, v0, 0.0),
     };
     let carried = pc.transformed(&map);
-    let near = 1e-9 * (1.0 + curve.point(t[0]).coords.norm());
+    let near = tol::REL * (1.0 + curve.point(t[0]).coords.norm());
     [0.0, 0.27, 0.5, 0.81, 1.0]
         .iter()
         .all(|f| {
@@ -1240,7 +1253,8 @@ fn arc_crossing(a: &Arc, y: f64, s0: f64, s1: f64, on: Level) -> Option<f64> {
         let (t0, t1) = (t_of(s0), t_of(s1));
         if let Some(t) = level_crossing(surf, curve, y, t0.min(t1), t0.max(t1)) {
             let q = a.pc.point(t);
-            if (q.y - y).abs() <= 1e-7 * (1.0 + y.abs()) {
+            // The p-curve's v at the crossing matches to a part in 10⁷.
+            if (q.y - y).abs() <= tol::REL_CONFUSION * (1.0 + y.abs()) {
                 return Some(q.x);
             }
         }
@@ -1313,7 +1327,8 @@ impl<'a> Scan<'a> {
                 ub = (ub.0.min(q.x), ub.1.max(q.x));
             }
         }
-        if !vb.0.is_finite() || vb.1 - vb.0 < 1e-14 {
+        // A face of no extent in v.
+        if !vb.0.is_finite() || vb.1 - vb.0 < tol::EXACT {
             return None;
         }
         let (su, sv) = (
@@ -1444,6 +1459,7 @@ pub fn boolean_bodies_with(a: &Body, b: &Body, op: BoolOp, opts: BoolOptions) ->
         c[2] - c0[2],
         c[3] - c0[3],
         c[4] - c0[4],
+        // (Nanoseconds to milliseconds.)
         (c[5] - c0[5]) as f64 * 1e-6
     );
     r
@@ -2379,7 +2395,7 @@ fn near_coincident_tolerances(a: &Body, b: &Body, tol: f64, fuzzy: f64) -> Optio
         for (fb, (pb, xb)) in bb.iter().enumerate() {
             let size = xa.diagonal().max(xb.diagonal());
             // (Within the fuzzy value, with half again for the faces' own deviations.)
-            let ctol = (size * 1e-7).max(1.5 * fuzzy);
+            let ctol = (size * tol::REL_CONFUSION).max(1.5 * fuzzy);
             if ctol <= tol || !xa.grow(ctol).overlaps(&xb.grow(ctol)) {
                 continue;
             }
@@ -3133,7 +3149,7 @@ pub(crate) fn flush_cavity(a: &Body, c: &Body) -> Option<BoolOut> {
         _ => None,
     };
     let size = a.bbox().diagonal().max(tol::point());
-    let near = 1e-9 * (size + a.bbox().center().coords.norm());
+    let near = tol::REL * (size + a.bbox().center().coords.norm());
     // The one face pair on one plane, facing the same way.
     let mut pair = None;
     for fc in 0..c.faces.len() {
@@ -3144,7 +3160,7 @@ pub(crate) fn flush_cavity(a: &Body, c: &Body) -> Option<BoolOut> {
             let Some((oa, na)) = outward(a, fa) else {
                 continue;
             };
-            if (na - nc).norm() <= 1e-12 && (oc - oa).dot(&na).abs() <= near {
+            if (na - nc).norm() <= tol::ANGULAR_FINE && (oc - oa).dot(&na).abs() <= near {
                 if pair.is_some() {
                     return None;
                 }
@@ -3166,7 +3182,7 @@ pub(crate) fn flush_cavity(a: &Body, c: &Body) -> Option<BoolOut> {
     if !super::classify::locally_convex(a) {
         return None;
     }
-    let tol = 1e-7 * (1.0 + size);
+    let tol = tol::REL_CONFUSION * (1.0 + size);
     let off_plane = |p: &P3| (p - oa).dot(&na).abs() > tol;
     let inside = |p: &P3| cl.classify(p, tol) == crate::PointClass::Inside;
     if c.verts.iter().any(|v| off_plane(&v.p) && !inside(&v.p)) {
@@ -3321,11 +3337,11 @@ pub(crate) fn through_cut(a: &Body, c: &Body) -> Option<BoolOut> {
         .diagonal()
         .max(c.bbox().diagonal())
         .max(tol::point());
-    let near = 1e-9 * (size + a.bbox().center().coords.norm());
+    let near = tol::REL * (size + a.bbox().center().coords.norm());
     // The faces of `a` near `c`: exactly two planes square to the axis.
     let cb = c.bbox();
     let close: Vec<usize> = (0..a.faces.len())
-        .filter(|&f| boxes_meet(&a.face_bbox(f), &cb, 1e-7 * size))
+        .filter(|&f| boxes_meet(&a.face_bbox(f), &cb, tol::REL_CONFUSION * size))
         .collect();
     let [f0, f1] = close[..] else {
         return None;
@@ -3335,7 +3351,7 @@ pub(crate) fn through_cut(a: &Body, c: &Body) -> Option<BoolOut> {
             return None;
         };
         let n = pf.x.cross(&pf.y).normalize() * if a.faces[f].sense { 1.0 } else { -1.0 };
-        (n.dot(&z).abs() >= 1.0 - 1e-12).then_some((pf.o, n))
+        (n.dot(&z).abs() >= 1.0 - tol::ANGULAR_FINE).then_some((pf.o, n))
     };
     let ((p0, n0), (p1, n1)) = (plane(f0)?, plane(f1)?);
     let cross = |p: P3, n: V3| (p - o).dot(&n) / z.dot(&n);
@@ -3412,7 +3428,7 @@ pub(crate) fn through_cut(a: &Body, c: &Body) -> Option<BoolOut> {
                 let n = pf.x.cross(&pf.y).normalize() * if f.sense { 1.0 } else { -1.0 };
                 let fa = if n.dot(&z) > 0.0 { hi } else { lo };
                 let (pa, na) = if fa == f0 { (p0, n0) } else { (p1, n1) };
-                if (n - na).norm() > 1e-9 || (pf.o - pa).dot(&na).abs() > 1e3 * near {
+                if (n - na).norm() > tol::ANGULAR || (pf.o - pa).dot(&na).abs() > 1e3 * near {
                     return None;
                 }
                 pairs.push((fa, fi));
@@ -3514,6 +3530,7 @@ fn snap_to(a: &mut Body, b: &Body, tol: f64) -> bool {
         return false;
     }
     // (`b`'s box once: it is not kept here, and each of its curved faces is trimmed for it.)
+    // A micron's margin, less on a small part.
     let grow = 1e-3 * tol::small(b.bbox().diagonal());
     let targets: Vec<(usize, Bbox)> = b
         .faces
@@ -3829,6 +3846,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
         }
     }
     // 2b. Edge–edge intersections (A × B).
+    let first_new_vertex = pool.verts.len();
     // Pairs of edges that touch along a stretch from a vertex they share (each way round, with
     // the vertex): one contact, at the vertex.
     let mut one_contact: Vec<(usize, usize, usize)> = Vec::new();
@@ -3970,6 +3988,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                 .collect();
             let ed = &pool.edges[e];
             let q = P3::new(at[0], at[1], at[2]);
+            // Debug: an end within a micron of the asked point.
             if [ed.t[0], ed.t[1]]
                 .iter()
                 .any(|&t| (ed.curve.point(t) - q).norm() < 1e-3)
@@ -4237,7 +4256,8 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                         let along = || {
                             let (u, v) = surf.project(&p, None);
                             let d = ed.curve.tangent(t);
-                            d.norm() == 0.0 || (d.normalize().dot(&surf.normal(u, v))).abs() < 1e-9
+                            d.norm() == 0.0
+                                || (d.normalize().dot(&surf.normal(u, v))).abs() < tol::ANGULAR
                         };
                         (pool.verts[w] - p).norm() <= et.max(run_tol) * 1e5 && {
                             let (a, b) = (side(t - h), side(t + h));
@@ -4349,6 +4369,27 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
         }
         if !face_pts[fi].contains(&v) {
             face_pts[fi].push(v);
+        }
+    }
+    // The vertices 2b and 2c placed split every edge they lie on, as 2a's do: an edge running
+    // along one split where it meets another edge or a face (a hole's rim and the rim of the disc
+    // filling it, the disc's split where it touches the rim the hole is tangent to) then shares
+    // its pieces.
+    for v in first_new_vertex..pool.verts.len() {
+        let p = pool.verts[v];
+        for e in 0..ne {
+            let ed = &pool.edges[e];
+            let tol = run_tol.max(pool.vtols[v]).max(ed.tol);
+            if ed.degenerate
+                || ed.v.contains(&v)
+                || ed.splits.iter().any(|s| s.1 == v)
+                || !ebox[e].grow(tol).contains(&p)
+            {
+                continue;
+            }
+            if let Some(t) = on_curve(&ed.curve, ed.t[0], ed.t[1], &p, tol) {
+                pool.split(e, t, v);
+            }
         }
     }
     // Vertices on each face's boundary (with the split points).
@@ -4593,7 +4634,10 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
             )
         };
         let near_edges = |f: usize, p: &P3| {
-            let tol = (run_tol * 100.0).max(faces[f].tol * 10.0).max(1e-6);
+            // (The floor for a run at a merge distance far below the default.)
+            let tol = (run_tol * 100.0)
+                .max(faces[f].tol * 10.0)
+                .max(tol::POINT_DEFAULT);
             face_edges[f].iter().any(|&e| {
                 let ed = &pool.edges[e];
                 on_curve(
@@ -4648,7 +4692,8 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                 grown(fa),
                 &faces[fb].surf,
                 grown(fb),
-                &trace_box(fa, fb).grow(1e-3 * faces[fa].bbox.diagonal().max(1e-9)),
+                // (Slack for curves running along the box's boundary.)
+                &trace_box(fa, fb).grow(1e-3 * faces[fa].bbox.diagonal().max(tol::ROUNDOFF)),
                 run_tol,
             );
             // (A trace that finds fewer curves lost one, not mended it: a patch's face cut
@@ -4685,7 +4730,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
         // blend tool's strip ending on the face it blends, a wall through a tube's axis), is
         // imprinted exactly by the edge stages: the curve the intersection finds along it
         // again, inexactly, goes.
-        let near = (run_tol * 10.0).max(1e-7 * ob.diagonal());
+        let near = (run_tol * 10.0).max(tol::REL_CONFUSION * ob.diagonal());
         let along = |ic: &ssi::IntCurve| {
             let pts: Vec<P3> = (0..=8)
                 .map(|k| ic.c.point(ic.t0 + (ic.t1 - ic.t0) * k as f64 / 8.0))
@@ -4743,12 +4788,14 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
             .collect();
         // Whether a boundary edge of either face lies on the other's surface.
         let edge_on_other = {
+            let shortest =
+                shortest_contact(faces[fa].bbox.diagonal().max(faces[fb].bbox.diagonal()));
             let lies = |edges: &[usize], g: &WFace, bound: Option<&SurfaceBound>| {
                 edges.iter().any(|&x| {
                     let e = &pool.edges[x];
                     !e.degenerate
                         && e.curve
-                            .longer_than(e.t[0].min(e.t[1]), e.t[0].max(e.t[1]), 1e-3)
+                            .longer_than(e.t[0].min(e.t[1]), e.t[0].max(e.t[1]), shortest)
                         && edge_on_bounded(e, &g.surf, bound, 0.0, pool.tol)
                 })
             };
@@ -5094,8 +5141,9 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                                 for _ in 0..40 {
                                     let t2 = ic.c.closest(&ed.curve.point(s), a0, a1);
                                     let s2 = ed.curve.closest(&ic.c.point(t2), lo2, hi2);
-                                    let done = (t2 - tc).abs() < 1e-15 * (1.0 + tc.abs())
-                                        && (s2 - s).abs() < 1e-15 * (1.0 + s.abs());
+                                    // Converged to the double's resolution.
+                                    let done = (t2 - tc).abs() < tol::STALL * (1.0 + tc.abs())
+                                        && (s2 - s).abs() < tol::STALL * (1.0 + s.abs());
                                     tc = t2;
                                     s = s2;
                                     if done {
@@ -5310,14 +5358,14 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                         } else {
                             (ps[0].0 + (ic.t1 - ic.t0), ps[0].1)
                         };
-                        if tb - ta > 1e-10 {
+                        if tb - ta > SHORTEST_PIECE {
                             ivs.push((ta, tb, Some(va), Some(vb)));
                         }
                     }
                 }
             } else {
                 for w in ps.windows(2) {
-                    if w[1].0 - w[0].0 > 1e-10 {
+                    if w[1].0 - w[0].0 > SHORTEST_PIECE {
                         ivs.push((w[0].0, w[1].0, Some(w[0].1), Some(w[1].1)));
                     }
                 }
@@ -5373,7 +5421,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                 let tangent_at = |p: &P3| {
                     let (sa, sb) = (&faces[fa].surf, &faces[fb].surf);
                     let ((ua, va_), (ub, vb_)) = (sa.project(p, None), sb.project(p, None));
-                    sa.normal(ua, va_).cross(&sb.normal(ub, vb_)).norm() < 1e-3
+                    sa.normal(ua, va_).cross(&sb.normal(ub, vb_)).norm() < tol::TANGENT
                 };
                 // (Also where they cross along it, the edge lying on the other surface: the edge
                 // stages imprint it.)
@@ -5573,6 +5621,42 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
             body: out,
             from: Vec::new(),
         });
+    }
+    // Two vertices an edge is split at side by side, within tolerance of each other, are one: a
+    // body touching itself at a point has a vertex there for each side, and an edge of the
+    // other body through the point would get a piece of no length between them.
+    let mut same: Vec<usize> = (0..pool.verts.len()).collect();
+    let find = |same: &[usize], mut v: usize| {
+        while same[v] != v {
+            v = same[v];
+        }
+        v
+    };
+    for ed in pool.edges.iter().filter(|ed| !ed.splits.is_empty()) {
+        let mut bounds = vec![(ed.t[0], ed.v[0])];
+        bounds.extend(&ed.splits);
+        bounds.push((ed.t[1], ed.v[1]));
+        bounds.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for w in bounds.windows(2) {
+            let (a, b) = (find(&same, w[0].1), find(&same, w[1].1));
+            let tol = run_tol.max(pool.vtols[a]).max(pool.vtols[b]);
+            if a != b && (pool.verts[a] - pool.verts[b]).norm() <= tol {
+                same[a.max(b)] = a.min(b);
+            }
+        }
+    }
+    if (0..same.len()).any(|v| same[v] != v) {
+        for ed in &mut pool.edges {
+            ed.v = ed.v.map(|v| find(&same, v));
+            let mut splits = Vec::new();
+            for &(t, v) in &ed.splits {
+                let v = find(&same, v);
+                if !ed.v.contains(&v) && !splits.iter().any(|s: &(f64, usize)| s.1 == v) {
+                    splits.push((t, v));
+                }
+            }
+            ed.splits = splits;
+        }
     }
     // Pieces of the split edges.
     let mut pieces: Vec<Vec<usize>> = Vec::with_capacity(pool.edges.len());
@@ -6394,6 +6478,8 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
     }
     let mut from: Vec<Vec<(usize, usize)>> = from.into_iter().map(|x| vec![x]).collect();
     if !imprinting && merge_coplanar {
+        // Twins first: faces on one surface meeting along two such edges share neither yet.
+        join_twin_edges(&mut out);
         from = super::unify::unify_boolean(&mut out, from, flush);
     }
     prof.mark("assemble");
@@ -6468,7 +6554,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
     if splitting {
         return Ok(BoolOut { body: out, from });
     }
-    assemble_shells(&mut out)?;
+    assemble_shells_at(&mut out, None, run_tol)?;
     prof.mark("shells");
     touch_voids(&mut out, run_tol * 10.0);
     prof.mark("voids");
@@ -7083,7 +7169,20 @@ fn join_twin_edges(b: &mut Body) {
             }
         }
     }
-    // The edges used once, by their (sorted) vertices.
+    // The edges used once, by their (sorted) vertices. A whole circle that is a loop by itself
+    // shares its vertex with no neighbour, so it goes by the first vertex where its own is: a
+    // hole's rim tangent to the body's outline has a vertex of its own beside the outline's, and
+    // the rim of the disc filling the hole met the other.
+    let lone_circle = |e: usize, u: &[(usize, usize, usize)]| {
+        let edge = &b.edges[e];
+        edge.v[0] == edge.v[1] && u.len() == 1 && b.faces[u[0].0].loops[u[0].1].len() == 1
+    };
+    let at = |v: usize| {
+        let tol = b.verts[v].tol.max(super::tol::point());
+        (0..=v)
+            .find(|&w| (b.verts[w].p - b.verts[v].p).norm() <= tol)
+            .unwrap_or(v)
+    };
     let mut by_ends: HashMap<[usize; 2], Vec<usize>> = HashMap::default();
     for (e, u) in uses.iter().enumerate() {
         let edge = &b.edges[e];
@@ -7091,6 +7190,9 @@ fn join_twin_edges(b: &mut Body) {
             let mut v = edge.v;
             v.sort_unstable();
             by_ends.entry(v).or_default().push(e);
+        } else if !edge.degenerate && lone_circle(e, u) {
+            let v = at(edge.v[0]);
+            by_ends.entry([v, v]).or_default().push(e);
         }
     }
     // The same points: `y` passes within tolerance of `x`'s points along it.
@@ -7116,8 +7218,15 @@ fn join_twin_edges(b: &mut Body) {
                     continue;
                 }
                 let (ea, ec) = (&b.edges[a], &b.edges[c]);
-                // Along `a`, which way the face using `c` runs.
-                let along = (ea.v == ec.v) == b.faces[fc].loops[lc][ic].fwd;
+                // Along `a`, which way the face using `c` runs (two circles: by their tangents).
+                let same_way = if ea.v[0] == ea.v[1] {
+                    let ta = ea.t[0] + 0.5 * (ea.t[1] - ea.t[0]);
+                    let tc = ec.curve.closest(&ea.point(ta), ec.t[0], ec.t[1]);
+                    ea.curve.tangent(ta).dot(&ec.curve.tangent(tc)) > 0.0
+                } else {
+                    ea.v == ec.v
+                };
+                let along = same_way == b.faces[fc].loops[lc][ic].fwd;
                 let a_fwd = b.faces[fa].loops[la][ia].fwd;
                 if along != a_fwd && same(ea, ec) {
                     taken[i] = true;
@@ -7335,11 +7444,17 @@ pub fn assemble_shells(b: &mut Body) -> Result<()> {
 /// ([`super::mass::faces_volume_terms`]): a shell's volume, which tells an outer shell from a
 /// void, is then their sum and not integrated again.
 pub(crate) fn assemble_shells_with(b: &mut Body, terms: Option<&[f64]>) -> Result<()> {
+    assemble_shells_at(b, terms, tol::point())
+}
+
+/// [`assemble_shells_with`] for a body a run merged at `merge` (mm): its open edges split and
+/// its slivers dropped within that, not the default merge distance.
+fn assemble_shells_at(b: &mut Body, terms: Option<&[f64]>, merge: f64) -> Result<()> {
     join_twin_edges(b);
-    if split_at_open_vertices(b) {
+    if split_at_open_vertices(b, merge) {
         join_twin_edges(b);
     }
-    drop_open_slivers(b);
+    drop_open_slivers(b, merge);
     // (By springrep's rules a contact stays: the pieces touching along an edge are one shell
     // through it, the edge used by four faces, and those touching at a vertex are joined below.)
     let springrep = super::tol::rules() == super::tol::KernelRules::Springrep;
@@ -7612,7 +7727,10 @@ fn shell_points_out(b: &Body, faces: &[usize], polys: &[Vec<Vec<P2>>]) -> Option
         let (t1, t2) = (any_perpendicular(&n), n.cross(&any_perpendicular(&n)));
         for d in [n, (n + t1 * 0.3).normalize(), (n + t2 * 0.3).normalize()] {
             let hits = classify::ray_hits_among(b, polys, faces, Some(&boxes), &p, &d);
-            let k = hits.iter().filter(|(t, _, _)| *t > 1e-7 * size).count();
+            let k = hits
+                .iter()
+                .filter(|(t, _, _)| *t > tol::REL_CONFUSION * size)
+                .count();
             if k % 2 == 0 {
                 out += 1;
             } else {
@@ -7850,7 +7968,8 @@ fn union_copies(
         class: usize,
     }
     let same = |a: &Affine, b: &Affine| {
-        let near = |x: f64, y: f64| (x - y).abs() <= 1e-10 * (1.0 + x.abs());
+        // Placements equal to rounding.
+        let near = |x: f64, y: f64| (x - y).abs() <= tol::REL_TIGHT * (1.0 + x.abs());
         a.m.iter().zip(b.m.iter()).all(|(x, y)| near(*x, *y))
             && a.t.iter().zip(b.t.iter()).all(|(x, y)| near(*x, *y))
     };
@@ -8175,7 +8294,7 @@ fn boolean_opts(
 /// (within its other ends): where one side of a seam was cut at a point and the other wasn't
 /// (a rounded corner's sphere against the cylinders and planes beside it), so the pieces pair
 /// with the other side's edges. Whether any was split.
-fn split_at_open_vertices(b: &mut Body) -> bool {
+fn split_at_open_vertices(b: &mut Body, merge: f64) -> bool {
     let mut count = vec![0usize; b.edges.len()];
     for f in &b.faces {
         for l in &f.loops {
@@ -8204,10 +8323,10 @@ fn split_at_open_vertices(b: &mut Body) -> bool {
                 continue;
             }
             let p = b.verts[w].p;
-            let tol = ed.tol.max(b.verts[w].tol).max(super::tol::point());
+            let tol = ed.tol.max(b.verts[w].tol).max(merge);
             let t = ed.curve.closest(&p, ed.t[0], ed.t[1]);
-            if t > ed.t[0] + 1e-6 * span
-                && t < ed.t[1] - 1e-6 * span
+            if t > ed.t[0] + tol::REL_POINT * span
+                && t < ed.t[1] - tol::REL_POINT * span
                 && (ed.point(t) - p).norm() <= tol
             {
                 splits.push((e, t, w));
@@ -8226,10 +8345,10 @@ fn split_at_open_vertices(b: &mut Body) -> bool {
 }
 
 /// Takes out of the face loops an edge used by one side only whose ends (and middle) are
-/// within a millionth of a millimetre: a sliver a split leaves at a near-tangent crossing,
+/// within `merge` (or its own tolerance): a sliver a split leaves at a near-tangent crossing,
 /// which the faces either side don't share, and no gap. (Its neighbours in the loop then meet
 /// within that distance.)
-fn drop_open_slivers(b: &mut Body) {
+fn drop_open_slivers(b: &mut Body, merge: f64) {
     let mut uses: HashMap<usize, i32> = HashMap::default();
     for f in &b.faces {
         for l in &f.loops {
@@ -8242,11 +8361,12 @@ fn drop_open_slivers(b: &mut Body) {
         .iter()
         .filter(|&(&e, &u)| {
             let ed = &b.edges[e];
+            let tol = ed.tol.max(merge);
             u != 0
                 && !ed.degenerate
-                && (ed.curve.point(ed.t[0]) - ed.curve.point(ed.t[1])).norm() < 1e-6
+                && (ed.curve.point(ed.t[0]) - ed.curve.point(ed.t[1])).norm() < tol
                 && (ed.curve.point(0.5 * (ed.t[0] + ed.t[1])) - ed.curve.point(ed.t[0])).norm()
-                    < 1e-6
+                    < tol
         })
         .map(|(&e, _)| e)
         .collect();
@@ -8772,5 +8892,51 @@ mod tests {
         .unwrap()
         .body;
         assert_eq!(apart.faces.len(), 10);
+    }
+
+    /// A sliver edge shorter than a run's merge distance but longer than the default one is
+    /// dropped when the run merged at its own (a retry's), as the run took its ends as one point.
+    #[test]
+    fn slivers_are_dropped_at_the_run_s_merge_distance() {
+        let pts = [
+            P3::new(0.0, 0.0, 0.0),
+            P3::new(1.0, 0.0, 0.0),
+            P3::new(1.0, 5e-6, 0.0),
+            P3::new(0.0, 1.0, 0.0),
+        ];
+        let mut b = Body::default();
+        for p in pts {
+            b.verts.push(super::super::topo::Vertex {
+                p,
+                tol: tol::CONFUSION,
+            });
+        }
+        let mut lp = Vec::new();
+        for i in 0..4 {
+            let (curve, l) = Curve::line(pts[i], pts[(i + 1) % 4]);
+            b.edges.push(Edge {
+                curve: curve.clone(),
+                t: [0.0, l],
+                v: [i, (i + 1) % 4],
+                degenerate: false,
+                tol: tol::CONFUSION,
+            });
+            lp.push(Coedge {
+                edge: i,
+                fwd: true,
+                pc: curve,
+            });
+        }
+        b.faces.push(Face {
+            surf: Surface::Plane { f: Frame::world() },
+            sense: true,
+            loops: vec![lp],
+        });
+        let mut at_default = b.clone();
+        drop_open_slivers(&mut at_default, tol::point());
+        assert_eq!(at_default.faces[0].loops[0].len(), 4);
+        drop_open_slivers(&mut b, tol::Tolerances::default().retries[0]);
+        assert_eq!(b.faces[0].loops[0].len(), 3);
+        assert!(b.faces[0].loops[0].iter().all(|c| c.edge != 1));
     }
 }
