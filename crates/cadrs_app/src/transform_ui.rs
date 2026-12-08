@@ -150,6 +150,18 @@ pub fn pick(world: &mut World, kind: &mut FeatureKind, field: AppliedField, pick
                     Pick::Feature(f) => Some(f),
                     p => p.sketch(),
                 };
+                // (Its own moved copy clicked in the view is the sketch it was made of.)
+                let own = world
+                    .get_resource::<crate::applied::AppliedSession>()
+                    .map(|s| s.feature);
+                let sketch = sketch.map(|s| {
+                    let of = |src: &&cadrs_core::FeatureId| {
+                        own.is_some_and(|t| {
+                            cadrs_core::transform::transformed_sketch(t, **src) == s
+                        })
+                    };
+                    x.sketches.iter().find(of).copied().unwrap_or(s)
+                });
                 match sketch.filter(|s| sketch_name(&features, cache, *s).is_some()) {
                     Some(s) => toggle(&mut x.sketches, s),
                     None => return false,

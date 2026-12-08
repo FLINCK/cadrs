@@ -139,6 +139,16 @@ fn mapped_sketch(id: FeatureId, f: &Feature, map: &Map) -> Result<Feature, Strin
 fn scale_sketch(g: &mut cadrs_sketch::Sketch, k: f64) -> Result<(), String> {
     use cadrs_sketch::ImprintShape;
     cadrs_sketch::edit::scale(g, cadrs_sketch::Vec2::ZERO, k)?;
+    // (The sketch's own Scale leaves these to the Offset dimension, which nothing solves here.)
+    for c in g.curves.values_mut() {
+        if let cadrs_sketch::CurveKind::EllipseOffset {
+            minor, distance, ..
+        } = &mut c.kind
+        {
+            *minor *= k;
+            *distance *= k;
+        }
+    }
     for i in &mut g.imprint {
         i.shape = match i.shape {
             ImprintShape::Line(a, b) => ImprintShape::Line(a * k, b * k),

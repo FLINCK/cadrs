@@ -25,6 +25,15 @@ Scenario(
         ExpectText("transform-parts-field", "Sketch 1"),
         ExpectValue("errors", 0.0),
         Screenshot("01-transform-dialog-sketch"),
+        // The moved copy clicked in the view is Sketch 1: it leaves the field; its row puts it
+        // back.
+        Click(xyz(30, 0, 30)),
+        Wait(10),
+        ExpectText("transform-parts-field", "Parts to transform"),
+        Click(ui("feature-sketch-1")),
+        Wait(10),
+        ExpectText("transform-parts-field", "Sketch 1"),
+        ExpectValue("errors", 0.0),
         Click(ui("transform-dialog-accept")),
         WaitFor("feature-transform-1"),
         Wait(10),

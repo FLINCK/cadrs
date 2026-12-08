@@ -1270,13 +1270,7 @@ fn connector_plane(world: &mut World, connector: FeatureId) -> Option<PlaneRef> 
         .features();
     let at = |id: FeatureId| features.iter().position(|f| f.id == id);
     if at(connector)? > at(s.feature)? {
-        let theme = world.resource::<Theme>().clone();
-        cadrs_ui::show_toast_for(
-            &mut world.commands(),
-            &theme,
-            tr("sketch-connector-below"),
-            RESTORE_TOAST_SECONDS,
-        );
+        connector_below_toast(world);
         return None;
     }
     let frame = *world
@@ -1389,6 +1383,17 @@ fn sync_connector_button(
     }
 }
 
+/// Says that a connector for the sketch plane has to come above the sketch.
+fn connector_below_toast(world: &mut World) {
+    let theme = world.resource::<Theme>().clone();
+    cadrs_ui::show_toast_for(
+        &mut world.commands(),
+        &theme,
+        tr("sketch-connector-below"),
+        RESTORE_TOAST_SECONDS,
+    );
+}
+
 /// Puts the sketch on the mate connector `pick` stands for (#616): a Mate connector feature
 /// clicked, else a new one above the sketch at the implicit connector of what was clicked.
 /// False when the pick stands for no connector.
@@ -1435,6 +1440,7 @@ fn set_connector_plane(world: &mut World, pick: Pick) -> bool {
                 .parent()
                 .is_some_and(|f| features.iter().position(|x| x.id == f) >= at)
             {
+                connector_below_toast(world);
                 return true;
             }
             let cache = world.resource::<crate::parts::PartCache>();
@@ -2086,6 +2092,11 @@ fn sync_session(doc: Option<Res<ActiveDocument>>, session: Option<ResMut<SketchS
     if s.waiting_for_plane != waiting {
         s.waiting_for_plane = waiting;
         s.prompted = false;
+    }
+    // (An undo gave the plane back: the mate connector button is off again, #616.)
+    if !waiting && (s.connector_pick || s.replaced_plane.is_some()) {
+        s.connector_pick = false;
+        s.replaced_plane = None;
     }
 }
 

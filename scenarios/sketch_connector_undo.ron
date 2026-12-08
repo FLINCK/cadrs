@@ -37,6 +37,12 @@ Scenario(
         Wait(5),
         ExpectText("sketch-plane-field", "Mate connector 1"),
         ExpectValue("features", 4.0),
+        // The button's letting go undone: the button is off, and the next click turns it on.
+        Click(ui("sketch-mate-connector")),
+        Wait(5),
+        Key("Ctrl+Z"),
+        Wait(10),
+        ExpectText("sketch-plane-field", "Mate connector 1"),
         // A plane picked with the button on is taken as a plane; the connector goes.
         Click(ui("sketch-mate-connector")),
         Click(ui("feature-top")),
