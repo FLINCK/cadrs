@@ -12,7 +12,8 @@
 //! surfaces `PLANE`, `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE`, `SPHERICAL_SURFACE`,
 //! `TOROIDAL_SURFACE` (and `DEGENERATE_TOROIDAL_SURFACE`), `SURFACE_OF_REVOLUTION`,
 //! `SURFACE_OF_LINEAR_EXTRUSION`, `B_SPLINE_SURFACE_WITH_KNOTS` (and rational, Bézier, uniform
-//! forms), `RECTANGULAR_TRIMMED_SURFACE` (its basis). Lengths are converted to mm and angles
+//! forms), `RECTANGULAR_TRIMMED_SURFACE` (its basis), `OFFSET_SURFACE` (its basis moved along
+//! its normal). Lengths are converted to mm and angles
 //! to radians from the representation context's units (`SI_UNIT` with a prefix, or a
 //! `CONVERSION_BASED_UNIT` such as INCH or DEGREE).
 //!
@@ -1089,6 +1090,14 @@ impl<'a> Geo<'a> {
             | "QUASI_UNIFORM_SURFACE" => Surface::Nurbs(Arc::new(self.bspline_surface(r)?)),
             "RECTANGULAR_TRIMMED_SURFACE" | "CURVE_BOUNDED_SURFACE" => {
                 self.surface_at(self.rf(ps, 1)?, depth + 1)?
+            }
+            // The basis moved along its own normal (the file's `self_intersect` flag says
+            // nothing the offset doesn't).
+            "OFFSET_SURFACE" => {
+                let basis = self.surface_at(self.rf(ps, 1)?, depth + 1)?;
+                let d = self.num(ps, 2)? * self.ls;
+                super::offset::sharp::offset_surface(&basis, true, d)
+                    .ok_or_else(|| format!("#{id}: an offset surface past its basis's curvature"))?
             }
             k => return Err(format!("#{id}: unsupported surface {k}")),
         })

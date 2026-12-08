@@ -213,3 +213,40 @@ fn step_edge_along_part_of_a_spline_is_written_as_that_part() {
     );
     assert!((got.surface_area - want.surface_area).abs() < 1e-9 * want.surface_area);
 }
+
+/// A cylinder's wall written as the offset of a narrower cylinder (as CATIA and NX write
+/// thickened walls) reads as the wall.
+#[test]
+fn step_reads_an_offset_surface() {
+    use cadrs_kernel::native::NativeKernel;
+    let mut k = NativeKernel::new();
+    let rod = k
+        .primitive(&Primitive::cylinder(
+            nalgebra::Point3::origin(),
+            nalgebra::Vector3::z(),
+            5.0,
+            12.0,
+        ))
+        .unwrap()
+        .first()
+        .unwrap();
+    let want = k.mass_properties(rod).unwrap().volume;
+    let file = String::from_utf8(k.export_step(&[rod]).unwrap()).unwrap();
+    let at = file.find("CYLINDRICAL_SURFACE(").unwrap();
+    let start = file[..at].rfind('#').unwrap();
+    let end = at + file[at..].find(';').unwrap();
+    let record = &file[at..end];
+    let axis = record.split(',').nth(1).unwrap();
+    let id = &file[start..at].trim_end_matches('=');
+    let narrow = format!("#999001=CYLINDRICAL_SURFACE('',{axis},4.);\n");
+    let offset = format!("{id}=OFFSET_SURFACE('',#999001,1.,.F.)");
+    let edited = format!("{}{narrow}{offset}{}", &file[..start], &file[end..]);
+    assert!(
+        edited.contains("OFFSET_SURFACE") && edited.matches("CYLINDRICAL_SURFACE").count() == 1
+    );
+    let read = k.import_step(edited.as_bytes()).unwrap();
+    assert_eq!(read.len(), 1);
+    assert!(k.get(read[0]).unwrap().check().is_empty());
+    let got = k.mass_properties(read[0]).unwrap().volume;
+    assert!((got - want).abs() < 1e-9 * want, "{got} vs {want}");
+}

@@ -131,6 +131,9 @@ pub struct Intersection {
 /// Counters of the branch search (for tests and profiling).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Stats {
+    /// A starting pair ran past [`PAIR_BUDGET`]: the rest of it was searched coarsely, and a
+    /// small loop there may be missing.
+    pub truncated: bool,
     pub pairs: usize,
     pub seeds: usize,
     pub touches: usize,
@@ -1969,6 +1972,7 @@ pub fn intersect_stats(
     let mut coin: Vec<UvBox> = Vec::new();
     for f in found {
         stats.pairs += f.pairs;
+        stats.truncated |= f.pairs > PAIR_BUDGET;
         seeds.extend(f.seeds);
         touches.extend(f.touches);
         coin.extend(f.coincident);
