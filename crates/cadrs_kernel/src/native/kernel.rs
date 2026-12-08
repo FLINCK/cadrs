@@ -1615,6 +1615,39 @@ fn solid_pieces(b: &Body) -> Vec<(Vec<usize>, Body)> {
         .collect()
 }
 
+/// `faces` of `b` in the groups that share edges, each in the order given, the groups in the
+/// order of their first faces.
+fn joined(b: &Body, faces: &[usize]) -> Vec<Vec<usize>> {
+    fn root(group: &mut [usize], mut k: usize) -> usize {
+        while group[k] != k {
+            group[k] = group[group[k]];
+            k = group[k];
+        }
+        k
+    }
+    let mut group: Vec<usize> = (0..faces.len()).collect();
+    let mut first: HashMap<usize, usize> = HashMap::default();
+    for (k, &f) in faces.iter().enumerate() {
+        for c in b.faces[f].loops.iter().flatten() {
+            let other = *first.entry(c.edge).or_insert(k);
+            let (a, z) = (root(&mut group, other), root(&mut group, k));
+            // (The lower index the root: a group's root is its first face.)
+            group[a.max(z)] = a.min(z);
+        }
+    }
+    let mut out: Vec<Vec<usize>> = Vec::new();
+    let mut at: HashMap<usize, usize> = HashMap::default();
+    for (k, &f) in faces.iter().enumerate() {
+        let r = root(&mut group, k);
+        let i = *at.entry(r).or_insert_with(|| {
+            out.push(Vec::new());
+            out.len() - 1
+        });
+        out[i].push(f);
+    }
+    out
+}
+
 /// The solid `faces` of `b` (a shell in no solid) bound, facing out, when they close one: each
 /// of their edges used twice, and the solid sound ([`Body::check`]).
 fn enclosed(b: &Body, faces: &[usize]) -> Option<Body> {
@@ -3252,9 +3285,25 @@ impl Kernel for NativeKernel {
             .enumerate()
             .filter(|(s, _)| !in_solid.contains(s))
         {
-            let piece = enclosed(&b, &shell.faces);
-            let piece = piece.unwrap_or_else(|| subset(&b, &shell.faces, false));
-            pieces.push((shell.faces.clone(), piece));
+            // Each closed lump of the shell a solid of its own (together their volumes' sum
+            // would face them, and one inside out pass); the rest stays one surface body.
+            let mut solid: std::collections::HashSet<usize> = Default::default();
+            for faces in joined(&b, &shell.faces) {
+                if let Some(piece) = enclosed(&b, &faces) {
+                    solid.extend(faces.iter().copied());
+                    pieces.push((faces, piece));
+                }
+            }
+            let open: Vec<usize> = shell
+                .faces
+                .iter()
+                .copied()
+                .filter(|f| !solid.contains(f))
+                .collect();
+            if !open.is_empty() {
+                let sheet = subset(&b, &open, false);
+                pieces.push((open, sheet));
+            }
         }
         self.split_pieces(body, &b, pieces)
     }
