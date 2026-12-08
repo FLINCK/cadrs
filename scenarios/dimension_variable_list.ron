@@ -71,7 +71,7 @@ Scenario(
         Key("Enter"),
         WaitFor("variable-dialog"),
         ExpectText("variable-name", "len"),
-        ExpectText("variable-value", "30 mm"),
+        ExpectText("variable-value", "20 mm"),
         Wait(3),
         Screenshot("07-new-variable-asked"),
         Type("25"),
