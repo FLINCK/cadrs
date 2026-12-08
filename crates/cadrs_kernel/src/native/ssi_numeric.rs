@@ -35,6 +35,9 @@ const TANGENT_SIN: f64 = 1e-7;
 /// (marched from) rather than a touching point (such a solve stops within the tolerance, so a
 /// point of a tangent curve has its normals a little apart). Below it, see [`crosses`].
 pub(super) const TRANSVERSAL_SIN: f64 = tol::TANGENT;
+/// The angle (radians) between a marching step's chord and the curve's tangent at either of
+/// its ends above which the step is taken again at half its length.
+const STRAY: f64 = 0.1;
 /// The angle (radians) by which two normal cones must clear each other to count as separated.
 const CONE_MARGIN: f64 = 1e-3;
 /// The size of a cell (a fraction of the region's) below which a pair isn't cut further.
@@ -1653,6 +1656,15 @@ fn march(ctx: &Ctx, seed: Pt, traced: &[(Traced, Bbox)]) -> Option<Traced> {
             let t_next = tangent(ctx, &next).map(|x| if x.dot(&t) < 0.0 { -x } else { x });
             let turn = t_next.map_or(0.0, |x| angle(&x, &t));
             if turn > 0.1 && h > h_min {
+                h = (h * 0.5).max(h_min);
+                continue;
+            }
+            // A step that landed on another branch alongside: an arc turning by no more than
+            // the above keeps its chord within half that of both its ends' tangents.
+            let chord = next.p - s.p;
+            let strayed = heading.is_some()
+                && (angle(&chord, &t) > STRAY || t_next.is_some_and(|x| angle(&chord, &x) > STRAY));
+            if strayed && h > h_min {
                 h = (h * 0.5).max(h_min);
                 continue;
             }

@@ -447,3 +447,260 @@ fn booleans_of_two_solids_keep_their_volumes_and_areas() {
         (!wrong.is_empty()).then(|| format!("{}\n  A: {said_a}\n  B: {said_b}", wrong.join("; ")))
     });
 }
+
+/// `made` turned by the matrix of `columns` and moved by `shift`, as [`placed`] prints its cases.
+fn placed_as(
+    k: &mut NativeKernel,
+    made: Primitive,
+    columns: [[f64; 3]; 3],
+    shift: [f64; 3],
+) -> BodyId {
+    let body = k.primitive(&made).unwrap().bodies[0];
+    k.transform_affine(body, Matrix3::from(columns), Vector3::from(shift))
+        .unwrap()
+        .bodies[0]
+}
+
+/// The union and the common part of `a` and `b` are valid solids whose volumes and areas sum to
+/// the two's.
+fn union_and_common_sum(k: &mut NativeKernel, a: BodyId, b: BodyId) {
+    let (va, sa) = measured(k, &[a]);
+    let (vb, sb) = measured(k, &[b]);
+    let mut op = |op: BoolOp| {
+        let made = k
+            .boolean(op, a, &[b])
+            .unwrap_or_else(|e| panic!("{op:?}: {e}"));
+        assert_eq!(meta_common::invalid(k, &made.bodies), None, "{op:?}");
+        measured(k, &made.bodies)
+    };
+    let (join, both) = (op(BoolOp::Union), op(BoolOp::Intersect));
+    assert!(!off(join.0 + both.0, va + vb), "volume {join:?} {both:?}");
+    assert!(!off(join.1 + both.1, sa + sb), "area {join:?} {both:?}");
+}
+
+/// A cylinder passing a cone's apex 0.002 mm off (seed 2's case 278 of 500): their curve
+/// turns within that gap, beyond the cone's small end.
+#[test]
+fn cylinder_past_a_cone_apex() {
+    let z = |h: f64| Point3::new(0.0, 0.0, -h / 2.0);
+    let mut k = NativeKernel::new();
+    let a = placed_as(
+        &mut k,
+        Primitive::cylinder(
+            z(8.760267040293092),
+            Vector3::z(),
+            2.26709183397418,
+            8.760267040293092,
+        ),
+        [
+            [
+                0.9940887950194681,
+                0.1082440432682922,
+                -0.008408014847394799,
+            ],
+            [
+                -0.10844686368715253,
+                0.9862893822327322,
+                -0.12438863393170499,
+            ],
+            [
+                -0.005171592903746562,
+                0.12456517005932133,
+                0.9921979505294951,
+            ],
+        ],
+        [0.4288783590457941, -0.765632619709634, 1.034168096788083],
+    );
+    let b = placed_as(
+        &mut k,
+        Primitive::cone(
+            z(7.169373840721184),
+            Vector3::z(),
+            2.546913796040145,
+            0.23441003939608196,
+            7.169373840721184,
+        ),
+        [
+            [0.946154168706689, 0.2882170720667809, 0.14738795204563498],
+            [
+                -0.2907720901834406,
+                0.9567823130399751,
+                -0.004381440884966333,
+            ],
+            [
+                -0.14228099173574627,
+                -0.03871078432591314,
+                0.9890690544990097,
+            ],
+        ],
+        [-0.9718867948279251, 1.0872839820284863, 1.4295728279576352],
+    );
+    union_and_common_sum(&mut k, a, b);
+}
+
+/// A cone whose apex lies 0.002 mm off another (seed 1's case 77 of 500): their curve turns
+/// there, where the first's rulings come together.
+#[test]
+fn cone_past_its_own_apex() {
+    let z = |h: f64| Point3::new(0.0, 0.0, -h / 2.0);
+    let mut k = NativeKernel::new();
+    let a = placed_as(
+        &mut k,
+        Primitive::cone(
+            z(8.014675129844992),
+            Vector3::z(),
+            2.5092431691269743,
+            0.0427221965717246,
+            8.014675129844992,
+        ),
+        [
+            [
+                -0.21840214797983204,
+                0.15316896181623318,
+                -0.963763337595871,
+            ],
+            [-0.8383352879345726, 0.4760575416633366, 0.265637275300583],
+            [0.4994941909186259, 0.8659725666333765, 0.024434956045580325],
+        ],
+        [0.3127510055534004, 1.3912234405794837, -0.9260887152798593],
+    );
+    let b = placed_as(
+        &mut k,
+        Primitive::cone(
+            z(9.137483272872286),
+            Vector3::z(),
+            2.9210561402949793,
+            1.598291392396791,
+            9.137483272872286,
+        ),
+        [
+            [0.276630655003158, 0.11691628353274902, 0.9538375455796515],
+            [
+                -0.9608556200039811,
+                0.017920869505397702,
+                0.2764693833735223,
+            ],
+            [
+                0.015230174630941395,
+                -0.9929800728519482,
+                0.11729712997192515,
+            ],
+        ],
+        [-0.25711122117261587, -0.20505417693951, 1.1296821432815363],
+    );
+    union_and_common_sum(&mut k, a, b);
+}
+
+/// A torus and a cone whose one curve comes back within 0.17 mm of itself (seed 1's case 378
+/// of 500): a march stepping 0.4 mm crossed to the stretch alongside.
+#[test]
+fn torus_and_cone_curve_passing_itself() {
+    let mut k = NativeKernel::new();
+    let a = placed_as(
+        &mut k,
+        Primitive::torus(
+            Point3::origin(),
+            Vector3::z(),
+            4.874322936926728,
+            1.930001580069962,
+        ),
+        [
+            [
+                -0.07050828193113964,
+                0.17626698160623377,
+                -0.9818138995627158,
+            ],
+            [-0.837969272199352, 0.5234899915929998, 0.1541613685449421],
+            [0.5411433091416794, 0.8335995320880338, 0.11079593437398322],
+        ],
+        [-0.6409106757666081, -0.9617469669270838, 0.6438920846635727],
+    );
+    let b = placed_as(
+        &mut k,
+        Primitive::cone(
+            Point3::new(0.0, 0.0, -4.945479121970404),
+            Vector3::z(),
+            3.9507231769279385,
+            1.6132297492914354,
+            9.890958243940808,
+        ),
+        [
+            [
+                -0.003203372119330583,
+                0.9996590636708259,
+                0.025913217242027664,
+            ],
+            [
+                -0.6251644122425132,
+                0.018223152072024296,
+                -0.7802803178307349,
+            ],
+            [
+                -0.7804865124219239,
+                -0.018699549441826224,
+                0.6248928954453993,
+            ],
+        ],
+        [1.1744239389875029, 0.9618116553202332, -1.0714208891687136],
+    );
+    union_and_common_sum(&mut k, a, b);
+}
+
+/// [`cylinder_past_a_cone_apex`] with the cone whole and the cylinder longer, so the curve's
+/// turn by the apex lies on both faces.
+#[test]
+fn cylinder_past_a_whole_cones_apex() {
+    let mut k = NativeKernel::new();
+    let a = placed_as(
+        &mut k,
+        Primitive::cylinder(
+            Point3::new(0.0, 0.0, -4.380133520146546),
+            Vector3::z(),
+            2.26709183397418,
+            11.0,
+        ),
+        [
+            [
+                0.9940887950194681,
+                0.1082440432682922,
+                -0.008408014847394799,
+            ],
+            [
+                -0.10844686368715253,
+                0.9862893822327322,
+                -0.12438863393170499,
+            ],
+            [
+                -0.005171592903746562,
+                0.12456517005932133,
+                0.9921979505294951,
+            ],
+        ],
+        [0.4288783590457941, -0.765632619709634, 1.034168096788083],
+    );
+    let b = placed_as(
+        &mut k,
+        Primitive::cone(
+            Point3::new(0.0, 0.0, -3.584686920360592),
+            Vector3::z(),
+            2.546913796040145,
+            0.0,
+            7.8961070188274824,
+        ),
+        [
+            [0.946154168706689, 0.2882170720667809, 0.14738795204563498],
+            [
+                -0.2907720901834406,
+                0.9567823130399751,
+                -0.004381440884966333,
+            ],
+            [
+                -0.14228099173574627,
+                -0.03871078432591314,
+                0.9890690544990097,
+            ],
+        ],
+        [-0.9718867948279251, 1.0872839820284863, 1.4295728279576352],
+    );
+    union_and_common_sum(&mut k, a, b);
+}
