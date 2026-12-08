@@ -20,7 +20,6 @@ crates/cadrs_kernel/
   src/native/          # the B-rep kernel (see "The native kernel" below)
   src/backend/mod.rs   # `backend::native::NativeKernel` (also `cadrs_kernel::DefaultKernel`)
   tests/conformance.rs # the conformance suite, 84 cases
-  tests/smlib_*.rs     # generated gate suites (see "Tests")
   tests/metamorphic_booleans.rs, stress_booleans.rs, fingerprint.rs # gates that need no reference kernel
   tests/fuzz_readers.rs # property tests: no input panics a reader or a B-spline constructor
   tests/exchange_corpus.rs # a public dataset's STEP and IGES files read and checked (needs the dataset)
@@ -362,7 +361,7 @@ results, or with `--static`, it falls back to reading the suites' source, which 
 - The generated suites run on a DRAW-style harness (`native::draw`) and the SMLib oracle's body
   writer (`native::oracle`): test code, built only for tests and with the `testkit` feature
   (the crate's own tests turn it on through a dev-dependency on itself), not kernel API.
-- `tests/fuzz_readers.rs`: property tests (proptest) that feed the STEP, IGES, BRep-text, SMLib
+- `tests/fuzz_readers.rs`: property tests (proptest) that feed the STEP, IGES, BRep-text
   and body readers edited files (numbers swapped for extreme ones, bytes flipped, cut short) and
   random bytes, and the B-spline constructors random knots, degrees, weights and points; nothing
   may panic. `PROPTEST_CASES=<n>` runs more cases, `FUZZ_TRACE=1` prints each, and the ignored
@@ -416,8 +415,8 @@ Speed is benchmarked against OpenCASCADE 7.8: `tools/kernel_perf.py` times both 
 operations and inputs and writes `PERF.md` (per case, per category, the 20 worst ratios). Both
 sides read one DRAW-like case file (`examples/kernel_bench.rs` runs it on the native kernel). The
 cases are the generated suites' boolean, blend, offset, pipe and draft cases that pass here,
-SMLib's fillet, boolean and offset cases, meshes and mass properties of the largest SMLib
-models, and STEP files of the public dataset; plus the conformance suite against the earlier
+SMLib's fillet, boolean and offset cases, and STEP files of the public dataset; plus the
+conformance suite against the earlier
 times recorded for it. Time is CPU time on one thread (the machine is shared). Geometric mean of
 native / reference per category (2026-10-21; fillets 2026-10-23, after the fillet passes):
 
@@ -445,13 +444,10 @@ The expected values come from the Onshape course exercises (see `reference/onsha
 The kernel must pass the suite; a case it can't do yet fails visibly (see "Status" above).
 
 ### SMLib models
-The suites generated from NVIDIA's SMLib test program (usd-brep, Apache-2.0) are gone, for a
-B-rep suite of our own. Their models stay in `tests/data/smlib/`, each folder with its licence
-README: other tests read them (`tess_quality`, `mass_exact`, `offset_local`, `ssi_robust`,
-`fuzz_readers`, `fingerprint`), through `tests/smlib_common/mod.rs` where they need SMLib's
-edges and faces found again in our bodies.
+The suites generated from NVIDIA's SMLib test program (usd-brep, Apache-2.0) and their models
+are gone, for a B-rep suite of our own. The reader stays.
 
-`native::smb` reads every SMLib ASCII format the models use:
+`native::smb` reads SMLib's ASCII formats:
 - B-reps (`.smb`), with the legacy B-spline layout and the versioned (38, 42) layout of
   `Object Type` records: lines, circles, planes, cones and cylinders, surfaces of revolution
   and of extrusion.

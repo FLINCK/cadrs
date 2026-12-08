@@ -3,7 +3,6 @@
 //! `cargo test -r -p cadrs_kernel --test kernel <file>::`.
 
 mod meta_common;
-mod smlib_common;
 mod springrep_port;
 
 mod affine_maps;

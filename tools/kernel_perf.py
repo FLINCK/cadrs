@@ -9,12 +9,10 @@
    default `target/bench`, so it doesn't undo the local incremental build), and `tools/occt_bench` against the static OCCT
    (`$OCCT`, see tools/occt_bench/build.sh).
 2. Writes the cases (`<out>/cases.txt`):
-   - tessellation and mass properties of the largest SMLib models;
    - STEP import and export of a range of files of OCCT's dataset;
    - with `--known`, the known failures of the same suites too (category `known_<category>`), sampled
      alike: timed to their result or their error, reported apart and kept out of the means.
-   `kernel_bench prep` then writes the case files of each side: OCCT reads the SMLib models as
-   STEP that the native kernel wrote.
+   `kernel_bench prep` then writes the case files of each side.
 3. Runs each case in its own process (a hung case times out alone), `--reps` runs, medians:
    the native kernel on one thread (`RAYON_NUM_THREADS=1`) and on rayon's default pool, OCCT
    on one thread (as DRAW runs by default). The conformance suite is timed from its test binary
@@ -43,8 +41,6 @@ import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KERNEL = os.path.join(REPO, "crates", "cadrs_kernel")
-TESTS = os.path.join(KERNEL, "tests")
-SMLIB = os.path.join(TESTS, "data", "smlib")
 DATA = os.environ.get("CADRS_OCCT_DATA", os.path.join(REPO, "..", "occt-dataset", "opencascade-dataset-7.8.0"))
 OCCT_CONF = os.path.join(REPO, "..", "bench", "occt_conformance_times.txt")
 
@@ -54,26 +50,6 @@ STEP_FILES = [
     "as1_motor.step", "trj4_s1-pe-214.stp", "trj3_as1-ec-214.stp", "bug27453_165-174_piattello.stp", "r103ec.stp",
     "bug24595_281390.stp", "trj3_s1-ct-214.stp",
 ]
-TESS_MODELS = 10
-
-
-def model_cases():
-    files = []
-    for d in os.listdir(SMLIB):
-        for f in os.listdir(os.path.join(SMLIB, d)):
-            if f.endswith(".smb"):
-                p = os.path.join(SMLIB, d, f)
-                files.append((os.path.getsize(p), p))
-    files.sort(reverse=True)
-    out = []
-    for _, p in files[:TESS_MODELS]:
-        stem = os.path.basename(p)[:-4]
-        out.append((f"tess/{stem}", "tess", [f"m = smb {p}", "*tess m 0.001 0.5"]))
-        out.append((f"mass/{stem}", "mass", [f"m = smb {p}", "*mass m"]))
-        # OCCT's default rules are coarse (1e-3 off on the blade hubs); adaptive to 1e-9 is the
-        # native kernel's precision class.
-        out.append((f"mass_eps9/{stem}", "mass_eps9", [f"m = smb {p}", "*mass m 1e-9"]))
-    return out
 
 
 def step_cases(out_dir):
@@ -186,10 +162,6 @@ NOTES = [
     "**The categories.**",
     "  the native kernel wrote, the fillet's edges picked by their middle points; OCCT's own failures",
     "  are listed below.",
-    "- `tess`, `mass`: the largest SMLib models; the chord is 0.001 of the bounding box's diagonal, the",
-    "  angle 0.5 rad. OCCT's default mass properties (fixed Gauss rules) are fast but coarse (1e-3 off in",
-    "  volume on the blade hubs, 7e-5 on the vases); `mass_eps9` times OCCT adaptive to 1e-9, the",
-    "  native kernel's precision class.",
     "- `step_read`, `step_write`: files of OCCT's dataset, read into bodies, and written back.",
     "",
 ]
@@ -383,7 +355,7 @@ def main():
         occt_bin = a.occt_bench or os.path.join(a.out, "occt_bench")
         if not a.occt_bench and not a.cases_only:
             subprocess.run([os.path.join(REPO, "tools", "occt_bench", "build.sh"), occt_bin], check=True)
-        cases = model_cases() + step_cases(a.out)
+        cases = step_cases(a.out)
         only = set(a.only.split(",")) if a.only else None
         if only:
             cases = [c for c in cases if c[1] in only or (c[1].startswith("known_") and c[1][6:] in only)]

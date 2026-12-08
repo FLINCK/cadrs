@@ -4,7 +4,7 @@
 //!
 //! Environment knobs (the gate runs the defaults; the soak on the build box raises them):
 //! `CADRS_META_SEED` (a number, or `random`), `CADRS_META_CASES`, `CADRS_STRESS_ANGLES`,
-//! `CADRS_STRESS_UNIONS`, `CADRS_STRESS_DRILLS`, `CADRS_FINGERPRINT_HEAVY`, `CADRS_FINGERPRINT_OUT`.
+//! `CADRS_STRESS_UNIONS`, `CADRS_STRESS_DRILLS`, `CADRS_FINGERPRINT_OUT`.
 #![allow(dead_code)]
 
 use std::f64::consts::PI;

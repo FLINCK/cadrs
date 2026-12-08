@@ -199,35 +199,3 @@ fn extruded_many_span_spline_face() {
         len * 7.0
     );
 }
-
-/// `body_volume` (the volume's integrand alone, which booleans and offsets weigh solids by, on
-/// the fewer points it needs: exact on polynomial B-spline spans) is `body_mass`'s volume to
-/// rounding, over every kind of face: analytic, B-spline (trimmed and iso-rectangles), extrusions
-/// and revolutions, on SMLib's models.
-#[test]
-fn volume_alone_matches_mass_properties() {
-    use cadrs_kernel::native::smb;
-    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/smlib");
-    let mut seen = 0;
-    for sub in ["fillets", "offset", "booleans"] {
-        let mut files: Vec<_> = std::fs::read_dir(format!("{dir}/{sub}"))
-            .unwrap()
-            .map(|e| e.unwrap().path())
-            .filter(|p| p.extension().is_some_and(|x| x == "smb"))
-            .collect();
-        files.sort();
-        for p in files {
-            let Ok(b) = smb::read_brep(&std::fs::read(&p).unwrap()) else {
-                continue;
-            };
-            let (full, alone) = (mass::body_mass(&b.body).volume, mass::body_volume(&b.body));
-            assert!(
-                (full - alone).abs() <= 1e-11 * full.abs().max(1.0),
-                "{}: {full} vs {alone}",
-                p.display()
-            );
-            seen += 1;
-        }
-    }
-    assert!(seen > 50, "only {seen} models read");
-}

@@ -341,7 +341,7 @@ def classify(rec, listed, kind):
     if listed:
         if o == "ok":
             return "known"
-        # The wrapper (draw::known_failure, smlib_common::known_failure) passes on the failure
+        # The wrapper (draw::known_failure) passes on the failure
         # the case is listed for: failing otherwise, it now passes (STALE) or it panicked.
         return "STALE" if STALE_MARK in rec.get("stdout", "") else "PANIC"
     if kind in ("known", "waiting"):
