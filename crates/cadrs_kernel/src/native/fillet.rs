@@ -165,7 +165,7 @@ impl Rounds {
 
 /// What `make` makes with rolling balls' surfaces where they apply, or, when that fails with
 /// one made, with fitted strips.
-pub fn rolling_or_fitted<T>(make: impl Fn(&Rounds) -> Result<T>) -> Result<T> {
+pub(super) fn rolling_or_fitted<T>(make: impl Fn(&Rounds) -> Result<T>) -> Result<T> {
     let rounds = Rounds::asked();
     match make(&rounds) {
         Err(e) if rounds.rolled() => {
@@ -12830,7 +12830,7 @@ pub fn fillet_edges_laws(
 }
 
 /// [`fillet_edges_laws`] with its rounds made as `rounds` says, which then tells what was made.
-pub fn fillet_edges_laws_as(
+pub(super) fn fillet_edges_laws_as(
     b: &Body,
     input: BodyId,
     edges: &[RadiusLaw],
@@ -17111,6 +17111,35 @@ fn mitre_past_turn(marched: &[MitrePt], span: f64, eval: &MitreEval) -> Option<V
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_failure_with_a_rolling_balls_surface_is_made_again_with_fitted_strips() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let runs = std::cell::Cell::new(0);
+        let lost = || super::failed("strip", "it doesn't trim");
+        // Failing with one made: again, fitted.
+        let made = super::rolling_or_fitted(|rounds| {
+            runs.set(runs.get() + 1);
+            if rounds.fitted {
+                return Ok(runs.get());
+            }
+            rounds.rolled.store(true, Relaxed);
+            Err(lost())
+        });
+        assert_eq!((made.ok(), runs.get()), (Some(2), 2));
+        // Failing with none made, and succeeding: once.
+        runs.set(0);
+        let made: super::Result<()> = super::rolling_or_fitted(|_| {
+            runs.set(runs.get() + 1);
+            Err(lost())
+        });
+        assert!(made.is_err() && runs.get() == 1);
+        let made = super::rolling_or_fitted(|rounds| {
+            rounds.rolled.store(true, Relaxed);
+            Ok(runs.get())
+        });
+        assert_eq!(made.ok(), Some(1));
+    }
+
     use super::*;
 
     /// A p-curve the strip gives is kept on the same terms as a fitted one: one missing its

@@ -405,7 +405,7 @@ impl<'a> Rd<'a> {
                 };
                 let to = [to()?, to()?];
                 Surface::RollingBall(Arc::new(
-                    RollingBall::new(spine, to, r).map_err(String::from)?,
+                    RollingBall::read(spine, to, r).map_err(String::from)?,
                 ))
             }
             t => return Err(format!("unknown surface tag {t}")),

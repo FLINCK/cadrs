@@ -3197,7 +3197,7 @@ pub fn exported(b: &Body, f: &Face) -> Surface {
         .and_then(|fi| super::heal_split::face_uv_box(b, fi))
         .map(|((u0, u1), v)| {
             // A whole turn closes on itself; an arc has room for its p-curves' fits at its ends.
-            if u1 - u0 >= TAU - tol::ANGULAR {
+            if (u1 - u0) * (1.0 + 2.0 * tol::TANGENT) >= TAU {
                 ((u0, u0 + TAU), v)
             } else {
                 let pad = tol::TANGENT * (u1 - u0);
