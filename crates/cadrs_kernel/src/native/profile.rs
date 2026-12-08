@@ -1233,7 +1233,11 @@ pub fn merge_regions(regions: &[Region2]) -> Result<Vec<MergedFace>> {
         }
     }
     // Which face each region went into: a point just inside its outer loop.
-    let depth = |r: &Region2| (r.outer[0].length() * 1e-3).min(size * 1e-5).max(1e-7);
+    let depth = |r: &Region2| {
+        (r.outer[0].length() * 1e-3)
+            .min(size * 1e-5)
+            .max(tol::CONFUSION)
+    };
     // (Polygons finer than the points are deep: a coarser one's chords pass inside them.)
     let fine = regions.iter().map(depth).fold(f64::MAX, f64::min) * 0.25;
     let polys: Vec<(Vec<P2>, Vec<Vec<P2>>)> = faces
@@ -1636,7 +1640,7 @@ mod tests {
         };
         // (the lower one's top and the upper one's bottom: the shared line, to x = 10 + 1e-7)
         let mut lower = rect(1, 0.0, 5.0, 10.0);
-        lower.outer[2] = line(1, [10.0 + 1e-7, 5.0], [0.0, 5.0]);
+        lower.outer[2] = line(1, [10.0 + tol::CONFUSION, 5.0], [0.0, 5.0]);
         let upper = rect(2, 5.0, 9.0, 10.0);
         let faces = merge_regions(&[lower, upper]).unwrap();
         assert_eq!(faces.len(), 1);
@@ -1646,7 +1650,7 @@ mod tests {
             .map(Piece::length)
             .fold(f64::MAX, f64::min);
         assert!(shortest > 3.9, "{shortest}");
-        assert!((loop_area(&faces[0].outer) - 90.0).abs() < 1e-5);
+        assert!((loop_area(&faces[0].outer) - 90.0).abs() < tol::LOOP_GAP);
     }
 
     /// Two half discs that merge beside whole circles: each circle's face is its own region's

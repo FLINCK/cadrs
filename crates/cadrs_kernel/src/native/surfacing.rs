@@ -1993,7 +1993,7 @@ pub fn simplify(k: &mut NativeKernel, body: BodyId) -> Result<OpResult> {
 /// The angle (radians) within which Fusion 360 takes two planes, or two cylinders' axes, as
 /// one direction: ACIS's `resnor`. Walls swept from two lines 4e-8 rad off one line (a sketch
 /// kept in single precision) are two faces of its bodies.
-pub const FUSION_ANGULAR: f64 = 1e-10;
+pub const FUSION_ANGULAR: f64 = tol::REL_TIGHT;
 
 /// [`simplify`], merging planes and cylinders only when their directions are within `angular`
 /// of each other (`None`: the kernel's own measure, each face's boundary on the other's

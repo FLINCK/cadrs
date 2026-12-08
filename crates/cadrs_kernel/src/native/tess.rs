@@ -1116,7 +1116,7 @@ fn mean_speeds(dom: &Domain, ub: (f64, f64), vb: (f64, f64)) -> Option<(f64, f64
 /// in u on both, at least three: then the rulings across (a surface straight along v) join
 /// each station to itself.
 fn ruled_between_ends(pts: &[P2], ubox: (f64, f64), vbox: (f64, f64)) -> bool {
-    let (eu, ev) = (1e-9 * (ubox.1 - ubox.0), 1e-9 * (vbox.1 - vbox.0));
+    let (eu, ev) = (tol::REL * (ubox.1 - ubox.0), tol::REL * (vbox.1 - vbox.0));
     let (mut low, mut high): (Vec<f64>, Vec<f64>) = (Vec::new(), Vec::new());
     for q in pts {
         if (q.y - vbox.0).abs() <= ev {
