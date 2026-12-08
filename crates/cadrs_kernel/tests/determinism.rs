@@ -435,6 +435,54 @@ fn thread_count_does_not_change_results() {
     same(&one, &four, "1 vs 4 threads");
 }
 
+/// A flat face with vertices along one straight side meshes the same every time, at a fine and a
+/// coarse setting, and on 1 and 4 threads: a prism on a trapezoid, one slanted side in four
+/// pieces. The triangulation's bulk load sets such points aside (they lie on the line of the
+/// hull's side they would join) and took them up again in a hash set's order, another one each
+/// time: the caps' triangles came out in one of two orders. (The kept face meshes are emptied
+/// before each, so that every mesh is made, not one given again.)
+#[test]
+fn face_with_vertices_along_a_side_meshes_the_same_every_time() {
+    let mut k = NativeKernel::new();
+    let mut corners = vec![p(0.0, 0.0), p(40.1, 0.0), p(34.05, 10.0), p(28.0, 20.0)];
+    corners.extend([1.0, 0.8, 0.6, 0.3].map(|t| p(12.3 * t, 20.0 * t)));
+    let n = corners.len();
+    let outer = Loop {
+        curves: (0..n)
+            .map(|i| Curve2::Line {
+                a: corners[i],
+                b: corners[(i + 1) % n],
+                source: None,
+            })
+            .collect(),
+    };
+    let prism = solid(&mut k, Plane::top(), outer, Extent::Blind(10.0));
+    let coarse = Tessellation {
+        deflection: 0.05,
+        angle: 0.5,
+    };
+    for quality in [Tessellation::default(), coarse] {
+        let mesh = |threads: usize| {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap();
+            cadrs_kernel::native::clear_caches();
+            format!(
+                "{:?}",
+                pool.install(|| k.tessellate(prism, quality).unwrap())
+            )
+        };
+        let first = mesh(1);
+        for i in 1..24 {
+            assert!(
+                mesh(1 + 3 * (i % 2)) == first,
+                "{quality:?}: the mesh differs the {i}th time"
+            );
+        }
+    }
+}
+
 /// A STEP file of B-spline faces (OCCT's dataset, when it is there: `$CADRS_OCCT_DATA`, else
 /// beside the checkout) reads to the same bodies on 1 and 4 threads: its faces' p-curves are
 /// fitted in parallel.
