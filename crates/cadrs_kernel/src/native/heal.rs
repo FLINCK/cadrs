@@ -1618,6 +1618,56 @@ mod tests {
         assert!((volume(&h.body) - volume(&b)).abs() < 1e-9);
     }
 
+    /// A block with a hole through it, and one of its faces that has the hole, its outer loop
+    /// turned to run clockwise about the face's normal (the hole's loop as it was).
+    fn block_with_a_turned_outer_loop() -> (Body, usize) {
+        let mut k = NativeKernel::new();
+        let block = k.box_at(-5.0, -5.0, 1.0, 10.0, 10.0, 5.0).unwrap();
+        let pin = k.pcylinder(2.0, 8.0).unwrap();
+        let s = k.bcut(&block, &pin).unwrap();
+        let mut b = body_of(&k, s);
+        valid(&b);
+        let fi = b.faces.iter().position(|f| f.loops.len() == 2).unwrap();
+        let l = &mut b.faces[fi].loops[0];
+        l.reverse();
+        l.iter_mut().for_each(|c| c.fwd = !c.fwd);
+        (b, fi)
+    }
+
+    /// A face whose outer loop runs clockwise about its normal, round a hole running clockwise
+    /// too (it bounds what is outside it: an area below zero), fails the check.
+    #[test]
+    fn check_refuses_a_face_bounded_the_wrong_way_round() {
+        let (b, fi) = block_with_a_turned_outer_loop();
+        let sheet = crate::native::kernel::subset(&b, &[fi], false);
+        assert!(crate::native::mass::face_area(&sheet, 0).0 < 0.0);
+        let e = sheet.check();
+        assert!(
+            e.iter().any(|e| e.contains("outer loop runs clockwise")),
+            "{e:?}"
+        );
+    }
+
+    /// Fix can't say which of such a face's loops is wrong (they run the same way, so neither
+    /// sense suits both): the face is dropped, and its solid left a surface.
+    #[test]
+    fn fix_drops_a_face_bounded_the_wrong_way_round() {
+        let (b, fi) = block_with_a_turned_outer_loop();
+        let h = heal(
+            &b,
+            &[HealOp::Fix {
+                precision: TOL_MIN,
+                max_tolerance: TOL_MIN,
+            }],
+        )
+        .unwrap();
+        assert_eq!(h.body.check(), Vec::<String>::new());
+        assert_eq!(h.body.faces.len(), b.faces.len() - 1);
+        assert!(h.from.iter().all(|f| !f.contains(&fi)));
+        assert!(h.body.solids.is_empty());
+        assert!(h.body.shells.iter().all(|s| !s.closed));
+    }
+
     /// Fix and the tolerance steps leave a sound body as it is (in volume and validity).
     #[test]
     fn fix_keeps_a_sound_body() {
