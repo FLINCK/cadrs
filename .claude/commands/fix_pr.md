@@ -1,6 +1,6 @@
 checkout latest main
 
-go to https://github.com/rvdende/cadrs/issues/{$1}
+go to https://github.com/netrondev/cadrs/issues/{$1}
 
 read the full issue and comments.
 

@@ -1,7 +1,7 @@
 # How cadrs works
 
 *The pages in this part are adapted from Gianluca Corsini's guide to cadrs
-([#273](https://github.com/rvdende/cadrs/issues/273)). They are for the curious, and for people
+([#273](https://github.com/netrondev/cadrs/issues/273)). They are for the curious, and for people
 who want to contribute: using cadrs doesn't need any of it.*
 
 cadrs is one Rust program built on the Bevy engine, with its geometry kernel running in a second

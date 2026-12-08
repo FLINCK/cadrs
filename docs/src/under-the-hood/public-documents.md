@@ -1,7 +1,7 @@
 # Public documents
 
 *Adapted from Gianluca Corsini's guide to cadrs
-([#273](https://github.com/rvdende/cadrs/issues/273)).*
+([#273](https://github.com/netrondev/cadrs/issues/273)).*
 
 An owner can publish a document with **Share › Public**. Everyone using cadrs can then find it on
 the documents page, view it, and fork a copy of their own. Nobody else can edit it, and the
