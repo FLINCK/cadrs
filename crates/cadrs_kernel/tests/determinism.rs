@@ -464,3 +464,85 @@ fn step_import_is_the_same_on_any_thread_count() {
     };
     assert!(read(1) == read(4), "the bodies differ");
 }
+
+/// A STEP file of many parts reads to the same model on 1 and 4 threads: its parts are built
+/// in parallel. Each part is a ball cut flat beside its axis and turned a little further than
+/// the last, so that the flats' rims are the same circle on the same sphere to a rounding: one
+/// kept p-curve fit serves them all, whichever part comes to it first.
+#[test]
+fn step_import_of_many_parts_is_the_same_on_any_thread_count() {
+    let mut k = NativeKernel::new();
+    let half_disc = Loop {
+        curves: vec![
+            Curve2::Arc {
+                center: p(0.0, 0.0),
+                radius: 5.0,
+                start_angle: -PI / 2.0,
+                sweep: PI,
+                source: None,
+            },
+            Curve2::Line {
+                a: p(0.0, 5.0),
+                b: p(0.0, -5.0),
+                source: None,
+            },
+        ],
+    };
+    let region = Region {
+        outer: half_disc,
+        holes: vec![],
+        source: None,
+    };
+    let z = Axis {
+        origin: Point3::origin(),
+        dir: Vector3::z_axis(),
+    };
+    let ball = k
+        .revolve(&Profile::new(front(), vec![region]), z, 2.0 * PI)
+        .unwrap()
+        .bodies[0];
+    let side = solid(
+        &mut k,
+        Plane::top(),
+        rect(3.0, -10.0, 10.0, 10.0),
+        Extent::Symmetric(20.0),
+    );
+    let cut = k.boolean(BoolOp::Subtract, ball, &[side]).unwrap().bodies[0];
+    let parts: Vec<(BodyId, String)> = (0..24)
+        .map(|i| {
+            let about = Axis {
+                origin: Point3::new(1.0, 2.0, 3.0),
+                dir: nalgebra::Unit::new_normalize(Vector3::new(1.0, 2.0, 3.0)),
+            };
+            let turned = k
+                .transform_motion(cut, &Motion::rotation(&about, 0.37 * i as f64))
+                .unwrap()
+                .bodies[0];
+            (turned, format!("ball {i}"))
+        })
+        .collect();
+    let step = k
+        .export_model(exchange::ExchangeFormat::Step, "balls", &parts, &[])
+        .unwrap();
+    let read = |n: usize| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(n)
+            .build()
+            .unwrap()
+            .install(|| {
+                let mut k = NativeKernel::new();
+                let m = k
+                    .import_model(exchange::ExchangeFormat::Step, &step)
+                    .unwrap();
+                let parts: Vec<(String, Vec<u8>)> = m
+                    .parts
+                    .iter()
+                    .map(|p| (p.name.clone(), k.write_body(p.body).unwrap()))
+                    .collect();
+                (parts, m.occurrences)
+            })
+    };
+    let one = read(1);
+    assert_eq!(one.0.len(), parts.len());
+    assert!(one == read(4), "the model differs");
+}
