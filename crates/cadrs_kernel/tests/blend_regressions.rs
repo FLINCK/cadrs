@@ -218,8 +218,9 @@ fn cross_hole_fillet() {
 /// grow faster). `want` pins what it takes off now (not an independent answer: a change that
 /// moves it should explain why; last moved, by up to 1e-4, when blend strips were fitted to
 /// 1e-6 of the part's size, not 1e-5: at w 0.5 the fits to 1e-7, 1e-8 and 1e-9 take off
-/// 39.00406, 39.00404 and 39.00404 at fillet 1, so the volume now stands 6.6e-4 from where the
-/// fit converges, not 3.3e-3; then by 4.6e-4 at fillet 1 and 5e-5 at 4, every width alike, when
+/// 39.00406, 39.00404 and 39.00404 at fillet 1, so the volume then stood 6.6e-4 from where the
+/// fit converges, not 3.3e-3, and by up to 2.3e-4 more when they were fitted to 1e-8 of it:
+/// 6e-5 from there; then by 4.6e-4 at fillet 1 and 5e-5 at 4, every width alike, when
 /// a sphere face's volume was integrated along its edges' own arcs, not their fitted p-curves:
 /// the input's volume, not the chamfers'); w²/2 of rim at 0.5 puts the rim at 312 mm at fillet 1 and 293
 /// at fillet 4, two loops round the opening less its rounds' corners.
@@ -260,10 +261,10 @@ fn shell_opening_chamfer_fillet1() {
             60, 70, 71, 78, 100, 111, 128, 130, 132, 134, 136,
         ],
         [
-            39.003799773490755,
-            156.557592238707,
-            356.89204396142304,
-            648.1805115334282,
+            39.00398260417569,
+            156.55762115980906,
+            356.89196982997964,
+            648.1804146702416,
         ],
     );
 }
@@ -280,10 +281,10 @@ fn shell_opening_chamfer_fillet4() {
             60, 70, 71, 99, 110, 127, 129, 134, 136, 138,
         ],
         [
-            36.63186953021068,
-            147.10300699868822,
-            334.91508792310196,
-            607.2609417868298,
+            36.632103908727004,
+            147.10322376701515,
+            334.9150875470659,
+            607.260951454271,
         ],
     );
 }
