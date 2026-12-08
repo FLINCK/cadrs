@@ -2682,7 +2682,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "bevy",
  "cadrs_app",
@@ -2707,7 +2707,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_app"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "bevy",
  "blake3",
@@ -2761,7 +2761,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_app_cam"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "bevy",
  "blake3",
@@ -2778,7 +2778,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_app_drawing"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "bevy",
  "cadrs_app",
@@ -2799,7 +2799,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_app_eda"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "bevy",
  "cadrs_app",
@@ -2829,7 +2829,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_app_render"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "bevy",
  "cadrs_app",
@@ -2843,7 +2843,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_app_simulation"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "bevy",
  "cadrs_app",
@@ -2854,7 +2854,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_app_social"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "bevy",
  "blake3",
@@ -2876,7 +2876,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_app_variable_studio"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "bevy",
  "cadrs_app",
@@ -2890,7 +2890,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_cadir"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "cadrs_cadmpeg",
  "cadrs_core",
@@ -2901,7 +2901,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_cadmpeg"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -2911,7 +2911,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_cam"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "clipper2-rust",
  "earcutr",
@@ -2924,7 +2924,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_core"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "base64 0.22.1",
  "bincode",
@@ -2970,7 +2970,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_cq2fs"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "anyhow",
  "serde_json",
@@ -2978,7 +2978,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_credits"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "blake3",
  "cadrs_social",
@@ -2988,7 +2988,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_drawing"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "cadrs_fs",
  "cadrs_kernel",
@@ -3005,7 +3005,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_easyeda"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "cadrs_eda",
  "serde_json",
@@ -3015,7 +3015,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_ecad"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "altium-pcbdoc",
  "board-model",
@@ -3026,7 +3026,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_eda"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "cadrs_fs",
  "clipper2-rust",
@@ -3040,7 +3040,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_fea"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "faer",
  "rayon",
@@ -3050,7 +3050,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_featurescript"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "cadrs_kernel",
  "nalgebra",
@@ -3059,7 +3059,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_freecad"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "cadrs_core",
  "cadrs_kernel",
@@ -3074,7 +3074,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_fs"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "js-sys",
  "wasm-bindgen",
@@ -3083,7 +3083,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_gpu"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "bytemuck",
  "cadrs_gpu_kernels",
@@ -3094,7 +3094,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_gpu_kernels"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "glam 0.33.9",
  "libm",
@@ -3103,7 +3103,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_harness"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "bevy",
  "cadrs_fs",
@@ -3116,21 +3116,21 @@ dependencies = [
 
 [[package]]
 name = "cadrs_icons"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "resvg",
 ]
 
 [[package]]
 name = "cadrs_icons_gen"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "resvg",
 ]
 
 [[package]]
 name = "cadrs_idf"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "flate2",
  "proptest",
@@ -3140,7 +3140,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_kernel"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "cadrs_gpu",
  "cadrs_kernel",
@@ -3157,7 +3157,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_kicad"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "cadrs_eda",
  "cadrs_fs",
@@ -3167,7 +3167,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_libgen"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "cadrs_eda",
  "uuid",
@@ -3175,7 +3175,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_mcp"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -3188,7 +3188,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_mobile"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "cadrs_fs",
  "cadrs_org",
@@ -3207,7 +3207,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_net"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "bevy",
  "bevy_iroh",
@@ -3230,7 +3230,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_onshape"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "base64 0.22.1",
  "cadrs_core",
@@ -3247,7 +3247,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_org"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "blake3",
  "cadrs_fs",
@@ -3258,7 +3258,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_parasolid"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "cadrs_kernel",
  "cadrs_sldprt",
@@ -3266,7 +3266,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_pcb"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "cadrs_core",
  "cadrs_eda",
@@ -3279,7 +3279,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_py"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "cadrs_kernel",
  "nalgebra",
@@ -3289,7 +3289,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_render"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "image",
  "rayon",
@@ -3297,7 +3297,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_router"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "bytemuck",
  "cadrs_eda",
@@ -3311,7 +3311,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_router_kernels"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "glam 0.33.9",
  "spirv-std",
@@ -3319,7 +3319,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_sheetmetal"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "clipper2-rust",
  "earcutr",
@@ -3332,7 +3332,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_sketch"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "cadrs_kernel",
  "earcutr",
@@ -3347,21 +3347,21 @@ dependencies = [
 
 [[package]]
 name = "cadrs_sldprt"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "flate2",
 ]
 
 [[package]]
 name = "cadrs_smlib"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "cadrs_kernel",
 ]
 
 [[package]]
 name = "cadrs_social"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "blake3",
  "cadrs_fs",
@@ -3387,7 +3387,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_social_net"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "iroh",
  "n0-future",
@@ -3396,7 +3396,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_solidcraft"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "cadrs_core",
  "cadrs_sheetmetal",
@@ -3407,7 +3407,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_solidworks"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "cadrs_core",
  "cadrs_kernel",
@@ -3422,7 +3422,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_ui"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "bevy",
  "cadrs_fs",
@@ -3438,7 +3438,7 @@ dependencies = [
 
 [[package]]
 name = "cadrs_vars"
-version = "0.2.11"
+version = "0.2.12-beta"
 dependencies = [
  "cadrs_sketch",
  "ron",
