@@ -457,12 +457,12 @@ pub fn curve_bbox(c: &Curve, t0: f64, t1: f64) -> Bbox {
             for k in 0..3 {
                 let t = (ry * y[k]).atan2(rx * x[k]);
                 for base in [t, t + std::f64::consts::PI] {
-                    // Every copy of the extreme inside [lo, hi].
-                    let mut tt =
+                    // The extreme's first copy from lo on: the others are the same point, and
+                    // a file's range may hold any number.
+                    let tt =
                         base + ((lo - base) / std::f64::consts::TAU).ceil() * std::f64::consts::TAU;
-                    while tt <= hi {
+                    if tt <= hi {
                         bb.add(&c.point(tt));
-                        tt += std::f64::consts::TAU;
                     }
                 }
             }
@@ -8371,6 +8371,22 @@ fn drop_open_slivers(b: &mut Body, merge: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A circle's box over a range of a billion billion turns is its whole box, at once.
+    #[test]
+    fn a_circles_box_over_any_number_of_turns_is_found_at_once() {
+        let c = Curve::Circle {
+            c: P3::origin(),
+            x: V3::x(),
+            y: V3::y(),
+            r: 2.0,
+        };
+        let bb = curve_bbox(&c, 0.0, 1e19);
+        assert!((bb.min - P3::new(-2.0, -2.0, 0.0)).norm() < tol::POINT);
+        assert!((bb.max - P3::new(2.0, 2.0, 0.0)).norm() < tol::POINT);
+        let quarter = curve_bbox(&c, 0.0, std::f64::consts::FRAC_PI_2);
+        assert!((quarter.min - P3::origin()).norm() < tol::POINT);
+    }
 
     /// A union of bodies apart puts them side by side without a boolean, as the boolean of
     /// each pair does (the same faces, solids and volume), and a body touching them all then

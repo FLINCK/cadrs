@@ -308,7 +308,8 @@ impl Inner {
         out.clear();
         out.push(a);
         if self.step.is_finite() {
-            let n = ((b - a).abs() / self.step).ceil().max(1.0) as usize;
+            // (As a p-curve's pieces: a file's range must not ask for all the memory.)
+            let n = (((b - a).abs() / self.step).ceil().max(1.0) as usize).min(MAX_PIECES as usize);
             for i in 1..n {
                 out.push(a + (b - a) * i as f64 / n as f64);
             }

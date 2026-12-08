@@ -2752,6 +2752,9 @@ fn flatten_ref(pc: &Curve, t0: f64, t1: f64, scale: (f64, f64), flat: f64, tol: 
     }
 }
 
+/// The most places in bins the crossing search gives its segments (32 MB of indices).
+const BINNED_MOST: usize = 1 << 22;
+
 /// The pairs of loops (a loop with itself for a self-crossing) whose polylines cross properly
 /// by more than their tolerance, each pair once with a point near the crossing. Neighbouring
 /// segments of a loop are never compared. Segments are binned in a grid of about √n × √n cells
@@ -2794,8 +2797,22 @@ fn loop_crossings(rings: &[Ring]) -> Vec<(usize, usize, P2)> {
         lo = P2::new(lo.x.min(s.lo.x), lo.y.min(s.lo.y));
         hi = P2::new(hi.x.max(s.hi.x), hi.y.max(s.hi.y));
     }
-    let g = ((segs.len() as f64).sqrt().ceil() as usize).clamp(1, 512);
     let (w, h) = ((hi.x - lo.x).max(tol::TINY), (hi.y - lo.y).max(tol::TINY));
+    // A coarser grid where the segments would fill more bins than the memory is worth (a
+    // corrupt file's loops, each segment across the whole face).
+    let mut g = ((segs.len() as f64).sqrt().ceil() as usize).clamp(1, 512);
+    let filled = |g: usize| -> usize {
+        let at = |x: f64, lo: f64, w: f64| (((x - lo) / w * g as f64) as usize).min(g - 1);
+        segs.iter()
+            .map(|s| {
+                (at(s.hi.x, lo.x, w) + 1).saturating_sub(at(s.lo.x, lo.x, w))
+                    * (at(s.hi.y, lo.y, h) + 1).saturating_sub(at(s.lo.y, lo.y, h))
+            })
+            .sum()
+    };
+    while g > 1 && filled(g) > BINNED_MOST.max(16 * segs.len()) {
+        g /= 2;
+    }
     let cell = |x: f64, y: f64| {
         (((x - lo.x) / w * g as f64) as usize).min(g - 1)
             + g * (((y - lo.y) / h * g as f64) as usize).min(g - 1)
