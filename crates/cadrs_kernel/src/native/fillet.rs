@@ -1035,6 +1035,40 @@ fn folded_centres(b: &Body, ef: &EdgeFillet) -> Option<P3> {
             n + 1
         )
     });
+    // The curvature vector κN of the edge at `s`.
+    let bend = |s: f64| -> Option<V3> {
+        let (_, d1, d2) = ed.curve.d2(s);
+        let speed = d1.norm();
+        (speed > tol::TINY).then(|| {
+            let t = d1 / speed;
+            (d2 - t * d2.dot(&t)) / (speed * speed)
+        })
+    };
+    // Where the ball is lost on the way (no ball touches both faces from there on): for the
+    // same bend, where the edge past the last ball turns towards it tighter than the radius.
+    for i in 0..=n {
+        let Some((ta, ca)) = centres[i] else { continue };
+        for (dir, lost) in [
+            (-1i64, i > 0 && centres[i - 1].is_none()),
+            (1, i < n && centres[i + 1].is_none()),
+        ] {
+            if !lost {
+                continue;
+            }
+            let off = ca - ed.point(ta);
+            let gap = (1..)
+                .map(|k| i as i64 + dir * k)
+                .take_while(|&j| (0..=n as i64).contains(&j) && centres[j as usize].is_none())
+                .count();
+            let tb = at((i as i64 + dir * gap as i64) as usize);
+            let m = 16 * gap;
+            if (1..=m).any(|k| {
+                bend(ta + (tb - ta) * k as f64 / m as f64).is_some_and(|kn| kn.dot(&off) > 1.0)
+            }) {
+                return Some(ca);
+            }
+        }
+    }
     for w in centres.windows(2) {
         let (Some((ta, ca)), Some((tb, cb))) = (w[0], w[1]) else {
             continue;
@@ -8305,7 +8339,17 @@ fn given_pcurve(
     pc: Curve,
     near: Option<P2>,
 ) -> Option<Curve> {
-    let pc = super::pcurve::shift_into(s, pc, 0.5 * (t0 + t1), near);
+    let mut pc = super::pcurve::shift_into(s, pc, 0.5 * (t0 + t1), near);
+    // A closed spline surface's turns too (a rail's piece past its face's seam is given a turn
+    // on, where the rail ran to).
+    if let (Some(near), false, false) = (near, s.u_periodic(), s.v_periodic()) {
+        let m = pc.point(0.5 * (t0 + t1));
+        let [du, dv] = [(near.x - m.x, 0), (near.y - m.y, 1)]
+            .map(|(d, i)| super::pcurve::closed_periods(s)[i].map_or(0.0, |p| (d / p).round() * p));
+        if du != 0.0 || dv != 0.0 {
+            pc = pc.transformed(&Affine::translation(V3::new(du, dv, 0.0)));
+        }
+    }
     const N: usize = 32;
     let size = c
         .point(t0)
