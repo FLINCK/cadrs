@@ -75,6 +75,48 @@ fn meet(surfs: &[&Surface], p: P3) -> Option<P3> {
     (worst < tol::CONFUSION).then_some(x)
 }
 
+/// [`meet`] started a little way into the edge at `v` the faces cross most squarely along: where
+/// they were all tangent at the old corner (a flat top and its rim's two rounds) their normals
+/// there are parallel, and the moved faces cross at several points as near.
+fn meet_from_edges(surfs: &[&Surface], b: &Body, edges: &[usize], v: usize) -> Option<P3> {
+    let old = b.verts[v].p;
+    let h = surfs
+        .iter()
+        .map(|s| super::ssi::sdist(s, &old).abs())
+        .fold(0.0, f64::max);
+    if h < tol::CONFUSION {
+        return None;
+    }
+    let mut starts: Vec<(f64, P3)> = edges
+        .iter()
+        .filter_map(|&e| {
+            let ed = &b.edges[e];
+            if ed.degenerate || ed.v[0] == ed.v[1] {
+                return None;
+            }
+            let (t, into) = if ed.v[0] == v {
+                (ed.t[0], (ed.t[1] - ed.t[0]).signum())
+            } else {
+                (ed.t[1], (ed.t[0] - ed.t[1]).signum())
+            };
+            let d = ed.curve.tangent(t).try_normalize(tol::DEGENERATE)?;
+            let x = old + d * (into * h);
+            let mut g = nalgebra::DMatrix::<f64>::zeros(surfs.len(), 3);
+            for (i, s) in surfs.iter().enumerate() {
+                let n = super::ssi::sdist_gradient(s, &x, &mut None)?;
+                (g[(i, 0)], g[(i, 1)], g[(i, 2)]) = (n.x, n.y, n.z);
+            }
+            let sv = g.singular_values();
+            (sv.len() >= 3).then(|| (sv[2], x))
+        })
+        .collect();
+    starts.sort_by(|a, b| b.0.total_cmp(&a.0));
+    starts
+        .into_iter()
+        .filter(|(square, _)| *square > 1e-3)
+        .find_map(|(_, x)| meet(surfs, x))
+}
+
 /// The straight and circular edges whose two faces meet tangentially and still do on their new
 /// surfaces, with their new lines and circles. Intersecting tangent surfaces is ill-conditioned
 /// (a corner's torus and the round it runs on into, both moved in: the curve found between
@@ -1364,6 +1406,7 @@ pub(crate) fn replace_surfaces_checked(
             .or_else(|| patch_corner(&fs, b.verts[v].p))
             .or_else(on_kept)
             .or_else(|| meet(&fs, b.verts[v].p))
+            .or_else(|| meet_from_edges(&fs, b, &ve[v], v))
             .or_else(|| {
                 // (As far off the fitted surface as the blend is off its rail: the vertex
                 // says so.)
