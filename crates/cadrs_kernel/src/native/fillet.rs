@@ -5803,6 +5803,10 @@ fn end_chain_traced(b: &Body, ef: &EdgeFillet, j: usize, exits: &[Exit; 2]) -> R
     }
     for _ in 0..steps {
         if cur == exits[1].into {
+            // (The cut to the other rail's exit may run over a rail too.)
+            if let Err(e) = trace(b, ef, &b.faces[cur], &from, &to) {
+                links.extend(over(e, cur).into_iter().flatten());
+            }
             return Ok(links);
         }
         let mut next = None;
