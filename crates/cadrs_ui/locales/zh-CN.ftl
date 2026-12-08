@@ -282,7 +282,7 @@ shell-top-bar-update-tooltip = 阅读发行说明并更新
 shell-top-bar-github = GitHub 上的 cadrs
 shell-top-bar-github-stars = GitHub 上 { $stars } 颗星
 shell-top-bar-download-app = 下载应用
-shell-top-bar-download-app-tooltip = 获取适用于 Linux、Windows 或 macOS 的 cadrs（GitHub）
+shell-top-bar-download-app-tooltip = 获取适用于 Linux、Windows 或 macOS 的 cadrs（cadrs.net）
 
 ## crates/cadrs_app/src/notifications.rs
 shell-notice-whats-new-title = cadrs 焕然一新

@@ -282,7 +282,7 @@ shell-top-bar-update-tooltip = リリースノートを読んで更新
 shell-top-bar-github = GitHub の cadrs
 shell-top-bar-github-stars = GitHub のスター { $stars } 件
 shell-top-bar-download-app = アプリをダウンロード
-shell-top-bar-download-app-tooltip = Linux・Windows・macOS 版 cadrs を入手（GitHub）
+shell-top-bar-download-app-tooltip = Linux・Windows・macOS 版 cadrs を入手（cadrs.net）
 
 ## crates/cadrs_app/src/notifications.rs
 shell-notice-whats-new-title = cadrs の新しいデザイン

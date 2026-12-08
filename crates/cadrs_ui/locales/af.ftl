@@ -282,7 +282,7 @@ shell-top-bar-update-tooltip = Lees die vrystellingsnotas en dateer op
 shell-top-bar-github = cadrs op GitHub
 shell-top-bar-github-stars = { $stars } sterre op GitHub
 shell-top-bar-download-app = Laai die toep af
-shell-top-bar-download-app-tooltip = Kry cadrs vir Linux, Windows of macOS (GitHub)
+shell-top-bar-download-app-tooltip = Kry cadrs vir Linux, Windows of macOS (cadrs.net)
 
 ## crates/cadrs_app/src/notifications.rs
 shell-notice-whats-new-title = 'n Nuwe voorkoms vir cadrs

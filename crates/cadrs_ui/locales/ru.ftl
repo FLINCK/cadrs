@@ -282,7 +282,7 @@ shell-top-bar-update-tooltip = Прочитать примечания к вып
 shell-top-bar-github = cadrs на GitHub
 shell-top-bar-github-stars = Звёзды на GitHub: { $stars }
 shell-top-bar-download-app = Скачать приложение
-shell-top-bar-download-app-tooltip = cadrs для Linux, Windows и macOS (GitHub)
+shell-top-bar-download-app-tooltip = cadrs для Linux, Windows и macOS (cadrs.net)
 
 ## crates/cadrs_app/src/notifications.rs
 shell-notice-whats-new-title = Новый облик cadrs

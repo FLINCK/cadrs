@@ -282,7 +282,7 @@ shell-top-bar-update-tooltip = 릴리스 노트를 보고 업데이트합니다
 shell-top-bar-github = GitHub의 cadrs
 shell-top-bar-github-stars = GitHub 스타 { $stars }개
 shell-top-bar-download-app = 앱 다운로드
-shell-top-bar-download-app-tooltip = Linux, Windows, macOS용 cadrs 받기 (GitHub)
+shell-top-bar-download-app-tooltip = Linux, Windows, macOS용 cadrs 받기 (cadrs.net)
 
 ## crates/cadrs_app/src/notifications.rs
 shell-notice-whats-new-title = 새로워진 cadrs

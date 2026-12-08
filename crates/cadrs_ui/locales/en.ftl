@@ -515,7 +515,7 @@ shell-top-bar-github = cadrs on GitHub
 shell-top-bar-github-stars = { $stars } stars on GitHub
 # The browser version's button (and account menu entry): the desktop app's downloads on GitHub.
 shell-top-bar-download-app = Download App
-shell-top-bar-download-app-tooltip = Get cadrs for Linux, Windows or macOS (GitHub)
+shell-top-bar-download-app-tooltip = Get cadrs for Linux, Windows or macOS (cadrs.net)
 
 ## crates/cadrs_app/src/notifications.rs
 shell-notice-whats-new-title = A new look for cadrs

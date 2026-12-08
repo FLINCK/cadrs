@@ -254,8 +254,8 @@ pub fn log_layers(app: &mut App) -> Option<bevy::log::BoxedLayer> {
 pub const GITHUB: &str = "https://github.com/netrondev/cadrs";
 /// The cadrs Discord server's invite (one that never expires), for the app menu's Discord.
 pub const DISCORD: &str = "https://discord.gg/AmmqETBTKg";
-/// The top of the README on GitHub, which links the downloads (the browser build's Download App).
-pub const README: &str = "https://github.com/netrondev/cadrs#readme";
+/// The site's downloads (the browser build's Download App).
+pub const DOWNLOADS: &str = "https://cadrs.net/#download";
 
 /// Opens `url` in the user's browser (in a page, a new tab).
 pub fn open_url(url: &str) {
