@@ -128,11 +128,13 @@ pub fn fitted_rounds<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
-/// How one fillet's rounds are made, and whether any was a rolling ball's surface.
+/// How one fillet's rounds are made, and which edges' were rolling balls' surfaces.
 #[derive(Clone, Debug, Default)]
 pub struct Rounds {
     fitted: bool,
-    rolled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// An edge whose round is fitted all the same.
+    skip: Option<usize>,
+    rolled: std::sync::Arc<std::sync::Mutex<Vec<usize>>>,
 }
 
 impl Rounds {
@@ -159,23 +161,62 @@ impl Rounds {
 
     /// Whether a strip of the fillet was a rolling ball's surface.
     pub fn rolled(&self) -> bool {
-        self.rolled.load(std::sync::atomic::Ordering::Relaxed)
+        !self.edges().is_empty()
+    }
+
+    /// Whether edge e's round may be a rolling ball's surface.
+    fn rolls(&self, e: usize) -> bool {
+        !self.fitted && self.skip != Some(e)
+    }
+
+    /// Edge e's round is a rolling ball's surface.
+    fn rolled_at(&self, e: usize) {
+        self.rolled
+            .lock()
+            .unwrap_or_else(|l| l.into_inner())
+            .push(e);
+    }
+
+    /// The edges whose rounds were rolling balls' surfaces, each once, in order.
+    fn edges(&self) -> Vec<usize> {
+        let mut edges = self
+            .rolled
+            .lock()
+            .unwrap_or_else(|l| l.into_inner())
+            .clone();
+        edges.sort_unstable();
+        edges.dedup();
+        edges
     }
 }
 
-/// What `make` makes with rolling balls' surfaces where they apply, or, when that fails with
-/// one made, with fitted strips.
+/// The most rolling balls' surfaces of a failed fillet that are each tried fitted alone.
+const ROLLED_APART: usize = 4;
+
+/// What `make` makes with rolling balls' surfaces where they apply; when that fails with
+/// several made, with each of a few fitted in turn, so the others stay exact; then with
+/// fitted strips.
 pub(super) fn rolling_or_fitted<T>(make: impl Fn(&Rounds) -> Result<T>) -> Result<T> {
     let rounds = Rounds::asked();
-    match make(&rounds) {
-        Err(e) if rounds.rolled() => {
-            debug(|| {
-                format!("a fillet with a rolling ball's surface: {e}; again with fitted strips")
-            });
-            make(&Rounds::fitted())
+    let first = match make(&rounds) {
+        Err(e) if rounds.rolled() => e,
+        made => return made,
+    };
+    let rolled = rounds.edges();
+    debug(|| format!("a fillet with rolling balls' surfaces on edges {rolled:?}: {first}"));
+    if (2..=ROLLED_APART).contains(&rolled.len()) {
+        for &e in &rolled {
+            let without = Rounds {
+                skip: Some(e),
+                ..Rounds::default()
+            };
+            if let Ok(made) = make(&without) {
+                debug(|| format!("made with edge {e}'s round fitted"));
+                return Ok(made);
+            }
         }
-        made => made,
     }
+    make(&Rounds::fitted())
 }
 
 /// Ball solves a fillet may take: seven times the most a fillet that's built takes (1.4·10⁵,
@@ -7880,7 +7921,7 @@ fn build_strip(
     }
     // A ball of one radius between a plane and a cylinder: its surface in closed form.
     if !ef.flat
-        && !ef.budget.rounds.fitted
+        && ef.budget.rounds.rolls(ef.e)
         && ef.law.is_none()
         && ef.ratio == 1.0
         && ef.ratio_law.is_none()
@@ -7893,7 +7934,7 @@ fn build_strip(
         )
     {
         debug(|| format!("edge {}: a rolling ball's surface", ef.e));
-        (ef.budget.rounds.rolled).store(true, std::sync::atomic::Ordering::Relaxed);
+        ef.budget.rounds.rolled_at(ef.e);
         return Ok(strip);
     }
     let ed = &b.edges[ef.e];
@@ -17106,7 +17147,6 @@ fn mitre_past_turn(marched: &[MitrePt], span: f64, eval: &MitreEval) -> Option<V
 mod tests {
     #[test]
     fn a_failure_with_a_rolling_balls_surface_is_made_again_with_fitted_strips() {
-        use std::sync::atomic::Ordering::Relaxed;
         let runs = std::cell::Cell::new(0);
         let lost = || super::failed("strip", "it doesn't trim");
         // Failing with one made: again, fitted.
@@ -17115,7 +17155,7 @@ mod tests {
             if rounds.fitted {
                 return Ok(runs.get());
             }
-            rounds.rolled.store(true, Relaxed);
+            rounds.rolled_at(3);
             Err(lost())
         });
         assert_eq!((made.ok(), runs.get()), (Some(2), 2));
@@ -17127,10 +17167,24 @@ mod tests {
         });
         assert!(made.is_err() && runs.get() == 1);
         let made = super::rolling_or_fitted(|rounds| {
-            rounds.rolled.store(true, Relaxed);
+            rounds.rolled_at(3);
             Ok(runs.get())
         });
         assert_eq!(made.ok(), Some(1));
+    }
+
+    /// Of three rolling balls' surfaces one fails: only its round is fitted.
+    #[test]
+    fn a_fillet_keeps_the_rolling_balls_surfaces_that_work() {
+        let made = super::rolling_or_fitted(|rounds| {
+            let rolled: Vec<usize> = [2, 5, 7].into_iter().filter(|&e| rounds.rolls(e)).collect();
+            rolled.iter().for_each(|&e| rounds.rolled_at(e));
+            if rolled.contains(&5) {
+                return Err(super::failed("strip", "it doesn't trim"));
+            }
+            Ok(rolled)
+        });
+        assert_eq!(made.ok(), Some(vec![2, 7]));
     }
 
     use super::*;
