@@ -13,6 +13,16 @@
 //!   the two end caps where the turn is partial;
 //! - the prism with its upright edges rounded, then grown; a rounded outline revolved (Pappus
 //!   along lines and arcs); the prism less its own inset (a void: both their areas);
+//! - the prism's sides drafted (its polygon's offsets stacked: A h − P t h²/2 + Σ tan · t² h³/3),
+//!   its upright edges chamfered (a triangle a corner), shelled open at its top, and its rounds
+//!   deleted again (the prism);
+//! - a boolean made again at another size and place: the same by the size's cube and square;
+//! - the prism's sides drafted (its polygon's offsets stacked: A h − P t h²/2 + Σ tan · t² h³/3),
+//!   its upright edges chamfered (a triangle a corner), shelled open at its top, and its rounds
+//!   deleted again (the prism);
+//! - a boolean made again at another size and place: the same by the size's cube and square;
+//! - histories of features one on another (rounds, chamfers, holes, bosses, a draft, a growth,
+//!   a shell), checked by what any solid keeps under a plane's cut and a second solid;
 //! - three solids: inclusion and exclusion of their volumes; a solid cut by a plane: its halves'
 //!   volumes sum to it and their areas to its area and the section's twice;
 //! - two overlapping solids in general position (blocks, cylinders, cones, balls and tori): with ∂A cut by B and ∂B cut by A, the volumes
@@ -971,5 +981,898 @@ fn a_plane_cuts_a_solid_into_its_volume_and_its_area_with_the_cut_twice() {
                 wrong.join("; ")
             )
         })
+    });
+}
+
+/// A plane's two halves of `a` are valid solids whose volumes sum to its and whose areas sum to
+/// its and the section's twice; the section's area is returned.
+fn halves_sum(k: &mut NativeKernel, a: BodyId, at: [f64; 3], n: [f64; 3]) -> f64 {
+    let (at, n) = (Point3::from(at), Vector3::from(n));
+    let half = k
+        .primitive(&Primitive::block(
+            Point3::new(-60.0, -60.0, 0.0),
+            Point3::new(60.0, 60.0, 120.0),
+        ))
+        .unwrap()
+        .bodies[0];
+    let turn = Rotation3::rotation_between(&Vector3::z(), &n).unwrap();
+    let half = k
+        .transform_affine(half, *turn.matrix(), at.coords)
+        .unwrap()
+        .bodies[0];
+    let whole = measured(k, &[a]);
+    let past = op(k, BoolOp::Intersect, a, half).unwrap().1;
+    let before = op(k, BoolOp::Subtract, a, half).unwrap().1;
+    let cut = k.section_area(a, at, n).unwrap();
+    assert!(
+        !off(past.0 + before.0, whole.0),
+        "volume {past:?} {before:?} of {whole:?}"
+    );
+    assert!(
+        !off(past.1 + before.1, whole.1 + 2.0 * cut),
+        "area {past:?} {before:?} of {whole:?} cut {cut}"
+    );
+    cut
+}
+
+/// A cone cut by a plane in a hyperbola whose rational pieces' weights fall to a fifteenth
+/// toward its asymptotes (seed 2's case 213 of 400): the cut's area, 15.0027177666688 by the
+/// polygon of 2e7 points along it, was integrated 7.7e-4 short with 16 points a piece.
+#[test]
+fn plane_cuts_a_cone_toward_its_asymptote() {
+    let mut k = NativeKernel::new();
+    let a = placed_as(
+        &mut k,
+        Primitive::cone(
+            Point3::new(0.0, 0.0, -2.0599224061759083),
+            Vector3::z(),
+            3.7291105021898585,
+            0.2155202909560361,
+            4.1198448123518165,
+        ),
+        [
+            [0.7153344847509598, 0.30387055537437546, -0.6292529384139158],
+            [
+                -0.631310823393585,
+                -0.10501595602257635,
+                -0.7683868122545948,
+            ],
+            [-0.2995717262897024, 0.9469077751064953, 0.11671523572642381],
+        ],
+        [
+            -0.36635921690434103,
+            -1.1347372040614028,
+            0.18674683356457544,
+        ],
+    );
+    let cut = halves_sum(
+        &mut k,
+        a,
+        [0.3272614098358462, 0.6920131862736945, 0.5959533210959898],
+        [-0.3128171262027648, -0.5529232972615602, 0.7722831559082768],
+    );
+    assert!(!off(cut, 15.002717766668782), "the cut's area {cut}");
+}
+
+/// A cone and a block (seed 7's case 209 of 500): the block's faces cut the cone in
+/// hyperbolas, as in [`plane_cuts_a_cone_toward_its_asymptote`].
+#[test]
+fn block_cuts_a_cone_toward_its_asymptotes() {
+    let mut k = NativeKernel::new();
+    let a = placed_as(
+        &mut k,
+        Primitive::cone(
+            Point3::new(0.0, 0.0, -2.0723846834923663),
+            Vector3::z(),
+            3.3806494102235765,
+            0.15289796900872088,
+            4.1447693669847325,
+        ),
+        [
+            [0.6307149024881207, 0.27447143432703414, 0.7258540786672352],
+            [
+                -0.7642336497833734,
+                0.057326973464091054,
+                0.6423866021736687,
+            ],
+            [
+                0.13470575458451778,
+                -0.9598849148996497,
+                0.24591728249537007,
+            ],
+        ],
+        [-0.16264159812618173, -1.296129828855158, 1.2300498284544386],
+    );
+    let b = placed_as(
+        &mut k,
+        Primitive::block(
+            Point3::new(
+                -3.1464660420930057,
+                -3.3290180972101293,
+                -3.9784657696257177,
+            ),
+            Point3::new(3.1464660420930057, 3.3290180972101293, 3.9784657696257177),
+        ),
+        [
+            [
+                -0.14705026528720622,
+                -0.2887669173075548,
+                0.9460390514918791,
+            ],
+            [
+                -0.9876510502322675,
+                0.09513130941709486,
+                -0.12448066895581883,
+            ],
+            [
+                -0.05405203468937464,
+                -0.9526613781597746,
+                -0.29919003343804385,
+            ],
+        ],
+        [1.3095287355264702, 0.41551474388534126, -0.2151425540242502],
+    );
+    union_and_common_sum(&mut k, a, b);
+}
+
+/// A torus and a ball whose fitted curve crosses the ball's seam three times (seed 6's case
+/// 423 of 500): the ball's face was integrated along the curve itself, which ends 1e-9 off
+/// the loop's corners on the seam, and the torus less the ball and their common part came to
+/// 1.6e-7 mm³ over the torus.
+#[test]
+fn torus_less_a_ball_and_their_common_part_sum() {
+    let mut k = NativeKernel::new();
+    let a = placed_as(
+        &mut k,
+        Primitive::torus(
+            Point3::origin(),
+            Vector3::z(),
+            4.919518239698657,
+            1.254260277812309,
+        ),
+        [
+            [0.417291687732187, 0.514871807886311, 0.7488488958351376],
+            [-0.9020480731865443, 0.3347284253608679, 0.27251817355155755],
+            [
+                -0.11034908703775415,
+                -0.7892172721749795,
+                0.6041185117926935,
+            ],
+        ],
+        [
+            -0.47876299331768535,
+            -0.9357897405927398,
+            -0.4598731497795554,
+        ],
+    );
+    let b = placed_as(
+        &mut k,
+        Primitive::ball(Point3::origin(), 4.377548778942804),
+        [
+            [0.8327358319181825, 0.5296289454933141, -0.16138219956108238],
+            [-0.49736845030419735, 0.5875105553623227, -0.638322780401778],
+            [-0.24326047537882925, 0.6118206660725801, 0.7526618189366128],
+        ],
+        [
+            -0.33925513665729135,
+            -1.4781409584677399,
+            0.6927162982686919,
+        ],
+    );
+    union_and_common_sum(&mut k, a, b);
+    let (va, vb) = (measured(&k, &[a]).0, measured(&k, &[b]).0);
+    let both = op(&mut k, BoolOp::Intersect, a, b).unwrap().1.0;
+    let a_less = op(&mut k, BoolOp::Subtract, a, b).unwrap().1.0;
+    let b_less = op(&mut k, BoolOp::Subtract, b, a).unwrap().1.0;
+    assert!(!off(a_less + both, va), "{a_less} + {both} against {va}");
+    assert!(!off(b_less + both, vb), "{b_less} + {both} against {vb}");
+}
+
+/// A torus and a cylinder whose curve crosses the torus's seam twice 0.11 mm apart at 0.016
+/// rad to it (seed 10's case 419 of 500): the closed curve's start, solved for from the step
+/// holding one crossing, landed on the other, a step on, and the curve doubled back there.
+#[test]
+fn cylinder_curve_grazing_a_torus_seam() {
+    let mut k = NativeKernel::new();
+    let a = placed_as(
+        &mut k,
+        Primitive::torus(
+            Point3::origin(),
+            Vector3::z(),
+            3.623121652246339,
+            1.722893816787832,
+        ),
+        [
+            [
+                0.30069052408555386,
+                0.9513073074545262,
+                -0.06782046526509788,
+            ],
+            [-0.5341481068103773, 0.2268925295970852, 0.8143743488125872],
+            [0.7901082259513849, -0.20864847662193758, 0.5763634309073573],
+        ],
+        [-1.3040111947906128, -1.1151196527418556, 0.6100164173578282],
+    );
+    let b = placed_as(
+        &mut k,
+        Primitive::cylinder(
+            Point3::new(0.0, 0.0, -4.760768842433475),
+            Vector3::z(),
+            3.2077157521643214,
+            9.52153768486695,
+        ),
+        [
+            [
+                0.34985045184243463,
+                0.9292368834158158,
+                -0.11884223090007251,
+            ],
+            [
+                -0.030967265314576997,
+                0.13826099035113998,
+                0.989911575357142,
+            ],
+            [0.936293591681894, -0.3426407930278935, 0.07714659505535706],
+        ],
+        [
+            -1.0674125708699953,
+            -0.5106934436619999,
+            -0.7492410325520106,
+        ],
+    );
+    union_and_common_sum(&mut k, a, b);
+}
+
+/// A torus and a cone meeting in two closed curves that pass 0.07 mm from each other (seed
+/// 6's case 310 of 500): a march stepping 0.2 mm went straight on from the one to the other
+/// and round that for ever.
+#[test]
+fn torus_and_cone_curves_passing_each_other() {
+    let mut k = NativeKernel::new();
+    let a = placed_as(
+        &mut k,
+        Primitive::torus(
+            Point3::origin(),
+            Vector3::z(),
+            3.1127961264956374,
+            1.6892657067419503,
+        ),
+        [
+            [0.3999854474612381, 0.5785874122419494, -0.7108081655512952],
+            [0.037615680215430214, 0.7645331931999374, 0.6434858639453067],
+            [0.9157492573959116, -0.2841225138750389, 0.28403819230547966],
+        ],
+        [-0.8491570778990163, 0.2946901084699216, -0.5224552016516498],
+    );
+    let b = placed_as(
+        &mut k,
+        Primitive::cone(
+            Point3::new(0.0, 0.0, -3.5028808920030934),
+            Vector3::z(),
+            2.434085047339336,
+            1.8664113734079804,
+            7.005761784006187,
+        ),
+        [
+            [
+                0.9939570401216093,
+                0.07742633955667984,
+                -0.07781108105882516,
+            ],
+            [
+                -0.08676391122449921,
+                0.9883771762685598,
+                -0.12483020924606195,
+            ],
+            [0.06724155041130865, 0.1308270590292471, 0.9891222646993856],
+        ],
+        [-1.4815691249985738, 1.0539306042384764, -1.1735854345248118],
+    );
+    union_and_common_sum(&mut k, a, b);
+}
+
+/// A cone and a torus whose union keeps a band of the torus with a hole in it (seed 5's case
+/// 380 of 500): the band's pieces merged, the hole stayed two turns from the band's new loop.
+#[test]
+fn torus_band_merged_round_its_hole() {
+    let mut k = NativeKernel::new();
+    let a = placed_as(
+        &mut k,
+        Primitive::cone(
+            Point3::new(0.0, 0.0, -2.5190207635351425),
+            Vector3::z(),
+            3.9390432711491945,
+            1.631817281903928,
+            5.038041527070285,
+        ),
+        [
+            [
+                0.08179714923467685,
+                -0.3608792546771023,
+                -0.9290185089226044,
+            ],
+            [
+                -0.9346558795985356,
+                -0.3513971211103209,
+                0.05420747187672875,
+            ],
+            [-0.34601678154241, 0.8638785949536414, -0.3660411999651876],
+        ],
+        [0.2264809851488936, 1.0390805610626908, -1.169000558341257],
+    );
+    let b = placed_as(
+        &mut k,
+        Primitive::torus(
+            Point3::origin(),
+            Vector3::z(),
+            3.4194677824842152,
+            1.8723158696632507,
+        ),
+        [
+            [0.7810682046642919, 0.1578355217742873, -0.6041691880001319],
+            [
+                -0.5288341422014227,
+                -0.3473123890642986,
+                -0.7744085190934659,
+            ],
+            [-0.3320646167609335, 0.9243711659656461, -0.1878058514176985],
+        ],
+        [0.8988003003413869, 0.3249970406293312, 0.6427304203721542],
+    );
+    union_and_common_sum(&mut k, a, b);
+    let join = k.boolean(BoolOp::Union, a, &[b]).unwrap().bodies[0];
+    let tori = k
+        .get(join)
+        .unwrap()
+        .faces
+        .iter()
+        .filter(|f| matches!(f.surf.kind(), SurfaceKind::Torus))
+        .count();
+    assert_eq!(tori, 1);
+}
+
+/// A ball with a cone through it joined to a block (seed 2's case 8 of 400, three solids): the
+/// ball's pieces merge round a boundary that meets one meridian three times, and the new seam
+/// ran from the lowest meeting through the highest.
+#[test]
+fn ball_merged_with_its_seam_clear_of_its_boundary() {
+    let mut k = NativeKernel::new();
+    let a = placed_as(
+        &mut k,
+        Primitive::cone(
+            Point3::new(0.0, 0.0, -2.1783971424474786),
+            Vector3::z(),
+            2.004486536825365,
+            1.623303686841847,
+            4.356794284894957,
+        ),
+        [
+            [0.8338747637396855, 0.49245160063863447, 0.24928758377931845],
+            [
+                -0.14566071569500194,
+                0.6319716987281656,
+                -0.7611798262630562,
+            ],
+            [-0.5323869216099355, 0.5984172399213477, 0.5987161035612895],
+        ],
+        [0.20996271575310965, 0.7898310534180788, 0.7550137295021364],
+    );
+    let b = placed_as(
+        &mut k,
+        Primitive::ball(Point3::origin(), 4.333843671050006),
+        [
+            [-0.12336434696611692, 0.9173203385680753, 0.3785559857497638],
+            [
+                -0.3237297195555456,
+                -0.39780182217952287,
+                0.8584595383284754,
+            ],
+            [0.9380726552746921, -0.01664652276011752, 0.3460384179623492],
+        ],
+        [
+            0.026517997396163784,
+            -0.5474911473713865,
+            -0.19431999831361568,
+        ],
+    );
+    let c = placed_as(
+        &mut k,
+        Primitive::block(
+            Point3::new(-2.890857399635862, -3.8556287558956646, -3.7291036075429145),
+            Point3::new(2.890857399635862, 3.8556287558956646, 3.7291036075429145),
+        ),
+        [
+            [0.8069809438928286, 0.2980486682144652, 0.509851691739297],
+            [-0.581578349429262, 0.5511912807679459, 0.5982932353624991],
+            [-0.10270530496997057, -0.779329945132981, 0.6181395125293725],
+        ],
+        [
+            -0.5780515434143646,
+            -1.2126000295809636,
+            -0.7128505527141968,
+        ],
+    );
+    let join = k.boolean(BoolOp::Union, a, &[b]).unwrap().bodies[0];
+    union_and_common_sum(&mut k, join, c);
+}
+
+/// Three cylinders joined (seed 1's case 396 of 400, three solids): the first two's merged side
+/// reaches past its seam's line below the seam, and a cut from the seam was laid there, a
+/// turn from its other end.
+#[test]
+fn cut_from_a_seam_on_a_face_reaching_past_it() {
+    let mut k = NativeKernel::new();
+    let mut put = |base: f64, radius: f64, height: f64, turned, moved| {
+        placed_as(
+            &mut k,
+            Primitive::cylinder(Point3::new(0.0, 0.0, base), Vector3::z(), radius, height),
+            turned,
+            moved,
+        )
+    };
+    let a = put(
+        -3.5627160247580707,
+        2.070793546797627,
+        7.125432049516141,
+        [
+            [
+                -0.4997351725662934,
+                -0.050494559383233606,
+                -0.8647051848883698,
+            ],
+            [-0.753518609308043, -0.4669846858115181, 0.4627472405579425],
+            [
+                -0.42717029710246646,
+                0.8828225204933382,
+                0.19532008238575832,
+            ],
+        ],
+        [-1.422192092066075, 0.1163357921457786, 0.626660751892588],
+    );
+    let b = put(
+        -2.591064699452034,
+        2.085441336499655,
+        5.182129398904068,
+        [
+            [
+                0.44034827710878194,
+                -0.0406976764849688,
+                -0.8969041721254574,
+            ],
+            [
+                -0.2911667888762084,
+                -0.9514546330783434,
+                -0.09977966851654878,
+            ],
+            [
+                -0.8493028293269984,
+                0.30508651284919114,
+                -0.43082122020006813,
+            ],
+        ],
+        [-0.8269912721791934, -0.7637867614093627, 1.002646108782986],
+    );
+    let c = put(
+        -3.008136515089494,
+        2.539032050256022,
+        6.016273030178988,
+        [
+            [0.9503574020622958, 0.29825082623389293, 0.08869753658475407],
+            [
+                -0.26897759284549744,
+                0.9307473173402604,
+                -0.24771048789050196,
+            ],
+            [
+                -0.15643485191109238,
+                0.21155584585330864,
+                0.9647653917885144,
+            ],
+        ],
+        [-1.115196360540153, 0.4343564060944338, 0.4295513555153876],
+    );
+    let join = k.boolean(BoolOp::Union, a, &[b]).unwrap().bodies[0];
+    union_and_common_sum(&mut k, join, c);
+}
+
+/// The prism's faces with these normals' z: its sides (0), its top (1) or its bottom (−1).
+fn faces_facing(k: &NativeKernel, body: BodyId, z: f64) -> Vec<FaceId> {
+    k.faces(body)
+        .unwrap()
+        .iter()
+        .filter(|f| f.plane.is_some_and(|p| (p.normal.z - z).abs() < 0.5))
+        .map(|f| f.id)
+        .collect()
+}
+
+fn upright_edges(k: &NativeKernel, body: BodyId, h: f64) -> Vec<EdgeId> {
+    k.edges(body)
+        .unwrap()
+        .iter()
+        .filter(|e| (e.end.z - e.start.z).abs() > h / 2.0)
+        .map(|e| e.id)
+        .collect()
+}
+
+#[test]
+fn a_prism_with_its_sides_drafted_is_its_polygons_offsets_stacked() {
+    run("drafted prisms", |r| {
+        let p = convex(r, [0.0, 0.0]);
+        let h = r.range(3.0, 12.0);
+        // In by less than any edge can vanish at by the top, or out.
+        let most = (widest_round(&p) * 0.6 / h).min(0.36);
+        let t = if r.below(3) == 0 {
+            -r.range(0.02, 0.3)
+        } else {
+            most * r.range(0.1, 1.0)
+        };
+        let (a, around, tans) = measures(&p);
+        let top = a - around * t * h + tans * (t * h).powi(2);
+        let want = (
+            a * h - around * t * h * h / 2.0 + tans * t * t * h.powi(3) / 3.0,
+            a + top + (around * h - tans * t * h * h) * (1.0 + t * t).sqrt(),
+        );
+        let mut k = NativeKernel::new();
+        let body = prism(&mut k, &p, h);
+        let spec = DraftSpec {
+            faces: faces_facing(&k, body, 0.0),
+            angle: t.atan(),
+            pull: Vector3::z_axis(),
+            neutral: Point3::origin(),
+            neutral_normal: None,
+            tangent_propagation: false,
+        };
+        let made = k.draft(body, &spec);
+        compare(
+            &k,
+            made,
+            want,
+            &format!("{} corners, h {h}, slope {t}", p.len()),
+        )
+    });
+}
+
+#[test]
+fn a_prism_with_its_upright_edges_chamfered_loses_a_triangle_a_corner() {
+    run("chamfered prisms", |r| {
+        let p = convex(r, [0.0, 0.0]);
+        let n = p.len();
+        let h = r.range(2.0, 12.0);
+        let shortest = (0..n)
+            .map(|i| (p[(i + 1) % n] - p[i]).norm())
+            .fold(f64::INFINITY, f64::min);
+        let d = shortest * r.range(0.05, 0.45);
+        let (mut a, mut around, _) = measures(&p);
+        for i in 0..n {
+            let (x, y, z) = (p[(i + n - 1) % n], p[i], p[(i + 1) % n]);
+            let inside = PI - (y - x).angle(&(z - y));
+            a -= d * d * inside.sin() / 2.0;
+            around += 2.0 * d * (inside / 2.0).sin() - 2.0 * d;
+        }
+        let mut k = NativeKernel::new();
+        let body = prism(&mut k, &p, h);
+        let edges = upright_edges(&k, body, h);
+        let made = k.chamfer(body, &edges, ChamferSpec::EqualDistance(d));
+        let want = (a * h, 2.0 * a + around * h);
+        compare(&k, made, want, &format!("{n} corners, h {h}, d {d}"))
+    });
+}
+
+#[test]
+fn a_prism_shelled_open_at_its_top_is_less_its_inset_to_the_floor() {
+    run("shelled prisms", |r| {
+        let p = convex(r, [0.0, 0.0]);
+        let h = r.range(4.0, 12.0);
+        let t = (widest_round(&p).min(h) * r.range(0.1, 0.6)).min(1.5);
+        let (a, around, tans) = measures(&p);
+        let (a2, around2) = (a - around * t + t * t * tans, around - 2.0 * t * tans);
+        // Outside: the bottom and the sides; the rim; inside: the floor and the walls.
+        let want = (
+            a * h - a2 * (h - t),
+            a + around * h + (a - a2) + a2 + around2 * (h - t),
+        );
+        let mut k = NativeKernel::new();
+        let body = prism(&mut k, &p, h);
+        let top = faces_facing(&k, body, 1.0);
+        let made = k.shell(body, &top, t);
+        compare(
+            &k,
+            made,
+            want,
+            &format!("{} corners, h {h}, wall {t}", p.len()),
+        )
+    });
+}
+
+#[test]
+fn a_prisms_rounds_deleted_leave_the_prism() {
+    run("rounds deleted", |r| {
+        let p = convex(r, [0.0, 0.0]);
+        let h = r.range(2.0, 12.0);
+        let rho = widest_round(&p) * r.range(0.1, 0.6);
+        let (a, around, _) = measures(&p);
+        let mut k = NativeKernel::new();
+        let body = prism(&mut k, &p, h);
+        let edges = upright_edges(&k, body, h);
+        let about = format!("{} corners, h {h}, rho {rho}", p.len());
+        let round = match k.fillet(body, &edges, rho) {
+            Ok(round) => round.bodies[0],
+            Err(e) => return Some(format!("{about}: the rounds: {e}")),
+        };
+        let rounds: Vec<FaceId> = k
+            .faces(round)
+            .unwrap()
+            .iter()
+            .filter(|f| f.kind == SurfaceKind::Cylinder)
+            .map(|f| f.id)
+            .collect();
+        let made = k.delete_faces(round, &rounds);
+        compare(&k, made, (a * h, 2.0 * a + around * h), &about)
+    });
+}
+
+#[test]
+fn a_boolean_at_another_size_and_place_is_the_same_boolean() {
+    run("booleans at other sizes", |r| {
+        let mut k = NativeKernel::new();
+        let ((a, said_a), (b, said_b)) = (placed(&mut k, r), placed(&mut k, r));
+        // From a hundredth to a hundred times the size, up to a hundred sizes away.
+        let scale = 10f64.powf(r.range(-2.0, 2.0));
+        let shift = Vector3::new(r.range(-1.0, 1.0), r.range(-1.0, 1.0), r.range(-1.0, 1.0))
+            * (100.0 * scale);
+        let said = format!("\n  A: {said_a}\n  B: {said_b}\n  at {scale} times, moved {shift:?}");
+        let mut moved = |x: BodyId| {
+            k.transform_affine(x, Matrix3::identity() * scale, shift)
+                .unwrap()
+                .bodies[0]
+        };
+        let (a2, b2) = (moved(a), moved(b));
+        let which = [BoolOp::Union, BoolOp::Intersect, BoolOp::Subtract][r.below(3)];
+        let both =
+            (|| Ok::<_, String>((op(&mut k, which, a, b)?.1, op(&mut k, which, a2, b2)?.1)))();
+        let (here, there) = match both {
+            Ok(both) => both,
+            Err(why) => return Some(format!("{why}{said}")),
+        };
+        let wrong = [
+            ("volume", there.0, here.0 * scale.powi(3)),
+            ("area", there.1, here.1 * scale * scale),
+        ]
+        .iter()
+        .filter(|(_, got, want)| (got - want).abs() > REL * want.abs())
+        .map(|(what, got, want)| format!("{what}: {got} against {want} ({:e})", got / want - 1.0))
+        .collect::<Vec<_>>();
+        (!wrong.is_empty()).then(|| format!("{which:?}: {}{said}", wrong.join("; ")))
+    });
+}
+
+/// What a refusal says when the step asked for what its body has no room for, not for what
+/// the kernel failed to build.
+const DECLINED: [&str; 7] = [
+    "tangent: nothing to blend",
+    "is too large for the face",
+    "larger than the edge's curve",
+    "would intersect themselves",
+    "A degenerate edge or a seam",
+    "blends of two edges overlap",
+    "thicker than a round's radius",
+];
+
+/// One step of a generated history, as it is said in a failure.
+type Step = (&'static str, String);
+
+/// A history of features on a generated base, each fed the last one's body: rounds and
+/// chamfers on edges picked at random, holes drilled and bosses joined at any angle, a
+/// draft, a growth, a shell. `Err`: the step the kernel refused, with the history up to it.
+fn history(
+    k: &mut NativeKernel,
+    r: &mut Rng,
+) -> std::result::Result<(BodyId, Vec<Step>), Vec<Step>> {
+    let p = convex(r, [0.0, 0.0]);
+    let h = r.range(4.0, 10.0);
+    let mut said: Vec<Step> = Vec::new();
+    let mut body = if r.below(3) == 0 {
+        let rho = r.range(0.3, 1.5);
+        said.push(("base", format!("rounded outline {p:?} rho {rho} h {h}")));
+        k.extrude(
+            &Profile::new(Plane::top(), vec![rounded(&p, rho)]),
+            Extent::Blind(h),
+        )
+        .unwrap()
+        .bodies[0]
+    } else {
+        said.push(("base", format!("prism {p:?} h {h}")));
+        prism(k, &p, h)
+    };
+    let steps = 2 + r.below(4);
+    for at in 0..steps {
+        let edges = k.edges(body).unwrap();
+        let some_edges = |r: &mut Rng| -> Vec<EdgeId> {
+            let mut picked: Vec<EdgeId> = Vec::new();
+            for _ in 0..1 + r.below(3) {
+                let id = edges[r.below(edges.len())].id;
+                if !picked.contains(&id) {
+                    picked.push(id);
+                }
+            }
+            picked
+        };
+        let hole = |r: &mut Rng| {
+            let dir =
+                Vector3::new(r.range(-1.0, 1.0), r.range(-1.0, 1.0), r.range(0.2, 1.0)).normalize();
+            let through = Point3::new(r.range(-2.0, 2.0), r.range(-2.0, 2.0), h / 2.0);
+            (through - dir * 30.0, dir, r.range(0.5, 1.6))
+        };
+        let (what, about, made): (&'static str, String, Result<OpResult>) = match r.below(7) {
+            0 | 1 => {
+                let (picked, rho) = (some_edges(r), r.range(0.15, 0.6));
+                (
+                    "round",
+                    format!("{picked:?} by {rho}"),
+                    k.fillet(body, &picked, rho),
+                )
+            }
+            2 => {
+                let (picked, d) = (some_edges(r), r.range(0.15, 0.6));
+                let made = k.chamfer(body, &picked, ChamferSpec::EqualDistance(d));
+                ("chamfer", format!("{picked:?} by {d}"), made)
+            }
+            3 => {
+                let (from, dir, radius) = hole(r);
+                let tool = k
+                    .primitive(&Primitive::cylinder(from, dir, radius, 60.0))
+                    .unwrap()
+                    .bodies[0];
+                let made = k.boolean(BoolOp::Subtract, body, &[tool]);
+                (
+                    "hole",
+                    format!("from {from:?} along {dir:?} radius {radius}"),
+                    made,
+                )
+            }
+            4 => {
+                let (boss, about) = placed(k, r);
+                ("boss", about, k.boolean(BoolOp::Union, body, &[boss]))
+            }
+            5 if at == 0 => {
+                let angle = r.range(0.02, 0.12);
+                let spec = DraftSpec {
+                    faces: faces_facing(k, body, 0.0),
+                    angle,
+                    pull: Vector3::z_axis(),
+                    neutral: Point3::origin(),
+                    neutral_normal: None,
+                    tangent_propagation: true,
+                };
+                ("draft", format!("sides by {angle}"), k.draft(body, &spec))
+            }
+            5 => {
+                let d = r.range(0.1, 0.4);
+                let spec = OffsetSpec {
+                    distance: d,
+                    faces: vec![],
+                    sharp: r.below(2) == 0,
+                };
+                ("grow", format!("{spec:?}"), k.offset(body, &spec))
+            }
+            _ => {
+                let flat: Vec<FaceId> = k
+                    .faces(body)
+                    .unwrap()
+                    .iter()
+                    .filter(|f| f.plane.is_some())
+                    .map(|f| f.id)
+                    .collect();
+                let (open, t) = (flat[r.below(flat.len())], r.range(0.15, 0.4));
+                (
+                    "shell",
+                    format!("open at {open:?} wall {t}"),
+                    k.shell(body, &[open], t),
+                )
+            }
+        };
+        said.push((what, about));
+        match made {
+            Ok(made)
+                if made.bodies.len() == 1 && meta_common::invalid(k, &made.bodies).is_none() =>
+            {
+                body = made.bodies[0];
+            }
+            Ok(made) => {
+                let why = meta_common::invalid(k, &made.bodies)
+                    .unwrap_or_else(|| format!("{} bodies", made.bodies.len()));
+                said.push(("made", why));
+                return Err(said);
+            }
+            // A step the kernel declines with a reason a person can act on is left out.
+            Err(e) if DECLINED.iter().any(|d| e.to_string().contains(d)) => {
+                said.push(("declined", e.to_string()));
+            }
+            Err(e) => {
+                said.push(("refused", e.to_string()));
+                return Err(said);
+            }
+        }
+    }
+    Ok((body, said))
+}
+
+fn told(said: &[Step]) -> String {
+    said.iter()
+        .map(|(what, about)| format!("\n  {what}: {about}"))
+        .collect()
+}
+
+/// What any solid keeps, whatever made it: a plane cuts it into its volume, and its area with
+/// the cut's twice; a second solid takes from it and shares with it its whole volume, and
+/// their union's and common part's areas are both their areas.
+fn kept(k: &mut NativeKernel, r: &mut Rng, x: BodyId) -> std::result::Result<Vec<String>, String> {
+    let whole = measured(k, &[x]);
+    let n = Vector3::new(r.range(-1.0, 1.0), r.range(-1.0, 1.0), r.range(0.2, 1.0)).normalize();
+    let at = Point3::new(r.range(-1.0, 1.0), r.range(-1.0, 1.0), r.range(1.0, 4.0));
+    let half = k
+        .primitive(&Primitive::block(
+            Point3::new(-60.0, -60.0, 0.0),
+            Point3::new(60.0, 60.0, 120.0),
+        ))
+        .unwrap()
+        .bodies[0];
+    let turn = Rotation3::rotation_between(&Vector3::z(), &n).unwrap();
+    let half = k
+        .transform_affine(half, *turn.matrix(), at.coords)
+        .unwrap()
+        .bodies[0];
+    let past = op(k, BoolOp::Intersect, x, half)?.1;
+    let before = op(k, BoolOp::Subtract, x, half)?.1;
+    let cut = k
+        .section_area(x, at, n)
+        .map_err(|e| format!("the section: {e}"))?;
+    let (b, said_b) = placed(k, r);
+    let b = k
+        .transform_affine(b, Matrix3::identity(), Vector3::new(0.0, 0.0, 3.0))
+        .unwrap()
+        .bodies[0];
+    let other = measured(k, &[b]);
+    let join = op(k, BoolOp::Union, x, b)?.1;
+    let both = op(k, BoolOp::Intersect, x, b)?.1;
+    let less = op(k, BoolOp::Subtract, x, b)?.1;
+    Ok([
+        ("the plane's halves' volume", past.0 + before.0, whole.0),
+        (
+            "the plane's halves' area",
+            past.1 + before.1,
+            whole.1 + 2.0 * cut,
+        ),
+        ("less + common volume", less.0 + both.0, whole.0),
+        ("union + common volume", join.0 + both.0, whole.0 + other.0),
+        ("union + common area", join.1 + both.1, whole.1 + other.1),
+    ]
+    .iter()
+    .filter(|(_, got, want)| off(*got, *want))
+    .map(|(what, got, want)| {
+        format!(
+            "{what}: {got} against {want} ({:e}); cut at {at:?} square to {n:?}; with {said_b}",
+            got / want - 1.0
+        )
+    })
+    .collect())
+}
+
+/// Histories of features one on another, and what their solid keeps. A refused step fails
+/// the case as a wrong measure does: every size here is small beside the body's.
+#[test]
+#[ignore = "about one history in four still fails: the work list of the features' combinations"]
+fn histories_of_features_keep_what_any_solid_keeps() {
+    run("histories", |r| {
+        let mut k = NativeKernel::new();
+        let (body, said) = match history(&mut k, r) {
+            Ok(made) => made,
+            Err(said) => return Some(told(&said)),
+        };
+        match kept(&mut k, r, body) {
+            Ok(wrong) if wrong.is_empty() => None,
+            Ok(wrong) => Some(format!("{}{}", wrong.join("; "), told(&said))),
+            Err(why) => Some(format!("{why}{}", told(&said))),
+        }
     });
 }

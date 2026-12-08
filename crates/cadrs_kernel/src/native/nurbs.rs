@@ -588,6 +588,11 @@ impl NurbsCurve {
         dehom(&self.hders_fixed(u, 0)[0])
     }
 
+    /// The weight at `u`: the denominator the point's coordinates are divided by.
+    pub fn weight(&self, u: f64) -> f64 {
+        self.hders_fixed(u, 0)[0].w
+    }
+
     /// Point, first and second derivative (as [`Self::ders`] with `d` = 2, without allocating).
     pub fn ders2(&self, u: f64) -> (P3, V3, V3) {
         let h = self.hders_fixed(u, 2);

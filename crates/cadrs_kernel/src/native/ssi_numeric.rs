@@ -1467,26 +1467,36 @@ fn seam_crossing(ctx: &Ctx, pts: &[Pt]) -> Option<(usize, Option<Pt>)> {
                 continue;
             }
             let val = lo + n0.max(n1) * TAU;
-            let f = ((val - x0) / (x1 - x0)).clamp(0.0, 1.0);
-            let lerp =
-                |x: (f64, f64), y: (f64, f64)| (x.0 + (y.0 - x.0) * f, x.1 + (y.1 - x.1) * f);
-            let mut g = Pt {
-                p: pts[k].p + (pts[k + 1].p - pts[k].p) * f,
-                a: lerp(pts[k].a, pts[k + 1].a),
-                b: lerp(pts[k].b, pts[k + 1].b),
-            };
-            match i {
-                0 => g.a.0 = val,
-                1 => g.a.1 = val,
-                2 => g.b.0 = val,
-                _ => g.b.1 = val,
-            }
             let fixed = move |x: &Pt, _: &P3| -> (f64, [f64; 4]) {
                 let mut gr = [0.0; 4];
                 gr[i] = 1.0;
                 (coord(x, i) - val, gr)
             };
-            if let Some(q) = correct(ctx, g, &fixed).filter(|q| steep(q) > 0.25 * best) {
+            let chord = pts[k + 1].p - pts[k].p;
+            // A curve grazing the seam crosses it twice close by, and the solve from one
+            // crossing's step may land on the other, which lies in another step.
+            let within = |q: &Pt| {
+                let (along, slack) = ((q.p - pts[k].p).dot(&chord), ctx.tol * chord.norm());
+                along >= -slack && along <= chord.norm_squared() + slack
+            };
+            let linear = ((val - x0) / (x1 - x0)).clamp(0.0, 1.0);
+            let found = [linear, 0.5, 0.25, 0.75].into_iter().find_map(|f| {
+                let lerp =
+                    |x: (f64, f64), y: (f64, f64)| (x.0 + (y.0 - x.0) * f, x.1 + (y.1 - x.1) * f);
+                let mut g = Pt {
+                    p: pts[k].p + chord * f,
+                    a: lerp(pts[k].a, pts[k + 1].a),
+                    b: lerp(pts[k].b, pts[k + 1].b),
+                };
+                match i {
+                    0 => g.a.0 = val,
+                    1 => g.a.1 = val,
+                    2 => g.b.0 = val,
+                    _ => g.b.1 = val,
+                }
+                correct(ctx, g, &fixed).filter(within)
+            });
+            if let Some(q) = found.filter(|q| steep(q) > 0.25 * best) {
                 if (q.p - pts[k].p).norm() > ctx.tol && (q.p - pts[k + 1].p).norm() > ctx.tol {
                     return Some((k + 1, Some(q)));
                 }
@@ -1503,6 +1513,43 @@ fn seam_crossing(ctx: &Ctx, pts: &[Pt]) -> Option<(usize, Option<Pt>)> {
         }
     }
     None
+}
+
+/// Whether the step of `h` along `t` from `s` to `next`, across which n_a × n_b turns about,
+/// went from one branch to another over a gap (else through a point the surfaces touch at,
+/// where the curve goes straight on): the last point on `s`'s branch and the first on the
+/// other, each found by halving down to `h_min`, are not one point.
+fn over_a_gap(ctx: &Ctx, s: &Pt, next: &Pt, t: &V3, h: f64, h_min: f64) -> bool {
+    let sense = crossing(ctx, s).dot(t) > 0.0;
+    let same = |q: &Pt| (crossing(ctx, q).dot(t) > 0.0) == sense;
+    let at = |d: f64| {
+        let pred = Pt {
+            p: s.p + t * d,
+            a: move_along(ctx.a.s, s.a, &(t * d)),
+            b: move_along(ctx.b.s, s.b, &(t * d)),
+        };
+        correct(ctx, pred, &|x: &Pt, q: &P3| {
+            let (_, qu, qv) = ctx.a.s.d1(x.a.0, x.a.1);
+            ((q - s.p).dot(t) - d, [qu.dot(t), qv.dot(t), 0.0, 0.0])
+        })
+    };
+    let (mut lo, mut hi, mut near) = (0.0, h, *s);
+    while hi - lo > h_min {
+        let mid = 0.5 * (lo + hi);
+        match at(mid).filter(same) {
+            Some(q) => (lo, near) = (mid, q),
+            None => hi = mid,
+        }
+    }
+    let (mut hi, mut far) = (h, *next);
+    while hi - lo > h_min {
+        let mid = 0.5 * (lo + hi);
+        match at(mid).filter(|q| !same(q)) {
+            Some(q) => (hi, far) = (mid, q),
+            None => lo = mid,
+        }
+    }
+    (far.p - near.p).norm() > 4.0 * h_min
 }
 
 /// A surface's parameters moved by the step `d` in space: along its derivatives' solution.
@@ -1665,6 +1712,16 @@ fn march(ctx: &Ctx, seed: Pt, traced: &[(Traced, Bbox)]) -> Option<Traced> {
             let strayed = heading.is_some()
                 && (angle(&chord, &t) > STRAY || t_next.is_some_and(|x| angle(&chord, &x) > STRAY));
             if strayed && h > h_min {
+                h = (h * 0.5).max(h_min);
+                continue;
+            }
+            // A step over the gap between two branches that pass close by lands on the far
+            // one, where n_a × n_b points the other way along the march.
+            if h > h_min
+                && heading.is_some()
+                && across.dot(&t) * crossing(ctx, &next).dot(&t) < 0.0
+                && over_a_gap(ctx, &s, &next, &t, h, h_min)
+            {
                 h = (h * 0.5).max(h_min);
                 continue;
             }
