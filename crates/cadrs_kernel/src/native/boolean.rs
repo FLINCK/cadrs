@@ -5254,7 +5254,8 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                     };
                     let (sa, sb) = (&faces[fa].surf, &faces[fb].surf);
                     let ((ua, va_), (ub, vb_)) = (sa.project(&p, None), sb.project(&p, None));
-                    let tangent = sa.normal(ua, va_).cross(&sb.normal(ub, vb_)).norm() < 1e-3;
+                    let tangent =
+                        sa.normal(ua, va_).cross(&sb.normal(ub, vb_)).norm() < tol::TANGENT;
                     let touching = tangent && on_a_edge(true);
                     if (if free_pair {
                         on_a_edge(false) && !touching
