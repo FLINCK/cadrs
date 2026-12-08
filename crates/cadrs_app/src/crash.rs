@@ -34,7 +34,7 @@ use cadrs_ui::prelude::*;
 use cadrs_ui::{Button, Dialog};
 
 /// The page where people report problems.
-const NEW_ISSUE: &str = "https://github.com/rvdende/cadrs/issues/new";
+const NEW_ISSUE: &str = "https://github.com/netrondev/cadrs/issues/new";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub struct CrashPlugin;

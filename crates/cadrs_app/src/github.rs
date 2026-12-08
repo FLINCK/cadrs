@@ -14,7 +14,7 @@ use cadrs_ui::Button;
 use cadrs_ui::i18n::{tr, tr_with};
 use cadrs_ui::prelude::*;
 
-const REPO_URL: &str = "https://api.github.com/repos/rvdende/cadrs";
+const REPO_URL: &str = "https://api.github.com/repos/netrondev/cadrs";
 
 pub struct GitHubPlugin;
 
@@ -200,7 +200,7 @@ mod tests {
     #[test]
     fn the_star_count_is_read_from_the_repository_json() {
         assert_eq!(
-            parse_stars(r#"{"full_name":"rvdende/cadrs","stargazers_count":42}"#),
+            parse_stars(r#"{"full_name":"netrondev/cadrs","stargazers_count":42}"#),
             Ok(42)
         );
         assert!(parse_stars(r#"{"message":"Not Found"}"#).is_err());

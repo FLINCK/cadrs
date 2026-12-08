@@ -43,7 +43,7 @@ default-members = [
 version = "0.2.11"
 edition = "2024"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/rvdende/cadrs"
+repository = "https://github.com/netrondev/cadrs"
 
 [workspace.dependencies]
 # Native CAD files (SolidWorks, Fusion, Inventor, CATIA, …) read by cadmpeg: turned into STEP for

@@ -1,4 +1,4 @@
-Handle a pull request from an outside contributor, start to finish: https://github.com/rvdende/cadrs/pull/$1
+Handle a pull request from an outside contributor, start to finish: https://github.com/netrondev/cadrs/pull/$1
 
 The goal is the fastest safe route to one of two ends: the contribution is merged, or the PR is
 closed with a reason its author can act on. Take the steps in order and stop at the first one
