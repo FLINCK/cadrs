@@ -26,8 +26,10 @@ pub enum Toward {
     Fixed(V3),
     /// A cylinder about the line through `o` along the unit `z`: square to that line, away
     /// from it (`sign` 1) or to it (−1).
+    #[allow(missing_docs)]
     Axis { o: P3, z: V3, sign: f64 },
     /// A sphere about `o`: away from it (`sign` 1) or to it (−1).
+    #[allow(missing_docs)]
     Point { o: P3, sign: f64 },
 }
 
@@ -191,6 +193,7 @@ impl RollingBall {
         ]
     }
 
+    /// The surface's point.
     pub fn point(&self, u: f64, v: f64) -> P3 {
         let s = self.section(u);
         let (sin, cos) = (s.theta.0 * v).sin_cos();
@@ -226,6 +229,7 @@ impl RollingBall {
         (u, phi / s.theta.0.max(tol::TINY))
     }
 
+    /// The surface moved by `m` (a rigid motion or an even scale).
     pub fn transformed(&self, m: &Affine) -> RollingBall {
         RollingBall {
             spine: self.spine.transformed(m),

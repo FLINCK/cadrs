@@ -4646,3 +4646,90 @@ fn a_round_at_a_boss_s_foot_ends_at_the_rim_the_boss_touches() {
         }
     }
 }
+
+/// A rod cut aslant, the cut's rim rounded: the round is a rolling ball's surface between
+/// ellipses, not a fitted strip, and survives a body file, STEP (as its B-spline), a turn and
+/// meshing.
+#[test]
+fn a_slant_cut_rods_rim_rounds_in_closed_form() {
+    use nalgebra::{Point3, Unit, Vector3};
+    let mut k = NativeKernel::new();
+    let rod = k
+        .primitive(&Primitive::cylinder(
+            Point3::origin(),
+            Vector3::z(),
+            5.0,
+            20.0,
+        ))
+        .unwrap()
+        .first()
+        .unwrap();
+    let side = Plane {
+        origin: Point3::new(0.0, -10.0, 0.0),
+        x_dir: Vector3::x_axis(),
+        normal: Unit::new_normalize(-Vector3::y()),
+    };
+    let outline = Loop::from_point([-10.0, 12.0])
+        .line_to([10.0, 16.0])
+        .line_to([10.0, 30.0])
+        .line_to([-10.0, 30.0])
+        .close();
+    let wedge = k
+        .extrude_with(
+            &Profile::of(side, vec![outline]),
+            &ExtrudeSpec::blind(Vector3::y_axis(), 20.0),
+        )
+        .unwrap()
+        .first()
+        .unwrap();
+    let cut = k
+        .boolean(BoolOp::Subtract, rod, &[wedge])
+        .unwrap()
+        .first()
+        .unwrap();
+    let rim: Vec<EdgeId> = k
+        .edges(cut)
+        .unwrap()
+        .iter()
+        .filter(|e| e.curve == CurveKind::Ellipse)
+        .map(|e| e.id)
+        .collect();
+    assert_eq!(rim.len(), 1);
+    let round = k.fillet(cut, &rim, 1.0).unwrap().first().unwrap();
+    let ellipses = |k: &NativeKernel, b| {
+        let es = k.edges(b).unwrap();
+        (
+            es.iter().filter(|e| e.curve == CurveKind::Ellipse).count(),
+            es.iter().filter(|e| e.curve == CurveKind::Other).count(),
+        )
+    };
+    assert_eq!(ellipses(&k, round), (2, 0));
+    let volume = |k: &NativeKernel, b| k.mass_properties(b).unwrap().volume;
+    let v = volume(&k, round);
+    assert!(v < volume(&k, cut) && v > volume(&k, cut) - 8.0, "{v}");
+
+    let file = cadrs_kernel::native::exchange::write_body(&k, round).unwrap();
+    let read = cadrs_kernel::native::exchange::read_body(&mut k, &file).unwrap();
+    assert_eq!(volume(&k, read), v);
+
+    let step = k.export_step(&[round]).unwrap();
+    let back = k.import_step(&step).unwrap();
+    assert_eq!(back.len(), 1);
+    let w = volume(&k, back[0]);
+    assert!((w - v).abs() < 1e-8 * v, "{w} vs {v}");
+
+    let turn = Transform::from_parts(
+        nalgebra::Translation3::new(1.0, 2.0, 3.0),
+        nalgebra::UnitQuaternion::from_axis_angle(
+            &Unit::new_normalize(Vector3::new(1.0, 1.0, 0.5)),
+            0.7,
+        ),
+    );
+    let turned = k.transform(round, &turn).unwrap().first().unwrap();
+    let w = volume(&k, turned);
+    assert!((w - v).abs() < 1e-10 * v, "{w} vs {v}");
+    assert_eq!(ellipses(&k, turned), (2, 0));
+
+    let mesh = k.tessellate(round, Tessellation::default()).unwrap();
+    assert!(tess::check_tri_mesh(&mesh).is_watertight());
+}

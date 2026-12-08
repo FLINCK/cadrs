@@ -7753,6 +7753,22 @@ fn build_strip(
     {
         return Ok(strip);
     }
+    // A ball of one radius between a plane and a cylinder: its surface in closed form.
+    if !ef.flat
+        && ef.law.is_none()
+        && ef.ratio == 1.0
+        && ef.ratio_law.is_none()
+        && pinned.is_empty()
+        && let Some(strip) = geom::rolling_strip(
+            [&b.faces[ef.faces[0]].surf, &b.faces[ef.faces[1]].surf],
+            &ef.mid,
+            ef.r(),
+            &ef.spine,
+        )
+    {
+        debug(|| format!("edge {}: a rolling ball's surface", ef.e));
+        return Ok(strip);
+    }
     let ed = &b.edges[ef.e];
     let (lo, hi) = if ef.closed {
         // A closed strip runs a whole turn from its seam.

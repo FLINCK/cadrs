@@ -1020,6 +1020,10 @@ impl Surface {
                 }
                 return bb;
             }
+            // (Within the radius of the centre's curve.)
+            Surface::RollingBall(b) => {
+                return super::boolean::curve_bbox(&b.spine, u.0, u.1).grow(b.r);
+            }
             _ => {}
         }
         // Bounds on |S_uu| and |S_vv| over the rectangle.
