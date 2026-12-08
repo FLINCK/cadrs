@@ -436,3 +436,52 @@ fn a_b_spline_that_is_a_plane_takes_a_rolling_balls_surface() {
     let got = outcome(&mut k, made).unwrap();
     assert!((got - want).abs() < 1e-9 * want, "{got} vs {want}");
 }
+
+/// A chamfer's distance round a groove is the groove's own arc, not a march along it.
+#[test]
+fn a_knife_edges_chamfer_measures_the_grooves_arc() {
+    let mut k = NativeKernel::new();
+    let b = k
+        .primitive(&Primitive::block(
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(10.0, 10.0, 30.0),
+        ))
+        .unwrap()
+        .first()
+        .unwrap();
+    let g = k
+        .primitive(&Primitive::cylinder(
+            Point3::new(5.0, -1.0, 30.0),
+            Vector3::y(),
+            5.0,
+            12.0,
+        ))
+        .unwrap()
+        .first()
+        .unwrap();
+    let grooved = op(&mut k, BoolOp::Subtract, b, g);
+    let knives = k
+        .edges_at(
+            grooved,
+            &[Point3::new(0.0, 5.0, 30.0), Point3::new(10.0, 5.0, 30.0)],
+        )
+        .unwrap();
+    let arc = 5.0 * 2.0 * 0.3f64.asin();
+    let made = k
+        .chamfer_with(
+            grooved,
+            &knives,
+            &ChamferOpts::new(ChamferSpec::TwoDistances(3.0, arc)),
+        )
+        .unwrap()
+        .first()
+        .unwrap();
+    let m = k.mass_properties(made).unwrap();
+    let volume =
+        2973.0 - 15.0 * 91f64.sqrt() + 500.0 * 0.3f64.asin() - 125.0 * std::f64::consts::PI;
+    assert!(
+        (m.volume - volume).abs() < 1e-8,
+        "volume {} against {volume}",
+        m.volume
+    );
+}

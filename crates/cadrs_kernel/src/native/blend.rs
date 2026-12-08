@@ -5345,8 +5345,21 @@ pub(crate) fn out_dist(f: &Face, p: &P3) -> (f64, V3, P3) {
 }
 
 /// A point on the face's surface `dist` along the face from `p`, in the plane through `p`
-/// square to `t`, starting along `w` (marching along the section curve).
+/// square to `t`, starting along `w`: along `w` on a plane, round the circle on a cylinder
+/// whose axis runs along `t`, else marched along the section curve.
 pub(crate) fn along_face(f: &Face, p: &P3, t: &V3, w: &V3, dist: f64) -> P3 {
+    match &f.surf {
+        Surface::Plane { .. } => return p + w * dist,
+        Surface::Cylinder { f: fr, r } if fr.z.cross(t).norm() < tol::ANGULAR => {
+            let z = fr.z.normalize();
+            let foot = fr.o + z * (p - fr.o).dot(&z);
+            let out = p - foot;
+            let side = (w - z * w.dot(&z) - out * (w.dot(&out) / out.norm_squared())).normalize();
+            let phi = dist / r;
+            return foot + out * phi.cos() + side * (out.norm() * phi.sin());
+        }
+        _ => {}
+    }
     let steps = 64;
     let h = dist / steps as f64;
     let mut q = *p;

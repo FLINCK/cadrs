@@ -12790,20 +12790,7 @@ fn along_section_dir(f: &Face, p: &P3, t: &V3, w: &V3, dist: f64) -> (P3, V3) {
 
 /// [`along_section`] where the section has no line or great circle to follow.
 fn along_section_point(f: &Face, p: &P3, t: &V3, w: &V3, dist: f64) -> P3 {
-    match &f.surf {
-        Surface::Plane { .. } => p + w * dist,
-        Surface::Cylinder { f: fr, r } if fr.z.cross(t).norm() < tol::ANGULAR => {
-            let z = fr.z.normalize();
-            let rel = p - fr.o;
-            let foot = fr.o + z * rel.dot(&z);
-            let out = p - foot;
-            // (`w` is square to the radius and the axis: the arc's start.)
-            let side = (w - z * w.dot(&z) - out * (w.dot(&out) / out.norm_squared())).normalize();
-            let phi = dist / r;
-            foot + out * phi.cos() + side * (out.norm() * phi.sin())
-        }
-        _ => super::blend::along_face(f, p, t, w, dist),
-    }
+    super::blend::along_face(f, p, t, w, dist)
 }
 
 /// The angle between edge e's faces' directions away from it, a fraction `s` along it.
