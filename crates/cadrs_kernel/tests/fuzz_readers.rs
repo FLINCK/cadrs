@@ -178,6 +178,21 @@ fn body_file() -> Vec<u8> {
     cadrs_kernel::native::exchange::write_body(&k, parts[0].0).unwrap()
 }
 
+/// A body file with a rolling ball's surface in it: a rod cut aslant, the cut's rim rounded.
+fn rounded_body_file() -> Vec<u8> {
+    let mut k = NativeKernel::new();
+    let (body, edges) =
+        crate::rolling_rounds::shape(&mut k, crate::rolling_rounds::Shape::Rod, 0.4, 0.7);
+    let round = k.fillet(body, &edges, 1.0).unwrap().first().unwrap();
+    let file = cadrs_kernel::native::exchange::write_body(&k, round).unwrap();
+    let read = bodyio::read(&file).unwrap();
+    assert!(read.faces.iter().any(|f| matches!(
+        f.surf,
+        cadrs_kernel::native::surface::Surface::RollingBall(_)
+    )));
+    file
+}
+
 /// Bytes that read to a body must also take the kernel's queries on it without panicking.
 fn use_body(b: native::topo::Body) {
     let _ = b.check();
@@ -229,6 +244,19 @@ proptest! {
                 let n = bytes.len();
                 bytes[i % n] = v;
             }
+        }
+        if let Ok(b) = bodyio::read(&bytes) {
+            use_body(b);
+        }
+    }
+
+    #[test]
+    fn body_reader_never_panics_at_a_rolling_balls_surface(raw in proptest::collection::vec((any::<usize>(), any::<u8>()), 0..8)) {
+        static FILE: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+        let mut bytes = FILE.get_or_init(rounded_body_file).clone();
+        for (i, v) in raw {
+            let n = bytes.len();
+            bytes[i % n] = v;
         }
         if let Ok(b) = bodyio::read(&bytes) {
             use_body(b);

@@ -4704,6 +4704,13 @@ fn a_slant_cut_rods_rim_rounds_in_closed_form() {
         )
     };
     assert_eq!(ellipses(&k, round), (2, 0));
+    let radii: Vec<f64> = k
+        .faces(round)
+        .unwrap()
+        .iter()
+        .filter_map(|f| f.fillet_radius)
+        .collect();
+    assert_eq!(radii, [1.0]);
     // The way back from it, a strip fitted to the same sections: the same round.
     let fitted = fillet::fitted_rounds(|| k.fillet(cut, &rim, 1.0))
         .unwrap()

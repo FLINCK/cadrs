@@ -1367,6 +1367,7 @@ pub fn fillet_radius(b: &Body, fi: usize) -> Option<f64> {
     let f = &b.faces[fi];
     match &f.surf {
         Surface::Torus { rmin, .. } => return Some(*rmin),
+        Surface::RollingBall(r) => return Some(r.r),
         Surface::Plane { .. }
         | Surface::Cylinder { .. }
         | Surface::Sphere { .. }

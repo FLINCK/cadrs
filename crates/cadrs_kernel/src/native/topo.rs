@@ -1834,7 +1834,19 @@ fn surface_issue(s: &Surface) -> Option<String> {
         }
         Surface::Nurbs(n) => return n.validate().err().map(|e| e.message()),
         Surface::RollingBall(b) => {
-            return if b.r.is_finite() && b.r > 0.0 {
+            use super::rolling::Toward;
+            // (A direction of no length gives the section no arc.)
+            let toward = |t: &Toward| match t {
+                Toward::Fixed(n) => finite(n.as_slice()) && n.norm() > 0.5,
+                Toward::Axis { o, z, sign } => {
+                    finite(o.coords.as_slice())
+                        && finite(z.as_slice())
+                        && z.norm() > 0.5
+                        && sign.abs() == 1.0
+                }
+                Toward::Point { o, sign } => finite(o.coords.as_slice()) && sign.abs() == 1.0,
+            };
+            return if b.r.is_finite() && b.r > 0.0 && b.to.iter().all(toward) {
                 curve_issue(&b.spine)
             } else {
                 Some("a surface isn't finite".into())
