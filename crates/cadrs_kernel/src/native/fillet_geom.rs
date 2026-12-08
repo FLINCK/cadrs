@@ -927,6 +927,10 @@ pub fn exact_strip(kind: Exact, b: &Ball, spine: &Spine) -> Option<Strip> {
 /// surface through `mid` ([`super::rolling`]); None for other faces, or where that is no surface.
 pub fn rolling_strip(surfs: [&Surface; 2], mid: &Ball, r: f64, spine: &Spine) -> Option<Strip> {
     use super::rolling::{RollingBall, Toward};
+    // (Before the faces are looked at: most edges are no ellipse.)
+    if mid.flat || !matches!(spine.curve, Curve::Ellipse { .. }) {
+        return None;
+    }
     let seen = |s: &Surface| match s {
         Surface::Nurbs(n) => super::recognize::surface(n),
         _ => None,
@@ -942,10 +946,6 @@ pub fn rolling_strip(surfs: [&Surface; 2], mid: &Ball, r: f64, spine: &Spine) ->
     let (Surface::Plane { f: pf }, Surface::Cylinder { f: cf, .. }) = (surf(kp), surf(kc)) else {
         return None;
     };
-    // (The strip's parameter is its edge's: an ellipse's, which a B-spline's needn't be.)
-    if mid.flat || !matches!(spine.curve, Curve::Ellipse { .. }) {
-        return None;
-    }
     let (n, z) = (pf.x.cross(&pf.y).normalize(), cf.z.normalize());
     // (A plane square to the axis cuts a circle, the torus's; one along it, lines.)
     let slant = n.dot(&z);

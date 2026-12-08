@@ -322,7 +322,7 @@ impl RollingBall {
         for i in 0..ROUND {
             for t in &s.to {
                 let (d, first) = (from(t, &s.round[i]), from(t, &s.round[0]));
-                if (d - first).abs() > exact * (1.0 + first) {
+                if (d - first).abs() > exact * s.size() {
                     return Err("a rolling ball's centre strays from a cylinder's axis");
                 }
             }
@@ -352,7 +352,7 @@ impl RollingBall {
             // No other section's ball reaches it: the tube's distance is the surface's.
             for v in [0.0, 0.5, 1.0] {
                 let far = s.nearest(&s.point(u, v), None).1;
-                if (far - r).abs() > tol::REL_POINT * (1.0 + r) {
+                if (far - r).abs() > tol::REL_POINT / slack * s.size() {
                     return Err("a rolling ball's surface runs through itself");
                 }
             }
@@ -517,8 +517,7 @@ impl RollingBall {
 
     /// The spine's parameter and distance where it comes nearest `p`: the nearest of the
     /// dips of its samples' distances, each polished (an ellipse has two at most); of dips
-    /// alike to a rounding, the one nearer `hint`; the hint's own dip where no sample is nearer
-    /// (by the medial strip that can be the farther foot, by a step's square).
+    /// alike to a rounding, the one nearer `hint`.
     fn nearest(&self, p: &P3, hint: Option<f64>) -> (f64, f64) {
         let step = TAU / ROUND as f64;
         let d: [f64; ROUND] = std::array::from_fn(|i| (self.round[i] - p).norm_squared());
@@ -529,13 +528,16 @@ impl RollingBall {
         if most - least <= tol::REL_FINE * (1.0 + most) {
             return (hint.unwrap_or(0.0), least.sqrt());
         }
-        // The dip at the hint, where no sample is nearer: the others needn't be polished.
+        // The dip at the hint, where the nearest sample lies in it: the others needn't be
+        // polished.
         if let Some(h) = hint {
             let u = self.spine.closest_polished(p, h - step, h + step, h);
-            let e = (self.spine.point(u) - p).norm();
-            let least = least.sqrt();
-            if (u - h).abs() < step && e <= least + tol::REL * (1.0 + least) {
-                return (u, e);
+            let lowest = (0..ROUND)
+                .min_by(|&i, &j| d[i].total_cmp(&d[j]))
+                .unwrap_or(0);
+            let from = wrap(u - step * lowest as f64, -PI, TAU).abs();
+            if (u - h).abs() < step && from <= step {
+                return (u, (self.spine.point(u) - p).norm());
             }
         }
         let mut best: Option<(f64, f64)> = None;
@@ -607,7 +609,14 @@ impl RollingBall {
     pub fn spline(&self, u: (f64, f64), v: (f64, f64)) -> NurbsSurface {
         self.kept((u, v), || {
             let size = self.size();
-            (0..4).find_map(|k| self.fitted(u, v, tol::REL * size * 10f64.powi(k)))
+            (0..4).find_map(|k| {
+                let near = tol::REL * size * 10f64.powi(k);
+                let made = self.fitted(u, v, near)?;
+                if k > 0 && crate::native::env_flag!("CADRS_FILLET_DEBUG") {
+                    eprintln!("a rolling ball's surface over {u:?} by {v:?}: fitted to {near:e}");
+                }
+                Some(made)
+            })
         })
         .unwrap_or_else(|| {
             if crate::native::env_flag!("CADRS_FILLET_DEBUG") {
