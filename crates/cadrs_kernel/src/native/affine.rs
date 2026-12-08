@@ -150,7 +150,14 @@ fn surface(b: &Body, fi: usize, m: &Affine) -> Surface {
         Surface::Nurbs(n) => Surface::Nurbs(Arc::new(n.transformed(m))),
         _ => {
             let (u, v) = face_box(b, fi);
-            Surface::Nurbs(Arc::new(s.to_nurbs(u, v).transformed(m)))
+            // (The body is built again from its edges, so a rolling ball's strip with exact
+            // sections serves: no curve in the surface's own (u, v) is kept.)
+            let strip = match s {
+                Surface::RollingBall(ball) => ball.arcs(u),
+                _ => None,
+            };
+            let strip = strip.unwrap_or_else(|| s.to_nurbs(u, v));
+            Surface::Nurbs(Arc::new(strip.transformed(m)))
         }
     }
 }
