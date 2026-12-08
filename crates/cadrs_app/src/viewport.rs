@@ -1303,6 +1303,7 @@ fn track_viewport_rect(
     }
 }
 
+#[allow(clippy::type_complexity)]
 fn track_dialog_inset(
     q: Query<
         (&ComputedNode, &UiGlobalTransform),
