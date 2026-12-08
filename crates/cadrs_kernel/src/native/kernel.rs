@@ -1524,6 +1524,115 @@ fn edge_infos_with(b: &Body, detail: Detail) -> Vec<EdgeInfo> {
     }
 }
 
+impl NativeKernel {
+    /// [`Kernel::split_solids`]'s results: each of `pieces` (a body made of some faces of `b`,
+    /// which `body` holds, after those faces) as a body of its own, then `b`'s wires and points
+    /// as one more.
+    fn split_pieces(
+        &mut self,
+        body: BodyId,
+        b: &Body,
+        pieces: Vec<(Vec<usize>, Body)>,
+    ) -> Result<Vec<OpResult>> {
+        let mut out = Vec::new();
+        for (faces, nb) in pieces {
+            let history = History {
+                modified: faces
+                    .iter()
+                    .enumerate()
+                    .map(|(i, f)| {
+                        (
+                            FaceId(i as u64),
+                            InputFace {
+                                body,
+                                face: FaceId(*f as u64),
+                            },
+                        )
+                    })
+                    .collect(),
+                ..Default::default()
+            };
+            let id = self.insert(nb);
+            // (Faces that were copies of others in it still are, among the piece's faces.)
+            if let Some(c) = self.entry(body)?.copies.get().cloned() {
+                let mut new_of = vec![None; c.len()];
+                for (i, &f) in faces.iter().enumerate() {
+                    new_of[f] = Some(i);
+                }
+                let carried: super::copies::FaceCopies = faces
+                    .iter()
+                    .map(|&f| {
+                        let (g, r) = c.get(f).copied().flatten()?;
+                        Some((new_of[g]?, r))
+                    })
+                    .collect();
+                let _ = self.entry(id)?.copies.set(Arc::new(carried));
+            }
+            let r = OpResult {
+                bodies: vec![id],
+                history,
+            };
+            self.carry_colors(&r);
+            out.push(r);
+        }
+        // The wires and points, as one more body.
+        if let Some(loose) = loose_part(b) {
+            let id = self.insert(loose);
+            out.push(OpResult {
+                bodies: vec![id],
+                history: History::default(),
+            });
+        }
+        Ok(out)
+    }
+}
+
+/// Each solid of `b` as a body of its own, with the faces of `b` it is made of.
+fn solid_pieces(b: &Body) -> Vec<(Vec<usize>, Body)> {
+    (0..b.solids.len())
+        .map(|s| {
+            let faces = b.solid_faces(s);
+            let mut nb = subset(b, &faces, true);
+            // Keep the void shells of the solid.
+            if b.solids.len() == 1 && b.solids[0].shells.len() > 1 {
+                nb.shells.clear();
+                nb.solids.clear();
+                let mut k = 0;
+                let mut sh = Vec::new();
+                for &s in &b.solids[0].shells {
+                    let n = b.shells[s].faces.len();
+                    nb.shells.push(super::topo::Shell {
+                        faces: (k..k + n).collect(),
+                        closed: true,
+                    });
+                    sh.push(nb.shells.len() - 1);
+                    k += n;
+                }
+                nb.solids.push(super::topo::Solid { shells: sh });
+            }
+            (faces, nb)
+        })
+        .collect()
+}
+
+/// The solid `faces` of `b` (a shell in no solid) bound, facing out, when they close one: each
+/// of their edges used twice, and the solid sound ([`Body::check`]).
+fn enclosed(b: &Body, faces: &[usize]) -> Option<Body> {
+    let mut uses: HashMap<usize, usize> = HashMap::default();
+    for c in faces
+        .iter()
+        .flat_map(|&f| b.faces[f].loops.iter().flatten())
+    {
+        *uses.entry(c.edge).or_default() += 1;
+    }
+    if uses.is_empty() || uses.iter().any(|(&e, &n)| n != 2 && !b.edges[e].degenerate) {
+        return None;
+    }
+    let mut solid = subset(b, faces, true);
+    super::xbuild::orient_shells(&mut solid, true);
+    solid.check().is_empty().then_some(solid)
+}
+
 /// Copies the listed faces (with the edges and vertices they use) into a new body; returns it
 /// and the new index of each listed face.
 pub fn subset(b: &Body, faces: &[usize], closed: bool) -> Body {
@@ -3120,81 +3229,34 @@ impl Kernel for NativeKernel {
 
     fn split_solids(&mut self, body: BodyId) -> Result<Vec<OpResult>> {
         let b = self.get(body)?.clone();
-        let mut out = Vec::new();
-        let groups: Vec<(Vec<usize>, bool)> = if b.solids.is_empty() {
-            b.shells.iter().map(|s| (s.faces.clone(), false)).collect()
+        let pieces = if b.solids.is_empty() {
+            let sheet = |s: &super::topo::Shell| (s.faces.clone(), subset(&b, &s.faces, false));
+            b.shells.iter().map(sheet).collect()
         } else {
-            (0..b.solids.len())
-                .map(|s| (b.solid_faces(s), true))
-                .collect()
+            solid_pieces(&b)
         };
-        for (faces, closed) in groups {
-            let mut nb = subset(&b, &faces, closed);
-            // Keep the void shells of the solid.
-            if closed && b.solids.len() == 1 && b.solids[0].shells.len() > 1 {
-                nb.shells.clear();
-                nb.solids.clear();
-                let mut k = 0;
-                let mut sh = Vec::new();
-                for &s in &b.solids[0].shells {
-                    let n = b.shells[s].faces.len();
-                    nb.shells.push(super::topo::Shell {
-                        faces: (k..k + n).collect(),
-                        closed: true,
-                    });
-                    sh.push(nb.shells.len() - 1);
-                    k += n;
-                }
-                nb.solids.push(super::topo::Solid { shells: sh });
-            }
-            let history = History {
-                modified: faces
-                    .iter()
-                    .enumerate()
-                    .map(|(i, f)| {
-                        (
-                            FaceId(i as u64),
-                            InputFace {
-                                body,
-                                face: FaceId(*f as u64),
-                            },
-                        )
-                    })
-                    .collect(),
-                ..Default::default()
-            };
-            let id = self.insert(nb);
-            // (Faces that were copies of others in it still are, among the piece's faces.)
-            if let Some(c) = self.entry(body)?.copies.get().cloned() {
-                let mut new_of = vec![None; c.len()];
-                for (i, &f) in faces.iter().enumerate() {
-                    new_of[f] = Some(i);
-                }
-                let carried: super::copies::FaceCopies = faces
-                    .iter()
-                    .map(|&f| {
-                        let (g, r) = c.get(f).copied().flatten()?;
-                        Some((new_of[g]?, r))
-                    })
-                    .collect();
-                let _ = self.entry(id)?.copies.set(Arc::new(carried));
-            }
-            let r = OpResult {
-                bodies: vec![id],
-                history,
-            };
-            self.carry_colors(&r);
-            out.push(r);
+        self.split_pieces(body, &b, pieces)
+    }
+
+    fn split_imported(&mut self, body: BodyId) -> Result<Vec<OpResult>> {
+        let b = self.get(body)?.clone();
+        let in_solid: std::collections::HashSet<usize> = b
+            .solids
+            .iter()
+            .flat_map(|s| s.shells.iter().copied())
+            .collect();
+        let mut pieces = solid_pieces(&b);
+        for (_, shell) in b
+            .shells
+            .iter()
+            .enumerate()
+            .filter(|(s, _)| !in_solid.contains(s))
+        {
+            let piece = enclosed(&b, &shell.faces);
+            let piece = piece.unwrap_or_else(|| subset(&b, &shell.faces, false));
+            pieces.push((shell.faces.clone(), piece));
         }
-        // The wires and points, as one more body.
-        if let Some(loose) = loose_part(&b) {
-            let id = self.insert(loose);
-            out.push(OpResult {
-                bodies: vec![id],
-                history: History::default(),
-            });
-        }
-        Ok(out)
+        self.split_pieces(body, &b, pieces)
     }
 
     fn classify(&self, body: BodyId, point: Point3<f64>, tol: f64) -> Result<PointClass> {
