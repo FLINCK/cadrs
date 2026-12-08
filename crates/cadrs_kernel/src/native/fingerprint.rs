@@ -234,24 +234,19 @@ impl Key128 {
             }
             Surface::RollingBall(b) => {
                 self.write_u8(8);
-                self.curve(&b.spine);
-                self.f64s(&[b.r]);
-                for to in &b.to {
+                self.curve(b.spine());
+                self.f64s(&[b.r()]);
+                for to in b.to() {
                     match to {
                         Toward::Fixed(n) => {
                             self.write_u8(0);
                             self.f64s(n.as_slice());
                         }
-                        Toward::Axis { o, z, sign } => {
+                        Toward::Axis { o, z, away } => {
                             self.write_u8(1);
                             self.f64s(o.coords.as_slice());
                             self.f64s(z.as_slice());
-                            self.f64s(&[*sign]);
-                        }
-                        Toward::Point { o, sign } => {
-                            self.write_u8(2);
-                            self.f64s(o.coords.as_slice());
-                            self.f64s(&[*sign]);
+                            self.write_u8(u8::from(*away));
                         }
                     }
                 }

@@ -286,7 +286,6 @@ fn closed_range(s: &Surface) -> Option<((f64, f64), (f64, f64))> {
         Surface::Extrusion {
             c: Curve::Nurbs(n), ..
         } => Some((n.range(), (f64::NEG_INFINITY, f64::INFINITY))),
-        Surface::RollingBall(b) => b.spine.nurbs_range().map(|r| (r, (0.0, 1.0))),
         _ => None,
     }
 }
@@ -541,13 +540,7 @@ fn flatten(c: Curve) -> Curve {
 /// A curve that runs along an iso-line of a B-spline or general surface with its parameter an
 /// affine function of the iso-line's (a sweep's rails, a loft's rails): a straight p-curve.
 pub(super) fn iso_line(s: &Surface, c: &Curve, t0: f64, t1: f64) -> Option<Curve> {
-    if !matches!(
-        s,
-        Surface::Nurbs(_)
-            | Surface::Extrusion { .. }
-            | Surface::Revolution { .. }
-            | Surface::RollingBall(_)
-    ) {
+    if !s.is_free_form() {
         return None;
     }
     let n = 8;

@@ -3184,6 +3184,29 @@ impl std::fmt::Display for Real {
     }
 }
 
+/// A face's surface as a file is given it: its own, but a rolling ball's surface (which no
+/// format has) as its B-spline over the face.
+pub fn exported(b: &Body, f: &Face) -> Surface {
+    if !matches!(f.surf, Surface::RollingBall(_)) {
+        return f.surf.clone();
+    }
+    let uv = b
+        .faces
+        .iter()
+        .position(|x| std::ptr::eq(x, f))
+        .and_then(|fi| super::heal_split::face_uv_box(b, fi))
+        .map(|((u0, u1), v)| {
+            // A whole turn closes on itself; an arc has room for its p-curves' fits at its ends.
+            if u1 - u0 >= TAU - tol::ANGULAR {
+                ((u0, u0 + TAU), v)
+            } else {
+                let pad = tol::TANGENT * (u1 - u0);
+                ((u0 - pad, u1 + pad), v)
+            }
+        });
+    f.surf.as_spline(uv)
+}
+
 /// The right-handed form in which writers put a surface (frames from an origin, an axis and a
 /// reference direction; a cone opening along its axis with a semi-angle in (0, π/2) and a
 /// radius ≥ 0). Readers rebuild exactly this surface, so normals can be compared.
@@ -3228,7 +3251,7 @@ pub fn canonical(s: &Surface) -> Surface {
         },
         Surface::Extrusion { .. } | Surface::Nurbs(_) => s.clone(),
         // (STEP has no rolling ball's surface: its B-spline.)
-        Surface::RollingBall(_) => s.as_spline(),
+        Surface::RollingBall(_) => s.as_spline(None),
     }
 }
 
@@ -3662,7 +3685,7 @@ impl Writer {
     }
 
     fn face(&mut self, b: &Body, f: &Face, eid: &[u64], rev: bool) -> Option<u64> {
-        let (sid, written) = self.surface(&f.surf);
+        let (sid, written) = self.surface(&exported(b, f));
         let same = same_sense(b, f, &written);
         let mut bounds = Vec::new();
         for (li, l) in f.loops.iter().enumerate() {

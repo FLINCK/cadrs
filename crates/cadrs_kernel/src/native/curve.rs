@@ -405,7 +405,7 @@ impl Curve {
 
     /// The parameter of the point nearest `p` from `start`, by Newton's method on the
     /// distance's slope, kept between `t0` and `t1`.
-    fn closest_polished(&self, p: &P3, t0: f64, t1: f64, start: f64) -> f64 {
+    pub(super) fn closest_polished(&self, p: &P3, t0: f64, t1: f64, start: f64) -> f64 {
         let mut t = start;
         for _ in 0..30 {
             let (q, d1, d2) = self.d2(t);

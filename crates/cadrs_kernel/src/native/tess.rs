@@ -465,14 +465,7 @@ impl<'a> Domain<'a> {
 
     fn wrap(&self, u: f64, v: f64) -> (f64, f64) {
         let w = |x: f64, p: Option<(f64, f64)>| match p {
-            Some((a, w))
-                if matches!(
-                    self.s,
-                    Surface::Nurbs(_) | Surface::Extrusion { .. } | Surface::RollingBall(_)
-                ) =>
-            {
-                a + (x - a).rem_euclid(w)
-            }
+            Some((a, w)) if self.s.is_sampled() => a + (x - a).rem_euclid(w),
             _ => x,
         };
         (w(u, self.per[0]), w(v, self.per[1]))
@@ -1749,14 +1742,9 @@ fn mesh_face_split(
         }
         s => s.metric(),
     };
-    let scale = if matches!(
-        f.surf,
-        Surface::Nurbs(_)
-            | Surface::Extrusion { .. }
-            | Surface::Revolution { .. }
-            | Surface::Sphere { .. }
-            | Surface::Torus { .. }
-    ) {
+    let scale = if f.surf.is_free_form()
+        || matches!(f.surf, Surface::Sphere { .. } | Surface::Torus { .. })
+    {
         mean_speeds(&dom, ubox, vbox).unwrap_or(scale)
     } else {
         scale
@@ -2460,15 +2448,7 @@ fn mesh_all_with(
     };
     // (On the threads when the faces are curved beyond the analytic, or take long enough: see
     // `par`.)
-    let free = body.faces.iter().any(|f| {
-        matches!(
-            f.surf,
-            Surface::Nurbs(_)
-                | Surface::Extrusion { .. }
-                | Surface::Revolution { .. }
-                | Surface::RollingBall(_)
-        )
-    });
+    let free = body.faces.iter().any(|f| f.surf.is_free_form());
     // Faces that are copies of another (a gear's teeth): meshed once a set, the mesh moved to
     // each copy ([`moved_mesh`]).
     let n = body.faces.len();

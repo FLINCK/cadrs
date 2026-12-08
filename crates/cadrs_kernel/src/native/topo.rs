@@ -1410,18 +1410,11 @@ impl Body {
                 // of revolution: rays meet those by a search costing more than integrating the
                 // volume's sign, which a many-spanned B-spline's costs more still.)
                 let spans = |k: &[f64]| k.windows(2).filter(|w| w[1] > w[0]).count();
-                let swept = sub.faces.iter().any(|f| {
-                    matches!(
-                        f.surf,
-                        Surface::Extrusion { .. }
-                            | Surface::Revolution { .. }
-                            | Surface::Nurbs(_)
-                            | Surface::RollingBall(_)
-                    )
-                }) && sub.faces.iter().all(|f| match &f.surf {
-                    Surface::Nurbs(n) => spans(&n.ku) * spans(&n.kv) <= 64,
-                    _ => true,
-                });
+                let swept = sub.faces.iter().any(|f| f.surf.is_free_form())
+                    && sub.faces.iter().all(|f| match &f.surf {
+                        Surface::Nurbs(n) => spans(&n.ku) * spans(&n.kv) <= 64,
+                        _ => true,
+                    });
                 if !swept && parity_orientation_with(&sub, &sp()) == Some(true) {
                     continue;
                 }
@@ -1677,7 +1670,7 @@ impl Body {
             Surface::Revolution { f, m } => pt(&f.o) || curve(m),
             Surface::Extrusion { c, .. } => curve(c),
             Surface::Nurbs(n) => n.cps.iter().flatten().any(|h| pt(&super::nurbs::dehom(h))),
-            Surface::RollingBall(b) => curve(&b.spine) || out(b.r),
+            Surface::RollingBall(b) => curve(b.spine()) || out(b.r()),
         };
         let i = self.faces.iter().position(|f| surf(&f.surf))?;
         Some(format!(
@@ -1833,25 +1826,8 @@ fn surface_issue(s: &Surface) -> Option<String> {
             };
         }
         Surface::Nurbs(n) => return n.validate().err().map(|e| e.message()),
-        Surface::RollingBall(b) => {
-            use super::rolling::Toward;
-            // (A direction of no length gives the section no arc.)
-            let toward = |t: &Toward| match t {
-                Toward::Fixed(n) => finite(n.as_slice()) && n.norm() > 0.5,
-                Toward::Axis { o, z, sign } => {
-                    finite(o.coords.as_slice())
-                        && finite(z.as_slice())
-                        && z.norm() > 0.5
-                        && sign.abs() == 1.0
-                }
-                Toward::Point { o, sign } => finite(o.coords.as_slice()) && sign.abs() == 1.0,
-            };
-            return if b.r.is_finite() && b.r > 0.0 && b.to.iter().all(toward) {
-                curve_issue(&b.spine)
-            } else {
-                Some("a surface isn't finite".into())
-            };
-        }
+        // (Its own checks are its constructor's.)
+        Surface::RollingBall(b) => return curve_issue(b.spine()),
     };
     (!ok).then(|| "a surface isn't finite".to_string())
 }

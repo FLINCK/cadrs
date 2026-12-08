@@ -125,6 +125,14 @@ pub fn shape(k: &mut NativeKernel, s: Shape, tilt: f64, turn: f64) -> (BodyId, V
     (body, edges)
 }
 
+/// Whether a face of the body is a rolling ball's surface.
+pub fn has_rolling(k: &NativeKernel, body: BodyId) -> bool {
+    let b = k.get(body).unwrap();
+    b.faces
+        .iter()
+        .any(|f| matches!(f.surf, surface::Surface::RollingBall(_)))
+}
+
 /// What a round came to: its volume, or why it is no good.
 pub fn outcome(k: &mut NativeKernel, made: Result<OpResult>) -> std::result::Result<f64, String> {
     let body = made.map_err(|e| e.to_string())?.first().unwrap();
@@ -164,9 +172,10 @@ fn compare(tilts: &[f64], turns: &[f64], radii: &[f64]) -> usize {
                     if edges.is_empty() {
                         continue;
                     }
-                    let before = fillet::rolled();
                     let made = k.fillet(body, &edges, r);
-                    let rolled = fillet::rolled() != before;
+                    let rolled = made
+                        .as_ref()
+                        .is_ok_and(|m| has_rolling(&k, m.first().unwrap()));
                     let got = outcome(&mut k, made);
                     let fitted = fillet::fitted_rounds(|| k.fillet(body, &edges, r));
                     let want = outcome(&mut k, fitted);
@@ -291,6 +300,23 @@ fn features(shapes: &[Shape], features: &[Later]) -> Vec<String> {
         for &what in features {
             // (`CADRS_ROLLING_ONLY="Rod Grow"` runs that case alone.)
             if std::env::var("CADRS_ROLLING_ONLY").is_ok_and(|x| x != format!("{s:?} {what:?}")) {
+                continue;
+            }
+            // (`CADRS_ROLLING_SIDE=exact|fitted` makes and features that round alone, to count
+            // its instructions.)
+            if let Ok(side) = std::env::var("CADRS_ROLLING_SIDE") {
+                let mut k = NativeKernel::new();
+                let (body, edges) = shape(&mut k, s, 0.4, 0.7);
+                let round = if side == "fitted" {
+                    fillet::fitted_rounds(|| k.fillet(body, &edges, 1.0))
+                } else {
+                    k.fillet(body, &edges, 1.0)
+                }
+                .unwrap()
+                .first()
+                .unwrap();
+                let made = later(&mut k, round, what);
+                outcome(&mut k, made).unwrap();
                 continue;
             }
             let mut k = NativeKernel::new();

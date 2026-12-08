@@ -166,7 +166,7 @@ impl<'a> Dom<'a> {
                 s,
                 Surface::Plane { .. } | Surface::Cylinder { .. } | Surface::Sphere { .. }
             ) || matches!(s, Surface::Torus { rmaj, rmin, .. } if rmin <= rmaj)
-                || matches!(s, Surface::RollingBall(b) if b.spine.is_periodic()),
+                || matches!(s, Surface::RollingBall(_)),
         }
     }
 
@@ -375,7 +375,7 @@ fn apart(a: &Cell, b: &Cell, tol: f64) -> bool {
 /// rolling ball's whole tube's (the surface a strip of it, as a face is a part of a cylinder).
 fn true_distance(s: &Surface, p: &P3) -> Option<f64> {
     match s {
-        Surface::RollingBall(b) => b.tube_distance(p),
+        Surface::RollingBall(b) => Some(b.tube_distance(p)),
         _ => s.signed_distance(p),
     }
 }
@@ -548,7 +548,7 @@ fn initial_cells(s: &Surface, bx: UvBox) -> Vec<UvBox> {
             | Surface::Torus { .. }
             | Surface::Revolution { .. }
     ) || matches!(s, Surface::Extrusion { c, .. } if c.is_periodic())
-        || matches!(s, Surface::RollingBall(b) if b.spine.is_periodic());
+        || matches!(s, Surface::RollingBall(_));
     let ang_v = matches!(s, Surface::Sphere { .. } | Surface::Torus { .. });
     let us = cuts(bx.u.0, bx.u.1, &ku, ang_u);
     let vs = cuts(bx.v.0, bx.v.1, &kv, ang_v);
@@ -1002,15 +1002,7 @@ fn crosses(ctx: &Ctx, p: &Pt) -> bool {
     if sine > TRANSVERSAL_SIN {
         return true;
     }
-    let fitted = |s: &Surface| {
-        matches!(
-            s,
-            Surface::Nurbs(_)
-                | Surface::Extrusion { .. }
-                | Surface::Revolution { .. }
-                | Surface::RollingBall(_)
-        )
-    };
+    let fitted = |s: &Surface| s.is_free_form();
     if fitted(ctx.a.s) || fitted(ctx.b.s) || sine < TANGENT_SIN {
         return false;
     }

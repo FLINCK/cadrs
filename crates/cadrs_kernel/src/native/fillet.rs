@@ -100,24 +100,15 @@ fn debug(what: impl FnOnce() -> String) {
 /// much is reported, never left running. Counted, not timed, so the same input always gets the
 /// same answer whatever the machine's load.
 #[derive(Clone, Debug)]
-struct Budget(std::sync::Arc<std::sync::atomic::AtomicU64>, bool);
+struct Budget(std::sync::Arc<std::sync::atomic::AtomicU64>, Rounds);
 
 thread_local! {
-    /// Rounds under way get fitted strips only ([`fitted_rounds`]).
+    /// Rounds asked for on this thread get fitted strips only ([`fitted_rounds`]).
     static FITTED_ROUNDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Rolling-ball strips made ([`geom::rolling_strip`]), by every thread: whether a fillet made
-/// one is whether this moved.
-static ROLLED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-/// How many rolling-ball strips the fillets have made so far.
-pub fn rolled() -> u64 {
-    ROLLED.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-/// `f` with its rounds' strips fitted B-splines where they would be rolling balls' surfaces
-/// (`CADRS_FITTED_ROUNDS` does so for a whole run): the way back when one doesn't trim.
+/// `f` with the rounds it asks for made of fitted B-spline strips where they would be rolling
+/// balls' surfaces (`CADRS_FITTED_ROUNDS` does so for a whole run): to compare the two.
 pub fn fitted_rounds<R>(f: impl FnOnce() -> R) -> R {
     /// Puts the flag back, also when `f` panics and the panic is caught.
     struct Restore(bool);
@@ -130,30 +121,53 @@ pub fn fitted_rounds<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
+/// How one fillet's rounds are made, and whether any was a rolling ball's surface.
+#[derive(Clone, Debug, Default)]
+pub struct Rounds {
+    fitted: bool,
+    rolled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Rounds {
+    /// Rolling balls' surfaces where they apply, unless switched off ([`fitted_rounds`]).
+    pub fn asked() -> Rounds {
+        Rounds {
+            fitted: crate::native::env_flag!("CADRS_FITTED_ROUNDS") || FITTED_ROUNDS.get(),
+            ..Rounds::default()
+        }
+    }
+
+    /// Fitted strips only.
+    pub fn fitted() -> Rounds {
+        Rounds {
+            fitted: true,
+            ..Rounds::default()
+        }
+    }
+
+    /// Whether a strip of the fillet was a rolling ball's surface.
+    pub fn rolled(&self) -> bool {
+        self.rolled.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
 /// Ball solves a fillet may take: seven times the most a fillet that's built takes (1.4·10⁵,
 /// OCCT blend complex_g1).
 const BALL_SOLVES: u64 = 1_000_000;
 
 impl Budget {
-    fn new(solves: u64) -> Budget {
-        // (Read here, on the thread that asked for the fillet: its strips are planned on
-        // others.)
-        let fitted = crate::native::env_flag!("CADRS_FITTED_ROUNDS") || FITTED_ROUNDS.get();
+    fn new(solves: u64, rounds: &Rounds) -> Budget {
         Budget(
             std::sync::Arc::new(std::sync::atomic::AtomicU64::new(solves)),
-            fitted,
+            rounds.clone(),
         )
     }
     /// A budget of its own for the same fillet.
     fn apart(&self, solves: u64) -> Budget {
         Budget(
             std::sync::Arc::new(std::sync::atomic::AtomicU64::new(solves)),
-            self.1,
+            self.1.clone(),
         )
-    }
-    /// Whether the fillet's rounds are fitted strips only.
-    fn fitted(&self) -> bool {
-        self.1
     }
     /// Takes one solve; false when none are left. (Shared by the strips planned in parallel: a
     /// load and a store, not an exchange, as a cap on the work it needn't count every solve of
@@ -7801,7 +7815,7 @@ fn build_strip(
     }
     // A ball of one radius between a plane and a cylinder: its surface in closed form.
     if !ef.flat
-        && !ef.budget.fitted()
+        && !ef.budget.1.fitted
         && ef.law.is_none()
         && ef.ratio == 1.0
         && ef.ratio_law.is_none()
@@ -7814,7 +7828,7 @@ fn build_strip(
         )
     {
         debug(|| format!("edge {}: a rolling ball's surface", ef.e));
-        ROLLED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        (ef.budget.1.rolled).store(true, std::sync::atomic::Ordering::Relaxed);
         return Ok(strip);
     }
     let ed = &b.edges[ef.e];
@@ -12624,7 +12638,7 @@ pub fn chamfer_edges_offsets_along(
             (!same).then(|| turned.iter().map(|&(s, k)| (s, k[1] / k[0])).collect()),
         ));
     }
-    local_blend(b, input, &laws, &[], &ratios, true)
+    local_blend(b, input, &laws, &[], &ratios, true, &Rounds::fitted())
 }
 
 /// The offsets of the ball touching two faces at `q` (their outward normals there `n`): its
@@ -12659,7 +12673,7 @@ pub fn chamfer_edges_offsets(
         laws.push((e, vec![(0.0, k[0]), (1.0, k[0])]));
         ratios.push((k[1] / k[0], None));
     }
-    local_blend(b, input, &laws, &[], &ratios, true)
+    local_blend(b, input, &laws, &[], &ratios, true, &Rounds::fitted())
 }
 
 /// The point `dist` along face f from `p` in the plane square to `t`, starting along `w`: on a
@@ -12753,7 +12767,26 @@ pub fn fillet_edges_laws(
     edges: &[RadiusLaw],
     flat: bool,
 ) -> Result<(Body, Vec<Vec<FaceSrc>>)> {
-    local_blend(b, input, edges, &[], &vec![(1.0, None); edges.len()], flat)
+    fillet_edges_laws_as(b, input, edges, flat, &Rounds::asked())
+}
+
+/// [`fillet_edges_laws`] with its rounds made as `rounds` says, which then tells what was made.
+pub fn fillet_edges_laws_as(
+    b: &Body,
+    input: BodyId,
+    edges: &[RadiusLaw],
+    flat: bool,
+    rounds: &Rounds,
+) -> Result<(Body, Vec<Vec<FaceSrc>>)> {
+    local_blend(
+        b,
+        input,
+        edges,
+        &[],
+        &vec![(1.0, None); edges.len()],
+        flat,
+        rounds,
+    )
 }
 
 /// [`fillet_edges_laws`] with each law's slopes (d radius / d fraction at its points, `None`
@@ -12771,6 +12804,7 @@ pub fn fillet_edges_laws_smooth(
         slopes,
         &vec![(1.0, None); edges.len()],
         false,
+        &Rounds::asked(),
     )
 }
 
@@ -12823,7 +12857,7 @@ pub fn chamfer_edges_measured(
         laws.push((e, vec![(0.0, k[0]), (1.0, k[0])]));
         ratios.push((k[1] / k[0], None));
     }
-    local_blend(b, input, &laws, &[], &ratios, true)
+    local_blend(b, input, &laws, &[], &ratios, true, &Rounds::fitted())
 }
 
 /// Equal-distance chamfers `d` (ChamferMeasure::Offset) on `edges` by local trimming: on a face
@@ -12857,7 +12891,15 @@ pub fn chamfer_equal_edges(
             ratios.push((1.0, None));
         }
     }
-    Some(local_blend(b, input, &laws, &[], &ratios, true))
+    Some(local_blend(
+        b,
+        input,
+        &laws,
+        &[],
+        &ratios,
+        true,
+        &Rounds::fitted(),
+    ))
 }
 
 /// Each edge's chamfer offsets measured round a face curving across it (`round`, as
@@ -13289,8 +13331,9 @@ fn local_blend(
     slopes: &[Slopes],
     ratios: &[Ratio],
     flat: bool,
+    rounds: &Rounds,
 ) -> Result<(Body, Vec<Vec<FaceSrc>>)> {
-    local_blend_as_is(b, input, edges, slopes, ratios, flat).or_else(|e| {
+    local_blend_as_is(b, input, edges, slopes, ratios, flat, rounds).or_else(|e| {
         // (Left to the blend tool on purpose, or no ball fits: no seam's doing.)
         if matches!(&e, KernelError::Unsupported(why) if *why == APART)
             || matches!(
@@ -13304,7 +13347,7 @@ fn local_blend(
             return Err(e);
         };
         debug(|| format!("{e}; again with the seams turned away from the picked edges"));
-        match local_blend_as_is(&t.body, input, &t.laws, &t.slopes, &t.ratios, flat) {
+        match local_blend_as_is(&t.body, input, &t.laws, &t.slopes, &t.ratios, flat, rounds) {
             Ok((out, src)) => Ok((out, t.in_input(src, input))),
             Err(again) => {
                 debug(|| format!("with the seams turned: {again}"));
@@ -13322,6 +13365,7 @@ fn local_blend_as_is(
     slopes: &[Slopes],
     ratios: &[Ratio],
     flat: bool,
+    rounds: &Rounds,
 ) -> Result<(Body, Vec<Vec<FaceSrc>>)> {
     FULLY_CHECKED.with(|c| *c.borrow_mut() = None);
     let _polys = PolysScope::enter(b);
@@ -13388,7 +13432,7 @@ fn local_blend_as_is(
     let b = charted.as_ref().unwrap_or(b);
     let fixed = open_seam_holes(b);
     let b = fixed.as_ref().unwrap_or(b);
-    let budget = Budget::new(BALL_SOLVES);
+    let budget = Budget::new(BALL_SOLVES, rounds);
     let r = edges
         .iter()
         .zip(ratios)
@@ -17085,7 +17129,7 @@ mod tests {
             unreachable!()
         };
         let b = (**k.get(id).unwrap()).clone();
-        let budget = Budget::new(BALL_SOLVES);
+        let budget = Budget::new(BALL_SOLVES, &Rounds::default());
         for (e, law) in [
             (
                 edge_near(&b, P3::new(21.0, 9.0, 30.0)),
@@ -17806,7 +17850,7 @@ mod tests {
             .iter()
             .map(|p| (edge_near(&b, *p), vec![(0.0, 1.0), (1.0, 1.0)]))
             .collect();
-        let budget = Budget::new(BALL_SOLVES);
+        let budget = Budget::new(BALL_SOLVES, &Rounds::default());
         let p = plan(
             &b,
             &laws,

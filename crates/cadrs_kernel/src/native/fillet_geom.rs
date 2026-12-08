@@ -923,13 +923,8 @@ pub fn exact_strip(kind: Exact, b: &Ball, spine: &Spine) -> Option<Strip> {
     }
 }
 
-/// The round between a plane and a cylinder it cuts aslant, in closed form: the ball's centre
-/// keeps the radius from both, so it runs along the ellipse a plane parallel to the one cuts
-/// from a cylinder about the other's axis, and its contacts lie along the plane's normal and
-/// square to the axis ([`super::rolling`]). The rails are ellipses too: the centre's moved
-/// along the normal, and the centre's with its distances from the axis scaled. `surfs` are
-/// the two faces' surfaces, `mid` a ball of radius `r` between them. None for other faces,
-/// and where the faces turn tangent somewhere round the ellipse.
+/// The round of radius `r` between a plane and a cylinder it cuts aslant, as the rolling ball's
+/// surface through `mid` ([`super::rolling`]); None for other faces, or where that is no surface.
 pub fn rolling_strip(surfs: [&Surface; 2], mid: &Ball, r: f64, spine: &Spine) -> Option<Strip> {
     use super::rolling::{RollingBall, Toward};
     let seen = |s: &Surface| match s {
@@ -996,61 +991,25 @@ pub fn rolling_strip(surfs: [&Surface; 2], mid: &Ball, r: f64, spine: &Spine) ->
         Toward::Axis {
             o: cf.o,
             z,
-            sign: out,
+            away: out > 0.0,
         },
     ];
-    // The rail on the plane, the centre's ellipse moved to it; on the cylinder, its points'
-    // distances from the axis scaled (its long axis turned by that, its short one scaled).
-    let Curve::Ellipse { a, b, .. } = centre else {
-        return None;
-    };
-    let on_plane = centre.transformed(&Affine::translation(toward(kp).dot(&n).signum() * n * r));
-    let long = x * a;
-    let long = long + (long - z * long.dot(&z)) * (scale - 1.0);
-    let on_cylinder = Curve::Ellipse {
-        c: c0,
-        x: long.normalize(),
-        y,
-        a: long.norm(),
-        b: b * scale,
-    };
-    let mut rails = [on_plane, on_cylinder];
     if kp == 1 {
         to.swap(0, 1);
-        rails.swap(0, 1);
     }
-    let ball = RollingBall {
-        spine: centre,
-        to,
-        r,
-    };
-    // The ball it was made from is one of its sections, and the faces turn tangent nowhere.
-    let um = ball.spine.closest(&mid.c, -PI, PI);
+    // (No surface where the faces turn tangent or the ball is wider than the ellipse bends.)
+    let ball = RollingBall::new(centre, to, r).ok()?;
+    // The ball it was made from is one of its sections.
+    let um = ball.spine().closest(&mid.c, -PI, PI);
     let near = tol::CONFUSION * (1.0 + r);
-    if (ball.spine.point(um) - mid.c).norm() > near
+    if (ball.spine().point(um) - mid.c).norm() > near
         || (0..2).any(|k| (ball.point(um, k as f64) - mid.q[k].p).norm() > near)
-        || (0..64).any(|i| {
-            let th = ball.angle(TAU * i as f64 / 64.0);
-            !(tol::TANGENT..PI - tol::TANGENT).contains(&th)
-        })
     {
         return None;
     }
-    // Nor does it fold: its normal keeps to one side of each section's arc (a ball wider than
-    // its centre's curve bends turns the surface inside out there).
-    let side = |u: f64, v: f64| {
-        let [p, su, sv, ..] = ball.d2(u, v);
-        su.cross(&sv).dot(&(p - ball.spine.point(u).coords)) / (su.norm() * sv.norm() * r)
-    };
-    let first = side(um, 0.5).signum();
-    if (0..64).any(|i| {
-        (0..=4).any(|j| side(TAU * i as f64 / 64.0, j as f64 / 4.0) * first < tol::TANGENT)
-    }) {
-        return None;
-    }
     Some(Strip {
+        rails: [ball.rail(0), ball.rail(1)],
         surf: Surface::RollingBall(std::sync::Arc::new(ball)),
-        rails,
         kind: StripKind::Rolling,
         on_faces: None,
     })

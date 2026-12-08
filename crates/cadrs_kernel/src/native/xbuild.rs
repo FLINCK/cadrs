@@ -490,13 +490,7 @@ fn project(s: &Surface, per: &Periods, p: &P3, hint: Option<(f64, f64)>, off: f6
     let near = hint.map(|(u, v)| per.in_domain(u, v));
     let (mut u, mut v) = s.project(p, near);
     if let Some(h) = near {
-        if matches!(
-            s,
-            Surface::Nurbs(_)
-                | Surface::Extrusion { .. }
-                | Surface::Revolution { .. }
-                | Surface::RollingBall(_)
-        ) {
+        if s.is_free_form() {
             // Files' edges lie up to their tolerance (1e-4 mm and more) off their faces: only
             // retry when clearly off.
             let d = (s.eval(u, v) - p).norm();

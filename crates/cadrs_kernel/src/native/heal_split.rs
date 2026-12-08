@@ -176,18 +176,18 @@ pub fn iso_curve(s: &Surface, dir: Dir, c: f64) -> Option<Curve> {
         (Surface::Extrusion { c: base, d }, Dir::V) => {
             base.transformed(&Affine::translation(d * c))
         }
-        // (Neither is a curve the kernel has: fitted, by the other parameter.)
-        (Surface::RollingBall(b), dir) => {
-            let (range, at): (_, Box<dyn Fn(f64) -> P3>) = match dir {
-                Dir::U => ((0.0, 1.0), Box::new(|v| b.point(c, v))),
-                Dir::V => (b.u_range(), Box::new(|u| b.point(u, c))),
-            };
-            let size = b.r + (at(range.0) - at(0.5 * (range.0 + range.1))).norm();
+        // Its edges on the faces in closed form; a section and any line between, fitted by
+        // the other parameter.
+        (Surface::RollingBall(b), Dir::V) if c == 0.0 || c == 1.0 => b.rail(c as usize),
+        (Surface::RollingBall(b), Dir::U) => Curve::Nurbs(std::sync::Arc::new(
+            super::sweep_pipe::fit_curve(&|v| b.point(c, v), (0.0, 1.0), 16, tol::REL * b.r())?,
+        )),
+        (Surface::RollingBall(b), Dir::V) => {
             Curve::Nurbs(std::sync::Arc::new(super::sweep_pipe::fit_curve(
-                &*at,
-                range,
+                &|u| b.point(u, c),
+                (0.0, TAU),
                 16,
-                tol::REL * size,
+                tol::REL * (b.r() + (b.point(0.0, c) - b.point(PI, c)).norm()),
             )?))
         }
         (Surface::Nurbs(n), Dir::U) => {

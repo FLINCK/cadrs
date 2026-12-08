@@ -158,24 +158,19 @@ impl W {
             }
             Surface::RollingBall(b) => {
                 self.u8(8);
-                self.curve(&b.spine);
-                self.f(b.r);
-                for to in &b.to {
+                self.curve(b.spine());
+                self.f(b.r());
+                for to in b.to() {
                     match to {
                         Toward::Fixed(n) => {
                             self.u8(0);
                             self.v(n);
                         }
-                        Toward::Axis { o, z, sign } => {
+                        Toward::Axis { o, z, away } => {
                             self.u8(1);
                             self.p(o);
                             self.v(z);
-                            self.f(*sign);
-                        }
-                        Toward::Point { o, sign } => {
-                            self.u8(2);
-                            self.p(o);
-                            self.f(*sign);
+                            self.u8(u8::from(*away));
                         }
                     }
                 }
@@ -403,17 +398,15 @@ impl<'a> Rd<'a> {
                         1 => Toward::Axis {
                             o: self.p()?,
                             z: self.v()?,
-                            sign: self.f()?,
-                        },
-                        2 => Toward::Point {
-                            o: self.p()?,
-                            sign: self.f()?,
+                            away: self.u8()? != 0,
                         },
                         k => return Err(format!("unknown rolling-ball contact kind {k}")),
                     })
                 };
                 let to = [to()?, to()?];
-                Surface::RollingBall(Arc::new(RollingBall { spine, to, r }))
+                Surface::RollingBall(Arc::new(
+                    RollingBall::new(spine, to, r).map_err(String::from)?,
+                ))
             }
             t => return Err(format!("unknown surface tag {t}")),
         })
