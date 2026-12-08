@@ -76,11 +76,13 @@ pub enum Curve {
 }
 
 impl Curve {
-    /// The line from `a` to `b` (unit direction) and the parameter of `b`, their distance.
+    /// The line from `a` to `b` (unit direction) and the parameter of `b`, their distance;
+    /// along x from a point to itself, so that no direction is ever NaN.
     pub fn line(a: P3, b: P3) -> (Curve, f64) {
         let d = b - a;
         let l = d.norm();
-        (Curve::Line { o: a, d: d / l }, l)
+        let d = d.try_normalize(tol::TINY).unwrap_or_else(V3::x);
+        (Curve::Line { o: a, d }, l)
     }
 
     /// A B-spline curve.
@@ -708,6 +710,14 @@ pub(crate) fn conic_nurbs(c: P3, x: V3, y: V3, t0: f64, t1: f64) -> NurbsCurve {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_line_from_a_point_to_itself_has_a_direction() {
+        let p = super::P3::new(1.0, 2.0, 3.0);
+        let (c, l) = super::Curve::line(p, p);
+        assert_eq!(l, 0.0);
+        assert!(c.point(0.0) == p && c.tangent(0.0).norm() == 1.0);
+    }
+
     use super::*;
 
     /// A B-spline's piece from the spans about its range ([`NurbsCurve::piece`]) is the whole
