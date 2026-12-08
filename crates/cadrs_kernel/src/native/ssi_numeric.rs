@@ -430,12 +430,13 @@ fn off_exact(dom: &Dom, c: &Cell, tol: f64) -> bool {
     (lo > slack || hi < -slack)
         && c.pts
             .iter()
-            .all(|p| kink_clearance(dom.s, p) > 2.0 * c.size + c.reach)
+            .zip(&g)
+            .all(|(p, &x)| kink_clearance(dom.s, p, x) > 2.0 * c.size + c.reach)
 }
 
 /// How far `p` is from where the exact distance of `s` has a kink (a cylinder's axis, a
 /// sphere's centre, a torus's core circle and axis): the distance is smooth only clear of it.
-fn kink_clearance(s: &Surface, p: &P3) -> f64 {
+fn kink_clearance(s: &Surface, p: &P3, signed: f64) -> f64 {
     match s {
         Surface::Plane { .. } => f64::INFINITY,
         Surface::Cylinder { f, .. } => {
@@ -448,7 +449,7 @@ fn kink_clearance(s: &Surface, p: &P3) -> f64 {
             let rho = l.x.hypot(l.y);
             (rho - rmaj).hypot(l.z).min(rho)
         }
-        Surface::RollingBall(b) => b.kink_clearance(p),
+        Surface::RollingBall(b) => b.kink_clearance(p, signed),
         _ => 0.0,
     }
 }

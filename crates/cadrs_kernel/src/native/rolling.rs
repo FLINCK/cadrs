@@ -438,8 +438,8 @@ impl RollingBall {
 
     /// How far `p` is from where the tube's distance has a kink: the spine, and the points
     /// with two nearest on it (in the long axis's plane square to the spine's, between its
-    /// ends' centres of curvature).
-    pub fn kink_clearance(&self, p: &P3) -> f64 {
+    /// ends' centres of curvature), given its [`Self::tube_distance`].
+    pub fn kink_clearance(&self, p: &P3, signed: f64) -> f64 {
         let Some((c, x, y, a, b)) = conic(&self.spine) else {
             return 0.0;
         };
@@ -451,7 +451,7 @@ impl RollingBall {
         };
         let reach = (long * long - short * short) / long;
         let medial = (along.abs() - reach).max(0.0).hypot(across);
-        medial.min(self.nearest(p, None).1)
+        medial.min(signed * self.out + self.r)
     }
 
     /// The section's centre, arc directions and angle at `u`.
@@ -970,14 +970,20 @@ mod tests {
         let s = &cases()[0];
         let (c, x, y, a, b) = conic(&s.spine).unwrap();
         let reach = (a * a - b * b) / a;
-        assert!(s.kink_clearance(&s.spine.point(1.0)) < tol::REL);
-        assert!(s.kink_clearance(&(c + x * (0.5 * reach) + x.cross(&y) * 2.0)) < tol::REL);
+        assert!(
+            s.kink_clearance(&s.spine.point(1.0), s.tube_distance(&s.spine.point(1.0))) < tol::REL
+        );
+        let within = c + x * (0.5 * reach) + x.cross(&y) * 2.0;
+        assert!(s.kink_clearance(&within, s.tube_distance(&within)) < tol::REL);
         let beside = c + x * (0.5 * reach) + y * 0.3 + x.cross(&y) * 2.0;
-        assert!((s.kink_clearance(&beside) - 0.3).abs() < tol::REL);
+        assert!((s.kink_clearance(&beside, s.tube_distance(&beside)) - 0.3).abs() < tol::REL);
         let beyond = c + x * (reach + 0.4);
-        assert!((s.kink_clearance(&beyond) - 0.4).abs() < tol::REL);
+        assert!((s.kink_clearance(&beyond, s.tube_distance(&beyond)) - 0.4).abs() < tol::REL);
         // On the surface: the ball's radius from the spine.
-        assert!((s.kink_clearance(&s.point(1.0, 0.5)) - s.r).abs() < tol::REL);
+        assert!(
+            (s.kink_clearance(&s.point(1.0, 0.5), s.tube_distance(&s.point(1.0, 0.5))) - s.r).abs()
+                < tol::REL
+        );
     }
 
     #[test]
@@ -1123,7 +1129,7 @@ mod tests {
         let s = RollingBall::new(level_circle(), to, 1.0).unwrap();
         let p = P3::new(0.0, 0.0, 17.0);
         assert!((s.tube_distance(&p).abs() - (45f64.sqrt() - 1.0)).abs() < tol::REL);
-        assert!(s.kink_clearance(&p) < tol::REL);
+        assert!(s.kink_clearance(&p, s.tube_distance(&p)) < tol::REL);
     }
 
     #[test]
