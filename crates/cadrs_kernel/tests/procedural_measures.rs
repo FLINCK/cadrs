@@ -1646,6 +1646,176 @@ fn a_boolean_at_another_size_and_place_is_the_same_boolean() {
     });
 }
 
+/// The boolean of `a` and `b` made again at `scale` times their size has its volume by the
+/// scale's cube and its area by its square.
+fn same_at_size(k: &mut NativeKernel, which: BoolOp, a: BodyId, b: BodyId, scale: f64) {
+    let mut sized = |x: BodyId| {
+        k.transform_affine(x, Matrix3::identity() * scale, Vector3::zeros())
+            .unwrap()
+            .bodies[0]
+    };
+    let (a2, b2) = (sized(a), sized(b));
+    let here = op(k, which, a, b).unwrap().1;
+    let there = op(k, which, a2, b2).unwrap().1;
+    let (volume, area) = (here.0 * scale.powi(3), here.1 * scale * scale);
+    assert!(
+        (there.0 - volume).abs() <= REL * volume,
+        "volume {} against {volume} ({:e})",
+        there.0,
+        there.0 / volume - 1.0
+    );
+    assert!(
+        (there.1 - area).abs() <= REL * area,
+        "area {} against {area} ({:e})",
+        there.1,
+        there.1 / area - 1.0
+    );
+}
+
+/// A ball and a torus 0.3 mm across (seed 1's case 62 of 400): their curve, 0.14 mm long, was
+/// fitted to 1e-9 mm whatever its size, and their common part's volume came out 1.5e-8 off.
+#[test]
+fn small_ball_and_torus_curve_fitted_to_its_size() {
+    let mut k = NativeKernel::new();
+    let a = placed_as(
+        &mut k,
+        Primitive::ball(Point3::origin(), 2.333027067924303),
+        [
+            [-0.4946520208964725, 0.43397606063914634, 0.7529835038134394],
+            [
+                -0.7129553026854256,
+                0.29284116057175186,
+                -0.6371332600388422,
+            ],
+            [
+                -0.49700514544194513,
+                -0.8520028365370138,
+                0.16455106179272594,
+            ],
+        ],
+        [
+            0.9342612787919236,
+            -0.08913338059854681,
+            -0.5499615918844434,
+        ],
+    );
+    let b = placed_as(
+        &mut k,
+        Primitive::torus(
+            Point3::origin(),
+            Vector3::z(),
+            4.748032587866234,
+            1.625095276983297,
+        ),
+        [
+            [0.07023536358560079, -0.3049043207254501, 0.9497896340268988],
+            [
+                -0.9973757369865464,
+                -0.0382333319758521,
+                0.06148049769290814,
+            ],
+            [
+                0.017567952998054692,
+                -0.9516152413286454,
+                -0.30678950356634116,
+            ],
+        ],
+        [
+            0.1947417669812388,
+            -1.3316737288241038,
+            -0.24665351775950972,
+        ],
+    );
+    same_at_size(&mut k, BoolOp::Intersect, a, b, 0.03);
+}
+
+/// A cone less a block 0.3 mm across (seed 2's case 28 of 400): the block's faces cut the cone
+/// in conics whose p-curves on it were fitted to 1e-9 mm whatever their size, and the rest's
+/// volume came out 3.3e-9 off.
+#[test]
+fn small_cone_and_block_p_curves_fitted_to_their_size() {
+    let mut k = NativeKernel::new();
+    let a = placed_as(
+        &mut k,
+        Primitive::cone(
+            Point3::new(0.0, 0.0, -4.653056164451185),
+            Vector3::z(),
+            2.440506161367216,
+            1.091291402389517,
+            9.30611232890237,
+        ),
+        [
+            [0.9822103439639074, 0.15162365251553428, 0.11078406116473256],
+            [-0.1337771605532866, 0.9789991921992098, -0.1538318984723093],
+            [-0.1317820607085914, 0.13627490477392826, 0.9818669150166197],
+        ],
+        [
+            -0.45656726278196835,
+            1.1495822085510508,
+            -0.5718417938321104,
+        ],
+    );
+    let half = Vector3::new(4.394581387558126, 3.397705124082343, 4.783355655337998);
+    let b = placed_as(
+        &mut k,
+        Primitive::block(Point3::origin() - half, Point3::origin() + half),
+        [
+            [0.18718340687148505, 0.4909811631295774, -0.8508230542503601],
+            [-0.7377859300955149, 0.6421159155315758, 0.2082284139452205],
+            [0.6485632533107932, 0.5887483744970964, 0.48243243877453607],
+        ],
+        [0.547108420389347, 1.3181555861463208, 0.05216315944514838],
+    );
+    same_at_size(&mut k, BoolOp::Subtract, a, b, 0.03);
+}
+
+/// A block and a cylinder 0.2 mm across, a face of the block 0.3 degrees off the cylinder's
+/// axis (seed 2's case 182 of 400): the long ellipse they meet in was taken for its chords,
+/// 6.5e-7 mm off it, and their union's volume came out 1.5e-6 off after a wider run.
+#[test]
+fn small_cylinder_cut_by_a_plane_nearly_along_it() {
+    let mut k = NativeKernel::new();
+    let half = Vector3::new(2.4835423786606623, 2.4566221916385995, 2.6359057658435887);
+    let a = placed_as(
+        &mut k,
+        Primitive::block(Point3::origin() - half, Point3::origin() + half),
+        [
+            [0.5667441921465342, 0.8197097736466318, 0.08292712256167889],
+            [
+                -0.008427191552222713,
+                -0.09487991736515813,
+                0.9954530545049942,
+            ],
+            [
+                0.8238507165201194,
+                -0.5648660799419349,
+                -0.04686479083829728,
+            ],
+        ],
+        [1.3925348777503497, -0.2898175151298896, 0.8783939840133694],
+    );
+    let b = placed_as(
+        &mut k,
+        Primitive::cylinder(
+            Point3::new(0.0, 0.0, -3.8746978988848415),
+            Vector3::z(),
+            2.4000359561223976,
+            7.749395797769683,
+        ),
+        [
+            [0.566704261463161, -0.2730383020775844, 0.7773650144160611],
+            [
+                -0.47775098932756344,
+                -0.8775821031124464,
+                0.04004553025332322,
+            ],
+            [0.6712676606511201, -0.394080877353019, -0.6277738365595108],
+        ],
+        [0.9646777532102475, -1.3061989819140811, -0.3173060623389321],
+    );
+    same_at_size(&mut k, BoolOp::Union, a, b, 0.02);
+}
+
 /// What a refusal says when the step asked for what its body has no room for, not for what
 /// the kernel failed to build.
 const DECLINED: [&str; 7] = [

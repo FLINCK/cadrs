@@ -2019,7 +2019,19 @@ fn analytic(a: &Surface, b: &Surface, bb: &Bbox, run_tol: f64) -> Option<Vec<Int
                     let foot = c - np * dd;
                     Some([foot + w * k, foot - w * k])
                 };
-                if let (Some(a), Some(b)) = (cuts(h0), cuts(h1)) {
+                // (The ellipse bulges off its chords by the tilt's square over the radius:
+                // 2.6e-6 mm on a cylinder of 0.05 mm at a tilt this branch took.)
+                let straight = |a: &[P3; 2], b: &[P3; 2]| {
+                    cuts(0.5 * (h0 + h1)).is_some_and(|m| {
+                        (0..2).all(|i| {
+                            (m[i] - nalgebra::center(&a[i], &b[i])).norm()
+                                <= tol::REL_TIGHT * r.abs()
+                        })
+                    })
+                };
+                if let (Some(a), Some(b)) = (cuts(h0), cuts(h1))
+                    && straight(&a, &b)
+                {
                     let mut out = Vec::new();
                     let tangent = (a[0] - a[1]).norm() < on_within(tol::point(), r.abs());
                     for i in 0..if tangent { 1 } else { 2 } {
@@ -3242,7 +3254,7 @@ fn join_polylines<T: Clone>(polys: &mut Vec<(Vec<T>, bool)>, tol: f64, at: impl 
 
 /// Fits a cubic B-spline through exact points of a traced curve, adding points of both
 /// surfaces (refined on the plane square to the chord) where the fit strays from the
-/// intersection by more than 1e-9 (relative on a big curve). An end among `fixed` (where the
+/// intersection by more than 2e-10 of the curve's size. An end among `fixed` (where the
 /// curve meets a side the intersection runs along: two branches there, a refined point may
 /// land on either) keeps its first span as it is.
 fn fit_curve(
@@ -3282,12 +3294,14 @@ fn fit_curve(
             t,
         )
     };
-    // How near the fit keeps to the intersection: 1e-9, or 2e-10 of the curve's size on a big
-    // model (a fit to 1e-9 over a metre takes thousands of points, all carried downstream).
+    // How near the fit keeps to the intersection: 2e-10 of the curve's size, whatever that is
+    // (1e-9 mm on a curve a quarter millimetre across left its faces' areas 3e-8 off), and no
+    // nearer than the refined points' own residual (`refine_at`'s).
     let tol = {
         let mut bb = Bbox::empty();
         pts.iter().for_each(|q| bb.add(&q.p));
-        tol::ROUNDOFF.max(2e-10 * bb.diagonal())
+        let far = bb.min.coords.amax().max(bb.max.coords.amax());
+        (2e-10 * bb.diagonal()).max(tol::REL_FINE * (1.0 + far))
     };
     let is_fixed = |q: &super::ssi_numeric::Pt| fixed.contains(&q.p);
     let fixed_ends = [
