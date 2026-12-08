@@ -202,3 +202,162 @@ fn rounds_agree_with_their_fitted_strips_at_every_slant() {
     let made = compare(&[0.1, 0.4, 0.8, 1.2], &[0.0, 0.7, 2.0], &[0.2, 1.0, 2.5]);
     assert!(made >= 168, "{made} rounds had a rolling ball's surface");
 }
+
+/// A feature on a rounded shape.
+#[derive(Clone, Copy, Debug)]
+enum Later {
+    Mirror,
+    Scale,
+    Stretch,
+    Cut,
+    Join,
+    Shell,
+    Grow,
+    Shrink,
+    Delete,
+    Step,
+}
+
+fn later(k: &mut NativeKernel, body: BodyId, what: Later) -> Result<OpResult> {
+    let bar = |k: &mut NativeKernel| {
+        k.primitive(&Primitive::block(
+            Point3::new(2.0, -1.5, -8.0),
+            Point3::new(20.0, 1.5, 8.0),
+        ))
+        .unwrap()
+        .first()
+        .unwrap()
+    };
+    let faces = k.faces(body)?;
+    match what {
+        Later::Mirror => k.transform_motion(
+            body,
+            &Motion::reflection(
+                Point3::new(1.0, 2.0, 3.0),
+                Unit::new_normalize(Vector3::new(1.0, 0.5, 0.25)),
+            ),
+        ),
+        Later::Scale => k.scale(body, Point3::new(1.0, 2.0, 3.0), 2.5),
+        Later::Stretch => k.scale_axes(body, Point3::origin(), Vector3::new(1.0, 2.0, 0.5)),
+        Later::Cut => {
+            let bar = bar(k);
+            k.boolean(BoolOp::Subtract, body, &[bar])
+        }
+        Later::Join => {
+            let bar = bar(k);
+            k.boolean(BoolOp::Union, body, &[bar])
+        }
+        Later::Shell => {
+            let low = faces
+                .iter()
+                .filter(|f| f.kind == SurfaceKind::Plane)
+                .min_by(|a, b| a.center.z.total_cmp(&b.center.z))
+                .unwrap();
+            k.shell(body, &[low.id], 0.3)
+        }
+        Later::Grow | Later::Shrink => k.offset(
+            body,
+            &OffsetSpec {
+                distance: if matches!(what, Later::Grow) {
+                    0.3
+                } else {
+                    -0.3
+                },
+                faces: vec![],
+                sharp: false,
+            },
+        ),
+        Later::Delete => {
+            let round: Vec<FaceId> = faces
+                .iter()
+                .filter(|f| f.kind == SurfaceKind::Other)
+                .map(|f| f.id)
+                .collect();
+            k.delete_faces(body, &round)
+        }
+        Later::Step => {
+            let file = k.export_step(&[body])?;
+            let read = k.import_step(&file)?;
+            k.transform(read[0], &Transform::identity())
+        }
+    }
+}
+
+/// Features on a round with a rolling ball's surface: each as on the fitted round. The cases
+/// that differ.
+fn features(shapes: &[Shape], features: &[Later]) -> Vec<String> {
+    let mut bad = Vec::new();
+    for &s in shapes {
+        for &what in features {
+            // (`CADRS_ROLLING_ONLY="Rod Grow"` runs that case alone.)
+            if std::env::var("CADRS_ROLLING_ONLY").is_ok_and(|x| x != format!("{s:?} {what:?}")) {
+                continue;
+            }
+            let mut k = NativeKernel::new();
+            let (body, edges) = shape(&mut k, s, 0.4, 0.7);
+            let round = k.fillet(body, &edges, 1.0).unwrap().first().unwrap();
+            let fitted = fillet::fitted_rounds(|| k.fillet(body, &edges, 1.0))
+                .unwrap()
+                .first()
+                .unwrap();
+            let clock = std::time::Instant::now();
+            let made = later(&mut k, round, what);
+            let got = outcome(&mut k, made);
+            let took = clock.elapsed().as_secs_f64();
+            let clock = std::time::Instant::now();
+            let made = later(&mut k, fitted, what);
+            let want = outcome(&mut k, made);
+            if std::env::var_os("CADRS_ROLLING_TABLE").is_some() {
+                eprintln!(
+                    "{s:?} {what:?}: {took:.2} s, fitted {:.2} s",
+                    clock.elapsed().as_secs_f64()
+                );
+            }
+            let line = format!("{s:?} {what:?}: {got:?} / fitted {want:?}");
+            if std::env::var_os("CADRS_ROLLING_TABLE").is_some() {
+                eprintln!("{line}");
+            }
+            // (A fitted strip's offset is a fit again, to 1e-5 of the size.)
+            let near = match what {
+                Later::Shell | Later::Grow | Later::Shrink => 1e-5,
+                _ => 1e-8,
+            };
+            match (&got, &want) {
+                (Ok(a), Ok(b)) if (a - b).abs() <= near * b.abs() => {}
+                (_, Err(_)) => {}
+                _ => bad.push(line),
+            }
+        }
+    }
+    bad
+}
+
+#[test]
+fn features_take_a_round_as_its_fitted_strip() {
+    let bad = features(
+        &[Shape::Rod],
+        &[Later::Mirror, Later::Stretch, Later::Cut, Later::Grow],
+    );
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+#[test]
+#[ignore = "slow: forty features, each made twice"]
+fn every_feature_takes_a_round_as_its_fitted_strip() {
+    let bad = features(
+        &[Shape::Rod, Shape::Hole, Shape::Boss, Shape::Half],
+        &[
+            Later::Mirror,
+            Later::Scale,
+            Later::Stretch,
+            Later::Cut,
+            Later::Join,
+            Later::Shell,
+            Later::Grow,
+            Later::Shrink,
+            Later::Delete,
+            Later::Step,
+        ],
+    );
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}

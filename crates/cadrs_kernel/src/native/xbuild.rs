@@ -630,7 +630,7 @@ fn pcurve_unsnapped_found(
     };
     // An iso line of a spline surface (its seam, an offset's): the straight p-curve, exact where
     // a fit's ends at a pole would land anywhere along it.
-    if matches!(s, Surface::Nurbs(_))
+    if matches!(s, Surface::Nurbs(_) | Surface::RollingBall(_))
         && let Some(pc) = pcurve::iso_line(s, c, t0, t1)
     {
         return pc;

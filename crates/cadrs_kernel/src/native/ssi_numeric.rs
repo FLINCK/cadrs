@@ -165,7 +165,8 @@ impl<'a> Dom<'a> {
             exact: matches!(
                 s,
                 Surface::Plane { .. } | Surface::Cylinder { .. } | Surface::Sphere { .. }
-            ) || matches!(s, Surface::Torus { rmaj, rmin, .. } if rmin <= rmaj),
+            ) || matches!(s, Surface::Torus { rmaj, rmin, .. } if rmin <= rmaj)
+                || matches!(s, Surface::RollingBall(b) if b.spine.is_periodic()),
         }
     }
 
@@ -370,6 +371,15 @@ fn apart(a: &Cell, b: &Cell, tol: f64) -> bool {
         })
 }
 
+/// A surface's signed distance where it is a true distance: an analytic surface's, and a
+/// rolling ball's whole tube's (the surface a strip of it, as a face is a part of a cylinder).
+fn true_distance(s: &Surface, p: &P3) -> Option<f64> {
+    match s {
+        Surface::RollingBall(b) => b.tube_distance(p),
+        _ => s.signed_distance(p),
+    }
+}
+
 /// Whether the exact (1-Lipschitz) distance of `dom` keeps the cell `c` off it: every sample on
 /// one side, farther than the cell can stray from its nearest sample; or every sample on one
 /// side by more than the distance's own interpolation error over the cell (from its second
@@ -383,7 +393,7 @@ fn off_exact(dom: &Dom, c: &Cell, tol: f64) -> bool {
     }
     let mut g = [0.0; 9];
     for (k, p) in c.pts.iter().enumerate() {
-        let Some(x) = dom.s.signed_distance(p) else {
+        let Some(x) = true_distance(dom.s, p) else {
             return false;
         };
         g[k] = x;
@@ -537,7 +547,8 @@ fn initial_cells(s: &Surface, bx: UvBox) -> Vec<UvBox> {
             | Surface::Sphere { .. }
             | Surface::Torus { .. }
             | Surface::Revolution { .. }
-    ) || matches!(s, Surface::Extrusion { c, .. } if c.is_periodic());
+    ) || matches!(s, Surface::Extrusion { c, .. } if c.is_periodic())
+        || matches!(s, Surface::RollingBall(b) if b.spine.is_periodic());
     let ang_v = matches!(s, Surface::Sphere { .. } | Surface::Torus { .. });
     let us = cuts(bx.u.0, bx.u.1, &ku, ang_u);
     let vs = cuts(bx.v.0, bx.v.1, &kv, ang_v);
@@ -907,9 +918,7 @@ fn search(ctx: &Ctx, ca: Cell, cb: Cell) -> Found {
     // cell can come to it.
     let culled = |dom: &Dom, c: &Cell| {
         dom.exact
-            && dom
-                .s
-                .signed_distance(&c.bb.center())
+            && true_distance(dom.s, &c.bb.center())
                 .is_some_and(|d| d.abs() > 0.5 * c.size + ctx.tol)
     };
     let clear = |cells: &mut Met, c: &Cell, other: &Dom| -> bool {

@@ -229,6 +229,37 @@ impl RollingBall {
         (u, phi / s.theta.0.max(tol::TINY))
     }
 
+    /// The signed distance from `p` to the whole tube the ball sweeps, which the surface is a
+    /// strip of (positive on its natural normal's side): no point of the surface is nearer.
+    /// None for a centre's curve that isn't an ellipse or a circle.
+    pub fn tube_distance(&self, p: &P3) -> Option<f64> {
+        if !self.spine.is_periodic() {
+            return None;
+        }
+        // (An ellipse has two nearest points to choose from at most: from each dip of the
+        // distance round it.)
+        const ROUND: usize = 32;
+        let step = TAU / ROUND as f64;
+        let d: [f64; ROUND] =
+            std::array::from_fn(|i| (self.spine.point(step * i as f64) - p).norm_squared());
+        let mut best = (0.0, f64::INFINITY);
+        for i in 0..ROUND {
+            if d[i] > d[(i + ROUND - 1) % ROUND] || d[i] > d[(i + 1) % ROUND] {
+                continue;
+            }
+            let t = step * i as f64;
+            let u = self.spine.closest(p, t - step, t + step);
+            let e = (self.spine.point(u) - p).norm();
+            if e < best.1 {
+                best = (u, e);
+            }
+        }
+        let s = self.section(best.0);
+        // The natural normal points away from the centre where (c′, e₁, e₂) is left-handed.
+        let out = -s.c.1.dot(&s.e1.0.cross(&s.e2.0)).signum();
+        Some((best.1 - self.r) * out)
+    }
+
     /// The surface moved by `m` (a rigid motion or an even scale).
     pub fn transformed(&self, m: &Affine) -> RollingBall {
         RollingBall {
@@ -347,6 +378,36 @@ mod tests {
                 (pu - u).abs() < tol::REL && (pv - v).abs() < tol::REL,
                 "{pu} {pv}"
             );
+        }
+    }
+
+    #[test]
+    fn its_tubes_distance_is_the_nearest_sections() {
+        let s = slanted();
+        for (i, p) in [
+            P3::new(7.0, 1.0, 15.0),
+            P3::new(0.1, -0.2, 14.0),
+            P3::new(-3.0, 4.5, 13.2),
+            P3::new(0.0, 0.0, 30.0),
+            P3::new(4.9, 0.3, 14.9),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let brute = (0..20000)
+                .map(|k| (s.spine.point(TAU * k as f64 / 20000.0) - p).norm())
+                .fold(f64::INFINITY, f64::min)
+                - s.r;
+            let got = s.tube_distance(p).unwrap();
+            assert!(
+                (got.abs() - brute.abs()).abs() < 10.0 * tol::REL_POINT,
+                "{i}: {got} vs {brute}"
+            );
+            // Its sign is the natural normal's side.
+            let (u, v) = s.project(p, None);
+            let [q, su, sv, ..] = s.d2(u, v);
+            let side = su.cross(&sv).dot(&(p.coords - q));
+            assert!(side * got >= 0.0, "{i}: {side} vs {got}");
         }
     }
 }
