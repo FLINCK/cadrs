@@ -7,9 +7,10 @@
 //!
 //! - **Fix** ([`fix`]): loops closed (vertices of consecutive edges within the precision merged,
 //!   edges shorter than it dropped), each face's outer loop first and its sense agreeing with
-//!   its loops, each shell's faces oriented alike across their edges and closed shells pointing
-//!   out, p-curves refitted where they stray from their edges ([`same_parameter`]), and the
-//!   tolerances fitted to the gaps left, up to the largest allowed.
+//!   its loops (a face whose loops agree with neither sense dropped), each shell's faces
+//!   oriented alike across their edges and closed shells pointing out, p-curves refitted where
+//!   they stray from their edges ([`same_parameter`]), and the tolerances fitted to the gaps
+//!   left, up to the largest allowed.
 //! - **Small edges and gaps** ([`drop_small_edges`], [`fix_gaps`]): the vertex merging of Fix
 //!   on its own.
 //! - **Tolerances** ([`same_parameter`], [`update_tolerance`]).
@@ -996,22 +997,44 @@ pub fn fix(b: &mut Body, precision: f64, max_tolerance: f64) -> Result<Vec<usize
             f.loops.swap(0, outer);
         }
     }
+    let mut unbounded = Vec::new();
     for fi in 0..b.faces.len() {
         let l = &b.faces[fi].loops;
         if l.is_empty() {
             continue;
         }
         let outer = loop_area(&b.edges, &l[0]);
+        if outer == 0.0 || (outer > 0.0) == b.faces[fi].sense {
+            continue;
+        }
         let holes_agree = l[1..].iter().all(|h| loop_area(&b.edges, h) * outer <= 0.0);
         // Loops that all run against the face's sense: the sense is what's wrong.
-        if outer.abs() > 0.0 && holes_agree && (outer > 0.0) != b.faces[fi].sense {
+        if holes_agree {
             b.faces[fi].sense = !b.faces[fi].sense;
+        } else if b.outer_loop_clockwise(fi).is_some() {
+            // An outer loop and a hole running the same way: neither sense suits both.
+            unbounded.push(fi);
         }
     }
     orient_shells(b);
     same_parameter(b, precision);
     b.fit_tolerances_searched(max_tolerance);
-    Ok(step)
+    if unbounded.is_empty() {
+        return Ok(step);
+    }
+    // The faces whose loops give no sense are dropped (which loop the file has wrong it doesn't
+    // say), and a solid that opens is a surface. Last, so their edges keep the tolerances their
+    // p-curves gave them: how closely the file's faces meet there.
+    for fi in unbounded {
+        b.faces[fi].loops.clear();
+    }
+    let keep = apply_merge(b, &mut Merge((0..b.verts.len()).collect()), &[]);
+    tidy(b);
+    orient_shells(b);
+    let shells = &b.shells;
+    b.solids
+        .retain(|s| s.shells.iter().all(|&sh| shells[sh].closed));
+    Ok(keep.iter().map(|&k| step[k]).collect())
 }
 
 /// The signed area in (u, v) of a loop (dense samples of its p-curves).
