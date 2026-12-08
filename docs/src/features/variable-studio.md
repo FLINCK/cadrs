@@ -101,8 +101,10 @@ feature that uses it follows, as one undo step. In an assembly the Variable join
 
 Typing `#` in a value lists the variables that can be used there with their values; keep typing
 to narrow the list, then press <kbd>Enter</kbd> or click one. In a Part Studio the list ends
-with **New variable…**, which makes a Variable above the feature you are editing, holding the
-value the field had, and puts its name in the field.
+with **New variable…**: type `#` and a name that isn't a variable yet, press <kbd>Enter</kbd>, and
+the Variable's dialog opens under the field with that name and the value the field had. Type its
+value (and choose its type), then press <kbd>Enter</kbd> again: the Variable is made above the
+feature you are editing and its name is put in the field. <kbd>Esc</kbd> gives it up.
 
 Order matters: a feature can only use the Variables above it. One that uses a Variable below it
 fails and says `#name is used before it is defined; move its Variable above this feature`. Drag

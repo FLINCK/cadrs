@@ -230,6 +230,7 @@ pub use tooltip::{Tooltip, TooltipFigure, TooltipStyle};
 pub use tree::{TreeItem, TreeRowToggle, TreeRowToggled, TreeToggle, tree_guide};
 pub use variable_list::{
     ListedVariable, NewVariable, VariableList, VariableListNode, complete_variable, list_key,
+    set_variable_text,
 };
 pub use version_graph::{
     VersionGraph, VersionGraphNode, VersionGraphSelect, VersionNode, VersionNodeKind,

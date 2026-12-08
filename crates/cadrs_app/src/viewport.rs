@@ -1304,7 +1304,13 @@ fn track_viewport_rect(
 }
 
 fn track_dialog_inset(
-    q: Query<(&ComputedNode, &UiGlobalTransform), With<cadrs_ui::FeatureDialogState>>,
+    q: Query<
+        (&ComputedNode, &UiGlobalTransform),
+        (
+            With<cadrs_ui::FeatureDialogState>,
+            Without<crate::variables_ui::UnderField>,
+        ),
+    >,
     rect: Res<ViewportRect>,
     session: Option<Res<crate::sketch::SketchSession>>,
     mut inset: ResMut<DialogInset>,
