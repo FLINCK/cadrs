@@ -290,7 +290,7 @@ pub(crate) fn skin(curves: &[NurbsCurve], v: &[f64]) -> NurbsSurface {
 }
 
 /// [`skin`] at degree `q` across the sections.
-fn skin_degree(curves: &[NurbsCurve], v: &[f64], q: usize) -> NurbsSurface {
+pub(crate) fn skin_degree(curves: &[NurbsCurve], v: &[f64], q: usize) -> NurbsSurface {
     let ncp = curves[0].cps.len();
     let mut cols: Vec<Vec<H>> = Vec::new();
     let mut kv = Vec::new();

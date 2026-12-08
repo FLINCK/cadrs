@@ -2296,3 +2296,248 @@ fn a_corner_of_three_tangent_faces_grown_sharp_moves_along_their_normal() {
         [-0.38748018392405487, -0.665350062738022, 0.6380974855621127],
     );
 }
+
+/// A prism with rounded edges and a cylinder joined askew, shelled (case 105 of 400): the
+/// tubes round the cavity's curved edges were swept pipes 7e-6 mm off round, the walls' slabs
+/// met them with gaps, and the shell's volume was 1.4e-8 off.
+#[test]
+fn a_shell_round_a_curved_edge_takes_a_tube_as_round_as_its_slabs_are_flat() {
+    let mut k = NativeKernel::new();
+    let p = [
+        Point2::new(-3.301261172831177, -0.3172292065322693),
+        Point2::new(-2.888589350488026, -1.673751718388976),
+        Point2::new(0.5198533448384507, -3.3671921485749747),
+        Point2::new(2.953978429319396, -1.5483874376463729),
+        Point2::new(2.3775844480033297, 2.37628984971495),
+        Point2::new(-1.5539946341256363, 3.011708104593939),
+    ];
+    let body = prism(&mut k, &p, 7.052374185625738);
+    let body = k
+        .fillet(
+            body,
+            &[EdgeId(7), EdgeId(5), EdgeId(10)],
+            0.3960677524443069,
+        )
+        .unwrap()
+        .bodies[0];
+    let boss = placed_as(
+        &mut k,
+        Primitive::cylinder(
+            Point3::new(0.0, 0.0, -2.9712624853651697),
+            Vector3::z(),
+            3.3974035027849414,
+            5.942524970730339,
+        ),
+        [
+            [
+                0.32040922999918586,
+                0.9088952156472487,
+                -0.26692210905968417,
+            ],
+            [
+                -0.32032791897957774,
+                -0.16122024366287158,
+                -0.9334870418787278,
+            ],
+            [
+                -0.8914751536938884,
+                0.38460046802730946,
+                0.23948805886647587,
+            ],
+        ],
+        [0.7008121866112216, 0.06185415351330281, 1.006797479083032],
+    );
+    let body = k.boolean(BoolOp::Union, body, &[boss]).unwrap().bodies[0];
+    let body = k
+        .shell(body, &[FaceId(9)], 0.2640712986498883)
+        .unwrap()
+        .bodies[0];
+    sound_at(
+        &mut k,
+        body,
+        [-0.6092641754836328, -0.3431417309577742, 1.1776164989896958],
+        [-0.7105935951112218, 0.4857777013954203, 0.5089958422363494],
+    );
+}
+
+/// A rounded prism drilled askew, a ball joined, shelled (case 389 of 400): two of the
+/// cavity's tubes touch at the corner of their ends' circles, where the curve of each with a
+/// wall's slab ends, and an end sought along one side alone stood a root's width off it.
+#[test]
+fn a_shell_whose_tubes_touch_at_their_ends_circles_ends_its_curves_at_the_corner() {
+    let mut k = NativeKernel::new();
+    let p = [
+        Point2::new(-4.379964657378794, -5.231040617346074),
+        Point2::new(4.979668877724244, -4.819635384635193),
+        Point2::new(2.590322443426612, 6.045921089955843),
+        Point2::new(-7.50481381986899, 0.07399193678670402),
+        Point2::new(-7.003186832151678, -2.3165967090405024),
+    ];
+    let body = k
+        .extrude(
+            &Profile::new(Plane::top(), vec![rounded(&p, 0.5821871807936325)]),
+            Extent::Blind(4.738719397721364),
+        )
+        .unwrap()
+        .bodies[0];
+    let body = drilled(
+        &mut k,
+        body,
+        [16.056601113511288, -17.039865631521035, -12.859730639905976],
+        [-0.5852388487832579, 0.6322980558961504, 0.5076363446255553],
+        0.7411947918809805,
+    );
+    let boss = placed_as(
+        &mut k,
+        Primitive::ball(Point3::origin(), 2.568582646186682),
+        [
+            [-0.48199743232405623, 0.7876676204435324, 0.3837423548917167],
+            [
+                -0.4743042044404602,
+                0.13368650880716193,
+                -0.8701513885600912,
+            ],
+            [
+                -0.7366912493596751,
+                -0.6014213473662006,
+                0.30915751009656056,
+            ],
+        ],
+        [0.29570890793731985, 1.105353589247954, 1.4028097043280976],
+    );
+    let body = k.boolean(BoolOp::Union, body, &[boss]).unwrap().bodies[0];
+    let body = k
+        .shell(body, &[FaceId(2)], 0.37437283162940405)
+        .unwrap()
+        .bodies[0];
+    sound_at(
+        &mut k,
+        body,
+        [-0.3352384097174428, 0.07296118612491709, 2.9441560437423884],
+        [-0.962692268707008, 0.06947399252590496, 0.261528124939297],
+    );
+}
+
+/// A rounded prism drilled askew, the hole's mouths chamfered, grown round (case 196 of 400):
+/// the tube round a closed edge closes on itself, where one with ends left their two caps on
+/// each other inside the grown body, its area 8e-5 over.
+#[test]
+fn a_tube_round_a_closed_edge_has_no_ends() {
+    let mut k = NativeKernel::new();
+    let p = [
+        Point2::new(-4.36170806892553, 5.949519741908399),
+        Point2::new(-6.597177765652614, -3.1636698488214003),
+        Point2::new(0.5663283088327565, -7.401339953575764),
+        Point2::new(6.070349723279642, -4.113974468851938),
+        Point2::new(6.825994842801066, 2.612624669177792),
+        Point2::new(5.336996027793375, 5.059073569165733),
+        Point2::new(0.720960155771395, 7.3873911539411825),
+    ];
+    let body = k
+        .extrude(
+            &Profile::new(Plane::top(), vec![rounded(&p, 1.379359491678993)]),
+            Extent::Blind(6.158531827876688),
+        )
+        .unwrap()
+        .bodies[0];
+    let body = drilled(
+        &mut k,
+        body,
+        [18.150465252719926, -4.49410841188275, -19.66721551572977],
+        [-0.633409639918773, 0.15459836071409547, 0.7582160476556037],
+        0.7052180524032865,
+    );
+    let chamfer = ChamferSpec::EqualDistance(0.3283141634736379);
+    let body = k
+        .chamfer(body, &[EdgeId(6), EdgeId(15)], chamfer)
+        .unwrap()
+        .bodies[0];
+    let body = grown_by(&mut k, body, 0.20297326299050636, false);
+    sound_at(
+        &mut k,
+        body,
+        [-0.728008321979313, -0.4000632318229633, 2.263576241216902],
+        [0.764887290044196, 0.40922416106600223, 0.4974766522447788],
+    );
+}
+
+/// A cylinder's and a cone's common part cut by a torus (seed 7's case 30 of 400): the torus
+/// crosses their edge where it turns back on the cone, past the polygon the edge is tested
+/// by, and a curve traced to that polygon's box ended 4.5e-6 mm short of the edge.
+#[test]
+fn a_curve_reaches_an_edge_past_its_polygon() {
+    let mut k = NativeKernel::new();
+    let a = placed_as(
+        &mut k,
+        Primitive::cylinder(
+            Point3::new(0.0, 0.0, -3.9376671457271017),
+            Vector3::z(),
+            3.075480839079798,
+            7.8753342914542035,
+        ),
+        [
+            [0.37234264403639755, 0.6815162560381867, 0.6299972604604543],
+            [0.06554727635415303, 0.6578012951491219, -0.7503339327677313],
+            [-0.9257777865095581, 0.3206759249707264, 0.200255939112008],
+        ],
+        [0.9004229952968421, 1.3703911430104392, 0.5958267648684759],
+    );
+    let b = placed_as(
+        &mut k,
+        Primitive::cone(
+            Point3::new(0.0, 0.0, -3.1632307878000847),
+            Vector3::z(),
+            3.261776108009613,
+            0.9241940151919046,
+            6.326461575600169,
+        ),
+        [
+            [-0.25022997197357877, 0.7852733151125381, 0.5663309824636706],
+            [
+                -0.9623808927727261,
+                -0.13777757261984963,
+                -0.23418018214390524,
+            ],
+            [
+                -0.10586773990254322,
+                -0.6036250169228795,
+                0.7902081122038553,
+            ],
+        ],
+        [
+            -1.2330143249773677,
+            -0.09977219350871547,
+            1.2752199906329893,
+        ],
+    );
+    let c = placed_as(
+        &mut k,
+        Primitive::torus(
+            Point3::origin(),
+            Vector3::z(),
+            4.519190417969885,
+            1.7986692150458028,
+        ),
+        [
+            [-0.893788873085581, 0.3940621034172061, 0.21414132949716722],
+            [
+                -0.07172437558465583,
+                0.3457356787957976,
+                -0.9355866899195393,
+            ],
+            [
+                -0.4427155568707727,
+                -0.8515761264021062,
+                -0.2807508444271994,
+            ],
+        ],
+        [0.49375524331376974, -0.4264086015551989, 0.3273639442879932],
+    );
+    let (ab, whole) = op(&mut k, BoolOp::Intersect, a, b).unwrap();
+    let both = op(&mut k, BoolOp::Intersect, ab[0], c).unwrap().1;
+    let less = op(&mut k, BoolOp::Subtract, ab[0], c).unwrap().1;
+    assert!(
+        !off(both.0 + less.0, whole.0),
+        "{both:?} + {less:?} against {whole:?}"
+    );
+}

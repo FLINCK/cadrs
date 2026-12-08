@@ -1216,11 +1216,80 @@ fn boundary_end(ctx: &Ctx, s: &Pt, out: &Pt) -> Option<Pt> {
         gr[coord] = 1.0;
         (cur - val, gr)
     };
-    let e = correct(ctx, g, &fixed)?;
+    let e = correct(ctx, g, &fixed);
+    let reach = 2.0 * (out.p - s.p).norm();
+    // (Where the side only touches the other surface, Newton along it finds a double root no
+    // nearer than the root of its rounding.)
+    if let Some(e) = e.filter(|e| !transversal(ctx, e))
+        && let Some(q) = contact_on_side(ctx, e, coord, val)
+    {
+        return Some(q);
+    }
+    let e = e?;
     // (Not where the surfaces are tangent, beyond the step: round a circle they touch along
     // Newton slides to any point of it, none the curve's.)
-    let within = (e.p - s.p).norm() <= 2.0 * (out.p - s.p).norm();
+    let within = (e.p - s.p).norm() <= reach;
     (within || transversal(ctx, &e)).then_some(e)
+}
+
+/// Where the side `coord` (0..4: u_a, v_a, u_b, v_b) at `val` meets a side of the other
+/// surface's box by `near`, the surfaces tangent there: the two sides' curves cross at a point
+/// both surfaces hold exactly, solved along the sides alone.
+fn contact_on_side(ctx: &Ctx, near: Pt, coord: usize, val: f64) -> Option<Pt> {
+    // (As far as surfaces that touch, curved as the problem is large, stay within the tolerance.)
+    let by = (2.0 * ctx.tol * ctx.size).sqrt();
+    let other = if coord < 2 { &ctx.b } else { &ctx.a };
+    let (base, uv) = if coord < 2 { (2, near.b) } else { (0, near.a) };
+    let off = other.locate(uv, tol::point())?;
+    let (_, su, sv) = other.s.d1(uv.0, uv.1);
+    // (The other box's sides, nearest in space first.)
+    let mut sides: Vec<(f64, usize, f64)> = [
+        (0, uv.0, other.bx.u, off.0, other.free_u, su.norm()),
+        (1, uv.1, other.bx.v, off.1, other.free_v, sv.norm()),
+    ]
+    .into_iter()
+    .filter(|s| !s.4)
+    .flat_map(|(axis, x, (lo, hi), o, _, len)| {
+        [lo + o, hi + o].map(|side| ((x - side).abs() * len, base + axis, side))
+    })
+    .filter(|s| s.0 <= by)
+    .collect();
+    sides.sort_by(|x, y| x.0.total_cmp(&y.0));
+    let (sa, sb) = (ctx.a.s, ctx.b.s);
+    sides.into_iter().find_map(|(_, second, at)| {
+        let mut x = [near.a.0, near.a.1, near.b.0, near.b.1];
+        x[coord] = val;
+        x[second] = at;
+        // (The unknowns: the parameter along each side.)
+        let free = [coord ^ 1, second ^ 1];
+        for _ in 0..30 {
+            let (pa, au, av) = sa.d1(x[0], x[1]);
+            let (pb, bu, bv) = sb.d1(x[2], x[3]);
+            let cols = [au, av, -bu, -bv];
+            let j = nalgebra::Matrix3x2::from_columns(&[cols[free[0]], cols[free[1]]]);
+            let jt = j.transpose();
+            let dx = (jt * j).lu().solve(&(-(jt * (pa - pb))))?;
+            if !dx.iter().all(|v| v.is_finite()) {
+                return None;
+            }
+            x[free[0]] += dx[0];
+            x[free[1]] += dx[1];
+            if dx.norm() < tol::EXACT * (1.0 + x[free[0]].abs().max(x[free[1]].abs())) {
+                break;
+            }
+        }
+        let q = Pt {
+            p: sa.eval(x[0], x[1]),
+            a: (x[0], x[1]),
+            b: (x[2], x[3]),
+        };
+        let met = (q.p - sb.eval(x[2], x[3])).norm() < ctx.tol;
+        (met && !transversal(ctx, &q)
+            && (q.p - near.p).norm() <= by
+            && ctx.a.locate(q.a, tol::ROUNDOFF).is_some()
+            && ctx.b.locate(q.b, tol::ROUNDOFF).is_some())
+        .then_some(q)
+    })
 }
 
 /// The point of the side `coord` (0..4: u_a, v_a, u_b, v_b) of a box at the parameters of

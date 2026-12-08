@@ -4418,7 +4418,11 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
     let mut cuts: Vec<Vec<usize>> = vec![Vec::new(); faces.len()];
     let mut coincident: Vec<Vec<usize>> = vec![Vec::new(); faces.len()];
     let mut new_edges: Vec<usize> = Vec::new();
-    let uvbox = |f: &WFace| {
+    /// Places a p-curve is looked at for its furthest point each way in (u, v).
+    const EXTREME_LOOKS: usize = 32;
+    /// The golden section.
+    const PHI: f64 = 0.618_033_988_749_894_9;
+    let uvbox_of = |f: &WFace| {
         let mut ub = (f64::INFINITY, f64::NEG_INFINITY);
         let mut vb = (f64::INFINITY, f64::NEG_INFINITY);
         for pb in &f.polys.1 {
@@ -4426,8 +4430,43 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
             ub = (ub.0.min(x0), ub.1.max(x1));
             vb = (vb.0.min(y0), vb.1.max(y1));
         }
+        // (A curve traced to the box of polygons whose chords run inside a curved p-curve stops
+        // short of the edge: the box reaches each such p-curve's own furthest points.)
+        for (e, _, pc) in f.loops.iter().flatten() {
+            if matches!(pc, Curve::Line { .. }) {
+                continue;
+            }
+            let [t0, t1] = pool.edges[*e].t;
+            let at = |k: usize| t0 + (t1 - t0) * k as f64 / EXTREME_LOOKS as f64;
+            for (axis, sign) in [(0, 1.0), (0, -1.0), (1, 1.0), (1, -1.0)] {
+                let h = |t: f64| sign * pc.point(t)[axis];
+                let top = (0..=EXTREME_LOOKS)
+                    .max_by(|&i, &j| h(at(i)).total_cmp(&h(at(j))))
+                    .unwrap_or(0);
+                let (mut lo, mut hi) =
+                    (at(top.saturating_sub(1)), at((top + 1).min(EXTREME_LOOKS)));
+                let (mut x1, mut x2) = (hi - PHI * (hi - lo), lo + PHI * (hi - lo));
+                let (mut f1, mut f2) = (h(x1), h(x2));
+                while (hi - lo).abs() > tol::REL * (t1 - t0).abs() {
+                    if f1 > f2 {
+                        (hi, x2, f2) = (x2, x1, f1);
+                        x1 = hi - PHI * (hi - lo);
+                        f1 = h(x1);
+                    } else {
+                        (lo, x1, f1) = (x1, x2, f2);
+                        x2 = lo + PHI * (hi - lo);
+                        f2 = h(x2);
+                    }
+                }
+                let far = sign * f1.max(f2);
+                let b = if axis == 0 { &mut ub } else { &mut vb };
+                *b = (b.0.min(far), b.1.max(far));
+            }
+        }
         (ub, vb)
     };
+    let uvboxes: Vec<((f64, f64), (f64, f64))> = faces.iter().map(uvbox_of).collect();
+    let uvbox = |f: usize| uvboxes[f];
     let overlap = |fa: usize, fb: usize| {
         let mut ob = faces[fa].bbox;
         ob.min = ob.min.sup(&faces[fb].bbox.min);
@@ -4608,9 +4647,9 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
             // contact is found from their boundaries, as for faces tangent along an edge.)
             let r = ssi::surface_surface_tol(
                 &faces[fa].surf,
-                uvbox(&faces[fa]),
+                uvbox(fa),
                 &faces[fb].surf,
-                uvbox(&faces[fb]),
+                uvbox(fb),
                 &trace_box(fa, fb),
                 run_tol,
             );
@@ -4661,7 +4700,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
             })
         };
         let grown = |f: usize| {
-            let ((u0, u1), (v0, v1)) = uvbox(&faces[f]);
+            let ((u0, u1), (v0, v1)) = uvbox(f);
             if !free(f) {
                 return ((u0, u1), (v0, v1));
             }
@@ -4838,7 +4877,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                 eprintln!(
                     "  surface {fa}: {}…; uv box {:?}",
                     &sd[..sd.len().min(300)],
-                    uvbox(&faces[fa])
+                    uvbox(fa)
                 );
                 for ic in &curves {
                     let (s0, s1) = (ic.c.point(ic.t0), ic.c.point(ic.t1));
