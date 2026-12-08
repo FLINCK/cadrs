@@ -1620,6 +1620,8 @@ mod tests {
                 plane_center: Vec2::ZERO,
                 prompted: false,
                 show_final: false,
+                connector_pick: false,
+                made_connectors: Vec::new(),
             })
             .insert_resource(ActiveSketchTool {
                 tool: SketchTool::Offset,

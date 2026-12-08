@@ -696,3 +696,153 @@ fn translate_by_line_and_distance_and_errors() {
     assert!(b.warning(t).is_some());
     close3(center(&b.parts[0]), [11.0, 5.0, 2.5], 1e-9);
 }
+
+/// An extrude, 5 mm up, of the region at `seed` of the sketch `sketch` as built.
+fn extrude_built(d: &mut Doc, sketch: FeatureId, seed: Vec2) -> FeatureId {
+    let b = d.build();
+    let g = b
+        .derived_sketches
+        .iter()
+        .find(|f| f.id == sketch)
+        .expect("the Transform's sketch")
+        .sketch()
+        .unwrap()
+        .geometry
+        .clone();
+    let regions = samples::region_refs(sketch, &g, &[seed]);
+    assert_eq!(regions.len(), 1, "a region is missing");
+    d.add(
+        "Extrude",
+        FeatureKind::Extrude(ExtrudeFeature {
+            op: BooleanOp::New,
+            ..samples::extrude_of(regions, 5.0)
+        }),
+    )
+}
+
+/// Issue #616: a Transform of a sketch makes its moved copy, which an extrude takes; the
+/// 20 × 10 rectangle turned a quarter about Z lies at x −10..0, y 0..20.
+#[test]
+fn sketch_rotated() {
+    let mut d = Doc::new();
+    let s = d.sketch(PlaneRef::Top, vec![rect(0.0, 0.0, 20.0, 10.0)]);
+    let mut x = TransformFeature::rotate(
+        Vec::new(),
+        AxisRef::Origin(cadrs_core::document::OriginAxis::Z),
+        90.0,
+    );
+    x.sketches = vec![s];
+    let t = d.transform(x.clone());
+    let moved = cadrs_core::transform::transformed_sketch(t, s);
+    // Moved, not copied: the drawn sketch counts as used (hidden).
+    let features = d.features();
+    assert_eq!(features.last().unwrap().input_sketches(), vec![s]);
+    extrude_built(&mut d, moved, Vec2::new(10.0, 5.0));
+    let parts = d.parts();
+    assert_eq!(parts.len(), 1);
+    close(parts[0].mass.unwrap().volume, 1000.0, 1e-6);
+    close3(center(&parts[0]), [-5.0, 10.0, 2.5], 1e-9);
+    // The angle edited: the extrude follows.
+    x.angle = 180.0;
+    d.set(t, FeatureKind::Transform(x.clone()));
+    close3(center(&d.parts()[0]), [-10.0, -5.0, 2.5], 1e-9);
+    // Copy part: the drawn sketch stays shown.
+    x.copy = true;
+    d.set(t, FeatureKind::Transform(x));
+    let features = d.features();
+    let f = features.iter().find(|f| f.id == t).unwrap();
+    assert!(f.input_sketches().is_empty());
+}
+
+/// A sketch scaled twice about the origin: its rectangle is 40 × 20, and Scale by XYZ refuses
+/// it.
+#[test]
+fn sketch_scaled() {
+    let mut d = Doc::new();
+    let s = d.sketch(PlaneRef::Top, vec![rect(0.0, 0.0, 20.0, 10.0)]);
+    let mut x = TransformFeature::new(TransformType::ScaleUniformly);
+    x.sketches = vec![s];
+    x.scale = 2.0;
+    x.scale_expr = "2".into();
+    let t = d.transform(x.clone());
+    let moved = cadrs_core::transform::transformed_sketch(t, s);
+    extrude_built(&mut d, moved, Vec2::new(30.0, 15.0));
+    let parts = d.parts();
+    close(parts[0].mass.unwrap().volume, 4000.0, 1e-6);
+    close3(center(&parts[0]), [20.0, 10.0, 2.5], 1e-9);
+    x.transform_type = TransformType::ScaleXyz;
+    d.set(t, FeatureKind::Transform(x));
+    assert_eq!(
+        d.build().error(t),
+        Some("A sketch can't be scaled by XYZ: use Scale uniformly")
+    );
+}
+
+/// Issue #616: a sketch on a Mate connector lies in its XY plane and follows it: the connector
+/// 10 mm up and turned 30° about Z, then 90°.
+#[test]
+fn sketch_on_a_mate_connector() {
+    use cadrs_core::mate::MateConnectorFeature;
+    let mut d = Doc::new();
+    let mut c = MateConnectorFeature {
+        origin: Some(ConnectorOrigin::Origin),
+        offset: [0.0, 0.0, 10.0],
+        offset_expr: ["0 mm".into(), "0 mm".into(), "10 mm".into()],
+        rotation: 30.0,
+        rotation_expr: "30 deg".into(),
+        ..MateConnectorFeature::default()
+    };
+    let mc = d.add("Mate connector", FeatureKind::MateConnector(c.clone()));
+    let plane = cadrs_core::parts::connector_plane_ref(&d.features(), mc).expect("its plane");
+    let s = d.sketch(plane, vec![rect(0.0, 0.0, 20.0, 10.0)]);
+    d.extrude(s, Vec2::new(10.0, 5.0), 5.0);
+    let (sin, cos) = 30f64.to_radians().sin_cos();
+    close3(
+        center(&d.parts()[0]),
+        [10.0 * cos - 5.0 * sin, 10.0 * sin + 5.0 * cos, 12.5],
+        1e-9,
+    );
+    c.rotation = 90.0;
+    c.rotation_expr = "90 deg".into();
+    d.set(mc, FeatureKind::MateConnector(c));
+    close3(center(&d.parts()[0]), [-5.0, 10.0, 12.5], 1e-9);
+    // (Only a Mate connector gives one.)
+    assert!(cadrs_core::parts::connector_plane_ref(&d.features(), s).is_none());
+}
+
+/// The sketch dialog's mate connector button on an implicit connector (issue #616): a Mate
+/// connector feature above the sketch, which lies on it; here the block's top face, 5 mm up.
+#[test]
+fn sketch_on_an_implicit_connector() {
+    use cadrs_core::commands::SketchOnConnector;
+    let (mut d, _, part) = one_block();
+    let top = face_along(&part, [0.0, 0.0, 1.0]);
+    let s = d.sketch(PlaneRef::Top, vec![rect(0.0, 0.0, 4.0, 4.0)]);
+    let mc = FeatureId::new();
+    d.h.execute(
+        &mut d.d,
+        &SketchOnConnector {
+            element: d.el,
+            sketch: s,
+            connector: mc,
+            origin: ConnectorOrigin::Face(top),
+        },
+    )
+    .unwrap();
+    let features = d.features();
+    let at = |id| features.iter().position(|f| f.id == id).unwrap();
+    assert_eq!(at(mc) + 1, at(s));
+    assert_eq!(features[at(mc)].name, "Mate connector 1");
+    let frame = features[at(s)].sketch().unwrap().plane.unwrap().frame();
+    // The face's connector is at its centre.
+    close3(frame.origin, [10.0, 5.0, 5.0], 1e-9);
+    close3(frame.normal(), [0.0, 0.0, 1.0], 1e-9);
+    // One undo step takes the connector away and puts the sketch back on Top.
+    d.h.undo(&mut d.d).unwrap();
+    let features = d.features();
+    assert!(features.iter().all(|f| f.id != mc));
+    assert_eq!(
+        features.last().unwrap().sketch().unwrap().plane,
+        Some(PlaneRef::Top)
+    );
+}

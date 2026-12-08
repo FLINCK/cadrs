@@ -113,6 +113,61 @@ impl Map {
     }
 }
 
+/// The Transform `id`'s copy of the sketch `f` under `map`: its plane's frame moved, and for a
+/// scale its geometry scaled in that frame (about the frame's origin, which the map moved).
+fn mapped_sketch(id: FeatureId, f: &Feature, map: &Map) -> Result<Feature, String> {
+    let mut g = f.clone();
+    g.id = crate::transform::transformed_sketch(id, f.id);
+    let FeatureKind::Sketch(s) = &mut g.kind else {
+        return Err("A sketch to transform no longer exists".into());
+    };
+    let plane = s.plane.ok_or("A sketch to transform has no plane")?;
+    if let Map::Scale { factors, .. } = map {
+        if factors.x != factors.y || factors.y != factors.z {
+            return Err("A sketch can't be scaled by XYZ: use Scale uniformly".into());
+        }
+        scale_sketch(&mut s.geometry, factors.x)?;
+    }
+    s.plane = Some(cadrs_sketch::PlaneRef::Feature(
+        cadrs_sketch::FeaturePlane::new(id.0, map.frame(&plane.frame())),
+    ));
+    Ok(g)
+}
+
+/// The sketch's geometry scaled about its origin: its curves, and the part edges imprinted on
+/// it.
+fn scale_sketch(g: &mut cadrs_sketch::Sketch, k: f64) -> Result<(), String> {
+    use cadrs_sketch::ImprintShape;
+    cadrs_sketch::edit::scale(g, cadrs_sketch::Vec2::ZERO, k)?;
+    for i in &mut g.imprint {
+        i.shape = match i.shape {
+            ImprintShape::Line(a, b) => ImprintShape::Line(a * k, b * k),
+            ImprintShape::Circle(c, r) => ImprintShape::Circle(c * k, r * k),
+            ImprintShape::Arc {
+                center,
+                radius,
+                start_angle,
+                sweep,
+            } => ImprintShape::Arc {
+                center: center * k,
+                radius: radius * k,
+                start_angle,
+                sweep,
+            },
+            ImprintShape::Ellipse {
+                center,
+                major,
+                minor,
+            } => ImprintShape::Ellipse {
+                center: center * k,
+                major: major * k,
+                minor: minor * k,
+            },
+        };
+    }
+    Ok(())
+}
+
 /// The centroid of `parts` together (Scale about centroid): their centroids weighted by volume,
 /// or by area where none has any (surfaces), or else their mean. `None` if no part has mass
 /// properties.
@@ -177,7 +232,11 @@ impl Rebuilder {
                 parts.push(*p);
             }
         }
-        if parts.is_empty() && x.context.is_empty() && x.connectors.is_empty() {
+        if parts.is_empty()
+            && x.context.is_empty()
+            && x.connectors.is_empty()
+            && x.sketches.is_empty()
+        {
             return Err(if x.parts.len() == 1 {
                 "The part to transform no longer exists".into()
             } else {
@@ -260,6 +319,22 @@ impl Rebuilder {
                     next.connector_owners.insert(key, o);
                 }
             }
+            out.state = Arc::new(next);
+        }
+        // Its sketches: each one's copy, moved or scaled, for the features after it.
+        if !x.sketches.is_empty() {
+            let mut sketches = (*out.state.derived_sketches).clone();
+            for s in &x.sketches {
+                let f = before
+                    .iter()
+                    .find(|f| f.id == *s && f.sketch().is_some_and(|k| k.plane.is_some()))
+                    .ok_or("A sketch to transform no longer exists")?;
+                let copy = mapped_sketch(id, f, &map)?;
+                sketches.retain(|g| g.id != copy.id);
+                sketches.push(copy);
+            }
+            let mut next = (*out.state).clone();
+            next.derived_sketches = Arc::new(sketches);
             out.state = Arc::new(next);
         }
         // PS11.1: the others moved; a warning, as Onshape's yellow.
