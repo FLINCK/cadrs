@@ -225,11 +225,14 @@ its package, so its references all come from one place and it can't refer back u
 
 Whichever list is active, a pick goes in the list for what it is. The faces and bodies become
 one part, listed under **Composite parts** and drawn see-through in magenta. The edges become a
-curve, drawn like a helix. The faces, parts, sketches and connectors you picked stay as
-they were.
+curve, drawn like a helix. A package of only edges, sketches or connectors has no part, and is
+listed under **Composite parts** all the same: click its row to select it. The faces, parts,
+sketches and connectors you picked stay as they were.
 
 In a Derived feature, each package of the source is a row of its own: tick it to bring in its
-part, curve, sketches and connectors together, placed like everything else it derives. When
+part, curve, sketches and connectors together, placed like everything else it derives. There
+too the package is listed under **Composite parts**, and a later sketch can **Use** the lines
+of its sketches and its curve. When
 the package changes upstream (a reference added to it), every Part Studio deriving it follows:
 at once from a tab of this document, at the next update from a version.
 

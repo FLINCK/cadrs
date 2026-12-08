@@ -12,11 +12,13 @@
 //!   the faces they copy. The edges become one curve (`Build::curves` under the feature's id,
 //!   each edge's exact B-spline), drawn and picked like a Helix's. The sketches and connectors
 //!   stay where they are: the package names them. A package of only sketches, connectors or
-//!   edges has no part. Nothing upstream changes: the parts and faces it copies stay as they
+//!   edges has no part (the Parts list shows it all the same, issue #598). Nothing upstream changes: the parts and faces it copies stay as they
 //!   were. The rebuild's record of each package is a [`Published`] (`Build::published`).
 //! - **Downstream.** A Derived feature that picks a package
 //!   ([`crate::derived::DerivedSelection::packages`]) brings in all of it: the part, the
-//!   curve, the sketches and the mate connectors, placed like everything else it derives.
+//!   curve, the sketches and the mate connectors, placed like everything else it derives
+//!   (`DerivedOutput::packages` records each copy). A sketch made after it can use the derived
+//!   sketches' curves and the derived curve (`cadrs_sketch::Link::Curve`).
 //!   Editing the package upstream (adding a reference to it) reaches every Part Studio deriving
 //!   it: live at the workspace, at the next update from a version.
 

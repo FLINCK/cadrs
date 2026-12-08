@@ -334,6 +334,117 @@ fn a_derived_feature_brings_the_whole_package_in_with_one_pick() {
     close("curve top", zs[0].max(zs[1]), 130.0);
 }
 
+/// Issue #598: a package of only a sketch and a connector has no part, yet the Derived feature
+/// records it (the Parts list shows it), and a later sketch uses the derived sketch's lines and
+/// the derived curve, following them.
+#[test]
+fn a_later_sketch_uses_what_a_derived_package_brought_in() {
+    use cadrs_sketch::projection::Projected;
+    use cadrs_sketch::{CurveKind, Link};
+    let (mut doc, mut h, el, a, b) = source();
+    let mut p = package(&doc, el, a, b);
+    p.parts.clear();
+    p.faces.clear();
+    add(
+        &mut doc,
+        &mut h,
+        el,
+        PUBLISH,
+        "Publish geometry",
+        FeatureKind::Publish(p),
+    );
+    let studio = doc.element(el).unwrap().active_features();
+    let (loc, derived, user) = (fid(70), fid(71), fid(72));
+    let mut d = DerivedFeature::new(None, el);
+    d.studio = studio;
+    d.selection = DerivedSelection {
+        all: false,
+        packages: vec![fid(PUBLISH)],
+        ..Default::default()
+    };
+    d.locations = vec![ConnectorRef::Feature(loc)];
+    let mut host = vec![
+        Feature {
+            id: loc,
+            name: "Mate connector 1".into(),
+            kind: connector([0.0, 0.0, 100.0]),
+            suppress_by: None,
+        },
+        Feature {
+            id: derived,
+            name: "Derived 1".into(),
+            kind: FeatureKind::Derived(Box::new(d)),
+            suppress_by: None,
+        },
+    ];
+    let built = cadrs_core::rebuild::build(&host);
+    assert!(built.errors.is_empty(), "{:?}", built.errors);
+    assert!(
+        built.parts.is_empty(),
+        "a package without bodies has no part"
+    );
+    let out = &built.derived[&derived];
+    assert_eq!(out.packages.len(), 1);
+    assert_eq!(out.packages[0].name, "PUB-front");
+    assert_eq!(out.packages[0].part, None);
+    // A sketch on the Front plane using a line of the derived sketch that runs along x (10 mm,
+    // at z 100) and the derived curve (A's vertical edge, 30 mm), each put in wrong.
+    let source_sketch = &built.derived_sketches[0];
+    let g = &source_sketch.sketch().unwrap().geometry;
+    let along_x = g
+        .curves
+        .iter()
+        .find_map(|(k, c)| match c.kind {
+            CurveKind::Line { a, b } if (g.pos(a).x - g.pos(b).x).abs() > 1.0 => Some(k),
+            _ => None,
+        })
+        .unwrap();
+    let mut sk = cadrs_core::document::SketchFeature {
+        plane: Some(PlaneRef::Front),
+        ..Default::default()
+    };
+    let wrong = Projected::Line(Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0));
+    let line = sk
+        .geometry
+        .add_projected(
+            wrong.clone(),
+            Link::SketchCurve {
+                feature: source_sketch.id.0,
+                curve: along_x,
+            },
+        )
+        .unwrap();
+    let edge = sk
+        .geometry
+        .add_projected(
+            wrong,
+            Link::Curve {
+                feature: out.curves[0].0.0,
+                piece: 0,
+            },
+        )
+        .unwrap();
+    host.push(Feature {
+        id: user,
+        name: "Sketch 1".into(),
+        kind: FeatureKind::Sketch(sk),
+        suppress_by: None,
+    });
+    cadrs_core::parts::regenerate(&mut host);
+    let g = &host[2].sketch().unwrap().geometry;
+    assert!(g.broken.is_empty(), "{:?}", g.broken);
+    close("the sketch line", g.line_length(line).unwrap(), 10.0);
+    close("the curve", g.line_length(edge).unwrap(), 30.0);
+    let CurveKind::Line { a, .. } = g.curves[edge].kind else {
+        panic!("not a line");
+    };
+    assert!(
+        g.pos(a).y > 99.0,
+        "the curve is where the copy is: {:?}",
+        g.pos(a)
+    );
+}
+
 #[test]
 fn what_is_built_after_a_package_leaves_it_alone() {
     let (mut doc, mut h, el, a, b) = source();
