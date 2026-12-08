@@ -11,7 +11,7 @@
 //! - [`Prism`]: a straight sweep (extrudes, straight path segments): planes, cylinders and
 //!   extrusion surfaces, exact;
 //! - [`Revolve`] and [`Turn`]: a turn about an axis in the profile's plane or any axis
-//!   (revolves, arcs of a path, SMLib's rotational sweeps): planes, cylinders, cones, spheres,
+//!   (revolves, arcs of a path, rotational sweeps): planes, cylinders, cones, spheres,
 //!   tori and surfaces of revolution, exact;
 //! - [`frames::PathSweep`]: any other path (B-splines, ellipses, arcs the profile isn't square
 //!   to, curves out of a plane) with sampled frames: rotation-minimizing (double reflection),

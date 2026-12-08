@@ -10,9 +10,7 @@
 //!    seeds. A pair that never separates is cut down to a small size and searched the same
 //!    way; such pairs come from tangency, a branch point or a pole. A closest-point solve from
 //!    the middle of each small pair also finds touching points and loops smaller than a cell.
-//!    SMLib's `SmSurfaceIntersector::FindBoundaryStartPoints` / `FindInteriorCurves`
-//!    (SmSurfaceIntersector.cpp:1078, :5935) start from the boundary and from leaf pairs of
-//!    its patch trees in the same spirit; the normal-cone stop is what bounds the work here.
+//!    The normal-cone stop is what bounds the work.
 //! 2. Tracing. From every seed that no traced curve already passes through, the curve is
 //!    marched both ways along n_a × n_b. Each step is corrected onto both surfaces by Newton's
 //!    method on the four parameters, and the step length adapts to the curve's turning. A march

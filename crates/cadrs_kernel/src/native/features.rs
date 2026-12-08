@@ -1213,7 +1213,7 @@ fn axis_off_plane(profile: &Profile, axis: &Axis) -> bool {
         || (axis.origin - profile.plane.origin).dot(&n).abs() > tol::point()
 }
 
-/// A revolve about an axis off the sketch plane (SMLib's rotational sweep of a face about any
+/// A revolve about an axis off the sketch plane (a rotational sweep of a face about any
 /// axis, [`sweep::Turn`]): angle ends only (an angle, symmetric, a second angle, or a whole
 /// turn). Every point of the profile must leave the plane the same way: the profile lies on one
 /// side of the plane through the axis along the plane's normal.

@@ -2736,7 +2736,7 @@ pub(crate) fn prism_planes_bound(
 }
 
 /// `Kernel::replace_faces`: faces given new surfaces, each keeping the side its material is
-/// on (SMLib's `SmBrep::LocalOperation` keeps the face's use).
+/// on.
 pub fn replace_faces(
     k: &mut NativeKernel,
     body: BodyId,
@@ -2771,7 +2771,7 @@ pub fn replace_faces(
         let fi = r.face.0 as usize;
         let middle = |body: &Body| {
             // (A point well inside the face is all the normal is wanted at: a coarse mesh.)
-            super::smb::face_centroids_within(&super::kernel::subset(body, &[fi], false), 0.05)
+            super::tess::face_centroids_within(&super::kernel::subset(body, &[fi], false), 0.05)
                 .first()
                 .copied()
         };
@@ -2903,7 +2903,7 @@ pub fn move_faces(
         let fi = f.0 as usize;
         let middle = |body: &Body| {
             // (A point well inside the face is all the normal is wanted at: a coarse mesh.)
-            super::smb::face_centroids_within(&super::kernel::subset(body, &[fi], false), 0.05)
+            super::tess::face_centroids_within(&super::kernel::subset(body, &[fi], false), 0.05)
                 .first()
                 .copied()
         };

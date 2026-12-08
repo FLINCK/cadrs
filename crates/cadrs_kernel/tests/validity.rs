@@ -391,7 +391,7 @@ fn disjoint_wires_sweep_into_separate_shells() {
 #[test]
 fn sewing_rebuilds_the_shells() {
     // Two faces of a box that share an edge, read with each face listed twice in a shell of
-    // its own (as the SMLib reader gives lamina faces): sewn, they are one open shell.
+    // its own (as a reader may give lamina faces): sewn, they are one open shell.
     let mut k = NativeKernel::new();
     let bx = extrude(&mut k, region(rect(0.0, 0.0, 1.0, 1.0), vec![]), 1.0);
     let b = body(&k, bx);

@@ -1,3 +1,0 @@
-# SMLib primitive cases (tests/smlib_primitives.rs, from tools/smlib/primitives.py) that fail:
-# `name`, or `name slow` when it takes over a minute (run only with --ignored).
-

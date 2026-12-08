@@ -1,5 +1,5 @@
 //! Coincident surfaces: where two surfaces are one over a region, their intersection is that
-//! region's boundary (SMLib's `SM_TC_REGION_BOUNDARY` curves): the sides of each surface's
+//! region's boundary: the sides of each surface's
 //! parameter box that lie on the other surface inside its box.
 
 use std::sync::Arc;

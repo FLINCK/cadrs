@@ -1,12 +1,10 @@
-//! Silhouette curves of faces (SMLib's `SmSurface::CreateSilhouetteCurves` followed by
-//! `SmFace::CreateCurvesByTrimming`): the curves on a face where its surface turns from facing
+//! Silhouette curves of faces: the curves on a face where its surface turns from facing
 //! the eye to facing away, for a parallel view along a direction `d` (n·d = 0) or a perspective
 //! view from an eye point `e` (n·(p − e) = 0). Every face's whole silhouette is found, seen or
 //! hidden; hidden-line removal ([`super::hlr`]) decides what is drawn.
 //!
 //! - Planes have none, unless seen edge-on (the eye in the plane). A face seen edge-on lies
-//!   wholly on its silhouette; as SMLib (whose silhouette of such a surface is its uv
-//!   rectangle's sides, then trimmed by the face), the curves given are the sides of the face's
+//!   wholly on its silhouette; the curves given are the sides of the face's
 //!   uv box where they lie in the face: a rectangle's four sides, nothing of a disc.
 //! - Cylinders and cones: n·d (and n·(p − e), the tangent plane holding the axis direction or
 //!   the apex) is constant along a generator and `A cos u + B sin u + C` round the axis, fitted
@@ -182,7 +180,7 @@ pub fn face_silhouettes(
 }
 
 /// The sides of the face's uv box, as iso-curves, where they lie in the face (a seen edge-on
-/// face's silhouette, as SMLib gives it). Of two sides a period apart, one.
+/// face's silhouette). Of two sides a period apart, one.
 fn box_sides(dom: &FaceDomain) -> Vec<(SilGeom, bool)> {
     let s = dom.surf;
     let ((u0, u1), (v0, v1)) = (dom.ub, dom.vb);

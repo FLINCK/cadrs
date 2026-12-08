@@ -385,7 +385,7 @@ pub fn sub<'a>(subs: &'a [Shape], n: usize, of: &str, kind: &str) -> Result<&'a 
 /// The marker of [`known_failure`]'s panic for a known failure that panicked.
 pub const KNOWN_FAILURE_PANICKED: &str = "a known failure panicked";
 
-/// Ends a generated known failure (`tools/smlib_known_failures/`): `r` is the case's run
+/// Ends a generated known failure: `r` is the case's run
 /// under `catch_unwind`. A known failure must still fail, and fail by returning its error:
 /// this panics (failing the test) when the case passes ("a known failure now passes", the
 /// gate's STALE) or when it panicked, unless the panic's message contains `expected_panic`

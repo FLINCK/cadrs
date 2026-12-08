@@ -2813,42 +2813,55 @@ pub fn check_triangles(tris: impl IntoIterator<Item = [P3; 3]>) -> MeshCheck {
     c
 }
 
+/// The area centroid of each face of `body`, from a tessellation `rel` of the body's size off
+/// the surfaces (exact integration of spline faces costs seconds each): a coarse one where only
+/// a point well inside each face is wanted.
+pub fn face_centroids_within(body: &Body, rel: f64) -> Vec<P3> {
+    // The faces' boxes (surface-aware: a torus's vertices alone can be one point).
+    let mut bb = body.bbox();
+    for fi in 0..body.faces.len() {
+        bb.union(&body.face_bbox(fi));
+    }
+    let defl = if bb.is_empty() {
+        rel
+    } else {
+        (bb.diagonal() * rel).max(tol::point())
+    };
+    let es = edge_samples(body, defl, 0.3);
+    body.faces
+        .iter()
+        .map(|f| {
+            let m = mesh_face(body, f, &es, defl, 0.3);
+            let (mut a, mut c) = (0.0, V3::zeros());
+            for t in &m.indices {
+                let [p, q, r] = t.map(|i| m.positions[i as usize].coords);
+                let ta = (q - p).cross(&(r - p)).norm() / 2.0;
+                a += ta;
+                c += (p + q + r) * (ta / 3.0);
+            }
+            if a > 0.0 {
+                return P3::from(c / a);
+            }
+            // No triangles: the middle of its edges' middles.
+            let ms: Vec<V3> = f
+                .loops
+                .iter()
+                .flatten()
+                .filter(|co| !body.edges[co.edge].degenerate)
+                .map(|co| {
+                    body.edges[co.edge]
+                        .point(body.edges[co.edge].mid_t())
+                        .coords
+                })
+                .collect();
+            P3::from(ms.iter().sum::<V3>() / ms.len().max(1) as f64)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Regression (W12): the closed B-spline cones of SMLib's `box_cone_grid.smp`, read as cones,
-    /// put their apex row a rounding error past the apex, where Su × Sv points the other nappe's
-    /// way. Taken as smooth, those normals turned π against their neighbours' and the angle
-    /// refinement split the triangles by the apex for ever: 20 000 triangles at any chord and
-    /// 0.3 to 0.7 s a face. A point whose derivative vanishes has no normal of its own.
-    #[test]
-    fn cone_apex_rows_dont_refine_for_ever() {
-        let p = format!(
-            "{}/tests/data/smlib/booleans/box_cone_grid.smp",
-            env!("CARGO_MANIFEST_DIR")
-        );
-        let part = super::super::smb::read_part(&std::fs::read(p).unwrap()).unwrap();
-        let mut cones = 0;
-        for b in &part.breps {
-            let es = edge_samples(&b.body, 0.1, 0.5);
-            for f in b
-                .body
-                .faces
-                .iter()
-                .filter(|f| matches!(f.surf, Surface::Cone { .. }))
-            {
-                cones += 1;
-                let m = mesh_face(&b.body, f, &es, 0.1, 0.5);
-                assert!(
-                    !m.indices.is_empty() && m.indices.len() < 500,
-                    "{} triangles on a cone of radius 10 at most",
-                    m.indices.len()
-                );
-            }
-        }
-        assert!(cones > 0);
-    }
 
     /// A hemisphere bounded by a meridian circle through both poles, closed by its disc: the
     /// half of the sphere left of the loop in (u, v) (y ≤ 0), or the other half (`far`: the loop

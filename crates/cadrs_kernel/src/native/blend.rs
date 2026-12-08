@@ -1647,7 +1647,7 @@ pub fn blend(
     corners: bool,
 ) -> Result<OpResult> {
     // For measuring what local trimming covers: no tool at all.
-    if crate::native::env_flag!("CADRS_LOCAL_FILLET_ONLY") {
+    if local_only() {
         return Err(KernelError::Unsupported(
             "the blend tool (CADRS_LOCAL_FILLET_ONLY is set)",
         ));
@@ -3265,6 +3265,29 @@ fn concave_first(
     fillet_rest(k, body, &b, mid, &rest, spec, r, true).map(Some)
 }
 
+thread_local! {
+    /// A fillet under way is to be made by local trimming or not at all ([`fillet_locally`]).
+    static LOCAL_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn local_only() -> bool {
+    crate::native::env_flag!("CADRS_LOCAL_FILLET_ONLY") || LOCAL_ONLY.get()
+}
+
+/// [`fillet`] by local trimming alone: where that doesn't apply an error at once, not the
+/// blend tool's booleans (for a caller with a way of its own to fall back on).
+pub(crate) fn fillet_locally(
+    k: &mut NativeKernel,
+    body: BodyId,
+    edges: &[EdgeId],
+    spec: &FilletSpec,
+) -> Result<OpResult> {
+    let was = LOCAL_ONLY.replace(true);
+    let r = fillet(k, body, edges, spec);
+    LOCAL_ONLY.set(was);
+    r
+}
+
 pub fn fillet(
     k: &mut NativeKernel,
     body: BodyId,
@@ -3582,7 +3605,7 @@ fn fillet_together(
                 // (Nor where the ball's centre runs back along the edge: the tool folds too.)
                 let no_ball = matches!(&e, KernelError::TooLarge { why, .. }
                     if why == super::fillet::NO_BALL || why == super::fillet::FOLDED);
-                if no_ball || crate::native::env_flag!("CADRS_LOCAL_FILLET_ONLY") {
+                if no_ball || local_only() {
                     return Err(e);
                 }
                 if crate::native::env_flag!("CADRS_BLEND_DEBUG") {
@@ -3750,7 +3773,7 @@ pub fn chamfer(
             match local {
                 Ok((out, src)) => return Ok(Tracked { body: out, src }.into_result(k, body)),
                 Err(e) => {
-                    if crate::native::env_flag!("CADRS_LOCAL_FILLET_ONLY") {
+                    if local_only() {
                         return Err(e);
                     }
                     if crate::native::env_flag!("CADRS_BLEND_DEBUG") {
@@ -3805,7 +3828,7 @@ pub fn chamfer(
                     return Ok(r);
                 }
                 Err(e) => {
-                    if crate::native::env_flag!("CADRS_LOCAL_FILLET_ONLY") {
+                    if local_only() {
                         return Err(e);
                     }
                     if crate::native::env_flag!("CADRS_BLEND_DEBUG") {
@@ -3883,7 +3906,7 @@ pub fn chamfer(
             match local {
                 Ok((out, src)) => return Ok(Tracked { body: out, src }.into_result(k, body)),
                 Err(e) => {
-                    if crate::native::env_flag!("CADRS_LOCAL_FILLET_ONLY") {
+                    if local_only() {
                         return Err(e);
                     }
                     if crate::native::env_flag!("CADRS_BLEND_DEBUG") {
@@ -5138,7 +5161,7 @@ pub fn fillet_variable(
     let first = match fillet_laws_local(k, body, laws, slopes) {
         Ok(r) => return Ok(r),
         Err(e) => {
-            if crate::native::env_flag!("CADRS_LOCAL_FILLET_ONLY") {
+            if local_only() {
                 return Err(e);
             }
             if crate::native::env_flag!("CADRS_BLEND_DEBUG") {

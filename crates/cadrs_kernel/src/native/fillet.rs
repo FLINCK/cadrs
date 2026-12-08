@@ -1,5 +1,4 @@
-//! Constant-radius fillets by local trimming, as SMLib's fillet executive builds them (NVIDIA
-//! usd-brep, Apache-2.0; `SmFilletExecutive`, `SmFilletGeom`, `SmFilletCorner`): no boolean.
+//! Constant-radius fillets by local trimming: no boolean.
 //!
 //! Every picked edge gets a strip: the surface the rolling ball sweeps between the edge's two
 //! faces, with its rails (the contact curves, [`super::fillet_geom`]). Each end of a strip is
@@ -11,7 +10,7 @@
 //!   the plane square to the edges at the vertex, which they share;
 //! - a corner of three picked edges (all convex or all concave, three faces): the ball touching
 //!   all three faces; each strip stops at its section through that ball, and a sphere patch
-//!   bounded by the three sections fills the corner (SMLib's `ConvexNxN` vertex blend);
+//!   bounded by the three sections fills the corner;
 //! - a convex and a concave fillet at a vertex of three edges: both stop where their rails cross
 //!   on their common face, one at its section there, the other running on to the edge left as
 //!   it is, and a three-sided face fills the corner ([`Knee`]); a chamfer cutting and one
@@ -104,7 +103,7 @@ fn debug(what: impl FnOnce() -> String) {
 struct Budget(std::sync::Arc<std::sync::atomic::AtomicU64>);
 
 /// Ball solves a fillet may take: seven times the most a fillet that's built takes (1.4·10⁵,
-/// OCCT blend complex_g1; SMLib's fillets under 9·10⁴).
+/// OCCT blend complex_g1).
 const BALL_SOLVES: u64 = 1_000_000;
 
 impl Budget {
@@ -1035,6 +1034,40 @@ fn folded_centres(b: &Body, ef: &EdgeFillet) -> Option<P3> {
             n + 1
         )
     });
+    // The curvature vector κN of the edge at `s`.
+    let bend = |s: f64| -> Option<V3> {
+        let (_, d1, d2) = ed.curve.d2(s);
+        let speed = d1.norm();
+        (speed > tol::TINY).then(|| {
+            let t = d1 / speed;
+            (d2 - t * d2.dot(&t)) / (speed * speed)
+        })
+    };
+    // Where the ball is lost on the way (no ball touches both faces from there on): for the
+    // same bend, where the edge past the last ball turns towards it tighter than the radius.
+    for i in 0..=n {
+        let Some((ta, ca)) = centres[i] else { continue };
+        for (dir, lost) in [
+            (-1i64, i > 0 && centres[i - 1].is_none()),
+            (1, i < n && centres[i + 1].is_none()),
+        ] {
+            if !lost {
+                continue;
+            }
+            let off = ca - ed.point(ta);
+            let gap = (1..)
+                .map(|k| i as i64 + dir * k)
+                .take_while(|&j| (0..=n as i64).contains(&j) && centres[j as usize].is_none())
+                .count();
+            let tb = at((i as i64 + dir * gap as i64) as usize);
+            let m = 16 * gap;
+            if (1..=m).any(|k| {
+                bend(ta + (tb - ta) * k as f64 / m as f64).is_some_and(|kn| kn.dot(&off) > 1.0)
+            }) {
+                return Some(ca);
+            }
+        }
+    }
     for w in centres.windows(2) {
         let (Some((ta, ca)), Some((tb, cb))) = (w[0], w[1]) else {
             continue;
@@ -1092,7 +1125,7 @@ struct Exit {
     into: usize,
     /// A rail that doesn't leave its face at the vertex (its face runs on past it): it stops
     /// where it meets the end face's surface, on the extension of the edge `y` between its face
-    /// and the end face (SMLib's mixed-convexity end): (y, the point's parameter on y).
+    /// and the end face (a mixed-convexity end): (y, the point's parameter on y).
     ext: Option<(usize, f64)>,
 }
 
@@ -1214,7 +1247,7 @@ enum MitreEnd {
 }
 
 /// Where two picked edges meet at an angle at a vertex of three edges, the third left as it is:
-/// the strips run into each other along a mitre (SMLib's `Nx2` bevel corner), from the contact
+/// the strips run into each other along a mitre (a bevel corner), from the contact
 /// on their common face of the ball touching all three faces to where the mitre reaches one of
 /// the other faces (on the edge left as it is when the corner is symmetric). Where that edge
 /// turns the other way (convex strips round a concave edge's end) the mitre is not the rolling
@@ -2035,8 +2068,7 @@ fn rim_face(
 /// A corner where every edge at a vertex is filleted but no ball touches all its faces (more
 /// than three faces, or convex and concave fillets together): the strips stop where their rails
 /// cross on the faces between them, and four-sided patches fill the hole, one at each crossing,
-/// meeting at the middles of the strips' end curves and at the hole's centre (SMLib fills such
-/// a corner with one n-sided patch, `SmFilletConcaveNxNCorner`).
+/// meeting at the middles of the strips' end curves and at the hole's centre.
 struct PatchCorner {
     v: usize,
     /// The strips ending there, in turn round the vertex.
@@ -3146,8 +3178,8 @@ fn free_end(b: &Body, ef: &EdgeFillet, j: usize) -> Result<[Exit; 2]> {
 /// (convex fillets round a concave edge's end, or the reverse): each strip stops at its section
 /// through the point where its rail on its own face meets that third edge, a curve on the
 /// common face bridges the two rails' ends (G1 with both), and a three-sided face fills the
-/// corner (SMLib's mixed-convexity `SmFilletNx2Corner`: cross sections, a rail-rail
-/// interpolation curve and a corner patch, SmFilletCorner.cpp:6487).
+/// corner (a mixed-convexity corner: cross sections, a rail-rail interpolation curve and a
+/// corner patch).
 struct TriCorner {
     v: usize,
     /// The edges whose strips end there, and the face both strips touch.
@@ -3159,8 +3191,8 @@ struct TriCorner {
     /// The bridge on the common face from the first strip's rail end to the second's, as
     /// points of the face's (u, v).
     bridge: Vec<P2>,
-    /// The bridge's centre where it is a circular arc on a plane (SMLib's corner is then the
-    /// first section turned about the plane's normal there, `sm_CreateSrfOfRevolution`).
+    /// The bridge's centre where it is a circular arc on a plane (the corner is then the
+    /// first section turned about the plane's normal there).
     centre: Option<P3>,
 }
 
@@ -3270,12 +3302,12 @@ fn tri_corner(
 }
 
 /// `n` + 1 points (evenly in its parameter) of the curve from `p0`, leaving along `d0`, to
-/// `p1`, arriving along `d1`: SMLib's rail-rail interpolation (`sm_InterpolateEndptsAndTangents`,
-/// SmFilletGeom.cpp:1042). Where the lines along the tangents meet between the ends (each
-/// part over a tenth of the chord), the quadratic with its middle control point there,
-/// rational with the weight that makes it a circular arc where that point is as far from both
-/// ends; else the cubic Hermite whose tangents share the chord's length in proportion to the
-/// distances to the lines' nearest points; a line where the tangents run along the chord.
+/// `p1`, arriving along `d1`: the rail-rail interpolation. Where the lines along the tangents
+/// meet between the ends (each part over a tenth of the chord), the quadratic with its middle
+/// control point there, rational with the weight that makes it a circular arc where that
+/// point is as far from both ends; else the cubic Hermite whose tangents share the chord's
+/// length in proportion to the distances to the lines' nearest points; a line where the
+/// tangents run along the chord.
 fn rail_rail_bridge(p0: P2, d0: V2, p1: P2, d1: V2, n: usize) -> (Vec<P2>, bool) {
     let chord = p1 - p0;
     let dist = chord.norm();
@@ -6646,7 +6678,7 @@ fn clone_fillet(f: &EdgeFillet) -> EdgeFillet {
 /// [`EdgeFillet::ratio`]).
 /// The strips of the picked edges and how each of their ends is settled. `tri_first`: where
 /// two strips meet at an angle round the end of an edge turning the other way, a three-sided
-/// corner (SMLib's) rather than the mitre. The three-sided corner is the rolling ball's: past
+/// corner rather than the mitre. The three-sided corner is the rolling ball's: past
 /// the strips' sections through the third edge's end the ball swings round that end, touching
 /// the common face, so where the edge stands square to that face the corner is the section
 /// turned about the edge (a horn torus between planes), the union of the balls inside the
@@ -7013,7 +7045,7 @@ fn plan(
                     }
                     // The strips mitred (a straight skeleton, as chamfers); where the mitre
                     // doesn't reach a rail and the edge left as it is turns the other way, a
-                    // three-sided corner face instead (SMLib's mixed-convexity corner).
+                    // three-sided corner face instead (a mixed-convexity corner).
                     let third = all.iter().copied().find(|&e| e != ea.e && e != eb.e);
                     let mixed = third.and_then(|x| edge_convexity(b, x)) == Some(ea.k[0] > 0.0);
                     let tri = (mixed && !ea.flat && tri_first).then(|| {
@@ -8305,7 +8337,17 @@ fn given_pcurve(
     pc: Curve,
     near: Option<P2>,
 ) -> Option<Curve> {
-    let pc = super::pcurve::shift_into(s, pc, 0.5 * (t0 + t1), near);
+    let mut pc = super::pcurve::shift_into(s, pc, 0.5 * (t0 + t1), near);
+    // A closed spline surface's turns too (a rail's piece past its face's seam is given a turn
+    // on, where the rail ran to).
+    if let (Some(near), false, false) = (near, s.u_periodic(), s.v_periodic()) {
+        let m = pc.point(0.5 * (t0 + t1));
+        let [du, dv] = [(near.x - m.x, 0), (near.y - m.y, 1)]
+            .map(|(d, i)| super::pcurve::closed_periods(s)[i].map_or(0.0, |p| (d / p).round() * p));
+        if du != 0.0 || dv != 0.0 {
+            pc = pc.transformed(&Affine::translation(V3::new(du, dv, 0.0)));
+        }
+    }
     const N: usize = 32;
     let size = c
         .point(t0)
@@ -11514,7 +11556,7 @@ fn junction_point(b: &Body, ef: &EdgeFillet, ball: &Ball, k: usize) -> Option<(f
 
 /// Adds a closed strip's rails, seam and face. A rail may run off its face over an edge and
 /// back (a fillet round a boss near the end face's rim): the strip is cut there by the face
-/// beyond, which it hangs over (SMLib's cliff roll-over), from where the rail leaves to where it
+/// beyond, which it hangs over (a cliff roll-over), from where the rail leaves to where it
 /// comes back; in two cuts where that face touches the other rail at the edge's vertex on the
 /// way (a boss's foot touching the rim of the face it stands on), the strip a point there.
 fn closed_strip(
@@ -11667,7 +11709,7 @@ fn closed_strip(
     }
     // A rail off its face all the way round (crossing none of its edges: a round on the rim of a
     // hole nearly as wide as the face it opens in): that face goes whole, and the faces round it
-    // cut the strip (SMLib's cliff roll-over, all round). The band's seam is then at a corner of
+    // cut the strip (a cliff roll-over, all round). The band's seam is then at a corner of
     // that cut.
     let mut ring: Option<(usize, Vec<(Mark, usize)>)> = None;
     let mut grown: Option<usize> = None;
@@ -15166,7 +15208,7 @@ fn tri_face(
             revolved_corner(nb, tc, &sec, sv, m0, m1)
     {
         debug(|| format!("vertex {}: three-sided corner turned through {th}", tc.v));
-        // SMLib's corner: the first section turned about the bridge's axis to the second
+        // The revolved corner: the first section turned about the bridge's axis to the second
         // (the side point on that axis); the p-curves are its iso-lines.
         let rr = add_edge(nb, arc, 0.0, th, m0, m1);
         out.cuts.entry(tc.shared).or_default().push(rr);
@@ -15298,8 +15340,7 @@ fn tri_face(
     Ok(())
 }
 
-/// A three-sided corner as SMLib makes it where its bridge is a circular arc on a plane
-/// (`SmFilletCorner::MakeAnalyticCornerSurface`, `sm_CreateSrfOfRevolution`): the first
+/// A three-sided corner where its bridge is a circular arc on a plane: the first
 /// section (edge `sec[0]`, from the side point at vertex `sv` to the bridge's end at `m0`)
 /// turned about the plane's normal through the bridge's centre until it reaches the second
 /// (`sec[1]`, whose bridge end is `m1`). The surface (u the angle turned, v the first
@@ -17219,7 +17260,7 @@ mod tests {
         assert_eq!(out.faces.len(), 6 + 12);
     }
 
-    /// A chamfer as wide as the face beside it (SMLib's box1x1x2): the rail on that face runs
+    /// A chamfer as wide as the face beside it: the rail on that face runs
     /// along its far edge, so the chamfer takes the whole face, that edge its own.
     #[test]
     fn a_chamfer_takes_a_whole_face() {
@@ -17313,7 +17354,7 @@ mod tests {
     }
 
     /// A block with a rectangular hole whose wall on one side is as thick as the fillet round
-    /// the hole's rim there (SMLib's brick, case 4): the rail on the top runs along the block's
+    /// the hole's rim there: the rail on the top runs along the block's
     /// outer edge from end to end, which becomes the strip's edge; at each end the rail stops on
     /// the top face's boundary where the hole's end wall's edge runs on, and that end wall grows
     /// over the fillet's end. The strip is the edge's whole prism: (1 − π/4)r² × its length.
@@ -17574,7 +17615,7 @@ mod tests {
     }
 
     /// A box with a big round hole whose top rim's fillet is so large its rail on the top runs
-    /// past the box's sides (SMLib case 418; OCCT blend simple S5, S8): the strip hangs over the
+    /// past the box's sides (OCCT blend simple S5, S8): the strip hangs over the
     /// sides, cut by them, and its rail on the hole's wall crosses the wall's seam. The strip's
     /// face is chained depth first: at the band's seam vertex the rail running on round the
     /// wall's seam once came before the band's seam, and the loop didn't close.
@@ -17679,11 +17720,10 @@ mod tests {
         assert_eq!(out.check_with(CheckLevel::Full), Vec::<String>::new());
     }
 
-    /// Two convex top edges round a notch's concave edge with SMLib's three-sided corner
+    /// Two convex top edges round a notch's concave edge with the three-sided corner
     /// (`plan`'s `tri_first`, the one taken where the mitres leave a face untrimmable): its
     /// bridge on the top is a circular arc there and the corner the first section turned
-    /// about the concave edge, as SMLib makes them (its fillet test 118 on this L-shaped
-    /// block: SMLib's volume and area to 1e-6).
+    /// about the concave edge (a reference kernel's volume and area to 1e-6).
     #[test]
     fn a_three_sided_corner_round_a_notch_is_turned() {
         use crate::native::draw::Shape;
@@ -17767,7 +17807,7 @@ mod tests {
         );
     }
 
-    /// SMLib's rail-rail bridge: a circular arc where the tangents meet as far from both ends,
+    /// The rail-rail bridge: a circular arc where the tangents meet as far from both ends,
     /// a parabola where they meet between them otherwise, a cubic where they don't.
     #[test]
     fn a_rail_rail_bridge_is_a_conic_where_it_can_be() {

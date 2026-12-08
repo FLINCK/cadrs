@@ -7,7 +7,7 @@ Measured 2026-10-21 on AMD Ryzen 5 7600X 6-Core Processor (12 threads), native k
 plus the working tree, OCCT 7.8.0 (static, `-O2`). Load average while measuring: native kernel
 15–38, OCCT 11–17 (other jobs share the machine; hence CPU time).
 
-The `occt_blend` and `smlib_fillet` rows were measured again on 2026-10-23 on the same machine
+The `occt_blend` rows were measured again on 2026-10-23 on the same machine
 (load average 3–6) at kernel-perf with the fillet work through fa21; the other rows are the run
 above's.
 
@@ -34,22 +34,15 @@ Only cases both kernels complete enter the means; the others are listed with the
 | occt_draft | 14 | 1.88 | 1.00 | 7 |
 | occt_offset | 101 | 0.17 | 0.11 | 90 |
 | occt_pipe | 62 | 2.35 | 1.21 | 4 |
-| smlib_boolean | 52 | 0.17 | 0.19 | 52 |
-| smlib_fillet | 24 | 1.94 | 2.53 | 6 |
-| smlib_offset | 1 | 141.99 | 141.99 | 0 |
 | step_read | 10 | 1.92 | 5.31 | 4 |
 | step_write | 10 | 0.16 | 0.10 | 9 |
 | tess | 10 | 0.97 | 0.88 | 6 |
-| **all** | 660 | **0.55** | 0.37 | 445 |
 
 **The categories.**
 - `occt_<group>`: OCCT's own DRAW cases (`tests/<group>`) that pass on the native kernel, as the
   generated suites run them; the operation timed (`bcut`, `blend`, `mkoffset`, `offsetperform`,
   `pipe`/`buildsweep`, `depouille`). Booleans and 2D offsets are sampled (every 12th, every 4th).
-- `smlib_<suite>`: SMLib's fillet, boolean and offset cases that pass. OCCT reads the models as STEP
-  the native kernel wrote, the fillet's edges picked by their middle points; OCCT's own failures
-  are listed below.
-- `tess`, `mass`: the largest SMLib models; the chord is 0.001 of the bounding box's diagonal, the
+- `tess`, `mass`: large spline models; the chord is 0.001 of the bounding box's diagonal, the
   angle 0.5 rad. OCCT's default mass properties (fixed Gauss rules) are fast but coarse (1e-3 off in
   volume on the blade hubs, 7e-5 on the vases); `mass_eps9` times OCCT adaptive to 1e-9, the
   native kernel's precision class.
@@ -91,7 +84,6 @@ with `CADRS_PROFILE` timers (`perf` can't sample on the build boxes), the docume
 | Case | Category | Native ms | OCCT ms | Ratio |
 |---|---|---:|---:|---:|
 | `offset/shape_type_a_a9` | occt_offset | 371.66 | 2.55 | 145.9 |
-| `offset/offset_11_offset_bracket2` | smlib_offset | 7398.26 | 52.10 | 142.0 |
 | `boolean/bopfuse_2d_b4` | occt_boolean | 20.74 | 0.25 | 84.3 |
 | `pipe/specific_r4` | occt_pipe | 142.10 | 1.84 | 77.0 |
 | `pipe/specific_r8` | occt_pipe | 140.42 | 1.97 | 71.3 |
@@ -110,6 +102,7 @@ with `CADRS_PROFILE` timers (`perf` can't sample on the build boxes), the docume
 | `pipe/specific_r3` | occt_pipe | 144.89 | 4.63 | 31.3 |
 | `boolean/boptuc_2d_g7` | occt_boolean | 69.09 | 2.23 | 31.0 |
 | `mass/test8` | mass | 344.30 | 12.07 | 28.5 |
+| `draft/angle_a9` | occt_draft | 22.74 | 0.80 | 28.5 |
 
 ## Failures
 
@@ -119,16 +112,10 @@ failure here is a difference between the suite and the bench, e.g. a time-out).
 | Case | Native | OCCT |
 |---|---|---|
 | `offset/faces_type_a_a9` | timeout 180 s | 26.33 ms |
-| `offset/offset_10_offset_bracket2` | offset: OpenResult("the boolean left an open shell") | 66.80 ms |
 | `step_read/r0901_ec` | stepread: InvalidInput("STEP import: part 'the product name': face 83 loop 0: p- | 217.38 ms |
 | `step_write/r0901_ec` | stepread: InvalidInput("STEP import: part 'the product name': face 83 loop 0: p- | 72.41 ms |
 | `step_read/nist_ftc_08_asme1_ap242_2` | stepread: InvalidInput("STEP import: the file holds no shapes") | 59.57 ms |
 | `step_write/nist_ftc_08_asme1_ap242_2` | stepread: InvalidInput("STEP import: the file holds no shapes") | 6.41 ms |
-| `fillets/case_004_brick` | 2.08 ms | fillet failed |
-| `fillets/case_232_box_w_slot` | 61.15 ms | fillet failed |
-| `fillets/case_414_cliff_4` | 22.50 ms | fillet failed |
-| `fillets/case_417_cyl_on_box_w_tan_hole` | 19.76 ms | fillet failed |
-| `fillets/case_419_box_diff_3cyls` | 42.45 ms | fillet failed |
 
 ## All cases
 
@@ -558,85 +545,6 @@ CPU ms on one thread; `mt` wall ms on the default pool.
 | `pipe/standard_a1` | occt_pipe | 38.86 | 40.03 | 4.47 | 8.69 |
 | `pipe/standard_c1` | occt_pipe | 0.71 | 0.70 | 1.86 | 0.38 |
 | `pipe/standard_d1` | occt_pipe | 0.06 | 0.02 | 0.10 | 0.60 |
-| `booleans/box_box_grid_00` | smlib_boolean | 0.27 | 0.34 | 3.06 | 0.09 |
-| `booleans/box_box_grid_01` | smlib_boolean | 0.39 | 0.42 | 1.19 | 0.33 |
-| `booleans/box_box_grid_02` | smlib_boolean | 0.35 | 0.41 | 1.44 | 0.25 |
-| `booleans/box_box_grid_04` | smlib_boolean | 0.21 | 0.31 | 1.48 | 0.14 |
-| `booleans/box_box_grid_05` | smlib_boolean | 0.24 | 0.32 | 1.82 | 0.13 |
-| `booleans/box_box_grid_06` | smlib_boolean | 0.40 | 0.38 | 1.46 | 0.27 |
-| `booleans/box_box_grid_07` | smlib_boolean | 0.27 | 0.27 | 1.32 | 0.21 |
-| `booleans/box_box_grid_08` | smlib_boolean | 0.31 | 0.40 | 1.43 | 0.22 |
-| `booleans/box_box_grid_09` | smlib_boolean | 0.24 | 0.26 | 2.83 | 0.09 |
-| `booleans/box_box_grid_10` | smlib_boolean | 0.33 | 0.42 | 2.69 | 0.12 |
-| `booleans/box_box_grid_11` | smlib_boolean | 0.32 | 0.36 | 2.78 | 0.11 |
-| `booleans/box_box_grid_12` | smlib_boolean | 0.39 | 0.43 | 1.56 | 0.25 |
-| `booleans/box_box_grid_13` | smlib_boolean | 0.35 | 0.38 | 2.67 | 0.13 |
-| `booleans/box_box_grid_14` | smlib_boolean | 0.29 | 0.33 | 3.32 | 0.09 |
-| `booleans/box_box_grid_15` | smlib_boolean | 0.37 | 0.65 | 5.29 | 0.07 |
-| `booleans/box_box_grid_16` | smlib_boolean | 0.33 | 0.47 | 6.10 | 0.05 |
-| `booleans/box_box_grid_17` | smlib_boolean | 0.30 | 0.39 | 3.64 | 0.08 |
-| `booleans/box_box_grid_18` | smlib_boolean | 0.28 | 0.36 | 4.06 | 0.07 |
-| `booleans/box_box_grid_19` | smlib_boolean | 0.29 | 0.45 | 4.41 | 0.06 |
-| `booleans/box_box_grid_20` | smlib_boolean | 0.35 | 0.48 | 6.16 | 0.06 |
-| `booleans/box_box_grid_21` | smlib_boolean | 0.37 | 0.43 | 2.26 | 0.16 |
-| `booleans/box_box_grid_22` | smlib_boolean | 0.00 | 0.17 | 1.68 | 0.03 |
-| `booleans/box_box_grid_23` | smlib_boolean | 0.02 | 0.05 | 0.72 | 0.07 |
-| `booleans/box_box_grid_24` | smlib_boolean | 0.32 | 0.36 | 1.18 | 0.27 |
-| `booleans/box_cone_grid_03` | smlib_boolean | 0.41 | 0.51 | 5.62 | 0.07 |
-| `booleans/box_cone_grid_07` | smlib_boolean | 6.44 | 6.50 | 6.95 | 0.93 |
-| `booleans/box_cone_grid_13` | smlib_boolean | 5.03 | 4.17 | 6.90 | 0.73 |
-| `booleans/box_cyl_grid_00` | smlib_boolean | 0.58 | 0.63 | 3.10 | 0.19 |
-| `booleans/box_cyl_grid_01` | smlib_boolean | 0.74 | 1.22 | 3.80 | 0.20 |
-| `booleans/box_cyl_grid_02` | smlib_boolean | 0.43 | 0.72 | 2.42 | 0.18 |
-| `booleans/box_cyl_grid_03` | smlib_boolean | 0.96 | 1.47 | 1.82 | 0.53 |
-| `booleans/box_cyl_grid_04` | smlib_boolean | 0.56 | 0.71 | 2.13 | 0.26 |
-| `booleans/box_cyl_grid_05` | smlib_boolean | 0.33 | 0.61 | 1.86 | 0.18 |
-| `booleans/box_cyl_grid_07` | smlib_boolean | 0.07 | 0.49 | 1.19 | 0.06 |
-| `booleans/box_cyl_grid_08` | smlib_boolean | 0.49 | 0.53 | 1.81 | 0.27 |
-| `booleans/box_cyl_grid_09` | smlib_boolean | 0.30 | 0.44 | 1.82 | 0.17 |
-| `booleans/box_cyl_grid_10` | smlib_boolean | 0.97 | 1.05 | 3.41 | 0.28 |
-| `booleans/box_cyl_grid_11` | smlib_boolean | 1.15 | 1.55 | 5.41 | 0.21 |
-| `booleans/box_cyl_grid_12` | smlib_boolean | 1.57 | 2.03 | 6.85 | 0.23 |
-| `booleans/box_cyl_grid_13` | smlib_boolean | 1.25 | 1.50 | 4.33 | 0.29 |
-| `booleans/box_cyl_grid_14` | smlib_boolean | 1.82 | 2.15 | 7.00 | 0.26 |
-| `booleans/box_cyl_grid_15` | smlib_boolean | 3.42 | 3.60 | 8.74 | 0.39 |
-| `booleans/box_cyl_grid_16` | smlib_boolean | 2.36 | 2.68 | 6.14 | 0.38 |
-| `booleans/box_cyl_grid_17` | smlib_boolean | 0.32 | 4.06 | 1.80 | 0.17 |
-| `booleans/box_cyl_grid_18` | smlib_boolean | 0.52 | 0.55 | 2.33 | 0.22 |
-| `booleans/box_cyl_grid_19` | smlib_boolean | 1.66 | 2.40 | 6.21 | 0.27 |
-| `booleans/box_cyl_grid_20` | smlib_boolean | 2.58 | 2.93 | 7.97 | 0.32 |
-| `booleans/box_cyl_grid_21` | smlib_boolean | 1.72 | 1.67 | 6.30 | 0.27 |
-| `booleans/box_cyl_grid_22` | smlib_boolean | 0.33 | 0.40 | 1.08 | 0.30 |
-| `booleans/box_cyl_grid_23` | smlib_boolean | 0.40 | 0.73 | 3.76 | 0.11 |
-| `booleans/box_cyl_grid_24` | smlib_boolean | 0.84 | 1.14 | 0.89 | 0.95 |
-| `booleans/stress_boxucyltan_union` | smlib_boolean | 0.64 | 1.07 | 6.93 | 0.09 |
-| `fillets/case_001_cyl_cyl_219` | smlib_fillet | 15.45 | 11.62 | 16.12 | 0.96 |
-| `fillets/case_003_box_on_box` | smlib_fillet | 0.50 | 0.73 | 1.25 | 0.40 |
-| `fillets/case_004_brick` | smlib_fillet | 2.08 | 1.89 | fail |  |
-| `fillets/case_005_l_shaped_box` | smlib_fillet | 0.35 | 0.63 | 1.08 | 0.32 |
-| `fillets/case_006_l_shaped_box` | smlib_fillet | 0.44 | 0.72 | 1.12 | 0.39 |
-| `fillets/case_007_cyl_on_box` | smlib_fillet | 1.25 | 1.63 | 0.43 | 2.88 |
-| `fillets/case_010_tilt_cyl_on_box` | smlib_fillet | 6.23 | 6.59 | 10.69 | 0.58 |
-| `fillets/case_114_cone_34` | smlib_fillet | 27.41 | 25.24 | 18.31 | 1.50 |
-| `fillets/case_117_ext_w_hole` | smlib_fillet | 74.97 | 70.37 | 25.67 | 2.92 |
-| `fillets/case_123_corner_box` | smlib_fillet | 36.19 | 32.75 | 35.64 | 1.02 |
-| `fillets/case_124_box` | smlib_fillet | 8.76 | 7.39 | 7.91 | 1.11 |
-| `fillets/case_126_torii_fillet` | smlib_fillet | 21.79 | 19.52 | 11.36 | 1.92 |
-| `fillets/case_209_test9` | smlib_fillet | 2.23 | 2.31 | 2.58 | 0.86 |
-| `fillets/case_222_vase2` | smlib_fillet | 239.01 | 131.29 | 102.78 | 2.33 |
-| `fillets/case_232_box_w_slot` | smlib_fillet | 61.15 | 43.10 | fail |  |
-| `fillets/case_236_heart` | smlib_fillet | 60.72 | 35.44 | 9.55 | 6.35 |
-| `fillets/case_406_2cyls_on_box` | smlib_fillet | 10.27 | 7.50 | 2.68 | 3.83 |
-| `fillets/case_409_cyl_on_box_w_fillet2` | smlib_fillet | 13.80 | 8.59 | 2.82 | 4.89 |
-| `fillets/case_413_cliff_3` | smlib_fillet | 20.60 | 15.32 | 2.09 | 9.86 |
-| `fillets/case_414_cliff_4` | smlib_fillet | 22.50 | 16.57 | fail |  |
-| `fillets/case_415_cyl_on_box_w_hole` | smlib_fillet | 9.74 | 7.07 | 2.03 | 4.80 |
-| `fillets/case_417_cyl_on_box_w_tan_hole` | smlib_fillet | 19.76 | 13.46 | fail |  |
-| `fillets/case_418_box_diff_cyl_big_rad` | smlib_fillet | 4.99 | 3.81 | 1.30 | 3.83 |
-| `fillets/case_419_box_diff_3cyls` | smlib_fillet | 42.45 | 21.84 | fail |  |
-| `fillets/case_420_cyl_on_box_w_hole` | smlib_fillet | 9.95 | 7.62 | 3.21 | 3.10 |
-| `offset/offset_10_offset_bracket2` | smlib_offset | fail | fail | 66.80 |  |
-| `offset/offset_11_offset_bracket2` | smlib_offset | 7398.26 | 15762.69 | 52.10 | 141.99 |
 | `step_read/as1_motor` | step_read | 2022.20 | 2349.81 | 142.16 | 14.22 |
 | `step_read/bug24595_281390` | step_read | 1017.84 | 1125.54 | 92.05 | 11.06 |
 | `step_read/bug27453_165_174_piattello` | step_read | 32.93 | 38.21 | 163.45 | 0.20 |
@@ -803,7 +711,3 @@ CPU ms on one thread; `mt` wall ms on the default pool.
 | `blend/simple_y4` | occt_blend | 4.35 | 3.95 | 0.79 | 5.48 |
 | `blend/simple_y9` | occt_blend | 3.83 | 3.89 | 0.69 | 5.57 |
 | `blend/tolblend_simple_f9` | occt_blend | 5.23 | 5.06 | 21.16 | 0.25 |
-| `fillets/case_220_vase` | smlib_fillet | 617.80 | 356.81 | 104.77 | 5.90 |
-| `fillets/case_225_box_diff_cyl` | smlib_fillet | 10.50 | 7.12 | 6.35 | 1.66 |
-| `fillets/case_404_cyl_on_box1` | smlib_fillet | 8.10 | 6.11 | 2.95 | 2.74 |
-| `fillets/case_408_cyl_on_box_w_fillet1` | smlib_fillet | 6.68 | 4.54 | 2.23 | 3.00 |

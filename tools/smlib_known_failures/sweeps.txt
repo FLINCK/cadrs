@@ -1,3 +1,0 @@
-# SMLib sweep cases (tests/smlib_sweeps.rs, from tools/smlib/sweeps.py) that fail: `name`, or
-# `name slow` when it takes over a minute (run only with --ignored).
-

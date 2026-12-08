@@ -3875,7 +3875,7 @@ mod kind_tests {
                 k.mass_properties(id).unwrap().volume
             );
         }
-        // A skew axis (SMLib sweep 31's kind): valid, and volume θ ∫ (z × r)·n dA.
+        // A skew axis: valid, and volume θ ∫ (z × r)·n dA.
         let skew = Axis {
             origin: Point3::new(4.0, 2.0, -3.0),
             dir: Unit::new_normalize(Vector3::new(-2.0, 5.0, 1.0)),

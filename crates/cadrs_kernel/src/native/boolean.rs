@@ -1265,7 +1265,7 @@ fn arc_crossing(a: &Arc, y: f64, s0: f64, s1: f64, on: Level) -> Option<f64> {
     }
     // (Fifty-two halvings exactly, not to the parameter's resolution: the crossing's last
     // bit places a face's inside point, and a boolean of a blend tool gone wrong
-    // (smlib_fillets' case_int) that ends in a minute with these bits runs for most of an
+    // that ends in a minute with these bits runs for most of an
     // hour with the next ones.)
     let (mut lo, mut hi) = (s0, s1);
     for _ in 0..52 {
