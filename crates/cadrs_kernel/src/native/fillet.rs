@@ -572,9 +572,6 @@ impl EdgeFillet {
         (facing && ball.q.iter().all(|q| (q.p - p).norm() <= self.reach)).then_some(ball)
     }
 
-    /// The ball at t marched from `start` (at t0) in steps no longer than the radius, nor
-    /// turning the spine more than a quarter radian (round a spine tighter than the ball, a
-    /// longer step lands the ball on the spine's far side).
     /// The parameter and ball whose section holds `x`, a point on or by the strip, from one
     /// near: a section lies square to its centre's path, which the spine's parameter nearest
     /// `x` only starts the search for (the two agree along a line or a circle).
@@ -592,24 +589,33 @@ impl EdgeFillet {
         let (false, Some(g)) = (self.flat || speed < tol::TINY, ahead(t, &ball)) else {
             return Some((t, ball));
         };
+        // By secants, keeping the nearest so far: a step that finds no ball or comes no
+        // nearer ends it there.
         let near = tol::REL * (1.0 + self.r());
-        let (mut cur, mut last, mut next) = ((t, ball), (t, g), t + g / speed);
+        let (mut best, mut last, mut next) = ((t, ball, g), (t, g), t + g / speed);
         for _ in 0..8 {
-            if last.1.abs() <= near {
+            if best.2.abs() <= near || !next.is_finite() {
                 break;
             }
-            let ball = self.ball_from(b, &cur.1, cur.0, next)?;
-            let g = ahead(next, &ball)?;
+            let Some(ball) = self.ball_from(b, &best.1, best.0, next) else {
+                break;
+            };
+            let Some(g) = ahead(next, &ball) else {
+                break;
+            };
             let slope = (g - last.1) / (next - last.0);
-            cur = (next, ball);
-            (last, next) = ((next, g), next - g / slope);
-            if !next.is_finite() {
+            if g.abs() >= best.2.abs() {
                 break;
             }
+            best = (next, ball, g);
+            (last, next) = ((next, g), next - g / slope);
         }
-        Some(cur)
+        Some((best.0, best.1))
     }
 
+    /// The ball at t marched from `start` (at t0) in steps no longer than the radius, nor
+    /// turning the spine more than a quarter radian (round a spine tighter than the ball, a
+    /// longer step lands the ball on the spine's far side).
     fn ball_from(&self, b: &Body, start: &Ball, t0: f64, t: f64) -> Option<Ball> {
         let len = self.spine_len(t0, t);
         // Where the spine turns tighter than the ball (its curvature radius under the radius),

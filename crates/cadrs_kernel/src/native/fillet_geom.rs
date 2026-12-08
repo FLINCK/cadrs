@@ -963,15 +963,10 @@ pub fn rolling_strip(surfs: [&Surface; 2], mid: &Ball, r: f64, spine: &Spine) ->
     if !(rc > tol::REL_POINT * (1.0 + r) && scale > tol::REL_POINT) {
         return None;
     }
-    let mut y = z.cross(&n).normalize();
-    let mut x = n.cross(&y).normalize();
-    // Run as the edge does, from where it starts: the rails' parameters near the edge's.
-    let tm = 0.5 * (spine.t[0] + spine.t[1]);
-    if let Curve::Ellipse { x: ex, .. } = &spine.curve
-        && x.dot(ex) < 0.0
-    {
-        x = -x;
-    }
+    let (mut x, mut y) = {
+        let y = z.cross(&n).normalize();
+        (n.cross(&y).normalize(), y)
+    };
     let centre = |x: V3, y: V3| Curve::Ellipse {
         c: c0,
         x,
@@ -979,12 +974,18 @@ pub fn rolling_strip(surfs: [&Surface; 2], mid: &Ball, r: f64, spine: &Spine) ->
         a: rc / slant.abs(),
         b: rc,
     };
-    let along = |c: &Curve| {
-        let u = c.closest(&mid.c, -PI, PI);
-        c.tangent(u).dot(&spine.curve.tangent(tm))
-    };
-    if along(&centre(x, y)) < 0.0 {
+    // Run as the edge does, its parameter near the edge's (the rails' are found from it).
+    let tm = 0.5 * (spine.t[0] + spine.t[1]);
+    let at = |c: &Curve| c.closest(&mid.c, tm - PI, tm + PI);
+    if centre(x, y)
+        .tangent(at(&centre(x, y)))
+        .dot(&spine.curve.tangent(tm))
+        < 0.0
+    {
         y = -y;
+    }
+    if (at(&centre(x, y)) - tm).abs() > 0.5 * PI {
+        (x, y) = (-x, -y);
     }
     let centre = centre(x, y);
     let mut to = [

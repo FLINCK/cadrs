@@ -1380,7 +1380,10 @@ impl Surface {
                     .map(|i| b.spine().tangent(TAU * i as f64 / n as f64).norm())
                     .sum::<f64>()
                     / n as f64;
-                (speed.max(tol::TINY), b.r() * b.angle(0.0))
+                (
+                    speed.max(tol::TINY),
+                    b.r() * (0..16).map(|i| b.angle(TAU * i as f64 / 16.0)).sum::<f64>() / 16.0,
+                )
             }
             _ => (1.0, 1.0),
         }

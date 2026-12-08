@@ -218,7 +218,8 @@ pub struct RollingBall {
     round: Box<[P3; ROUND]>,
     /// 1 where the natural normal (Su × Sv) points away from the spine, −1 where to it.
     out: f64,
-    /// The B-splines made of it so far ([`Self::spline`]), by their rectangle.
+    /// The B-splines made of it so far ([`Self::spline`]), by their rectangle; a copy or a
+    /// moved one starts with none.
     splines: std::sync::Mutex<Vec<(Rect, Option<NurbsSurface>)>>,
 }
 
@@ -259,13 +260,13 @@ impl RollingBall {
     /// Why it is no surface: another kind of spine, a radius or direction that isn't finite,
     /// contacts not square to the spine or nearly in line somewhere round it, or a ball wider
     /// than the spine bends (the surface folds).
-    pub fn new(spine: Curve, to: [Toward; 2], r: f64) -> Result<RollingBall, &'static str> {
+    pub(super) fn new(spine: Curve, to: [Toward; 2], r: f64) -> Result<RollingBall, &'static str> {
         RollingBall::checked(spine, to, r, 1.0)
     }
 
     /// [`Self::new`] for one read back from a file, with half its margins: one made at a margin
     /// and moved since is the same surface still.
-    pub fn read(spine: Curve, to: [Toward; 2], r: f64) -> Result<RollingBall, &'static str> {
+    pub(super) fn read(spine: Curve, to: [Toward; 2], r: f64) -> Result<RollingBall, &'static str> {
         RollingBall::checked(spine, to, r, 0.5)
     }
 
@@ -344,6 +345,13 @@ impl RollingBall {
                 .fold(f64::NEG_INFINITY, f64::max);
             if !(1.0 - r * worst > tol::TANGENT * slack) {
                 return Err("a rolling ball's surface folds");
+            }
+            // No other section's ball reaches it: the tube's distance is the surface's.
+            for v in [0.0, 0.5, 1.0] {
+                let far = s.nearest(&s.point(u, v), Some(u)).1;
+                if (far - r).abs() > tol::REL_POINT * (1.0 + r) {
+                    return Err("a rolling ball's surface runs through itself");
+                }
             }
             // The normal keeps to one side.
             let [p, su, sv, ..] = s.d2(u, 0.5);
@@ -492,7 +500,8 @@ impl RollingBall {
 
     /// The spine's parameter and distance where it comes nearest `p`: the nearest of the
     /// dips of its samples' distances, each polished (an ellipse has two at most); of dips
-    /// alike to a rounding, the one nearer `hint`.
+    /// alike to a rounding, the one nearer `hint`; the hint's own dip where no sample is nearer
+    /// (by the medial strip that can be the farther foot, by a step's square).
     fn nearest(&self, p: &P3, hint: Option<f64>) -> (f64, f64) {
         let step = TAU / ROUND as f64;
         let d: [f64; ROUND] = std::array::from_fn(|i| (self.round[i] - p).norm_squared());
@@ -576,7 +585,12 @@ impl RollingBall {
             let size = self.size();
             (0..4).find_map(|k| self.fitted(u, v, tol::REL * size * 10f64.powi(k)))
         })
-        .unwrap_or_else(|| self.interpolated(u, v))
+        .unwrap_or_else(|| {
+            if crate::native::env_flag!("CADRS_FILLET_DEBUG") {
+                eprintln!("a rolling ball's surface over {u:?} by {v:?}: no fit; interpolated");
+            }
+            self.interpolated(u, v)
+        })
     }
 
     /// The strip over `u` as a B-spline whose sections are the balls' arcs exactly (rational,
@@ -617,13 +631,18 @@ impl RollingBall {
             let Surface::Nurbs(strip) = nurbs_strip(&balls, &ts, closed, &[])?.surf else {
                 return None;
             };
-            // Midway between its sections, at its edges and its middle line.
+            // Midway between its sections: its middle line on the tube, its edges on the
+            // contacts' curves (a tube touching a face tells nothing of a slip along it).
+            let rails = [self.rail(0), self.rail(1)];
             let on = ts.windows(2).all(|w| {
                 let t = 0.5 * (w[0] + w[1]);
-                [0.0, 0.5, 1.0].iter().all(|&v| {
-                    let p = strip.point(t, v);
-                    (self.nearest(&p, Some(t)).1 - self.r).abs() <= near
-                })
+                let mid = strip.point(t, 0.5);
+                (self.nearest(&mid, Some(t)).1 - self.r).abs() <= near
+                    && (0..2).all(|k| {
+                        let p = strip.point(t, k as f64);
+                        let on = rails[k].closest(&p, t - PI, t + PI);
+                        (rails[k].point(on) - p).norm() <= near
+                    })
             });
             if on {
                 return Some(strip.as_ref().clone());
@@ -669,8 +688,14 @@ impl RollingBall {
     /// `tol`.
     pub fn fitted(&self, u: (f64, f64), v: (f64, f64), tol: f64) -> Option<NurbsSurface> {
         // Sites a ball's width apart along the spine, a quarter radian round the section.
-        let nu = ((u.1 - u.0).abs() * self.spine.tangent(u.0).norm() / (2.0 * self.r)).ceil();
-        let nv = ((v.1 - v.0).abs() * self.angle(0.5 * (u.0 + u.1)) / 0.25).ceil();
+        let along = |f: &dyn Fn(f64) -> f64| {
+            (0..=8)
+                .map(|i| f(u.0 + (u.1 - u.0) * i as f64 / 8.0))
+                .fold(0.0, f64::max)
+        };
+        let fastest = along(&|t| self.spine.tangent(t).norm());
+        let nu = ((u.1 - u.0).abs() * fastest / (2.0 * self.r)).ceil();
+        let nv = ((v.1 - v.0).abs() * along(&|t| self.angle(t)) / 0.25).ceil();
         super::sweep_pipe::fit_patch(
             &|a, b| self.point(a, b),
             (u, v),
@@ -1030,7 +1055,7 @@ mod tests {
                         let p = strip.point(t, j as f64 / 6.0);
                         let (pu, pv) = s.project(&p, Some((t, 0.5)));
                         assert!((s.point(pu, pv) - p).norm() <= tol::REL * s.size());
-                        assert!((-tol::REL_POINT..=1.0 + tol::REL_POINT).contains(&pv));
+                        assert!((-100.0 * tol::REL..=1.0 + 100.0 * tol::REL).contains(&pv));
                     }
                 }
             }

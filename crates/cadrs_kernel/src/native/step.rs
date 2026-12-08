@@ -3184,6 +3184,17 @@ impl std::fmt::Display for Real {
     }
 }
 
+/// A face's range round a rolling ball's surface with room for its curves' fits at its ends:
+/// a whole turn, which closes on itself, at most.
+fn padded_arc((u0, u1): (f64, f64)) -> (f64, f64) {
+    let pad = tol::TANGENT * (u1 - u0);
+    if u1 - u0 + 2.0 * pad >= TAU {
+        (u0, u0 + TAU)
+    } else {
+        (u0 - pad, u1 + pad)
+    }
+}
+
 /// A face's surface as a file is given it: its own, but a rolling ball's surface (which no
 /// format has) as a B-spline over the face, on the same (u, v) where the file keeps the
 /// face's curves in them (`curves_on_it`).
@@ -3196,15 +3207,7 @@ pub fn exported(b: &Body, f: &Face, curves_on_it: bool) -> Surface {
         .iter()
         .position(|x| std::ptr::eq(x, f))
         .and_then(|fi| super::heal_split::face_uv_box(b, fi))
-        .map(|((u0, u1), v)| {
-            // A whole turn closes on itself; an arc has room for its p-curves' fits at its ends.
-            if (u1 - u0) * (1.0 + 2.0 * tol::TANGENT) >= TAU {
-                ((u0, u0 + TAU), v)
-            } else {
-                let pad = tol::TANGENT * (u1 - u0);
-                ((u0 - pad, u1 + pad), v)
-            }
-        });
+        .map(|(u, v)| (padded_arc(u), v));
     // (A format with no curves in (u, v) takes the lighter form with exact sections.)
     if !curves_on_it && let Some(strip) = ball.arcs(uv.map_or(ball.param_box().0, |x| x.0)) {
         return Surface::Nurbs(std::sync::Arc::new(strip));
@@ -4014,6 +4017,20 @@ pub fn write_colored(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_arcs_room_at_its_ends_never_laps_a_turn() {
+        use std::f64::consts::TAU;
+        let (a, b) = super::padded_arc((1.0, 2.0));
+        assert!(a < 1.0 && b > 2.0 && b - a < 1.01);
+        for span in [
+            TAU,
+            TAU - crate::native::tol::TANGENT,
+            TAU - crate::native::tol::REL,
+        ] {
+            assert_eq!(super::padded_arc((0.5, 0.5 + span)), (0.5, 0.5 + TAU));
+        }
+    }
+
     use super::*;
 
     /// A screwed band (a line turned four times round an axis as it climbs), fitted with a
