@@ -15,3 +15,5 @@ something the app depends on.
 
 Tests: `cargo test -r -p cadrs_smlib`. The ignored ones read files named by environment
 variables: `CADRS_USD_BREP` (a usd-brep checkout), `CADRS_SMB_DIR`, `CADRS_SMB`.
+
+Attribution for the SMLib sources the kernel follows is in `NOTICE`.
