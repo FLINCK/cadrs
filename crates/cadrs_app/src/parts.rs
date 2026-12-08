@@ -7771,9 +7771,13 @@ mod tests {
         };
         cache.parts.set(vec![a.clone()]);
         assert!(consumed_edges(&cache).is_empty());
-        let mut less = a.clone();
-        let lost = less.solid.edges.iter().position(|e| !e.smooth).unwrap();
-        less.solid.edges.remove(lost);
+        let lost = a.solid.edges.iter().position(|e| !e.smooth).unwrap();
+        let mut solid = (*a.solid).clone();
+        solid.edges.remove(lost);
+        let less = Part {
+            solid: solid.into(),
+            ..a.clone()
+        };
         cache.parts.set(vec![less]);
         assert_eq!(consumed_edges(&cache), [(0, vec![lost])]);
         cache.parts.set(Vec::new());
