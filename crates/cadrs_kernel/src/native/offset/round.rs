@@ -18,6 +18,9 @@ use crate::native::tol;
 use crate::native::topo::Body;
 use crate::*;
 
+/// Exactly built geometry coincides within this fraction of the size it is measured against.
+const EXACT_REL: f64 = tol::REL_CONFUSION;
+
 /// A planar face swept along its outward normal by `d` (negative: inward).
 fn face_slab(b: &Body, fi: usize, d: f64) -> Result<Body> {
     face_slab_plugged(b, fi, d, None)
@@ -55,7 +58,7 @@ fn within_of_loop(l: &crate::native::profile::Loop2, t: f64) -> bool {
             .map(|i| {
                 let (a, b) = (pts[i], pts[(i + 1) % n]);
                 let (e, w) = ([b[0] - a[0], b[1] - a[1]], [q[0] - a[0], q[1] - a[1]]);
-                let u = ((w[0] * e[0] + w[1] * e[1]) / (e[0] * e[0] + e[1] * e[1]).max(1e-300))
+                let u = ((w[0] * e[0] + w[1] * e[1]) / (e[0] * e[0] + e[1] * e[1]).max(tol::TINY))
                     .clamp(0.0, 1.0);
                 (w[0] - u * e[0]).hypot(w[1] - u * e[1])
             })
@@ -561,7 +564,7 @@ fn convex(b: &Body, e: usize) -> Option<bool> {
 /// through it tangentially (a circle's seam vertex) and the rest are smooth. A vertex with a
 /// point edge (an apex, a pole), an edge of unknown kind or one of the other kind keeps its
 /// ball: by the rule it needs none either, but without it the slabs meeting there leave the
-/// booleans tangent configurations they can't settle (SMLib's offset_bracket2 by 3.5).
+/// booleans tangent configurations they can't settle.
 fn needs_ball(b: &Body, kinds: &[Dihedral], v: usize, rounded: Dihedral) -> bool {
     let mut leaving: Vec<V3> = Vec::new();
     let mut others_smooth = true;
@@ -673,8 +676,8 @@ pub fn offset_rounded(b: &Body, dist: &[f64]) -> Result<Body> {
 /// ball's sum makes it, and at a corner the ball about its vertex; faces meeting tangentially
 /// meet tangentially moved, needing nothing. None where the sharp offset
 /// changes the body's faces or edges (a hole the distance closes: a face lost), or the fillet
-/// fails or isn't sound.
-fn grown_filleted(b: &Body, dist: &[f64], d: f64) -> Option<Body> {
+/// fails or isn't sound. With `local`, the fillet by local trimming or none.
+fn grown_filleted(b: &Body, dist: &[f64], d: f64, local: bool) -> Option<Body> {
     use crate::native::topo::CheckLevel;
     let kinds_ok = |b: &Body| {
         (0..b.edges.len()).all(|e| {
@@ -759,7 +762,12 @@ fn grown_filleted(b: &Body, dist: &[f64], d: f64) -> Option<Body> {
         .collect();
     let mut k = NativeKernel::new();
     let id = k.insert(sharp);
-    let r = crate::native::blend::fillet(&mut k, id, &edges, &FilletSpec::radius(d)).ok()?;
+    let fillet = if local {
+        crate::native::blend::fillet_locally
+    } else {
+        crate::native::blend::fillet
+    };
+    let r = fillet(&mut k, id, &edges, &FilletSpec::radius(d)).ok()?;
     let out = k.get(r.first().ok()?).ok()?.as_ref().clone();
     (out.solids.len() == 1 && out.check_with(CheckLevel::Fast).is_empty()).then_some(out)
 }
@@ -1166,7 +1174,7 @@ fn grown_round(b: &Body, d: f64) -> Option<Body> {
         let at = |k: usize, t: f64| sides[k].0 + sides[k].1 * t.cos() + sides[k].2 * t.sin();
         // The tube round the edge: the face of it both moved curves lie on.
         let tube = edge_tube(b, e, d).ok()?;
-        let near = 1e-6 * (1.0 + d);
+        let near = tol::REL_POINT * (1.0 + d);
         let on = |s: &Surface| {
             (0..2).all(|k| {
                 (0..8).all(|i| {
@@ -1265,7 +1273,7 @@ fn grown_round(b: &Body, d: f64) -> Option<Body> {
     let (mut g, problems) = out.finish();
     // (A spline tube is a fit: the curves it is trimmed along lie off it by the fit's error,
     // which the edges record, as a union's would: up to a part in 10⁵ of the size.)
-    g.fit_tolerances_searched(1e-5 * g.bbox().diagonal());
+    g.fit_tolerances_searched(tol::fit_cap(g.bbox().diagonal()));
     let checked = g.check_with(CheckLevel::Full);
     if crate::native::env_flag!("CADRS_OFFSET_DEBUG") {
         eprintln!(
@@ -1326,7 +1334,7 @@ fn grown_except(b: &Body, d: f64, cut: &[(P3, V3)], skip: &[usize]) -> Result<Bo
     // of the slabs, tubes and balls takes dozens of booleans).
     if skip.is_empty()
         && cut.is_empty()
-        && let Some(g) = grown_filleted(b, &vec![d; b.faces.len()], d)
+        && let Some(g) = grown_filleted(b, &vec![d; b.faces.len()], d, false)
     {
         return Ok(g);
     }
@@ -1493,7 +1501,7 @@ fn combine_batched(mut acc: Body, mut todo: Vec<(Body, String)>, op: BoolOp) -> 
     // several solids, so each union pays its fixed costs (the body's import, its check) once
     // for the batch, not once a piece. A batch the union fails on goes piece by piece below.
     {
-        let pad = 1e-6 * (1.0 + acc.bbox().diagonal());
+        let pad = tol::REL_POINT * (1.0 + acc.bbox().diagonal());
         let mut batches: Vec<Batch> = Vec::new();
         for (piece, what) in todo {
             // (Grown by a hundredth of its size too: a box sampled off curved faces may fall a
@@ -1634,7 +1642,7 @@ pub fn shell(k: &mut NativeKernel, body: BodyId, spec: &ShellSpec) -> Result<OpR
             // meet (a hair thinner would leave a cavity) leave the body itself; a shell thicker
             // than that is as thick as the part, and refused, as Onshape and OCCT do.
             None => {
-                let thinner = t - tol::point().max(1e-9 * size);
+                let thinner = t - tol::point().max(tol::REL * size);
                 let meeting =
                     || matches!(cavity_of_supports(&b, &remove, thinner), Some(Ok(Some(_))));
                 match spec.nothing_hollowed {
@@ -1831,7 +1839,8 @@ pub fn shell(k: &mut NativeKernel, body: BodyId, spec: &ShellSpec) -> Result<OpR
                 if moved
                     && i == 0
                     && let Some(fv) = flush_volume
-                    && v0 - v1 > fv + 1e-7 * v0.max(1.0)
+                    // (Past round-off: a part in 10⁷ of the volume.)
+                    && v0 - v1 > fv + tol::REL_CONFUSION * v0.max(1.0)
                 {
                     return Err(KernelError::InvalidResult {
                         op: "shell",
@@ -1907,94 +1916,108 @@ pub fn shell(k: &mut NativeKernel, body: BodyId, spec: &ShellSpec) -> Result<OpR
                     _ => None,
                 })
                 .collect();
+            // The walls of the body grown, cut back at the removed faces.
+            let walls_of = |grown: Body| -> Result<Tracked> {
+                let mut walls = Tracked {
+                    src: vec![Vec::new(); grown.faces.len()],
+                    body: grown,
+                };
+                for &f in &remove {
+                    let face = &mb.faces[f];
+                    let Surface::Plane { f: fr } = &face.surf else {
+                        // Its slab, past the walls (whatever else reaches over it).
+                        let slab = face_slab(&mb, f, 2.0 * t)?;
+                        walls = walls
+                            .apply(&slab, &vec![Vec::new(); slab.faces.len()], BoolOp::Subtract)
+                            .inspect_err(|e| {
+                                if crate::native::env_flag!("CADRS_SHELL_DEBUG") {
+                                    eprintln!("shell: the walls less removed face {f}'s slab: {e}");
+                                }
+                            })?;
+                        continue;
+                    };
+                    let n = fr.x.cross(&fr.y) * if face.sense { 1.0 } else { -1.0 };
+                    let mut hs = half_space(fr.o, n, size * 4.0 + t * 4.0 + 10.0)?;
+                    // The walls over faces tangent to the removed one round over its plane as
+                    // everywhere else (a filleted rim): only the opening goes straight through.
+                    let keep = tangent_slabs_beyond(&mb, t, fr.o, n.normalize(), &remove)?;
+                    if !keep.is_empty() {
+                        hs = combine_all(hs, keep, BoolOp::Subtract)?;
+                    }
+                    // Nor the walls of the body's part beyond the plane (a leg of an L rising past
+                    // its opened step, issue #237): they are that part grown by t.
+                    // (None when the body's faces are flat and its corners all lie on or behind the
+                    // plane: it lies within their hull, a convex block opened at a face.)
+                    let m = n.normalize();
+                    let behind = mb
+                        .faces
+                        .iter()
+                        .all(|g| matches!(g.surf, Surface::Plane { .. }))
+                        && mb
+                            .verts
+                            .iter()
+                            .all(|v| (v.p - fr.o).dot(&m) <= tol::point().max(tol::REL * size));
+                    let beyond = if behind {
+                        None
+                    } else {
+                        match combine(&mb, &hs, BoolOp::Intersect, &|| {
+                            format!("the body beyond removed face {f}")
+                        }) {
+                            Ok(x) => Some(x),
+                            Err(KernelError::EmptyResult(_)) => None,
+                            Err(e) => return Err(e),
+                        }
+                    };
+                    if let Some(beyond) = beyond
+                        && crate::native::mass::body_volume(&beyond) > tol::ROUNDOFF
+                    {
+                        let walls_beyond = offset_rounded(&beyond, &vec![t; beyond.faces.len()])?;
+                        hs = combine(&hs, &walls_beyond, BoolOp::Subtract, &|| {
+                            format!("the walls beyond removed face {f}")
+                        })?;
+                    }
+                    walls = walls
+                        .apply(&hs, &vec![Vec::new(); hs.faces.len()], BoolOp::Subtract)
+                        .inspect_err(|e| {
+                            if crate::native::env_flag!("CADRS_SHELL_DEBUG") {
+                                eprintln!("shell: the walls cut at removed face {f}: {e}");
+                            }
+                        })?;
+                }
+                // walls − body: the body's faces bound the inside.
+                let r = boolean_bodies(&walls.body, &b, BoolOp::Subtract).inspect_err(|e| {
+                    if crate::native::env_flag!("CADRS_SHELL_DEBUG") {
+                        eprintln!("shell: the walls less the body: {e}");
+                    }
+                })?;
+                let src = r
+                    .from
+                    .iter()
+                    .map(|s| {
+                        s.iter()
+                            .filter(|(o, _)| *o == 1)
+                            .map(|(_, f)| crate::native::blend::FaceSrc::Input(*f))
+                            .collect()
+                    })
+                    .collect();
+                Ok(Tracked { body: r.body, src })
+            };
+            // Grown whole first, the sharp offset with its edges rounded (milliseconds, where
+            // the pieces take a dozen booleans): the cuts below take away what lies beyond the
+            // openings; where one fails on it (its rounds touch the cuts there), by the pieces.
+            if curved.is_empty()
+                && !cut.is_empty()
+                && let Some(g) = grown_filleted(&mb, &vec![t; mb.faces.len()], t, true)
+                && let Ok(r) = walls_of(g)
+            {
+                return Ok(r);
+            }
             let grown = grown_except(&mb, t, &cut, &curved).inspect_err(|e| {
                 if crate::native::env_flag!("CADRS_SHELL_DEBUG") {
                     eprintln!("shell: the body grown: {e}");
                 }
             })?;
-            let mut walls = Tracked {
-                src: vec![Vec::new(); grown.faces.len()],
-                body: grown,
-            };
-            for &f in &remove {
-                let face = &mb.faces[f];
-                let Surface::Plane { f: fr } = &face.surf else {
-                    // Its slab, past the walls (whatever else reaches over it).
-                    let slab = face_slab(&mb, f, 2.0 * t)?;
-                    walls = walls
-                        .apply(&slab, &vec![Vec::new(); slab.faces.len()], BoolOp::Subtract)
-                        .inspect_err(|e| {
-                            if crate::native::env_flag!("CADRS_SHELL_DEBUG") {
-                                eprintln!("shell: the walls less removed face {f}'s slab: {e}");
-                            }
-                        })?;
-                    continue;
-                };
-                let n = fr.x.cross(&fr.y) * if face.sense { 1.0 } else { -1.0 };
-                let mut hs = half_space(fr.o, n, size * 4.0 + t * 4.0 + 10.0)?;
-                // The walls over faces tangent to the removed one round over its plane as
-                // everywhere else (a filleted rim): only the opening goes straight through.
-                let keep = tangent_slabs_beyond(&mb, t, fr.o, n.normalize(), &remove)?;
-                if !keep.is_empty() {
-                    hs = combine_all(hs, keep, BoolOp::Subtract)?;
-                }
-                // Nor the walls of the body's part beyond the plane (a leg of an L rising past
-                // its opened step, issue #237): they are that part grown by t.
-                // (None when the body's faces are flat and its corners all lie on or behind the
-                // plane: it lies within their hull, a convex block opened at a face.)
-                let m = n.normalize();
-                let behind = mb
-                    .faces
-                    .iter()
-                    .all(|g| matches!(g.surf, Surface::Plane { .. }))
-                    && mb
-                        .verts
-                        .iter()
-                        .all(|v| (v.p - fr.o).dot(&m) <= tol::point().max(tol::REL * size));
-                let beyond = if behind {
-                    None
-                } else {
-                    match combine(&mb, &hs, BoolOp::Intersect, &|| {
-                        format!("the body beyond removed face {f}")
-                    }) {
-                        Ok(x) => Some(x),
-                        Err(KernelError::EmptyResult(_)) => None,
-                        Err(e) => return Err(e),
-                    }
-                };
-                if let Some(beyond) = beyond
-                    && crate::native::mass::body_volume(&beyond) > tol::ROUNDOFF
-                {
-                    let walls_beyond = offset_rounded(&beyond, &vec![t; beyond.faces.len()])?;
-                    hs = combine(&hs, &walls_beyond, BoolOp::Subtract, &|| {
-                        format!("the walls beyond removed face {f}")
-                    })?;
-                }
-                walls = walls
-                    .apply(&hs, &vec![Vec::new(); hs.faces.len()], BoolOp::Subtract)
-                    .inspect_err(|e| {
-                        if crate::native::env_flag!("CADRS_SHELL_DEBUG") {
-                            eprintln!("shell: the walls cut at removed face {f}: {e}");
-                        }
-                    })?;
-            }
-            // walls − body: the body's faces bound the inside.
-            let r = boolean_bodies(&walls.body, &b, BoolOp::Subtract).inspect_err(|e| {
-                if crate::native::env_flag!("CADRS_SHELL_DEBUG") {
-                    eprintln!("shell: the walls less the body: {e}");
-                }
-            })?;
-            let src = r
-                .from
-                .iter()
-                .map(|s| {
-                    s.iter()
-                        .filter(|(o, _)| *o == 1)
-                        .map(|(_, f)| crate::native::blend::FaceSrc::Input(*f))
-                        .collect()
-                })
-                .collect();
-            Ok(Tracked { body: r.body, src })
+            walls_of(grown)
         };
         // With sharp corners: the kept faces moved out by t (the removed ones staying where
         // they are, so the walls end flush with them), less the body. They differ from rounded
@@ -2129,7 +2152,7 @@ pub fn offset_sources(
         if !matches!(f.surf, Surface::Plane { .. }) {
             return Vec::new();
         }
-        let tol = 1e-7 * size;
+        let tol = EXACT_REL * size;
         let polys = crate::native::classify::face_polygons(out, f);
         (0..b.edges.len())
             .filter(|&e| !b.edges[e].degenerate)
@@ -2178,7 +2201,7 @@ pub fn offset_sources(
                     < if matches!(s, Surface::Nurbs(_)) {
                         1e-5
                     } else {
-                        1e-7
+                        tol::CONFUSION
                     } * size
             };
             let faces: Vec<FaceSrc> = (0..b.faces.len())
@@ -2614,10 +2637,11 @@ fn cavity_of_supports(b: &Body, remove: &[usize], t: f64) -> Option<Result<Optio
     // Points of the body's faces, a chord's sag of a thousandth of its size apart at most:
     // sampled straight off its faces where they are planes, cylinders, cones, spheres and
     // tori (their loops' points and a grid inside them), else its mesh's.
-    let pts: Vec<P3> = match face_samples(b, 1e-3 * size) {
+    let sag = 1e-3 * size;
+    let pts: Vec<P3> = match face_samples(b, sag) {
         Some(pts) => pts,
         None => {
-            let (meshes, _) = crate::native::tess::mesh_body(b, 1e-3 * size, 0.2);
+            let (meshes, _) = crate::native::tess::mesh_body(b, sag, 0.2);
             meshes
                 .iter()
                 .flat_map(|m| m.positions.iter().copied())
@@ -2836,8 +2860,7 @@ fn cavity_of_supports(b: &Body, remove: &[usize], t: f64) -> Option<Result<Optio
 
 /// The body shrunk by a ball of radius `d` (every face moved in by d, the concave edges and
 /// corners rounded: the points farther than d inside the body), the faces at distance 0 left
-/// where they are (SMLib's inset with its convex edges, the body's concave ones, rounded:
-/// `SmOffsetExecutive` with `SetExtendConvexEdges(FALSE)`). A body with no concave edge
+/// where they are. A body with no concave edge
 /// shrinks to its sharp inset.
 pub fn inset_rounded(b: &Body, dist: &[f64]) -> Result<Body> {
     let t = -dist.iter().copied().fold(0.0, f64::min);
@@ -3037,7 +3060,8 @@ fn collapsed_round(b: &Body, fi: usize, t: f64) -> Result<Option<Body>> {
                 let Curve::Circle { c: cc, x, y, r: rc } = &e.curve else {
                     return Ok(None);
                 };
-                if (cc - o).norm() > 1e-7 * (1.0 + r) || (rc - r).abs() > 1e-7 * (1.0 + r) {
+                if (cc - o).norm() > EXACT_REL * (1.0 + r) || (rc - r).abs() > EXACT_REL * (1.0 + r)
+                {
                     return Ok(None);
                 }
                 let n = x.cross(y).normalize();
@@ -3212,8 +3236,8 @@ fn cylinder_domain(b: &Body, fi: usize) -> Option<(f64, f64, f64, f64)> {
                 Curve::Circle { c: cc, x, y, r: rc } => {
                     let w = cc - fr.o;
                     x.cross(y).normalize().cross(&fr.z).norm() < tol::ANGULAR
-                        && (w - fr.z * w.dot(&fr.z)).norm() < 1e-7 * size
-                        && (rc - r).abs() < 1e-7 * size
+                        && (w - fr.z * w.dot(&fr.z)).norm() < EXACT_REL * size
+                        && (rc - r).abs() < EXACT_REL * size
                 }
                 _ => false,
             }
@@ -3704,7 +3728,7 @@ fn grown_closed_holes(b: &Body, d: f64) -> Option<Body> {
         return None;
     }
     let got = crate::native::mass::body_volume(&g);
-    ((whole - dimples - got).abs() <= 1e-9 * whole.abs().max(1.0)).then_some(g)
+    ((whole - dimples - got).abs() <= tol::REL * whole.abs().max(1.0)).then_some(g)
 }
 
 #[cfg(test)]

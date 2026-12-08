@@ -1,12 +1,10 @@
-//! Silhouette curves of faces (SMLib's `SmSurface::CreateSilhouetteCurves` followed by
-//! `SmFace::CreateCurvesByTrimming`): the curves on a face where its surface turns from facing
+//! Silhouette curves of faces: the curves on a face where its surface turns from facing
 //! the eye to facing away, for a parallel view along a direction `d` (n·d = 0) or a perspective
 //! view from an eye point `e` (n·(p − e) = 0). Every face's whole silhouette is found, seen or
 //! hidden; hidden-line removal ([`super::hlr`]) decides what is drawn.
 //!
 //! - Planes have none, unless seen edge-on (the eye in the plane). A face seen edge-on lies
-//!   wholly on its silhouette; as SMLib (whose silhouette of such a surface is its uv
-//!   rectangle's sides, then trimmed by the face), the curves given are the sides of the face's
+//!   wholly on its silhouette; the curves given are the sides of the face's
 //!   uv box where they lie in the face: a rectangle's four sides, nothing of a disc.
 //! - Cylinders and cones: n·d (and n·(p − e), the tangent plane holding the axis direction or
 //!   the apex) is constant along a generator and `A cos u + B sin u + C` round the axis, fitted
@@ -182,7 +180,7 @@ pub fn face_silhouettes(
 }
 
 /// The sides of the face's uv box, as iso-curves, where they lie in the face (a seen edge-on
-/// face's silhouette, as SMLib gives it). Of two sides a period apart, one.
+/// face's silhouette). Of two sides a period apart, one.
 fn box_sides(dom: &FaceDomain) -> Vec<(SilGeom, bool)> {
     let s = dom.surf;
     let ((u0, u1), (v0, v1)) = (dom.ub, dom.vb);
@@ -616,6 +614,7 @@ impl<'a> Tracer<'a> {
                         let centre = P2::new(lo.x + 0.5 * au.step, lo.y + 0.5 * av.step);
                         let sad = self.saddle(centre);
                         match sad {
+                            // A saddle with g this near zero is a crossing of the silhouette.
                             Some((p, gs)) if gs.abs() < 1e-8 => {
                                 let key = 2 * nu * nv + j * nu + i;
                                 saddles.insert(key, p);
@@ -680,6 +679,7 @@ impl<'a> Tracer<'a> {
     /// The saddle point of g near `c` (Newton on ∇g = 0, finite differences), within the cell
     /// round `c` grown by half a cell, and g there.
     fn saddle(&self, c: P2) -> Option<(P2, f64)> {
+        // Finite-difference steps of a thousandth of a cell, for second differences.
         let (hu, hv) = (1e-3 * self.au.step, 1e-3 * self.av.step);
         let mut q = c;
         for _ in 0..12 {
@@ -709,6 +709,7 @@ impl<'a> Tracer<'a> {
         let mut q = m;
         for _ in 0..8 {
             let g0 = self.g(q);
+            // g is of order one: this is round-off.
             if g0.abs() < 1e-13 {
                 break;
             }
@@ -832,7 +833,7 @@ fn closed_dirs(s: &Surface, ub: (f64, f64), vb: (f64, f64), size: f64) -> (bool,
                 let u = ub.0 + (ub.1 - ub.0) * f;
                 (s.eval(u, vb.0), s.eval(u, vb.1))
             };
-            (p - q).norm() <= 1e-7 * size
+            (p - q).norm() <= tol::REL_CONFUSION * size
         })
     };
     let wu = if s.u_periodic() {

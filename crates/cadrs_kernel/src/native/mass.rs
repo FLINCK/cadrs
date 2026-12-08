@@ -173,6 +173,7 @@ fn legendre_rule(n: usize) -> (Vec<f64>, Vec<f64>) {
             let (p, dp) = legendre(z);
             let dz = p / dp;
             z -= dz;
+            // (z lies in [-1, 1]: a step this small is past its last bit.)
             if dz.abs() <= 1e-16 {
                 break;
             }
@@ -209,7 +210,7 @@ fn polynomial(ns: &NurbsSurface) -> bool {
     ns.cps
         .iter()
         .flatten()
-        .all(|c| (c.w - w0).abs() <= 1e-14 * w0.abs())
+        .all(|c| (c.w - w0).abs() <= tol::EXACT * w0.abs())
 }
 
 /// How a face's inner integral along u is cut and sampled (once per face).
@@ -246,7 +247,7 @@ impl Inner {
                 // collapsed edge): 16 points a span, and one or two long spans cut in four (the GPU
                 // kernel's `inner_job` does the same); more on a polynomial surface of degree 7 or
                 // more, whose inertia integrands need ⌈5p/2⌉. (8 points a bicubic span, exact for
-                // the rest, leave the area 1e-9 to 2e-4 off on SMLib's models: card 2's distortion
+                // the rest, leave the area 1e-9 to 2e-4 off on some models: card 2's distortion
                 // check, |N| varying 4 times over a span's points, misses those spans.)
                 let n = if polynomial(ns) {
                     (5 * ns.du).div_ceil(2).max(16)
@@ -315,8 +316,8 @@ impl Inner {
             return;
         }
         let (lo, hi) = if a < b { (a, b) } else { (b, a) };
-        let i0 = self.knots.partition_point(|k| *k <= lo + 1e-14);
-        let i1 = self.knots.partition_point(|k| *k < hi - 1e-14);
+        let i0 = self.knots.partition_point(|k| *k <= lo + tol::EXACT);
+        let i1 = self.knots.partition_point(|k| *k < hi - tol::EXACT);
         let inside = &self.knots[i0..i1.max(i0)];
         // One or two spans of a rational surface: cut each (|N| varies within a long span).
         let cut = if inside.len() <= 1 { self.cut } else { 1 };
@@ -573,7 +574,7 @@ fn ruled_nurbs(s: &Surface) -> Option<&NurbsSurface> {
     let Surface::Nurbs(ns) = s else { return None };
     let even = |row: &Vec<super::nurbs::H>| {
         row.iter()
-            .all(|c| (c.w - row[0].w).abs() <= 1e-14 * row[0].w.abs())
+            .all(|c| (c.w - row[0].w).abs() <= tol::EXACT * row[0].w.abs())
     };
     (ns.dv == 1 && ns.cps.iter().all(even)).then_some(ns.as_ref())
 }
@@ -605,7 +606,7 @@ fn inner_ruled<const ALL: bool>(
         .kv
         .iter()
         .copied()
-        .filter(|k| *k > lo + 1e-14 && *k < hi - 1e-14);
+        .filter(|k| *k > lo + tol::EXACT && *k < hi - tol::EXACT);
     for b in knots.chain(std::iter::once(hi)) {
         if b <= at {
             continue;
@@ -662,7 +663,7 @@ fn root_rule(
     let (x, y) = ((re - m) / h, im / h);
     // A double root (|N| = √a |t − re|, piecewise linear) or nearly: its kink apart.
     if y < 1e-7 {
-        if re > t0 + 1e-12 * h && re < t1 - 1e-12 * h {
+        if re > t0 + tol::REL_FINE * h && re < t1 - tol::REL_FINE * h {
             out.push((t0, re, 3));
             out.push((re, t1, 3));
         } else {
@@ -942,7 +943,7 @@ fn rect_integrals<const ALL: bool>(s: &Surface, ns: &NurbsSurface, r: [f64; 4], 
     let mut vs = vec![r[2]];
     vs.extend(
         bv.into_iter()
-            .filter(|k| *k > r[2] + 1e-14 && *k < r[3] - 1e-14),
+            .filter(|k| *k > r[2] + tol::EXACT && *k < r[3] - tol::EXACT),
     );
     vs.push(r[3]);
     // Along v a polynomial surface's volume integrand has degree 3q − 2 a span (exact with
@@ -1021,7 +1022,7 @@ impl Arc<'_> {
         for _ in 0..80 {
             let (p, d, _) = self.pc.d2(t);
             let miss = p.y - v;
-            if miss.abs() <= 1e-15 * (1.0 + v.abs()) {
+            if miss.abs() <= tol::STALL * (1.0 + v.abs()) {
                 return (t, p.x);
             }
             if miss > 0.0 {
@@ -1035,7 +1036,7 @@ impl Arc<'_> {
             } else {
                 0.5 * (lo + hi)
             };
-            if (hi - lo).abs() <= 1e-15 * (1.0 + lo.abs().max(hi.abs())) {
+            if (hi - lo).abs() <= tol::STALL * (1.0 + lo.abs().max(hi.abs())) {
                 break;
             }
         }
@@ -1133,7 +1134,7 @@ fn scan_integrals<const ALL: bool>(
         });
     // (A boundary past the surface's own range in v, a closed surface's face over its seam:
     // not laid out here.)
-    let slack = 1e-9 * (v_hi - v_lo);
+    let slack = tol::REL * (v_hi - v_lo);
     if b_lo < v_lo - slack || b_hi > v_hi + slack {
         return None;
     }
@@ -1143,7 +1144,7 @@ fn scan_integrals<const ALL: bool>(
     let mut strips: Vec<(f64, f64, bool, bool)> = Vec::new();
     for w in events.windows(2) {
         let (va, vb) = (w[0], w[1]);
-        if va < b_lo || vb > b_hi || vb - va <= 1e-12 * (1.0 + va.abs().max(vb.abs())) {
+        if va < b_lo || vb > b_hi || vb - va <= tol::REL_FINE * (1.0 + va.abs().max(vb.abs())) {
             continue;
         }
         match (turn_at(va), turn_at(vb)) {
@@ -1210,7 +1211,8 @@ fn scan_integrals<const ALL: bool>(
             }
         }
     }
-    if left_out > 1e-7 * (b_hi - b_lo) {
+    // (More than this left out and the integral misses part of the face.)
+    if left_out > tol::REL_CONFUSION * (b_hi - b_lo) {
         return None;
     }
     let mut acc = [0.0; NE];
@@ -1427,6 +1429,7 @@ fn boundary_jobs<const ALL: bool>(body: &Body, f: &Face) -> Option<(Inner, Vec<[
                         let (p, dp, _) = e.curve.d2(t);
                         let l = fr.local(&p);
                         let cv = (rs * rs - l.z * l.z).max(0.0).sqrt();
+                        // (Near a pole, where dividing by cv blows up.)
                         if cv <= 1e-2 * rs {
                             return None;
                         }
@@ -2002,7 +2005,10 @@ fn long_integrals(f: &Face) -> bool {
         | Surface::Torus { .. } => {}
         Surface::Nurbs(n)
             if spans(&n.ku) * spans(&n.kv) < 4
-                && n.cps.iter().flatten().all(|h| (h.w - 1.0).abs() < 1e-12) => {}
+                && n.cps
+                    .iter()
+                    .flatten()
+                    .all(|h| (h.w - 1.0).abs() < tol::REL_FINE) => {}
         _ => return true,
     }
     f.loops

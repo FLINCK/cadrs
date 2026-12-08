@@ -24,6 +24,7 @@ use super::curve::Curve;
 use super::math::*;
 use super::ssi_numeric::Pt;
 use super::surface::Surface;
+use super::tol;
 
 type UvBox = ((f64, f64), (f64, f64));
 type M3 = nalgebra::Matrix3<f64>;
@@ -52,10 +53,10 @@ pub(super) fn graph(a: &Surface, ua: UvBox, b: &Surface, bb: &Bbox) -> Option<Ve
             // z₁ − z₂ and to z₁ + z₂, each of which cuts the first in a graph (the two cross
             // where the tori touch, on the line square to both axes).
             let size = rmaj + rmin;
-            let same = (f.o - g.o).norm() <= 1e-9 * size
-                && (rmaj - rb).abs() <= 1e-9 * size
-                && (rmin - tb).abs() <= 1e-9 * size;
-            if !same || f.z.cross(&g.z).norm() < 1e-6 {
+            let same = (f.o - g.o).norm() <= tol::REL * size
+                && (rmaj - rb).abs() <= tol::REL * size
+                && (rmin - tb).abs() <= tol::REL * size;
+            if !same || f.z.cross(&g.z).norm() < tol::ANGULAR_POINT {
                 return None;
             }
             let mut out = Vec::new();
@@ -81,12 +82,16 @@ pub(super) fn graph(a: &Surface, ua: UvBox, b: &Surface, bb: &Bbox) -> Option<Ve
 /// Loops smaller than this (mm) are the numeric engine's: the surfaces all but touch there.
 const SMALL: f64 = 1e-4;
 
+/// The least a box side is widened by, either way (radians, or the parameter's unit).
+const PAD: f64 = 1e-6;
+
 /// The roots in [0, 2π) of `α + β cos v + γ sin v`, rising; `None` where it has a double root
 /// or all but one (the curve it bounds would be smaller than [`SMALL`] at radius `r`).
 fn trig_roots(alpha: f64, beta: f64, gamma: f64, r: f64) -> Option<Vec<f64>> {
     let m = beta.hypot(gamma);
     let scale = alpha.abs().max(m);
-    if m <= 1e-14 * scale || scale == 0.0 {
+    // (No cosine term left above α's round-off: a constant.)
+    if m <= tol::EXACT * scale || scale == 0.0 {
         return Some(Vec::new());
     }
     let x = -alpha / m;
@@ -105,7 +110,7 @@ fn trig_roots(alpha: f64, beta: f64, gamma: f64, r: f64) -> Option<Vec<f64>> {
 /// The stretches of `[lo, hi]` (an angle's, `hi − lo` ≤ 2π) inside the box side `(b0, b1)` of
 /// that angle taken at every turn, a little beyond it either way.
 fn within_turns(lo: f64, hi: f64, (b0, b1): (f64, f64)) -> Vec<(f64, f64)> {
-    let pad = 1e-6 + 0.02 * (b1 - b0).abs().min(TAU);
+    let pad = PAD + 0.02 * (b1 - b0).abs().min(TAU);
     let (b0, b1) = (b0 - pad, b1 + pad);
     if !(b1 - b0).is_finite() || b1 - b0 >= TAU {
         return vec![(lo, hi)];
@@ -131,7 +136,7 @@ fn span_in(x: f64, y: f64, (b0, b1): (f64, f64), angle: bool) -> bool {
     }
     let y = if angle { unwrap_near(y, x, TAU) } else { y };
     let (lo, hi) = (x.min(y), x.max(y));
-    let pad = 0.5 * (hi - lo) + 1e-6 + 0.02 * (b1 - b0);
+    let pad = 0.5 * (hi - lo) + PAD + 0.02 * (b1 - b0);
     let (lo, hi) = (lo - pad, hi + pad);
     if !angle {
         return lo <= b1 && hi >= b0;
@@ -154,7 +159,7 @@ fn runs_in(pts: Vec<Pt>, closed: bool, bb: &Bbox, near: &dyn Fn(&Pt, &Pt) -> boo
         let mut h = Bbox::empty();
         h.add(&p.p);
         h.add(&q.p);
-        let h = h.grow(0.5 * (q.p - p.p).norm() + 1e-9);
+        let h = h.grow(0.5 * (q.p - p.p).norm() + tol::ROUNDOFF);
         h.overlaps(bb) && near(p, q)
     };
     let keep: Vec<bool> = (0..spans).map(kept).collect();
@@ -272,7 +277,7 @@ fn polylines(g: Graph, b: &Surface, bb: &Bbox) -> Vec<Poly> {
             // repeats a closed curve's first point last). A branch whose two ends are one node
             // closes there by itself.
             if t0 && t1 && (c0 || c1) {
-                let node = (up[0].p - up[up.len() - 1].p).norm() <= super::tol::point();
+                let node = (up[0].p - up[up.len() - 1].p).norm() <= tol::point();
                 if c0 && c1 && node {
                     for mut l in [up, down] {
                         l.pop();
@@ -341,7 +346,7 @@ fn torus(a: &Surface, ua: UvBox, b: &Surface, on: &Surface, bb: &Bbox) -> Option
     };
     let (rr, r) = (*rmaj, *rmin);
     // (A torus whose tube reaches its axis has ρ = 0 on it.)
-    if rr <= r * (1.0 + 1e-6) || r <= 0.0 {
+    if rr <= r * (1.0 + tol::REL_POINT) || r <= 0.0 {
         return None;
     }
     // cos(u − u0) = (n0 + n1 cos v + n2 sin v) / (amp·(R + r cos v)).
@@ -369,7 +374,7 @@ fn torus(a: &Surface, ua: UvBox, b: &Surface, on: &Surface, bb: &Bbox) -> Option
         _ => 2.0 * (rr + r),
     };
     // (The plane square to the axis, the sphere centred on it: circles, and not a graph over v.)
-    if amp <= 1e-6 * scale {
+    if amp <= tol::REL_POINT * scale {
         return None;
     }
     let u0 = ay.atan2(ax);
@@ -472,7 +477,7 @@ fn along_a_ruling(
     coefs: &dyn Fn(f64) -> (f64, f64),
 ) -> Option<Vec<Poly>> {
     let (tbox, vbox) = ua;
-    if !(vbox.0.is_finite() && vbox.1.is_finite()) || tbox.1 - tbox.0 > TAU + 1e-9 {
+    if !(vbox.0.is_finite() && vbox.1.is_finite()) || tbox.1 - tbox.0 > TAU + tol::ANGULAR {
         return None;
     }
     // β = A + B cos θ + C sin θ, from three of its values.
@@ -490,9 +495,9 @@ fn along_a_ruling(
     }
     // β's zeros in a turn: two, one (double: the cosine's crest or trough at zero), or none.
     let mut turn: Vec<f64> = Vec::new();
-    if m > 1e-12 * scale {
+    if m > tol::REL_FINE * scale {
         let (phi, x) = (cc.atan2(cb), -ca / m);
-        if (1.0 - x.abs()).abs() < 1e-9 {
+        if (1.0 - x.abs()).abs() < tol::ANGULAR {
             turn.push(if x > 0.0 {
                 phi
             } else {
@@ -506,21 +511,21 @@ fn along_a_ruling(
     let mut zeros: Vec<f64> = Vec::new();
     for z in turn {
         let mut t = z + TAU * ((tbox.0 - z) / TAU).floor();
-        while t <= tbox.1 + 1e-9 {
-            if t >= tbox.0 - 1e-9 {
+        while t <= tbox.1 + tol::ANGULAR {
+            if t >= tbox.0 - tol::ANGULAR {
                 zeros.push(t);
             }
             t += TAU;
         }
     }
-    let size = bb.diagonal().max(crate::native::tol::point());
+    let size = bb.diagonal().max(tol::point());
     let span = vbox.1 - vbox.0;
     // The curve h = −γ/2β: nowhere within the boxes, or the pair is the numeric engine's.
     // Sampled along θ (not at a zero of β, where it runs off along the ruling or through the
     // shared one), each span between samples widened by its own length.
     const N: usize = 512;
     let dt = (tbox.1 - tbox.0) / N as f64;
-    let grown = bb.grow(1e-6 * size);
+    let grown = bb.grow(tol::REL_POINT * size);
     let mut last: Option<(f64, P3)> = None;
     for i in 0..=N {
         let t = tbox.0 + dt * i as f64;
@@ -545,7 +550,7 @@ fn along_a_ruling(
     // The shared rulings: where γ is zero with β, the ruling itself within the boxes.
     let mut polys: Vec<Poly> = Vec::new();
     for &z in &zeros {
-        if coefs(z).1.abs() > 1e-9 * scale * size.max(span) {
+        if coefs(z).1.abs() > tol::REL * scale * size.max(span) {
             continue;
         }
         const PIECES: usize = 8;
@@ -612,7 +617,7 @@ fn ruled(a: &Surface, ua: UvBox, b: &Surface, bb: &Bbox) -> Option<Vec<Poly>> {
         Surface::Cylinder { f, r } => (f.o, axial(&f.z, 1.0), V3::zeros(), -r * r),
         Surface::Cone { f, r, a } => {
             let (s, c) = a.sin_cos();
-            if c.abs() < 1e-6 {
+            if c.abs() < tol::ANGULAR_POINT {
                 return None;
             }
             (f.o, axial(&f.z, c * c), f.z * (-r * s * c), -r * r * c * c)
@@ -625,7 +630,7 @@ fn ruled(a: &Surface, ua: UvBox, b: &Surface, bb: &Bbox) -> Option<Vec<Poly>> {
         } => {
             let n = x.cross(y);
             let nd = n.dot(d);
-            if nd.abs() < 1e-6 * d.norm() {
+            if nd.abs() < tol::ANGULAR_POINT * d.norm() {
                 return None;
             }
             let foot = M3::identity() - d * n.transpose() / nd;
@@ -650,9 +655,9 @@ fn ruled(a: &Surface, ua: UvBox, b: &Surface, bb: &Bbox) -> Option<Vec<Poly>> {
     // Rulings that all run along one of b's own (a cylinder along a cone's ruling, as a
     // cutter's shank lies on the cone its side sweeps): α is zero at every θ and the equation
     // along a ruling linear.
-    if dn > 1e-12
+    if dn > tol::DEGENERATE
         && prism(a)
-        && (0..32).all(|i| coefs(TAU * i as f64 / 32.0).0.abs() <= 1e-12 * dn * dn)
+        && (0..32).all(|i| coefs(TAU * i as f64 / 32.0).0.abs() <= tol::REL_FINE * dn * dn)
     {
         return along_a_ruling(a, ua, b, bb, &|t| {
             let (_, be, ga) = coefs(t);
@@ -669,7 +674,7 @@ fn ruled(a: &Surface, ua: UvBox, b: &Surface, bb: &Bbox) -> Option<Vec<Poly>> {
         sign = al;
         alpha_min = alpha_min.min(al.abs());
     }
-    if alpha_min < 1e-6 * dn * dn || dn < 1e-12 {
+    if alpha_min < tol::REL_POINT * dn * dn || dn < tol::DEGENERATE {
         return None;
     }
     // (In millimetres along a ruling.)

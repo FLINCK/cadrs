@@ -3,9 +3,9 @@
 //! `cargo test -r -p cadrs_kernel --test kernel <file>::`.
 
 mod meta_common;
-mod smlib_common;
 mod springrep_port;
 
+mod affine_maps;
 mod analytic_blocks;
 mod ball_pass;
 mod basics;
@@ -47,26 +47,6 @@ mod publish;
 mod scratch_dump_replay;
 mod shell_crossing_walls;
 mod small_models;
-mod smlib_booleans;
-mod smlib_brep_import;
-mod smlib_cci;
-mod smlib_fillets;
-mod smlib_local_ops;
-mod smlib_offset;
-mod smlib_oracle;
-mod smlib_poly_booleans;
-mod smlib_primitives;
-mod smlib_python;
-mod smlib_section;
-mod smlib_silhouette;
-mod smlib_sm_api;
-mod smlib_ssi_advanced;
-mod smlib_ssi_analytic;
-mod smlib_stitch;
-mod smlib_surfaces;
-mod smlib_sweeps;
-mod smlib_tessellation;
-mod smlib_trimmed_surfaces;
 mod springrep_blends;
 mod springrep_booleans;
 mod springrep_classify;
@@ -101,6 +81,7 @@ mod swept_cut_corpus;
 mod swept_exact;
 mod tess_quality;
 mod thicken_parity;
+mod tolerance_literals;
 mod usd_brep_files;
 mod validity;
 mod variable_fillet;

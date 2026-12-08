@@ -163,8 +163,7 @@ fn rounded_offset_of_a_cylinder() {
     close(volume(&k, out), want, 1e-9);
 }
 
-/// An L-shaped block (a 10 × 10 square less its 5 × 5 corner, 8 tall) inset by 1, rounded
-/// (SMLib's inset, `SetExtendConvexEdges(FALSE)`):
+/// An L-shaped block (a 10 × 10 square less its 5 × 5 corner, 8 tall) inset by 1, rounded:
 /// the faces move in by 1 and the concave edge, which every point within 1 of keeps away,
 /// becomes a quarter round of radius 1 about it: the sharp inset plus the square corner less
 /// the quarter disc, (1 − π/4), over the inset height 6.
@@ -246,7 +245,7 @@ fn rounded_inset_keeps_a_face() {
     );
 }
 
-/// An outward shell with sharp corners (SMLib's `bExtendCorners`): the open bottom stays where
+/// An outward shell with sharp corners: the open bottom stays where
 /// it was, the other faces move out by 4 and meet where they cross: (108 · 68 · 44) − the body.
 #[test]
 fn outward_shell_with_sharp_corners() {
@@ -364,7 +363,7 @@ fn rounded_shell_of_a_cube_with_a_lip() {
 
 /// A cube's top replaced by a cylinder across it whose axis lies above the top: the side
 /// planes cut the cylinder twice, and the domain (the upper half) picks the arcs. The result
-/// is the 10 × 10 × 12 block under a half round of radius 5 (SMLib's local operation 3).
+/// is the 10 × 10 × 12 block under a half round of radius 5.
 #[test]
 fn replace_face_takes_the_arc_in_the_domain() {
     let mut k = NativeKernel::new();
@@ -546,106 +545,6 @@ fn draft_moves_a_seam_out_of_a_hole() {
     holes_inside(k.get(r).unwrap()).unwrap();
 }
 
-/// The loop of face `fi` of SMLib's off_extrusion (its end faces: two B-splines, an arc and a
-/// line) as a wire offset takes it: each edge in the loop's direction, a reversed one as a
-/// decreasing parameter range, in the face's plane (or as it is in space).
-fn extrusion_loop(
-    fi: usize,
-    in_plane: bool,
-) -> Vec<(cadrs_kernel::native::curve::Curve, f64, f64)> {
-    extrusion_loop_n(fi, 0, in_plane)
-}
-
-/// [`extrusion_loop`] of the face's loop `li`.
-fn extrusion_loop_n(
-    fi: usize,
-    li: usize,
-    in_plane: bool,
-) -> Vec<(cadrs_kernel::native::curve::Curve, f64, f64)> {
-    use cadrs_kernel::native::math::Affine;
-    let bytes = std::fs::read(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/data/smlib/offset/off_extrusion.smb"
-    ))
-    .unwrap();
-    let b = cadrs_kernel::native::smb::read_brep(&bytes).unwrap().body;
-    let f = &b.faces[fi];
-    let Surface::Plane { f: fr } = &f.surf else {
-        panic!("face {fi} isn't planar")
-    };
-    let fr = Frame::from_z(fr.o, fr.x.cross(&fr.y));
-    let m = nalgebra::Matrix3::from_rows(&[fr.x.transpose(), fr.y.transpose(), fr.z.transpose()]);
-    let to_plane = Affine {
-        m,
-        t: -(m * fr.o.coords),
-    };
-    f.loops[li]
-        .iter()
-        .map(|c| {
-            let e = &b.edges[c.edge];
-            let curve = if in_plane {
-                e.curve.transformed(&to_plane)
-            } else {
-                e.curve.clone()
-            };
-            if c.fwd {
-                (curve, e.t[0], e.t[1])
-            } else {
-                (curve, e.t[1], e.t[0])
-            }
-        })
-        .collect()
-}
-
-/// The planar wire offset of off_extrusion's end loop with its reversed edges given as
-/// decreasing parameter ranges: offset outward and inward (it panicked in a closest-point
-/// search over a backwards range). A side face's loop, square to the plane z = 0 the offset
-/// works in, flattens to edges of no length: an error, not a panic.
-#[test]
-fn wire_offset_takes_reversed_edges() {
-    use cadrs_kernel::native::curve::Curve;
-    use cadrs_kernel::native::offset::wire::offset_wire;
-    let wire = extrusion_loop(0, true);
-    assert!(
-        wire.iter().any(|e| matches!(e.0, Curve::Nurbs(_))) && wire.iter().any(|e| e.1 > e.2),
-        "a spline and a reversed edge"
-    );
-    for d in [0.3, -0.3, 1.0] {
-        let loops = offset_wire(&wire, d).unwrap_or_else(|e| panic!("offset by {d}: {e:?}"));
-        assert_eq!(loops.len(), 1, "offset by {d}");
-    }
-    // Faces 3 and up are the extrusion's flat sides.
-    assert!(offset_wire(&extrusion_loop(3, false), 0.3).is_err());
-}
-
-/// Offsets of off_extrusion's end loop past the radius of its concave B-spline (about 1.1):
-/// that edge's offset folds into a swallowtail, whose two cuts meet at one point. They stayed
-/// two cuts (they were merged as one, and the loop came out empty from 1.8 to 2.3 outward): one
-/// loop at every distance, its area growing with the distance.
-#[test]
-fn wire_offset_trims_a_swallowtail() {
-    use cadrs_kernel::native::offset::wire::offset_wire;
-    let wire = extrusion_loop(0, true);
-    let area = |d: f64| -> f64 {
-        let loops = offset_wire(&wire, d).unwrap_or_else(|e| panic!("offset by {d}: {e:?}"));
-        assert_eq!(loops.len(), 1, "offset by {d}");
-        let mut a = 0.0;
-        for p in &loops[0] {
-            for k in 0..200 {
-                let (x, y) = (
-                    p.c.point(p.t0 + (p.t1 - p.t0) * k as f64 / 200.0),
-                    p.c.point(p.t0 + (p.t1 - p.t0) * (k + 1) as f64 / 200.0),
-                );
-                a += 0.5 * (x.x * y.y - y.x * x.y);
-            }
-        }
-        a.abs()
-    };
-    let ds = [-3.0, -2.5, -2.0, -1.5, 1.5, 1.8, 2.0, 2.2, 2.3, 2.5];
-    let areas: Vec<f64> = ds.iter().map(|&d| area(d)).collect();
-    assert!(areas.windows(2).all(|w| w[0] < w[1]), "{areas:?}");
-}
-
 /// OCCT bug 26233: a whole sphere's face thickened by 10 outward: the solid between radii 100
 /// and 110, its outer sphere one shell and the inner one a void (the face has no boundary to
 /// join them across).
@@ -666,94 +565,6 @@ fn thickened_sphere_face_has_a_void() {
         volume(&k, r),
         4.0 / 3.0 * PI * (110f64.powi(3) - 100f64.powi(3)),
         1e-6,
-    );
-}
-
-/// The slab of a B-spline face closing to a cone-like apex (SMLib's boolean_trees_result, face
-/// 11: its normals at the apex turn round a cone about −y): the apex offsets to a closed curve,
-/// the offset face's edge there, with the fan of normals between it and the apex a side. The
-/// slab left the point out, and the offset face's loop didn't close.
-#[test]
-fn slab_of_a_face_with_a_cone_like_apex() {
-    use cadrs_kernel::native::topo::CheckLevel;
-    let bytes = std::fs::read(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/data/smlib/offset/boolean_trees_result.smb"
-    ))
-    .unwrap();
-    let b = cadrs_kernel::native::smb::read_brep(&bytes).unwrap().body;
-    let fi = 11;
-    let apex = cadrs_kernel::native::math::P3::new(12.0, -8.0, 0.0);
-    assert!(
-        b.faces[fi]
-            .loops
-            .iter()
-            .flatten()
-            .any(|c| b.edges[c.edge].degenerate
-                && (b.verts[b.edges[c.edge].v[0]].p - apex).norm() < 1e-9),
-        "face {fi} has no pole at the apex"
-    );
-    let slab = cadrs_kernel::native::offset::slab::face_slab(&b, fi, 0.3).unwrap();
-    assert_eq!(slab.check_with(CheckLevel::Full), Vec::<String>::new());
-    // The fan: a closed edge 0.3 from the apex all round.
-    let fan = slab.edges.iter().any(|e| {
-        !e.degenerate
-            && e.v[0] == e.v[1]
-            && (0..8).all(|i| {
-                ((e.point(e.t[0] + (e.t[1] - e.t[0]) * i as f64 / 8.0) - apex).norm() - 0.3).abs()
-                    < 1e-6
-            })
-    });
-    assert!(fan, "no offset curve round the apex");
-}
-
-/// The inward slab of OffsetBoxSphOnCorner's corner spline (a sphere of radius about 37.3 as a
-/// B-spline closed in v, poles at u = 0 and 1, its loop running round the pole at u = 1 along
-/// its seam): the seam's offset is the offset surface's own seam, so the offset face's loop goes
-/// round that pole too, and its area is the face's scaled by ((R − t)/R)². A fitted seam strayed
-/// off the offset surface's seam near the pole, and the offset face left out the ring round it.
-#[test]
-fn slab_of_a_face_round_a_pole_along_its_seam() {
-    use cadrs_kernel::native::mass;
-    use cadrs_kernel::native::topo::CheckLevel;
-    let bytes = std::fs::read(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/data/smlib/offset/OffsetBoxSphOnCorner.smb"
-    ))
-    .unwrap();
-    let b = cadrs_kernel::native::smb::read_brep(&bytes).unwrap().body;
-    let fi = 10;
-    // The sphere (read as one, or as the B-spline: its poles at u = 0 and 1 a diameter apart).
-    let r = match &b.faces[fi].surf {
-        Surface::Sphere { r, .. } => *r,
-        s => {
-            let (p0, p1) = (s.eval(0.0, 0.3), s.eval(1.0, 0.3));
-            let (c, r) = (p0 + (p1 - p0) * 0.5, (p1 - p0).norm() * 0.5);
-            assert!(
-                (0..=8).all(
-                    |i| ((s.eval(0.1 * i as f64 + 0.05, 0.37) - c).norm() - r).abs() < 1e-6 * r
-                ),
-                "not a sphere"
-            );
-            r
-        }
-    };
-    let t = 2.54;
-    let slab = cadrs_kernel::native::offset::slab::face_slab(&b, fi, -t).unwrap();
-    assert_eq!(slab.check_with(CheckLevel::Full), Vec::<String>::new());
-    let want = mass::face_area(&b, fi).0 * ((r - t) / r).powi(2);
-    let got = (0..slab.faces.len())
-        .map(|f| mass::face_area(&slab, f).0)
-        .fold(f64::NAN, |best, a| {
-            if (a - want).abs() < (best - want).abs() || best.is_nan() {
-                a
-            } else {
-                best
-            }
-        });
-    assert!(
-        (got - want).abs() < 1e-4 * want,
-        "offset face {got}, want {want}"
     );
 }
 
@@ -875,54 +686,6 @@ fn names_survive_offsets_and_shells() {
         .unwrap();
     let top_name = names.faces[top.0 as usize];
     check(&k, &shelled, 0, 0, true, Some(top_name));
-}
-
-/// SMLib's offset demo 6, checked against the exact erosion (SMLib's own volume is its
-/// approximation): off_extrusion (a profile 10 deep: an outer loop of B-splines, an arc and a
-/// line, a square hole and a round one) inset 0.3 with its end face 0 kept is the profile eroded
-/// by 0.3, 9.7 deep. The eroded section from the 2D offsets of its loops (the outer one in, the
-/// holes out), × 9.7, is the volume to the inset spline's fit.
-#[test]
-fn rounded_inset_of_an_extrusion_is_its_eroded_profile() {
-    use cadrs_kernel::native::offset::wire::offset_wire;
-    let bytes = std::fs::read(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/data/smlib/offset/off_extrusion.smb"
-    ))
-    .unwrap();
-    let b = cadrs_kernel::native::smb::read_brep(&bytes).unwrap().body;
-    let area = |loops: &[Vec<cadrs_kernel::native::offset::wire::Piece2>]| -> f64 {
-        let mut a = 0.0;
-        for p in loops.iter().flatten() {
-            for k in 0..400 {
-                let (x, y) = (
-                    p.c.point(p.t0 + (p.t1 - p.t0) * k as f64 / 400.0),
-                    p.c.point(p.t0 + (p.t1 - p.t0) * (k + 1) as f64 / 400.0),
-                );
-                a += 0.5 * (x.x * y.y - y.x * x.y);
-            }
-        }
-        a.abs()
-    };
-    let n = b.faces[0].loops.len();
-    assert_eq!(n, 3);
-    let section = area(&offset_wire(&extrusion_loop_n(0, 0, true), -0.3).unwrap())
-        - (1..n)
-            .map(|li| area(&offset_wire(&extrusion_loop_n(0, li, true), 0.3).unwrap()))
-            .sum::<f64>();
-    let mut k = NativeKernel::new();
-    let id = k.insert(b);
-    let out = one(k
-        .offset(
-            id,
-            &OffsetSpec {
-                distance: -0.3,
-                faces: vec![(FaceId(0), 0.0)],
-                sharp: false,
-            },
-        )
-        .unwrap());
-    close(volume(&k, out), section * 9.7, 1e-5);
 }
 
 /// OCCT's offset multi C5: a 10 × 1 plate with two fins (x 2–3 and 7–8, up to z = 7, their

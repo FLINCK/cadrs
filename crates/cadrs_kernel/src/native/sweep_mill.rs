@@ -18,6 +18,7 @@ use super::math::*;
 use super::surface::Surface;
 use super::sweep_pipe::fit_patch;
 use super::sweep_tube::Motion;
+use super::tol;
 use super::topo::Body;
 use crate::*;
 use std::f64::consts::{PI, TAU};
@@ -60,15 +61,15 @@ impl Mill {
             return None;
         };
         let (o, z, r1, rc) = torus;
-        let near = 1e-9 * (1.0 + r1);
+        let near = tol::REL * (1.0 + r1);
         let along = |x: &P3| (x - o).dot(&z);
         let off = |x: &P3| ((x - o) - z * along(x)).norm();
         if !(rc < r1)
             || (cyl.2 - (r1 + rc)).abs() > near
-            || cyl.1.cross(&z).norm() > 1e-9
+            || cyl.1.cross(&z).norm() > tol::ANGULAR
             || off(&cyl.0) > near
-            || p.2.cross(&z).norm() > 1e-9
-            || q.2.cross(&z).norm() > 1e-9
+            || p.2.cross(&z).norm() > tol::ANGULAR
+            || q.2.cross(&z).norm() > tol::ANGULAR
         {
             return None;
         }
@@ -150,8 +151,8 @@ impl Swept<'_> {
         let m = &self.mill;
         let p = m.c + m.a * h;
         let w = self.speed(j, &p);
-        let w =
-            (w - m.a * w.dot(&m.a)).try_normalize(1e-9 * self.speed(j, &p).norm().max(1e-300))?;
+        let w = (w - m.a * w.dot(&m.a))
+            .try_normalize(tol::REL * self.speed(j, &p).norm().max(tol::TINY))?;
         Some((p, w, m.a.cross(&w)))
     }
 
@@ -227,7 +228,7 @@ impl Swept<'_> {
             let (mut c, mut d) = (b - g * (b - a), a + g * (b - a));
             let (mut fc, mut fd) = (f(c), f(d));
             for _ in 0..48 {
-                if b - a <= 1e-9 {
+                if b - a <= tol::ROUNDOFF {
                     break;
                 }
                 if fc < fd {
@@ -295,8 +296,10 @@ pub(crate) fn mill(k: &mut NativeKernel, b: &Body, motion: &Motion) -> Option<Re
             }
         }
     }
+    // How far inside the swept volume a point of a sheet is taken as cut away.
     let delta = 1e-11 * size;
-    let fit_tol = 1e-7 * size;
+    // How closely a sheet's patch follows the swept surface.
+    let fit_tol = tol::REL_CONFUSION * size;
     // The sheets: whole on the boundary (a mill that sweeps back over its own sheets is not
     // taken yet).
     let sheets = [
@@ -309,7 +312,7 @@ pub(crate) fn mill(k: &mut NativeKernel, b: &Body, motion: &Motion) -> Option<Re
         (0..=96).all(|i| {
             (0..=8).all(|jj| {
                 let x = sw.point(sheet, i as f64 / 96.0, s0 + (s1 - s0) * jj as f64 / 8.0);
-                sw.least(&x) >= -1e-9 * size
+                sw.least(&x) >= -tol::REL * size
             })
         })
     });
@@ -459,8 +462,16 @@ pub(crate) fn mill(k: &mut NativeKernel, b: &Body, motion: &Motion) -> Option<Re
                 let pieces = if cuts.is_empty() {
                     vec![f]
                 } else {
-                    match super::sweep_moving::cut_face(&f, 0, cuts, &pos, size, 1e-7 * size, None)
-                    {
+                    // A cut's end within a ten-millionth of the size is on the boundary.
+                    match super::sweep_moving::cut_face(
+                        &f,
+                        0,
+                        cuts,
+                        &pos,
+                        size,
+                        tol::REL_CONFUSION * size,
+                        None,
+                    ) {
                         Ok(ps) => ps,
                         Err(why) => {
                             return refused(format!("its own faces along the contact: {why}"));

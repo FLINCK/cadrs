@@ -105,7 +105,7 @@ fn parity_orientation_with(shell: &Body, kept: &[super::classify::KeptPolygons])
                     let (a, b) = (l[k], l[(k + 1) % l.len()]);
                     let (a, b) = (P2::new(a.x * mu, a.y * mv), P2::new(b.x * mu, b.y * mv));
                     let ab = b - a;
-                    (a, ab, ab.norm_squared().max(1e-300))
+                    (a, ab, ab.norm_squared().max(tol::TINY))
                 })
             })
             .collect();
@@ -161,6 +161,7 @@ fn parity_orientation_with(shell: &Body, kept: &[super::classify::KeptPolygons])
         }
         let out = normal.normalize() * twice.signum();
         let p = f.surf.eval(uv.x, uv.y);
+        // A probe a part in 10⁴ of the size off the face, within the room the loop leaves.
         let eps = (1e-4 * size).min(0.1 * room);
         if !(eps > tol::REL * size) {
             continue;
@@ -749,7 +750,7 @@ impl Body {
         let k = m.scale();
         // (Tolerances are lengths: scaled with the body, never below the least.)
         let scaled_tol = |t: f64| {
-            if (k - 1.0).abs() > 1e-15 && k > 0.0 && k.is_finite() {
+            if (k - 1.0).abs() > tol::STALL && k > 0.0 && k.is_finite() {
                 (t * k).max(TOL_MIN)
             } else {
                 t
@@ -773,13 +774,13 @@ impl Body {
             }
         };
         let mut lengthened = vec![false; b.edges.len()];
-        if (k - 1.0).abs() > 1e-15 && k > 0.0 && k.is_finite() {
+        if (k - 1.0).abs() > tol::STALL && k > 0.0 && k.is_finite() {
             let uses = self.edge_faces();
             for (ei, e) in self.edges.iter().enumerate() {
                 let Curve::Line { d, .. } = &e.curve else {
                     continue;
                 };
-                if e.degenerate || (d.norm() - 1.0).abs() > 1e-9 {
+                if e.degenerate || (d.norm() - 1.0).abs() > tol::ROUNDOFF {
                     continue;
                 }
                 let all = uses.get(ei).is_none_or(|fs| {
@@ -819,7 +820,7 @@ impl Body {
         let mirror = m.det() < 0.0;
         for f in &mut b.faces {
             // Lengths in the surface's parameters scale with the body.
-            if (k - 1.0).abs() > 1e-15 {
+            if (k - 1.0).abs() > tol::STALL {
                 let uv = match f.surf {
                     Surface::Plane { .. } => Some(V3::new(k, k, 1.0)),
                     Surface::Cylinder { .. } | Surface::Cone { .. } => Some(V3::new(1.0, k, 1.0)),
@@ -1964,7 +1965,7 @@ impl Body {
         // face metres across flattened to microns is tens of thousands of points a loop); each
         // point carries how far its segment strays.
         let size = ((ubox.1 - ubox.0) * su).hypot((vbox.1 - vbox.0) * sv);
-        let flat = (0.5 * super::tol::LOOP_GAP).max(1e-7 * size);
+        let flat = (0.5 * super::tol::LOOP_GAP).max(super::tol::REL_CONFUSION * size);
         let rings: Vec<Ring> = f
             .loops
             .iter()
@@ -2423,6 +2424,7 @@ fn uv_scale(surf: &Surface, u: (f64, f64), v: (f64, f64)) -> (f64, f64) {
     ) {
         return surf.metric();
     }
+    // Difference steps of a part in 10⁴ of the box.
     let (hu, hv) = (
         ((u.1 - u.0) * 1e-4).max(tol::ROUNDOFF),
         ((v.1 - v.0) * 1e-4).max(tol::ROUNDOFF),
@@ -2618,7 +2620,7 @@ fn flatten(pc: &Curve, t0: f64, t1: f64, scale: (f64, f64), flat: f64, tol: f64,
     // A circle scaled alike both ways: even steps of the angle whose sagitta is `flat`
     // (the split below comes to the same points, four evaluations a split).
     if let Curve::Circle { r: rc, .. } = pc
-        && (scale.0 - scale.1).abs() <= 1e-12 * scale.0.abs().max(scale.1.abs())
+        && (scale.0 - scale.1).abs() <= tol::REL_FINE * scale.0.abs().max(scale.1.abs())
     {
         let big = rc * scale.0.abs();
         if big > flat {
@@ -3873,7 +3875,7 @@ mod kind_tests {
                 k.mass_properties(id).unwrap().volume
             );
         }
-        // A skew axis (SMLib sweep 31's kind): valid, and volume θ ∫ (z × r)·n dA.
+        // A skew axis: valid, and volume θ ∫ (z × r)·n dA.
         let skew = Axis {
             origin: Point3::new(4.0, 2.0, -3.0),
             dir: Unit::new_normalize(Vector3::new(-2.0, 5.0, 1.0)),

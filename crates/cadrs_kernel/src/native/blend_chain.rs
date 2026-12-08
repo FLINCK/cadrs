@@ -66,7 +66,8 @@ impl Chain<'_> {
         super::classify::periodic_candidates(&f.surf, u, v, &ps)
             .into_iter()
             .any(|uv| {
-                super::classify::in_face(&ps, &f.surf, uv, 1e-7) != super::classify::InFace::Outside
+                super::classify::in_face(&ps, &f.surf, uv, tol::CONFUSION)
+                    != super::classify::InFace::Outside
             })
     }
 
@@ -111,7 +112,8 @@ impl Chain<'_> {
                 (x, step)
             };
             let d = x - q;
-            if d.norm() > 1e-15 {
+            // A shorter step (mm) has no direction worth taking.
+            if d.norm() > tol::STALL {
                 dir = d.normalize();
             }
             q = x;
@@ -446,7 +448,7 @@ pub fn chain_tool(
     // rails stay on their faces within the boolean's tolerance. A cubic through sections a
     // chord c apart that turn by θ errs by about c·θ³/384: kept under 1e-7. Steps grow by 1.5
     // where the turn is well inside that, up to 1.5.
-    const RAIL_TOL: f64 = 1e-7;
+    const RAIL_TOL: f64 = tol::CONFUSION;
     let (max_step, min_step): (f64, f64) = (1.5, 1e-3);
     // The chain's vertices and its two ends (where the extensions start) are stations.
     let mut breaks: Vec<f64> = starts

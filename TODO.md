@@ -45,22 +45,15 @@ Differences without errors, still to check:
 ### Kernel correctness (independent review 4, 7.45/10 at `b589424`)
 
 - [ ] Fillets and blends:
-  - SMLib fillets: 43/100 pass (the sheet inputs' results compared as sheets, on their area);
-    group A, the tangent-chain cases whose face pair changes at a vertex (10 cases: 116, 226,
-    231, 234, 237, 401, 410, 411, 412, 421), each stops on another limit past the junction (a
-    fillet larger than the round it runs over, a rail running off a face, a crease of 1° taken as
-    tangent); groups E, G and C are still open;
-  - fillets take about 1.2× OCCT's time on smlib_fillets.
+  - the fillets that still fail (tangent chains whose face pair changes at a vertex,
+    a rail running off a face) want cases in our own B-rep suite;
 - [ ] Booleans: a boolean checks that its result's faces don't cross, and fails where they do and
   no retry betters it (`CADRS_BOOL_LENIENT=1` returns the result flagged instead, counted by
   `take_invalid_results`). Three booleans returned a flagged result and so fail now:
   volumemaker_f5, shape_type_a_a1 and nightlight's Boolean 7.
-- [ ] Offsets: smlib_offset has 4 known failures (offset_04, 05, 07, 08).
-- [ ] Remaining known failures: `tools/smlib_known_failures/` (the SMLib ssi suites and a few
-  others).
 - [ ] The BRep-text reader: 5 dataset files the reference reads; CFI_5_b12fgg.rle edge count.
 - [ ] STEP/IGES: 52 of the 389 dataset files don't read clean (`tests/exchange_corpus.rs`).
-- [ ] Fillet speed: 1.17× the reference on smlib_fillet (CPU times, each
+- [ ] Fillet speed: 1.17× the reference on the last fillet benchmark (CPU times, each
   case run by both in turn: the shared machine's load moves either side alone by tens of
   percent); the goal is at or below it. The result's check is about 40% of a local fillet's time.
 

@@ -19,6 +19,13 @@ use super::tol;
 use super::topo::{Body, co_range};
 use crate::*;
 
+/// The deflection (mm) of the polygons sampled off a profile's pieces.
+const PROFILE_DEFL: f64 = 1e-3;
+
+/// The share of a turn an almost-whole revolve (up to the next part, or conforming) stops
+/// short of.
+const SHORT_OF_TURN: f64 = 1e-4;
+
 /// A body with the origins of each face.
 #[derive(Debug, Clone)]
 pub struct Tagged {
@@ -344,7 +351,7 @@ fn resolve(
             for &b in &spec.scene {
                 let mut hit = false;
                 for p in pts.iter().step_by((pts.len() / 64).max(1)) {
-                    if k.ray_hits(b, *p, dir)?.iter().any(|h| h.t > 1e-7) {
+                    if k.ray_hits(b, *p, dir)?.iter().any(|h| h.t > tol::CONFUSION) {
                         hit = true;
                         break;
                     }
@@ -443,10 +450,10 @@ fn region_under<'a>(
         .iter()
         .map(|f| {
             (
-                profile::loop_polygon(&f.outer, 1e-3),
+                profile::loop_polygon(&f.outer, PROFILE_DEFL),
                 f.holes
                     .iter()
-                    .map(|h| profile::loop_polygon(h, 1e-3))
+                    .map(|h| profile::loop_polygon(h, PROFILE_DEFL))
                     .collect(),
                 f.regions.first().copied().unwrap_or(0),
             )
@@ -502,8 +509,12 @@ fn piece(
         }
         Reach::Plane { point, normal, far } => {
             let pts = profile_points(faces, &super::build::plane_map(plane, &dir, start));
-            let above = pts.iter().any(|p| (p - point).dot(&normal) > 1e-7);
-            let below = pts.iter().any(|p| (p - point).dot(&normal) < -1e-7);
+            let above = pts
+                .iter()
+                .any(|p| (p - point).dot(&normal) > tol::CONFUSION);
+            let below = pts
+                .iter()
+                .any(|p| (p - point).dot(&normal) < -tol::CONFUSION);
             let side = match (above, below) {
                 (true, false) => 1.0,
                 (false, true) => -1.0,
@@ -782,6 +793,7 @@ fn sweep_united(
         .iter()
         .map(|f| {
             let mut bb = Bbox::empty();
+            // A coarse polygon (mm): the boxes only tell which faces may overlap.
             for q in profile::loop_polygon(&f.outer, 1e-2) {
                 bb.add(&P3::new(q.x, q.y, 0.0));
             }
@@ -926,7 +938,7 @@ pub fn revolve_frame(
     let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
     let mut add = |pieces: &[Piece]| {
         for p in pieces {
-            for q in p.sample(1e-3) {
+            for q in p.sample(PROFILE_DEFL) {
                 let w = m.point(&P3::new(q.x, q.y, 0.0));
                 let d = (w - axis.origin).dot(&x);
                 lo = lo.min(d);
@@ -1030,9 +1042,16 @@ pub fn revolve_with(
                     &faces,
                     &super::build::plane_map(&profile.plane, &V3::zeros(), 0.0),
                 );
-                let sweep_all =
-                    sweep::sweep_full(&faces, &[], &kind, 0.0, TAU * (1.0 - 1e-4), false, true)?
-                        .body;
+                let sweep_all = sweep::sweep_full(
+                    &faces,
+                    &[],
+                    &kind,
+                    0.0,
+                    TAU * (1.0 - SHORT_OF_TURN),
+                    false,
+                    true,
+                )?
+                .body;
                 let _ = pts;
                 let mut ahead = Vec::new();
                 for &b in &spec.scene {
@@ -1077,7 +1096,7 @@ pub fn revolve_with(
                 let (a0, a1) = if a1 >= a0 { (a0, a1) } else { (a1, a0) };
                 (a0, a1, false, None)
             }
-            End::Conform(b, off) => (a0, TAU * (1.0 - 1e-4) + a0, false, Some((b, off))),
+            End::Conform(b, off) => (a0, TAU * (1.0 - SHORT_OF_TURN) + a0, false, Some((b, off))),
         }
     };
     if s1 - s0 > TAU + tol::ANGULAR {
@@ -1194,7 +1213,7 @@ fn axis_off_plane(profile: &Profile, axis: &Axis) -> bool {
         || (axis.origin - profile.plane.origin).dot(&n).abs() > tol::point()
 }
 
-/// A revolve about an axis off the sketch plane (SMLib's rotational sweep of a face about any
+/// A revolve about an axis off the sketch plane (a rotational sweep of a face about any
 /// axis, [`sweep::Turn`]): angle ends only (an angle, symmetric, a second angle, or a whole
 /// turn). Every point of the profile must leave the plane the same way: the profile lies on one
 /// side of the plane through the axis along the plane's normal.
@@ -1222,7 +1241,7 @@ fn revolve_off_plane(
     {
         for p in l {
             pts.extend(
-                p.sample(1e-3)
+                p.sample(PROFILE_DEFL)
                     .into_iter()
                     .map(|q| m.point(&P3::new(q.x, q.y, 0.0))),
             );

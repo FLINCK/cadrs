@@ -1,7 +1,7 @@
 //! B-splines that are exactly simple geometry, recognised so the exact algorithms (analytic
 //! intersections, blend sections, offsets) apply to them: curves that are lines or circular
 //! arcs, surfaces that are planes, cylinders, cones, spheres or tori. Files from systems that write
-//! everything as NURBS (SMLib's, many STEP exporters') then model like native geometry.
+//! everything as NURBS (many STEP exporters') then model like native geometry.
 //!
 //! Each test samples the B-spline on a grid and accepts the candidate only when every sample
 //! lies on it within `1e-7` of the shape's size (rational B-splines represent these shapes
@@ -13,7 +13,8 @@ use super::nurbs::{NurbsCurve, NurbsSurface, dehom};
 use super::surface::Surface;
 use super::tol;
 
-const REL: f64 = 1e-7;
+/// How far a sample may lie off a candidate: a fraction of its size, or of a unit vector.
+const REL: f64 = tol::REL_CONFUSION;
 
 /// The line or circle a B-spline curve is (over its whole range), if it is one.
 pub fn curve(n: &NurbsCurve) -> Option<Curve> {
@@ -70,7 +71,11 @@ fn circle3(a: &P3, b: &P3, c: &P3) -> Option<(P3, V3, f64)> {
     let (u, v) = (b - a, c - a);
     let w = u.cross(&v);
     let ww = w.norm_squared();
-    if ww < 1e-24 * (u.norm_squared() * v.norm_squared()).max(tol::TINY) {
+    if ww
+        < tol::ANGULAR_FINE
+            * tol::ANGULAR_FINE
+            * (u.norm_squared() * v.norm_squared()).max(tol::TINY)
+    {
         return None;
     }
     let cc = a + (v * u.norm_squared() - u * v.norm_squared()).cross(&w) * (0.5 / ww);
@@ -205,7 +210,7 @@ fn torus(n: &NurbsSurface) -> Option<Surface> {
         let on_axis = |c: &P3| ((c - c0) - a * (c - c0).dot(&a)).norm() < tol;
         if !rings
             .iter()
-            .all(|(c, nn, _)| nn.cross(&a).norm() < 1e-7 && on_axis(c))
+            .all(|(c, nn, _)| nn.cross(&a).norm() < REL && on_axis(c))
         {
             continue;
         }
@@ -215,7 +220,7 @@ fn torus(n: &NurbsSurface) -> Option<Surface> {
         };
         // In a plane through the axis: its normal square to the axis, its centre's plane
         // holding the axis.
-        if mn.dot(&a).abs() > 1e-7 || (c0 - mc).dot(&mn).abs() > tol {
+        if mn.dot(&a).abs() > REL || (c0 - mc).dot(&mn).abs() > tol {
             continue;
         }
         let o = c0 + a * (mc - c0).dot(&a);
@@ -353,7 +358,7 @@ fn candidate(n: &NurbsSurface, poles: bool) -> Option<Surface> {
     }
     let a = ax / axn;
     let s = ev[3] / axn;
-    if nrms.iter().any(|(_, nn)| (nn.dot(&a) - s).abs() > 1e-7) {
+    if nrms.iter().any(|(_, nn)| (nn.dot(&a) - s).abs() > REL) {
         return None;
     }
     // The axis through the centres of two cross-sections (circles square to a).
@@ -490,12 +495,9 @@ mod tests {
     use super::*;
     use crate::native::nurbs::H;
 
-    /// A whole circle in five unequal rational pieces (as SMLib writes them) is a circle.
+    /// A whole circle in five unequal rational pieces (as some systems write them) is a circle.
     #[test]
-    #[allow(
-        clippy::approx_constant,
-        reason = "SMLib's weights, as written in its file"
-    )]
+    #[allow(clippy::approx_constant, reason = "the weights as a file gives them")]
     fn uneven_rational_circle_is_a_circle() {
         let w = [
             1.0,

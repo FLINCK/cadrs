@@ -130,6 +130,7 @@ fn circle3(a: &P3, b: &P3, c: &P3) -> Option<(P3, V3, f64)> {
     let (u, v) = (b - a, c - a);
     let w = u.cross(&v);
     let ww = w.norm_squared();
+    // (Collinear: no circle.)
     if ww < 1e-24 {
         return None;
     }
@@ -616,7 +617,7 @@ pub fn face_slab(b: &Body, fi: usize, d: f64) -> Result<Body> {
         let q = xb.body.verts[top].p;
         let size = (pts[n / 2] - q).norm();
         // A point after all (a smooth pole), or a fan that doesn't start at the offset vertex.
-        let tol = 1e-7 * (1.0 + d.abs());
+        let tol = tol::REL_CONFUSION * (1.0 + d.abs());
         if size < tol || (pts[0] - q).norm() > tol || (pts[n] - q).norm() > tol {
             continue;
         }
@@ -760,7 +761,7 @@ pub fn face_slab(b: &Body, fi: usize, d: f64) -> Result<Body> {
     // Tolerances to the gaps the fits leave (an offset surface's fit against the offset
     // vertices and curves), as a full check measures them.
     let size = body.bbox().diagonal();
-    body.fit_tolerances_searched(1e-5 * (1.0 + size));
+    body.fit_tolerances_searched(tol::fit_cap(size));
     if crate::native::env_flag!("CADRS_SLAB_DEBUG") {
         eprintln!(
             "slab of face {fi} ({:?}) by {d}: {warnings:?}",
@@ -1229,7 +1230,7 @@ fn wedge_slab(
     let shell = xb.shell(ids, true);
     xb.solid(vec![shell]);
     let (mut body, warnings) = xb.finish();
-    body.fit_tolerances_searched(1e-5 * (1.0 + size));
+    body.fit_tolerances_searched(tol::fit_cap(size));
     if crate::native::env_flag!("CADRS_SLAB_DEBUG") {
         eprintln!(
             "wedge of face {fi} ({:?}) by {d}: {warnings:?}",

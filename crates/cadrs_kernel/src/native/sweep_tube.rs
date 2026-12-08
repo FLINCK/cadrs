@@ -30,6 +30,7 @@
 use super::curve::Curve;
 use super::kernel::NativeKernel;
 use super::math::*;
+use super::tol;
 use super::topo::Body;
 use crate::*;
 use nalgebra::Matrix3;
@@ -253,6 +254,12 @@ const STRIDE: usize = 8;
 /// hundredth of a radian off), and at the line itself by nothing that can be told.
 const LINE_BY: f64 = 0.02;
 
+/// How near (in ψ) a line of pinches a least of the core's sweep is on it.
+const ON_LINE: f64 = 1e-3;
+
+/// How far a chord between a cover curve's points may stray from it, in the face's parameters.
+const CHORD: f64 = 1e-6;
+
 /// A torus and its motion, with the samples of the motion its inside test uses.
 pub(crate) struct Tube<'a> {
     motion: &'a Motion<'a>,
@@ -335,7 +342,7 @@ impl<'a> Tube<'a> {
                 h2 += V2::new((2.0 * psi).cos(), (2.0 * psi).sin()) * s;
                 mean += s;
             }
-            let psi0 = if h1.norm() > 1e-6 * mean {
+            let psi0 = if h1.norm() > tol::REL_POINT * mean {
                 h1.y.atan2(h1.x)
             } else if h2.norm() > 1e-6 * mean {
                 0.5 * h2.y.atan2(h2.x)
@@ -437,7 +444,7 @@ impl<'a> Tube<'a> {
     /// [`Self::margin`] of a place of a patch, as [`Self::cover_in`] reads it: from an end's
     /// torus where it is, from any other instant beside it.
     fn margin_in(&self, patch: &Patch, w: P2, tau: f64) -> (f64, f64) {
-        if (0.0..=1e-9).contains(&tau) || (1.0 - 1e-9..=1.0).contains(&tau) {
+        if (0.0..=tol::REL).contains(&tau) || (1.0 - tol::REL..=1.0).contains(&tau) {
             self.margin(patch.0, w, tau)
         } else {
             self.margin(patch.0, self.inward(patch, w), tau)
@@ -466,7 +473,7 @@ impl<'a> Tube<'a> {
         // into the fold's zone runs on in it to the fold as it would.)
         let mut to = w;
         for (side, inside) in [(patch.3, 1.0), (patch.4, -1.0)] {
-            if self.line_by(side, 1e-9).is_none() || (w.y - side) * inside >= LINE_BY {
+            if self.line_by(side, tol::ANGULAR).is_none() || (w.y - side) * inside >= LINE_BY {
                 continue;
             }
             let at = |a: f64, psi: f64| {
@@ -477,7 +484,7 @@ impl<'a> Tube<'a> {
                 })
                 .p
             };
-            let h = 1e-6;
+            let h = tol::DIFF_STEP;
             let along = (at((w.x + h).min(1.0), side) - at((w.x - h).max(0.0), side))
                 / ((w.x + h).min(1.0) - (w.x - h).max(0.0));
             let across = (at(w.x, side + h) - at(w.x, side - h)) / (2.0 * h);
@@ -548,13 +555,17 @@ impl<'a> Tube<'a> {
                 }
             }
             let psi = wrap(0.5 * (lo + hi), 0.0, TAU);
-            let through = (0..=64).all(|i| size(i as f64 / 64.0, psi) <= 1e-9 * scale);
-            if through && !out.iter().any(|o| wrap(o - psi, -PI, TAU).abs() < 1e-6) {
+            let through = (0..=64).all(|i| size(i as f64 / 64.0, psi) <= tol::REL * scale);
+            if through
+                && !out
+                    .iter()
+                    .any(|o| wrap(o - psi, -PI, TAU).abs() < tol::ANGULAR_POINT)
+            {
                 out.push(psi);
             }
         }
         for l in &mut out {
-            if (*l - TAU).abs() < 1e-9 {
+            if (*l - TAU).abs() < tol::ANGULAR {
                 *l = 0.0;
             }
         }
@@ -1196,7 +1207,7 @@ impl<'a> Tube<'a> {
 
     /// The derivative of [`Self::across`] in (t, ψ).
     fn across_d(&self, t: f64, psi: f64) -> nalgebra::Matrix2<f64> {
-        let h = 1e-6;
+        let h = tol::DIFF_STEP;
         let dt = (self.across((t + h).min(1.0), psi) - self.across((t - h).max(0.0), psi))
             / ((t + h).min(1.0) - (t - h).max(0.0));
         let dp = (self.across(t, psi + h) - self.across(t, psi - h)) / (2.0 * h);
@@ -1216,13 +1227,14 @@ impl<'a> Tube<'a> {
                     .all(|a| [k + np - 1, k, k + 1].iter().all(|&b| at(a, b) >= v));
                 // (Not along a line of pinches: every place of one is a least, and none of them
                 // a pinch of its own.)
-                if !least || self.line_by(TAU * k as f64 / np as f64, 1e-3).is_some() {
+                if !least || self.line_by(TAU * k as f64 / np as f64, ON_LINE).is_some() {
                     continue;
                 }
                 let mut x = P2::new(i as f64 / nt as f64, TAU * k as f64 / np as f64);
                 let mut found = false;
                 for _ in 0..30 {
                     let w = self.across(x.x, x.y);
+                    // (Converged to rounding.)
                     if w.norm() < 1e-13 * (1.0 + v) {
                         found = true;
                         break;
@@ -1241,9 +1253,10 @@ impl<'a> Tube<'a> {
                 }
                 let x = P2::new(x.x, wrap(x.y, 0.0, TAU));
                 if found
-                    && !out
-                        .iter()
-                        .any(|o| (o.x - x.x).abs() < 1e-6 && wrap(o.y - x.y, -PI, TAU).abs() < 1e-6)
+                    && !out.iter().any(|o| {
+                        (o.x - x.x).abs() < tol::REL_POINT
+                            && wrap(o.y - x.y, -PI, TAU).abs() < tol::ANGULAR_POINT
+                    })
                 {
                     out.push(x);
                 }
@@ -1265,7 +1278,7 @@ impl<'a> Tube<'a> {
                 let v = at(i, k);
                 let least =
                     (i - 1..=i + 1).all(|a| [k + np - 1, k, k + 1].iter().all(|&b| at(a, b) >= v));
-                if !least || self.line_by(TAU * k as f64 / np as f64, 1e-3).is_some() {
+                if !least || self.line_by(TAU * k as f64 / np as f64, ON_LINE).is_some() {
                     continue;
                 }
                 let mut c = P2::new(i as f64 / nt as f64, TAU * k as f64 / np as f64);
@@ -1287,6 +1300,7 @@ impl<'a> Tube<'a> {
                     r *= 0.5;
                 }
                 let c = P2::new(c.x, wrap(c.y, 0.0, TAU));
+                // (A pinch already found within a thousandth of this one is that one.)
                 let near =
                     |o: &P2| (o.x - c.x).abs() < 1e-3 && wrap(o.y - c.y, -PI, TAU).abs() < 1e-3;
                 if !pinches.iter().any(near) && !out.iter().any(|o| near(&o.0)) {
@@ -1305,7 +1319,7 @@ impl<'a> Tube<'a> {
         let mut x = pn.c + pn.inv * want;
         for _ in 0..8 {
             let miss = self.across(x.x.clamp(0.0, 1.0), x.y) - want;
-            if miss.norm() <= 1e-14 * (1.0 + want.norm()) {
+            if miss.norm() <= tol::EXACT * (1.0 + want.norm()) {
                 break;
             }
             let Some(inv) = self.across_d(x.x.clamp(0.0, 1.0), x.y).try_inverse() else {
@@ -1435,10 +1449,10 @@ impl<'a> Tube<'a> {
         let q = j.r[0].tr_mul(&w) - self.c.coords;
         let h = q.dot(&self.z);
         let flat = q - self.z * h;
-        let Some(e) = flat.try_normalize(1e-300) else {
+        let Some(e) = flat.try_normalize(tol::TINY) else {
             return 0.0;
         };
-        let Some(u) = (q - e * self.big).try_normalize(1e-300) else {
+        let Some(u) = (q - e * self.big).try_normalize(tol::TINY) else {
             return 0.0;
         };
         u.dot(&(j.r[1].tr_mul(&w) - j.r[0].tr_mul(&j.d[1])))
@@ -1449,6 +1463,7 @@ impl<'a> Tube<'a> {
     fn foot(&self, t: f64, p: &P3) -> f64 {
         let g = |t: f64| self.rate(t, p);
         let t = t.clamp(0.0, 1.0);
+        // (The secant starts a ten-millionth of the motion off.)
         let (mut t0, mut t1) = (t, if t + 1e-7 <= 1.0 { t + 1e-7 } else { t - 1e-7 });
         let (mut g0, mut g1) = (g(t0), g(t1));
         for _ in 0..8 {
@@ -1464,7 +1479,7 @@ impl<'a> Tube<'a> {
             (t0, g0) = (t1, g1);
             t1 = t2;
             g1 = g(t1);
-            if (t1 - t0).abs() < 1e-15 {
+            if (t1 - t0).abs() < tol::STALL {
                 break;
             }
         }
@@ -1476,7 +1491,7 @@ impl<'a> Tube<'a> {
     /// as it sets out, or toward as it arrives.
     fn bare(&self, chart: usize, x: &P3) -> bool {
         // (On the join itself, to rounding, it is: the bare half's edge.)
-        let slack = 1e-10 * self.size;
+        let slack = tol::REL_TIGHT * self.size;
         if chart == START {
             self.rate(0.0, x) >= -slack
         } else {
@@ -1488,9 +1503,9 @@ impl<'a> Tube<'a> {
     /// search) is, if it is one: within a millionth of it, with the distance still falling
     /// toward it (a least inside the motion, however near its end, is a sheet's).
     fn at_end(&self, tau: f64, x: &P3) -> Option<usize> {
-        if tau <= 1e-6 && self.bare(START, x) {
+        if tau <= tol::REL_POINT && self.bare(START, x) {
             Some(START)
-        } else if tau >= 1.0 - 1e-6 && self.bare(END, x) {
+        } else if tau >= 1.0 - tol::REL_POINT && self.bare(END, x) {
             Some(END)
         } else {
             None
@@ -1588,14 +1603,14 @@ fn wide_band(
     let clear = |x: P2| -> bool {
         (0.03..=0.97).contains(&x.x)
             && singular.iter().all(|o| {
-                if (o - c).norm() < 1e-9 {
+                if (o - c).norm() < tol::ROUNDOFF {
                     return true;
                 }
                 let d = V2::new(o.x - x.x, wrap(o.y - x.y, -PI, TAU));
                 let keep = tube
                     .pinches
                     .iter()
-                    .find(|pn| (pn.c - o).norm() < 1e-9)
+                    .find(|pn| (pn.c - o).norm() < tol::ROUNDOFF)
                     .map_or(V2::new(2.0 * target, 0.2), |pn| {
                         pn.reach * (1.2 * PINCH_REACH)
                     });
@@ -1730,7 +1745,7 @@ fn prepare<'a>(
     if tube.lines.len() % 2 == 1
         || tube.lines.iter().any(|l| {
             let q = l / (0.5 * PI);
-            (q - q.round()).abs() > 1e-9
+            (q - q.round()).abs() > tol::ANGULAR
         })
     {
         return refused(format!(
@@ -1738,7 +1753,7 @@ fn prepare<'a>(
             tube.lines
         ));
     }
-    let on_line = |c: &P2| tube.line_by(c.y, 1e-3).is_some();
+    let on_line = |c: &P2| tube.line_by(c.y, ON_LINE).is_some();
     let grid = tube.across_grid();
     let mut pinches = tube.find_pinches(&grid);
     pinches.retain(|c| !on_line(c));
@@ -1850,7 +1865,7 @@ fn prepare<'a>(
             // And clear of every other pinch and near pinch, by half as much again.
             for o in &singular {
                 let d = V2::new(o.x - c.x, wrap(o.y - c.y, -PI, TAU));
-                if d.norm() > 1e-9 {
+                if d.norm() > tol::ROUNDOFF {
                     rho = rho.min((d.x.abs() / per.x).max(d.y.abs() / per.y) / (1.5 * PINCH_REACH));
                 }
             }
@@ -2362,7 +2377,7 @@ fn prepare<'a>(
                                         let mut add: Vec<(usize, (P3, P2))> = Vec::new();
                                         for i in 0..run.len() - 1 {
                                             let psi = 0.5 * (run[i].1.x + run[i + 1].1.x);
-                                            if (run[i + 1].1.x - run[i].1.x).abs() < 1e-9 {
+                                            if (run[i + 1].1.x - run[i].1.x).abs() < tol::ANGULAR {
                                                 continue;
                                             }
                                             let v = theta_at(psi, k).clamp(v0, v1);
@@ -2385,7 +2400,7 @@ fn prepare<'a>(
                                                 }
                                                 d(0.5 * (lo + hi))
                                             };
-                                            if off > 1e-10 * size {
+                                            if off > tol::REL_TIGHT * size {
                                                 add.push((i + 1, (x, P2::new(psi, v))));
                                             }
                                         }
@@ -2452,7 +2467,8 @@ fn prepare<'a>(
                         cuts,
                         &pos,
                         size,
-                        1e-7 * size,
+                        // (On the boundary within a ten-millionth of the size.)
+                        tol::REL_CONFUSION * size,
                         None,
                     ) {
                         Ok(ps) => ps,
@@ -2661,7 +2677,7 @@ fn torus_seamed(
                     for p in [g.pts[0], g.pts[g.pts.len() - 1]] {
                         for q in [h.pts[0], h.pts[h.pts.len() - 1]] {
                             let d = (p.0 - q.0).norm();
-                            if d > 1e-9 * size && d < 2e-6 * size {
+                            if d > tol::REL * size && d < 2e-6 * size {
                                 eprintln!(
                                     "  ends {d:.2e} apart: curve {i} of faces ({}, {}) at {:?} | {:?}, curve {j} of faces ({}, {}) at {:?} | {:?}; {:?}",
                                     g.a, g.b, p.1, p.2, h.a, h.b, q.1, q.2, p.0
@@ -3229,7 +3245,7 @@ fn tori_cross(
                 bx,
                 (24, 24),
                 None,
-                1e-6,
+                CHORD,
                 jump,
                 &|w: P2| first.eval(w.x, w.y),
                 pa.fit_tol,
@@ -3344,7 +3360,7 @@ fn fit_sheets(
                             psi: w.y,
                         })
                         .p;
-                    if (x - p.0).norm() > 1e-6 * prep.size {
+                    if (x - p.0).norm() > tol::REL_POINT * prep.size {
                         eprintln!(
                             "  curve of faces ({}, {}): point {k} of {} at {:?} is {:.2e} from its place ({:.6}, {:.6}) on sheet {}",
                             g.a,
@@ -3475,7 +3491,8 @@ fn sheet_faces(
 /// The instants (one of each motion) at which two tubes' tori lie one on the other: their
 /// core circles the same circle.
 fn shared_poses(a: &Tube, b: &Tube) -> Vec<(f64, f64)> {
-    if (a.big - b.big).abs() > 1e-12 * a.size || (a.r - b.r).abs() > 1e-12 * a.size {
+    if (a.big - b.big).abs() > tol::REL_FINE * a.size || (a.r - b.r).abs() > tol::REL_FINE * a.size
+    {
         return Vec::new();
     }
     let circle = |t: &Tube, at: f64| {
@@ -3521,10 +3538,11 @@ fn shared_poses(a: &Tube, b: &Tube) -> Vec<(f64, f64)> {
                 }
                 h *= 0.6;
             }
-            if best <= 1e-10 * a.size
-                && !out
-                    .iter()
-                    .any(|o| (o.0 - c.0).abs() < 1e-6 && (o.1 - c.1).abs() < 1e-6)
+            // (The tori lie one on the other to a ten-billionth of the size.)
+            if best <= tol::REL_TIGHT * a.size
+                && !out.iter().any(|o| {
+                    (o.0 - c.0).abs() < tol::REL_POINT && (o.1 - c.1).abs() < tol::REL_POINT
+                })
             {
                 out.push(c);
             }
@@ -3660,7 +3678,7 @@ fn trace(
             // motion's ends or into the next patch, and a corner sought there is none of
             // this patch's.)
             let within = |w: P2| {
-                (a0 - 1e-9..=a1 + 1e-9).contains(&w.x) && (p0 - 1e-9..=p1 + 1e-9).contains(&w.y)
+                (a0 - tol::ROUNDOFF..=a1 + tol::ROUNDOFF).contains(&w.x) && (p0 - tol::ROUNDOFF..=p1 + tol::ROUNDOFF).contains(&w.y)
             };
             let margin = |w: P2, tau: f64| match other {
                 _ if !within(w) => (f64::NAN, tau),
@@ -3698,7 +3716,7 @@ fn trace(
                 bx,
                 sh.grid,
                 Some(nodes.map_or(&sh.nodes[..], |n| &n[..])),
-                1e-6,
+                CHORD,
                 jump,
                 &point,
                 fit_tol,
@@ -3731,7 +3749,7 @@ fn trace(
                         let w = chain.pts[if last { n - 1 } else { 0 }].0;
                         let Some(side) = [p0, p1]
                             .into_iter()
-                            .find(|&s| (w.y - s).abs() < 1e-6 && tube.line_by(s, 1e-9).is_some())
+                            .find(|&s| (w.y - s).abs() < tol::ANGULAR_POINT && tube.line_by(s, tol::ANGULAR).is_some())
                         else {
                             continue;
                         };
@@ -3776,7 +3794,7 @@ fn trace(
                 // covers the far side without touching here (two boundaries a hair apart, by
                 // a corner) finds a place the point isn't at.)
                 let held = |f: &Faces, face: usize, uv: P2| {
-                    (f.point(face, uv) - x).norm() <= 1e-6 * this.size
+                    (f.point(face, uv) - x).norm() <= tol::REL_POINT * this.size
                 };
                 let (fb, uvb) = match other {
                     Some(o) if tau > OTHER - 0.5 => {
@@ -3958,7 +3976,7 @@ pub(super) fn drop_twins(
                             let (a, b) = (w[0].0, w[1].0);
                             let d = b - a;
                             let t =
-                                ((p - a).dot(&d) / d.norm_squared().max(1e-300)).clamp(0.0, 1.0);
+                                ((p - a).dot(&d) / d.norm_squared().max(tol::TINY)).clamp(0.0, 1.0);
                             (a + d * t - p).norm()
                         })
                         .fold(f64::INFINITY, f64::min)
@@ -4085,7 +4103,7 @@ impl Sheet {
 }
 
 /// How near a sheet its fitted surface keeps, in the measure of the body's size.
-const SHEET_FIT: f64 = 1e-7;
+const SHEET_FIT: f64 = tol::REL_CONFUSION;
 
 /// The degree of the B-splines fitted through a sheet's points.
 const PATCH_DEGREE: usize = 5;
@@ -4148,7 +4166,7 @@ fn spaced(x: &[f64], miss: &[f64], tol: f64) -> Vec<f64> {
     let mut along = vec![0.0];
     for m in miss {
         let grow =
-            (0.8 * (tol / m.max(1e-300)).powf(1.0 / (PATCH_DEGREE + 1) as f64)).clamp(1.0, 1.5);
+            (0.8 * (tol / m.max(tol::TINY)).powf(1.0 / (PATCH_DEGREE + 1) as f64)).clamp(1.0, 1.5);
         along.push(along.last().unwrap() + 1.0 / grow);
     }
     let total = *along.last().unwrap();
@@ -4408,8 +4426,8 @@ impl Faces<'_> {
     /// The (a, ψ) on sheet patch `i` of the sheets' place (a, ψ), when it holds it.
     fn on_sheet(&self, i: usize, a: f64, psi: f64) -> Option<P2> {
         let p = self.patches[i];
-        let v = wrap(psi, p.3 - 1e-9, TAU);
-        ((p.1 - 1e-9..=p.2 + 1e-9).contains(&a) && v <= p.4 + 1e-9)
+        let v = wrap(psi, p.3 - tol::ROUNDOFF, TAU);
+        ((p.1 - tol::ROUNDOFF..=p.2 + tol::ROUNDOFF).contains(&a) && v <= p.4 + tol::ROUNDOFF)
             .then(|| P2::new(a.clamp(p.1, p.2), v.clamp(p.3, p.4)))
     }
 
@@ -4427,7 +4445,11 @@ impl Faces<'_> {
     fn on_torus(&self, i: usize, x: &P3) -> Option<P2> {
         let p = self.patches[i];
         let uv = self.torus_uv(i, x);
-        if uv.x < p.1 - 1e-9 || uv.x > p.2 + 1e-9 || uv.y < p.3 - 1e-9 || uv.y > p.4 + 1e-9 {
+        if uv.x < p.1 - tol::ROUNDOFF
+            || uv.x > p.2 + tol::ROUNDOFF
+            || uv.y < p.3 - tol::ROUNDOFF
+            || uv.y > p.4 + tol::ROUNDOFF
+        {
             return None;
         }
         let uv = P2::new(uv.x.clamp(p.1, p.2), uv.y.clamp(p.3, p.4));
@@ -4458,10 +4480,10 @@ impl Faces<'_> {
                     .map(|i| {
                         let p = self.patches[i];
                         let uv = self.torus_uv(i, x);
-                        let boxed = uv.x >= p.1 - 1e-9
-                            && uv.x <= p.2 + 1e-9
-                            && uv.y >= p.3 - 1e-9
-                            && uv.y <= p.4 + 1e-9;
+                        let boxed = uv.x >= p.1 - tol::ROUNDOFF
+                            && uv.x <= p.2 + tol::ROUNDOFF
+                            && uv.y >= p.3 - tol::ROUNDOFF
+                            && uv.y <= p.4 + tol::ROUNDOFF;
                         format!(
                             "{i}: box {} bare {} (the point {}) holds {}",
                             boxed,
@@ -4479,7 +4501,7 @@ impl Faces<'_> {
             let mut pos = self.tube.sheet_pos(t, x);
             // (On a line of pinches' own section of the tube: on its pipe.)
             if let Some(k) = (0..self.tube.lines.len())
-                .find(|&k| wrap(pos.psi - self.tube.lines[k], -PI, TAU).abs() <= 1e-6)
+                .find(|&k| wrap(pos.psi - self.tube.lines[k], -PI, TAU).abs() <= tol::ANGULAR_POINT)
             {
                 let turn = self.tube.pipe_turn(k, t, x);
                 let half = usize::from(turn >= 1.0);
@@ -4664,6 +4686,7 @@ fn crossing(fd: &Field, kept: P2, cov: P2, mut tau: f64) -> (P2, f64) {
                 // (Which end the last step kept: kept twice, it counts half.)
                 let mut kept_end = 0;
                 for _ in 0..40 {
+                    // (Bracket closed to rounding.)
                     if b - a < 1e-13 {
                         found = Some(0.5 * (a + b));
                         break;
@@ -4721,7 +4744,7 @@ fn crossing(fd: &Field, kept: P2, cov: P2, mut tau: f64) -> (P2, f64) {
         }
         // (A little back on the kept side, clear of the change just found, which the two
         // reads place a rounding apart.)
-        let back = lo * (1.0 - 1e-6) - 1e-9;
+        let back = lo * (1.0 - tol::DIFF_STEP) - tol::ROUNDOFF;
         if last || back <= 0.0 {
             break;
         }
@@ -4759,7 +4782,7 @@ pub(super) fn onto_by_margin(
 ) -> Option<(P2, f64)> {
     use std::sync::atomic::Ordering::Relaxed;
     BY_MARGIN[2].fetch_add(1, Relaxed);
-    let n = V2::new(-d.y, d.x).try_normalize(1e-300)?;
+    let n = V2::new(-d.y, d.x).try_normalize(tol::TINY)?;
     let at = |s: f64| P2::new((w.x + n.x * s).clamp(u0, u1), (w.y + n.y * s).clamp(v0, v1));
     let (c0, t0) = test(w, tau);
     let tc = if c0 { t0 } else { tau };
@@ -4786,6 +4809,7 @@ pub(super) fn onto_by_margin(
         (a, fa) = (b, fb);
         b = x;
         fb = f(b);
+        // (Bracket closed to rounding.)
         settled = (b - a).abs() < 1e-13 || fb == 0.0;
     }
     if !settled {
@@ -4813,7 +4837,7 @@ pub(super) fn onto_boundary(
     tau: f64,
     ((u0, u1), (v0, v1)): ((f64, f64), (f64, f64)),
 ) -> Option<(P2, f64)> {
-    let n = V2::new(-d.y, d.x).try_normalize(1e-300)?;
+    let n = V2::new(-d.y, d.x).try_normalize(tol::TINY)?;
     let at = |s: f64| P2::new((w.x + n.x * s).clamp(u0, u1), (w.y + n.y * s).clamp(v0, v1));
     let (c0, t0) = test(w, tau);
     let mut tc = if c0 { t0 } else { tau };
@@ -5233,7 +5257,7 @@ pub(super) fn chain_runs(
         s > 0.0 && s < d.norm_squared()
     };
     let mut flush = |run: &mut Vec<RunPt>, faces: Option<(usize, usize)>| {
-        run.dedup_by(|q, p| (q.0.0 - p.0.0).norm() <= 1e-12 * (1.0 + p.0.0.coords.norm()));
+        run.dedup_by(|q, p| (q.0.0 - p.0.0).norm() <= tol::REL_FINE * (1.0 + p.0.0.coords.norm()));
         if let Some((a, b)) = faces
             && run.len() >= 2
         {
@@ -5276,7 +5300,7 @@ pub(super) fn chain_runs(
                     let most = run.iter().map(|r| apart(&r.0).norm()).fold(0.0, f64::max);
                     let (mut lo, mut hi) = (run[k], run[k + 1]);
                     for _ in 0..48 {
-                        if apart(&lo.0).norm().max(apart(&hi.0).norm()) <= 1e-6 * most {
+                        if apart(&lo.0).norm().max(apart(&hi.0).norm()) <= tol::REL_POINT * most {
                             break;
                         }
                         let d = hi.1 - lo.1;
@@ -5413,7 +5437,7 @@ pub(super) fn chain_runs(
                 // (Where the two meet in a thin spike the grid cut the tip off, the corner is
                 // as many times as far off as the cut is wide as the spike is sharp: down to a
                 // degree of angle here.)
-                let reach = 60.0 * d.norm() + 1e-9;
+                let reach = 60.0 * d.norm() + tol::ROUNDOFF;
                 let tries = [
                     ends.0,
                     ends.1,
@@ -5455,7 +5479,7 @@ pub(super) fn chain_runs(
                         // (No further at a time than a few times the cut across: the margins
                         // are no straight lines, and a long step lands by another corner of
                         // the same two boundaries.)
-                        let most = 4.0 * d.norm() + 1e-9;
+                        let most = 4.0 * d.norm() + tol::ROUNDOFF;
                         if step.norm() > most {
                             step *= most / step.norm();
                         }
@@ -5525,7 +5549,7 @@ pub(super) fn chain_runs(
                 // (What the curve is between just past there: this point's faces, or others.)
                 let past = on(hi);
                 let next = match past {
-                    Some((m, t)) if hi < 1.0 - 1e-9 => pair(m, t, faces).map(|h| h.0),
+                    Some((m, t)) if hi < 1.0 - tol::REL => pair(m, t, faces).map(|h| h.0),
                     _ => faces,
                 };
                 if let Some(c) = next
@@ -5585,9 +5609,10 @@ pub(super) fn chain_runs(
             && !node(&q.pts[0].1)
             && n >= 2
             && m >= 2
-            && (p.pts[n - 1].0 - q.pts[0].0).norm() <= 1e-12 * (1.0 + q.pts[0].0.coords.norm())
-            && (p.pts[n - 1].1 - q.pts[0].1).norm() <= 1e-12
-            && (p.pts[n - 1].2 - q.pts[0].2).norm() <= 1e-9
+            && (p.pts[n - 1].0 - q.pts[0].0).norm()
+                <= tol::REL_FINE * (1.0 + q.pts[0].0.coords.norm())
+            && (p.pts[n - 1].1 - q.pts[0].1).norm() <= tol::ROUNDOFF_FINE
+            && (p.pts[n - 1].2 - q.pts[0].2).norm() <= tol::ROUNDOFF
             && {
                 let (d0, d1) = (p.pts[n - 1].1 - p.pts[n - 2].1, q.pts[1].1 - q.pts[0].1);
                 d0.dot(&d1) > 0.9 * d0.norm() * d1.norm()
@@ -5607,9 +5632,10 @@ pub(super) fn chain_runs(
             && !node(&q.pts[0].1)
             && n >= 2
             && m >= 2
-            && (p.pts[n - 1].0 - q.pts[0].0).norm() <= 1e-12 * (1.0 + q.pts[0].0.coords.norm())
-            && (p.pts[n - 1].1 - q.pts[0].1).norm() <= 1e-12
-            && (p.pts[n - 1].2 - q.pts[0].2).norm() <= 1e-9
+            && (p.pts[n - 1].0 - q.pts[0].0).norm()
+                <= tol::REL_FINE * (1.0 + q.pts[0].0.coords.norm())
+            && (p.pts[n - 1].1 - q.pts[0].1).norm() <= tol::ROUNDOFF_FINE
+            && (p.pts[n - 1].2 - q.pts[0].2).norm() <= tol::ROUNDOFF
             && {
                 let (d0, d1) = (p.pts[n - 1].1 - p.pts[n - 2].1, q.pts[1].1 - q.pts[0].1);
                 d0.dot(&d1) > 0.9 * d0.norm() * d1.norm()

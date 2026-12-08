@@ -90,7 +90,7 @@ fn axis_of_revolution(b: &Body) -> Option<(P3, V3)> {
         }
     }
     let (o, a) = axis?;
-    let parallel = |z: &V3| z.normalize().cross(&a).norm() <= 1e-9;
+    let parallel = |z: &V3| z.normalize().cross(&a).norm() <= tol::ANGULAR;
     let agrees = b.faces.iter().all(|f| match &f.surf {
         Surface::Plane { f: fr } => parallel(&fr.z),
         Surface::Cylinder { f: fr, .. }
@@ -130,11 +130,11 @@ fn seams_ahead(b: Body, mv: &Move) -> Body {
     let c = b.bbox().center();
     let m = o + a * (c - o).dot(&a);
     let (s, d) = (flat(seam), flat(mv.velocity(&m)));
-    if s.norm() < 1e-9 || d.norm() < 1e-9 * mv.velocity(&m).norm().max(1e-300) {
+    if s.norm() < tol::ANGULAR || d.norm() < tol::ANGULAR * mv.velocity(&m).norm().max(tol::TINY) {
         return b;
     }
     let angle = a.dot(&s.cross(&d)).atan2(s.dot(&d));
-    if angle.abs() < 1e-12 {
+    if angle.abs() < tol::ANGULAR_FINE {
         return b;
     }
     b.transformed(&turned(o, a, angle))
@@ -150,8 +150,8 @@ enum Stand {
 }
 
 /// How far a screw's rails and side surfaces may stray from the true sweep, per unit of the body's
-/// size.
-const SCREW_TOL: f64 = 1e-7;
+/// size (not the sections' own fit in `sweep::frames`, which is per mm of the profile's reach).
+const SCREW_TOL: f64 = super::tol::CONFUSION;
 
 /// A screw's piece with its faces cut so none wraps more than a quarter turn about the axis
 /// (the faces a screw of several turns sweeps wind round it, which a boolean then traces whole):
@@ -176,7 +176,7 @@ fn quarter_turns(b: &mut Body, s1: f64) {
     lap("turned faces split");
     let cuts: Vec<f64> = (1..)
         .map(|k| k as f64 * quarter)
-        .take_while(|&v| v < s1 - 1e-9)
+        .take_while(|&v| v < s1 - tol::ANGULAR)
         .collect();
     let n = b.faces.len();
     for fi in 0..n {
@@ -189,7 +189,7 @@ fn quarter_turns(b: &mut Body, s1: f64) {
         let inside: Vec<f64> = cuts
             .iter()
             .copied()
-            .filter(|&v| v > v0 + 1e-9 && v < v1 - 1e-9)
+            .filter(|&v| v > v0 + tol::ANGULAR && v < v1 - tol::ANGULAR)
             .collect();
         if !inside.is_empty() {
             let _ = split_face_iso(b, fi, Dir::V, &inside);
@@ -212,6 +212,7 @@ fn quarter_turns(b: &mut Body, s1: f64) {
                 let ((u0, u1), (v0, v1)) = uv?;
                 let ((a0, a1), (c0, c1)) = n.range();
                 let pad = |lo: f64, hi: f64, a: f64, z: f64| {
+                    // (Padded by a thousandth of the range.)
                     let m = 1e-3 * (z - a);
                     ((lo - m).max(a), (hi + m).min(z))
                 };
@@ -257,11 +258,11 @@ pub(crate) fn face_points(b: &Body, fi: usize, _size: f64) -> Vec<(P3, V3)> {
         return Vec::new();
     }
     let n = 24;
-    let tol = 1e-9 * ((u1 - u0) + (v1 - v0)).max(1e-12);
+    let tol = tol::REL * ((u1 - u0) + (v1 - v0)).max(tol::ROUNDOFF_FINE);
     // (Points within a fiftieth of the box of the outline are left out: the outline is a
     // chord's way off the face's own edge, and beside a contact a point across it reads the
     // other way.)
-    let (su, sv) = ((u1 - u0).max(1e-300), (v1 - v0).max(1e-300));
+    let (su, sv) = ((u1 - u0).max(tol::TINY), (v1 - v0).max(tol::TINY));
     // (The outline's pieces in that measure, each with its box grown by the fiftieth: a point
     // outside the box is further than that from the piece.)
     const NEAR: f64 = 0.02;
@@ -335,7 +336,7 @@ pub(crate) fn face_points(b: &Body, fi: usize, _size: f64) -> Vec<(P3, V3)> {
         .filter_map(|q| {
             let (p, su, sv) = f.surf.d1(q.x, q.y);
             let n = su.cross(&sv);
-            (n.norm() > 1e-9 * su.norm() * sv.norm() && n.norm() > 1e-300)
+            (n.norm() > tol::ANGULAR * su.norm() * sv.norm() && n.norm() > tol::TINY)
                 .then(|| (p, n.normalize() * sign))
         })
         .collect()
@@ -518,7 +519,7 @@ fn face_stand(b: &Body, fi: usize, size: f64, mv: &Move) -> Stand {
 const EDGE_FOLD: f64 = 1e-3;
 
 /// The cosine past which a face counts as leading and trailing both.
-const FOLD: f64 = 1e-6;
+const FOLD: f64 = tol::ANGULAR_POINT;
 
 /// The plane face `fi`'s contact lies in, from contact points found on its surface (sign changes
 /// of the normal's component along the velocity across a grid of the face's parameters, each
@@ -554,7 +555,7 @@ fn contact_plane(b: &Body, fi: usize, mv: &Move, size: f64) -> Option<Plane> {
         )
     };
     let mut pts: Vec<P3> = Vec::new();
-    let zero = 1e-12;
+    let zero = tol::ANGULAR_FINE;
     let mut refine = |a: (f64, f64), b2: (f64, f64)| {
         let (ga, gb) = (g(a.0, a.1), g(b2.0, b2.1));
         // (A grid point on the contact is one of its points, and its neighbours either side
@@ -588,7 +589,8 @@ fn contact_plane(b: &Body, fi: usize, mv: &Move, size: f64) -> Option<Plane> {
     if pts.len() < 2 {
         return None;
     }
-    let close = 1e-7 * size;
+    // Points within this of a plane lie on it.
+    let close = tol::REL_CONFUSION * size;
     // The plane through `on` (its points' fit: a line's, square to the face there): Some when
     // they all lie on it.
     let fit = |on: &[P3]| -> Option<(P3, V3)> {
@@ -769,14 +771,18 @@ fn contact_curves(b: &Body, fi: usize, mv: &Move) -> Vec<Curve> {
         }
     }
     // Filled in and pulled onto the zero set.
-    let (du, dv) = ((u1 - u0) * 1e-7, (v1 - v0) * 1e-7);
+    // (Difference steps a ten-millionth of the box.)
+    let (du, dv) = (
+        (u1 - u0) * tol::DIFF_STEP_FINE,
+        (v1 - v0) * tol::DIFF_STEP_FINE,
+    );
     let onto = |mut q: (f64, f64)| {
         for _ in 0..8 {
             let gq = g(q.0, q.1);
             let gu = (g(q.0 + du, q.1) - g(q.0 - du, q.1)) / (2.0 * du);
             let gv = (g(q.0, q.1 + dv) - g(q.0, q.1 - dv)) / (2.0 * dv);
             let gg = gu * gu + gv * gv;
-            if gg <= 1e-300 || gq.abs() < 1e-15 {
+            if gg <= tol::TINY || gq.abs() < tol::STALL {
                 break;
             }
             q = (q.0 - gq * gu / gg, q.1 - gq * gv / gg);
@@ -845,7 +851,7 @@ fn contact_curves(b: &Body, fi: usize, mv: &Move) -> Vec<Curve> {
 }
 
 /// How far (per unit of the body's size) a contact curve may stray from the contact.
-const CONTACT_FIT: f64 = 1e-9;
+const CONTACT_FIT: f64 = tol::REL;
 
 /// The most times a contact curve's points are doubled where it strays (sixteen to a grid step,
 /// as many as it ever needs).
@@ -906,7 +912,7 @@ fn contact_isolines(b: &Body, fi: usize, mv: &Move) -> (Vec<f64>, Vec<f64>) {
             }
         }
         xs.sort_by(f64::total_cmp);
-        let close = 1e-9 * (a1 - a0).max(1.0);
+        let close = tol::REL * (a1 - a0).max(1.0);
         let mut out: Vec<f64> = Vec::new();
         let mut k = 0;
         while k < xs.len() {
@@ -918,7 +924,7 @@ fn contact_isolines(b: &Body, fi: usize, mv: &Move) -> (Vec<f64>, Vec<f64>) {
             // On many rows, and the normal square to the velocity all along it.
             let on_line = (0..=16).all(|m| {
                 let c = c0 + (c1 - c0) * m as f64 / 16.0;
-                (if by_u { g(x, c) } else { g(c, x) }).abs() <= 1e-9
+                (if by_u { g(x, c) } else { g(c, x) }).abs() <= tol::ANGULAR
             });
             if l + 1 - k >= n / 4 && on_line {
                 out.push(x);
@@ -939,7 +945,7 @@ fn split_at_axis(b: &mut Body, o: P3, z: V3, size: f64) {
         let w = p - o;
         (w - z * w.dot(&z)).norm()
     };
-    let near = 1e-9 * size;
+    let near = tol::REL * size;
     let n = b.edges.len();
     for e in 0..n {
         if b.edges[e].degenerate {
@@ -964,7 +970,7 @@ fn split_at_axis(b: &mut Body, o: P3, z: V3, size: f64) {
             );
             let g = 0.5 * (5f64.sqrt() - 1.0);
             for _ in 0..200 {
-                if hi - lo <= 1e-15 * (1.0 + lo.abs()) {
+                if hi - lo <= tol::STALL * (1.0 + lo.abs()) {
                     break;
                 }
                 let (a, c) = (hi - g * (hi - lo), lo + g * (hi - lo));
@@ -975,7 +981,7 @@ fn split_at_axis(b: &mut Body, o: P3, z: V3, size: f64) {
                 }
             }
             let t = 0.5 * (lo + hi);
-            let end = 1e-6 * span.abs();
+            let end = tol::REL_POINT * span.abs();
             if f(t) <= near && (t - t0).abs() > end && (t1 - t).abs() > end {
                 at.push(t);
             }
@@ -983,7 +989,7 @@ fn split_at_axis(b: &mut Body, o: P3, z: V3, size: f64) {
         // In the edge's own direction: each cut splits off the rest of the edge, which the next
         // cut splits again.
         at.sort_by(|a, b| ((a - t0) * span).total_cmp(&((b - t0) * span)));
-        at.dedup_by(|a, b| (*a - *b).abs() <= 1e-9 * span.abs());
+        at.dedup_by(|a, b| (*a - *b).abs() <= tol::REL * span.abs());
         let mut cur = e;
         for &t in &at {
             super::unify::split_edge(b, cur, t);
@@ -1030,7 +1036,7 @@ fn prepared_rising(
             );
         }
     };
-    let along = |d: V3, z: V3| d.cross(&z).norm() <= 1e-12 * d.norm().max(1.0);
+    let along = |d: V3, z: V3| d.cross(&z).norm() <= tol::ANGULAR_FINE * d.norm().max(1.0);
     let (start, mv) = match *steps {
         [RigidStep::Slide { from, to }] => (
             b.transformed(&Affine::translation(from)),
@@ -1278,7 +1284,7 @@ fn prepared_rising(
                 }
                 let mut nb = body.clone();
                 if super::curve_split::split_face_curve(&mut nb, fi, c, t0, t1).is_some() {
-                    nb.fit_tolerances(1e-3);
+                    nb.fit_tolerances(tol::fit_cap_fitted(size));
                     next = Some(nb);
                     by_curve = true;
                     break;
@@ -2006,7 +2012,7 @@ pub fn glued_groups(k: &mut NativeKernel, pieces: Vec<Body>) -> Vec<Body> {
             // (Only bodies whose boxes meet can share a face.)
             let (gb, pb) = (g.bbox(), p.bbox());
             let apart = (0..3).any(|i| {
-                gb.min[i] > pb.max[i] + 1e-9 * size || pb.min[i] > gb.max[i] + 1e-9 * size
+                gb.min[i] > pb.max[i] + tol::REL * size || pb.min[i] > gb.max[i] + tol::REL * size
             });
             if apart {
                 continue;
@@ -2105,7 +2111,8 @@ pub(super) fn glued_with(
     size: f64,
     apart: bool,
 ) -> Option<OpResult> {
-    let close = 1e-7 * size.max(crate::native::tol::point());
+    // Faces whose middles and measures agree within this are the same face of two bodies.
+    let close = tol::REL_CONFUSION * size.max(tol::point());
     // Each face's measure and middle, and its outward normal near there: its area and
     // centroid, or on a surface that must be walked over to have them (a B-spline, a swept or
     // a revolved one) its boundary's length and middle. (A face closed on itself by a seam has
@@ -2202,6 +2209,7 @@ pub(super) fn glued_with(
         let classifier = |bj: usize| {
             classifiers[bj].get_or_init(|| super::classify::Classifier::new(&all[bj], &polys[bj]))
         };
+        // The step off a kept face to the point tested for lying inside another body.
         let eps = 1e-3 * size.max(crate::native::tol::point());
         let kept: Vec<(usize, usize)> = faces
             .iter()
@@ -2237,6 +2245,7 @@ pub(super) fn glued_with(
             // the same body's mesh for the same point.)
             let m = meshes[bj].get_or_insert_with(|| {
                 let _kept = super::tess::keeping_meshes();
+                // (Meshed to a ten-thousandth of the size: enough to tell inside from out.)
                 super::tess::mesh_body(&all[bj], 1e-4 * size.max(crate::native::tol::point()), 0.3)
                     .0
             });
@@ -2267,7 +2276,7 @@ pub(super) fn glued_with(
         );
     }
     let t_sew = web_time::Instant::now();
-    let r = k.sew_solid(&ids, 1e-6 * size.max(crate::native::tol::point()));
+    let r = k.sew_solid(&ids, tol::REL_POINT * size.max(crate::native::tol::point()));
     if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
         eprintln!(
             "sweep by faces: sewing {:.0} ms",
@@ -2322,7 +2331,7 @@ pub(super) fn glued_with(
             }
             b.faces[fi].loops = loops;
         }
-        b.fit_tolerances(1e-3);
+        b.fit_tolerances(tol::fit_cap_fitted(size));
         k.release(id);
         let nid = k.insert(b);
         glued_checked(k, nid, debug)

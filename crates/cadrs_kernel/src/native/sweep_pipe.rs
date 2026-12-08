@@ -18,6 +18,7 @@ use super::surface::Surface;
 use super::sweep_tube::{
     Chain, CurvePt, Field, chain_runs, cover_curves, drop_twins, onto_boundary, tensor,
 };
+use super::tol;
 use super::topo::Body;
 use crate::*;
 use std::f64::consts::{PI, TAU};
@@ -93,6 +94,7 @@ impl Slid<'_> {
         (p, tau, n, tau.cross(&n))
     }
 
+    /// How far inside the radius a point must be to be inside the pipe (mm).
     fn delta(&self) -> f64 {
         1e-11 * self.size
     }
@@ -131,6 +133,7 @@ impl Slid<'_> {
                 m = 0.5 * (a + b);
             }
             let gm = self.slope(m, x);
+            // (Slope of a squared distance, hence size²; the bracket is in spine parameters.)
             if gm.abs() <= 1e-13 * self.size * self.size || b - a <= 1e-11 {
                 break;
             }
@@ -296,13 +299,13 @@ impl Slid<'_> {
         let w = x - p;
         let l = w.dot(&self.e);
         let r = self.pipe.r;
-        let tiny = 1e-9 * r;
+        let tiny = tol::REL * r;
         // Past an end of the spine (from the strip's nearest point there, the spine's end
         // slid): on the cylinder there, or a lune of its ball.
         let past = (w - self.e * l.clamp(0.0, self.len)).dot(&t);
-        let end = if s <= 1e-9 && past < -tiny {
+        let end = if s <= tol::ROUNDOFF && past < -tiny {
             Some(0)
-        } else if s >= n - 1e-9 && past > tiny {
+        } else if s >= n - tol::ROUNDOFF && past > tiny {
             Some(1)
         } else {
             None
@@ -349,7 +352,7 @@ impl Slid<'_> {
                 continue;
             }
             let ((u0, u1), (v0, v1)) = c.bx;
-            let slack = 1e-9;
+            let slack = tol::ROUNDOFF;
             if uv.x >= u0 - slack && uv.x <= u1 + slack && uv.y >= v0 - slack && uv.y <= v1 + slack
             {
                 let at = P2::new(uv.x.clamp(u0, u1), uv.y.clamp(v0, v1));
@@ -461,7 +464,7 @@ pub(crate) fn slide(k: &mut NativeKernel, pipe: &Pipe, d: V3) -> Option<Result<O
     let debug = crate::native::env_flag!("CADRS_SWEEP_DEBUG");
     let t_start = web_time::Instant::now();
     let len = d.norm();
-    if pipe.segs.is_empty() || !(pipe.balls[0] && pipe.balls[1]) || !(len > 1e-9 * pipe.r) {
+    if pipe.segs.is_empty() || !(pipe.balls[0] && pipe.balls[1]) || !(len > tol::REL * pipe.r) {
         return None;
     }
     let refused = |why: String| -> Option<Result<OpResult>> {
@@ -505,8 +508,8 @@ pub(crate) fn slide(k: &mut NativeKernel, pipe: &Pipe, d: V3) -> Option<Result<O
     let mut turn: Vec<f64> = vec![0.0; nseg + 1];
     for i in 0..nseg * SAMPLES {
         let (s0, s1) = (i as f64 / SAMPLES as f64, (i + 1) as f64 / SAMPLES as f64);
-        let (f0, f1) = (sl.frame(s0), sl.frame(s1 - 1e-9));
-        if !(f0.2.norm() > 0.5) || sl.at(s0).1.normalize().cross(&e).norm() < 1e-3 {
+        let (f0, f1) = (sl.frame(s0), sl.frame(s1 - tol::ROUNDOFF));
+        if !(f0.2.norm() > 0.5) || sl.at(s0).1.normalize().cross(&e).norm() < tol::TANGENT {
             return refused("its spine runs along the slide".into());
         }
         let bend = f0.2.cross(&f1.2).norm().asin().abs();
@@ -520,8 +523,8 @@ pub(crate) fn slide(k: &mut NativeKernel, pipe: &Pipe, d: V3) -> Option<Result<O
         turn[i / SAMPLES + 1] += bend;
     }
     for i in 1..nseg {
-        let (a, b) = (sl.frame(i as f64 - 1e-9), sl.frame(i as f64));
-        if (a.1 - b.1).norm() > 1e-6 {
+        let (a, b) = (sl.frame(i as f64 - tol::ROUNDOFF), sl.frame(i as f64));
+        if (a.1 - b.1).norm() > tol::ANGULAR_POINT {
             return refused("its spine has a corner".into());
         }
     }
@@ -540,7 +543,7 @@ pub(crate) fn slide(k: &mut NativeKernel, pipe: &Pipe, d: V3) -> Option<Result<O
     let ends: Vec<(Frame, [(Frame, f64); 2])> = (0..2).map(|end| sl.end_frames(end)).collect();
     if ends.iter().any(|f| {
         f.1.iter()
-            .any(|l| l.1.abs() < 1e-3 || l.1.abs() > PI - 1e-3)
+            .any(|l| l.1.abs() < tol::TANGENT || l.1.abs() > PI - tol::TANGENT)
     }) {
         return refused("its spine ends along the slide".into());
     }
@@ -579,7 +582,8 @@ pub(crate) fn slide(k: &mut NativeKernel, pipe: &Pipe, d: V3) -> Option<Result<O
     }
     let cands = cands;
     let delta = sl.delta();
-    let fit_tol = 1e-7 * sl.size;
+    // How far (relative to the size) a fitted curve may stray from its points.
+    let fit_tol = tol::REL_CONFUSION * sl.size;
     let jump = 0.5 / nseg as f64;
     super::par::start();
     // Each candidate traced in its own parameters: where its points pass from boundary to
@@ -615,6 +619,7 @@ pub(crate) fn slide(k: &mut NativeKernel, pipe: &Pipe, d: V3) -> Option<Result<O
                 c.bx,
                 c.grid,
                 Some(&nodes),
+                // Chord tolerance (uv).
                 1e-4,
                 jump,
                 &point,
@@ -623,12 +628,13 @@ pub(crate) fn slide(k: &mut NativeKernel, pipe: &Pipe, d: V3) -> Option<Result<O
             )
             .unwrap_or_default();
             let t_chains = web_time::Instant::now();
-            let held =
-                |f: usize, uv: P2, x: &P3| (sl.point(&cands[f], uv) - x).norm() <= 1e-6 * sl.size;
+            let held = |f: usize, uv: P2, x: &P3| {
+                (sl.point(&cands[f], uv) - x).norm() <= tol::REL_POINT * sl.size
+            };
             let pair = |w: P2, tau: f64, prefer: Option<(usize, usize)>| {
                 let x = point(w);
                 let l = sl.least_from(&x, tau);
-                if (l.1 - r).abs() > 1e-6 * sl.size {
+                if (l.1 - r).abs() > tol::REL_POINT * sl.size {
                     return None;
                 }
                 let (f, uv) = sl.face_at(&cands, &x, l.0 / sl.n(), prefer.map(|p| p.1))?;
@@ -642,7 +648,7 @@ pub(crate) fn slide(k: &mut NativeKernel, pipe: &Pipe, d: V3) -> Option<Result<O
                 ls.insert(0, sl.least_from(&x, tau));
                 let uv = ls
                     .iter()
-                    .filter(|l| (l.1 - r).abs() <= 1e-6 * sl.size)
+                    .filter(|l| (l.1 - r).abs() <= tol::REL_POINT * sl.size)
                     .find_map(|l| {
                         sl.face_at(&cands, &x, l.0 / sl.n(), Some(f))
                             .filter(|h| h.0 == f)
@@ -657,7 +663,8 @@ pub(crate) fn slide(k: &mut NativeKernel, pipe: &Pipe, d: V3) -> Option<Result<O
                 (x, w, uv)
             };
             let within = |w: P2| {
-                (u0 - 1e-9..=u1 + 1e-9).contains(&w.x) && (v0 - 1e-9..=v1 + 1e-9).contains(&w.y)
+                (u0 - tol::ROUNDOFF..=u1 + tol::ROUNDOFF).contains(&w.x)
+                    && (v0 - tol::ROUNDOFF..=v1 + tol::ROUNDOFF).contains(&w.y)
             };
             let margin = |w: P2, tau: f64| {
                 if !within(w) {
@@ -693,7 +700,8 @@ pub(crate) fn slide(k: &mut NativeKernel, pipe: &Pipe, d: V3) -> Option<Result<O
     drop_twins(&mut given, &|_| true, sl.size, fit_tol);
     // Two walls meet along a line (both run along the slide): its two ends are all of it.
     for g in &mut given {
-        let (n, straight) = (g.pts.len(), 1e-10 * sl.size);
+        // Points this near the chord (relative to the size) lie on it.
+        let (n, straight) = (g.pts.len(), tol::REL_TIGHT * sl.size);
         if n < 3
             || !matches!(
                 (cands[g.a].kind, cands[g.b].kind),
@@ -707,10 +715,13 @@ pub(crate) fn slide(k: &mut NativeKernel, pipe: &Pipe, d: V3) -> Option<Result<O
         let on_line = g.pts.iter().all(|p| {
             let w = p.0 - a.0;
             (w - along * w.dot(&along)).norm() <= straight
-                && (p.1.x - a.1.x).abs() <= 1e-9
-                && (p.2.x - a.2.x).abs() <= 1e-9
+                && (p.1.x - a.1.x).abs() <= tol::ROUNDOFF
+                && (p.2.x - a.2.x).abs() <= tol::ROUNDOFF
         });
-        if on_line && (b.1.x - a.1.x).abs() <= 1e-9 && (b.2.x - a.2.x).abs() <= 1e-9 {
+        if on_line
+            && (b.1.x - a.1.x).abs() <= tol::ROUNDOFF
+            && (b.2.x - a.2.x).abs() <= tol::ROUNDOFF
+        {
             g.pts = vec![a, b];
         }
     }

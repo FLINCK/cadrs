@@ -11,7 +11,7 @@
 //! - [`Prism`]: a straight sweep (extrudes, straight path segments): planes, cylinders and
 //!   extrusion surfaces, exact;
 //! - [`Revolve`] and [`Turn`]: a turn about an axis in the profile's plane or any axis
-//!   (revolves, arcs of a path, SMLib's rotational sweeps): planes, cylinders, cones, spheres,
+//!   (revolves, arcs of a path, rotational sweeps): planes, cylinders, cones, spheres,
 //!   tori and surfaces of revolution, exact;
 //! - [`frames::PathSweep`]: any other path (B-splines, ellipses, arcs the profile isn't square
 //!   to, curves out of a plane) with sampled frames: rotation-minimizing (double reflection),
@@ -40,6 +40,7 @@ use super::curve::Curve;
 use super::math::*;
 use super::profile::{MergedFace, Piece, Src};
 use super::surface::Surface;
+use super::tol;
 use super::topo::*;
 use crate::{KernelError, Origin, Result};
 
@@ -414,7 +415,7 @@ pub fn sweep_full(
             };
             let scaled = |loops: &mut Vec<Vec<Coedge>>, m: &Affine| {
                 let k = m.scale();
-                if (k - 1.0).abs() > 1e-15 {
+                if (k - 1.0).abs() > tol::STALL {
                     let a = Affine {
                         m: nalgebra::Matrix3::from_diagonal(&V3::new(k, k, 1.0)),
                         t: V3::zeros(),

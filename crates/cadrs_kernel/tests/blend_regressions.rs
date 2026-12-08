@@ -1033,9 +1033,9 @@ fn integral(f: &dyn Fn(f64) -> f64, a: f64, b: f64, n: usize) -> f64 {
     (0..n).map(|i| f(a + (i as f64 + 0.5) * h)).sum::<f64>() * h
 }
 
-/// A Ø92 hole in a 100 mm square block's top rounded R30 (SMLib's cliff_4): the rail on the
+/// A Ø92 hole in a 100 mm square block's top rounded R30: the rail on the
 /// top (radius 76) lies outside the top face all round, so the top goes whole and the round is
-/// cut by the four sides, its cut on each running from one vertical edge to the next (SMLib's
+/// cut by the four sides, its cut on each running from one vertical edge to the next (a
 /// cliff roll-over). OCCT fails; checked against the round's exact volume and area (a torus
 /// quarter swept round the hole, clipped by the square).
 #[test]
@@ -1718,12 +1718,11 @@ fn fillet_over_a_bosss_foot_grows_the_boss() {
 }
 
 /// A 5 mm cube's top edge at x = 0 rounded R1 and a boss (radius 1.118) standing on its top in
-/// the middle, the boss's foot filleted R1 (SMLib's cyl_on_box_w_fillet, test 407): the rail
+/// the middle, the boss's foot filleted R1: the rail
 /// on the top reaches x = 0.382, over the round's tangent edge (x = 1), so the closed edge
 /// opens at its vertex and the ball rolls onto the round and back. The edge's middle, where the
 /// reference ball starts, is on the round's side: the reference moves to a station on the top
-/// first (from there the ball rolls off and back on). Against OCCT (SMLib: 135.461936,
-/// 162.494585).
+/// first (from there the ball rolls off and back on). Against OCCT.
 #[test]
 fn fillet_round_a_boss_whose_middle_is_on_a_round() {
     let mut k = NativeKernel::new();
@@ -1749,12 +1748,12 @@ fn fillet_round_a_boss_whose_middle_is_on_a_round() {
 }
 
 /// A block (223 by 129) with a blind hole (radius 23.9) whose rim is rounded R15, and a boss
-/// (radius 18.9) on its top near a corner and the hole, its foot filleted R10 (SMLib's
-/// cyl_on_box_w_tan_hole, test 417): the rail on the top rolls onto the hole's round and back
+/// (radius 18.9) on its top near a corner and the hole, its foot filleted R10:
+/// the rail on the top rolls onto the hole's round and back
 /// (the closed edge opens at its vertex) and runs off over the block's two sides by the
 /// corner. Each strip's cliffs are looked for between its own ends: the strip from the second
-/// roll on to the vertex ends a turn on from where the edge starts. OCCT fails; SMLib's result
-/// isn't a solid. Checked against the tool-and-boolean blend (0.01% in volume, 0.3% in area:
+/// roll on to the vertex ends a turn on from where the edge starts. OCCT fails.
+/// Checked against the tool-and-boolean blend (0.01% in volume, 0.3% in area:
 /// its sections over the round are coarser) and pinned.
 #[test]
 fn fillet_round_a_boss_rolling_over_a_hole_round_and_off_a_corner() {
@@ -2004,7 +2003,7 @@ fn doc_breville_chamfer2() {
 /// A wall standing on a floor through which a slot runs to the floor's far side, its inner end
 /// a half circle tangent to its sides (the cable organizer's comb, below): the inside edge
 /// rounded R10, its rail on the floor running over the slot. Over the slot the fillet is cut by
-/// the slot's sides and round end run on up (SMLib's cliff), the cut going from flat side to
+/// the slot's sides and round end run on up (a cliff), the cut going from flat side to
 /// round end where the faces are tangent (no sign change to stop at), on the way it came. Its
 /// exact volume: the round's section along the wall, less the part over the slot.
 #[test]
@@ -4536,5 +4535,113 @@ fn rod_joined_on_a_hair_off_the_axis_of_another() {
         let volume = k.mass_properties(out).unwrap().volume;
         let expected = area * if half { 66.0 } else { 72.0 };
         assert!((volume - expected).abs() < 0.1, "{what}: {volume}");
+    }
+}
+
+/// A disc r 20, 5 thick, with a boss r 5, 5 tall on it, `gap` inside the disc's rim at the
+/// angle `at` round it and turned by `spin` about its own axis (a z cylinder's seam is a
+/// quarter turn round), then moved by `to` and scaled: the body and an edge of the boss's foot.
+fn boss_by_a_disc_s_rim(
+    k: &mut NativeKernel,
+    (gap, at, spin): (f64, f64, f64),
+    to: &Motion,
+    scale: f64,
+) -> (BodyId, EdgeId) {
+    use nalgebra::{Point3, Vector3};
+    let d = 15.0 - gap;
+    let c = Point3::new(d * at.cos(), d * at.sin(), 5.0);
+    let mut solid = |p: Primitive| k.primitive(&p).unwrap().bodies[0];
+    let disc = solid(Primitive::cylinder(
+        Point3::origin(),
+        Vector3::z(),
+        20.0,
+        5.0,
+    ));
+    let boss = solid(Primitive::cylinder(c, Vector3::z(), 5.0, 5.0));
+    let about = Motion::rotation(&Axis::new(c, Vector3::z()), spin);
+    let boss = k.transform_motion(boss, &about).unwrap().bodies[0];
+    let body = k.boolean(BoolOp::Union, disc, &[boss]).unwrap().bodies[0];
+    let moved = k.transform_motion(body, to).unwrap().bodies[0];
+    let b = k.scale(moved, Point3::origin(), scale).unwrap().bodies[0];
+    let back = to.inverse();
+    let foot = k
+        .edges(b)
+        .unwrap()
+        .iter()
+        .find(|e| {
+            let p = back.point(&(e.mid / scale));
+            (p.z - 5.0).abs() < 1e-6 && ((p - c).norm() - 5.0).abs() < 1e-6
+        })
+        .expect("no foot edge")
+        .id;
+    (b, foot)
+}
+
+/// Issue 596: a round at the foot of a boss whose circle touches the rim of the disc it stands
+/// on from inside (the sketch's circles tangent), or lies a little inside it. Where the round
+/// is wider than the disc beside the boss it ends on the disc's side run up past the rim, in a
+/// point at the line where boss and side touch. It hung out past the side all the way round:
+/// the foot has a vertex where it touches the rim, each of its edges' rails leaving the disc's
+/// top before the vertex and coming back after it, in the next edge. The touching point on the
+/// disc's seam, the boss's, both and neither; as built, and turned, moved and scaled.
+#[test]
+fn a_round_at_a_boss_s_foot_ends_at_the_rim_the_boss_touches() {
+    use nalgebra::{Point3, Vector3};
+    use std::f64::consts::{FRAC_PI_2, PI, TAU};
+    let turned = Motion::rotation(
+        &Axis::new(Point3::new(1.0, 2.0, 3.0), Vector3::new(1.0, -2.0, 4.0)),
+        0.7,
+    );
+    let seams = [
+        (FRAC_PI_2, 0.0),
+        (FRAC_PI_2, 1.0),
+        (0.0, -FRAC_PI_2),
+        (1.1, 0.3),
+    ];
+    for (to, scale) in [(Motion::identity(), 1.0), (turned, 0.25)] {
+        for gap in [0.0, 1e-7, 0.5] {
+            for (at, spin) in seams {
+                for r in [1.0, 2.0] {
+                    let what = format!("scale {scale}, gap {gap}, at {at}, spin {spin}, r {r}");
+                    let mut k = NativeKernel::new();
+                    let (b, foot) = boss_by_a_disc_s_rim(&mut k, (gap, at, spin), &to, scale);
+                    let v0 = k.mass_properties(b).unwrap().volume;
+                    let out = k
+                        .fillet_with(b, &[foot], &FilletSpec::radius(r * scale))
+                        .unwrap_or_else(|e| panic!("{what}: {e}"))
+                        .bodies[0];
+                    let issues = k.get(out).unwrap().check_with(topo::CheckLevel::Full);
+                    assert!(issues.is_empty(), "{what}: {issues:?}");
+                    // Nothing outside the disc's cylinder and the boss's, or their heights.
+                    let d = 15.0 - gap;
+                    let c = Point3::new(d * at.cos(), d * at.sin(), 5.0);
+                    let back = to.inverse();
+                    let mesh = k.tessellate(out, Tessellation::default()).unwrap();
+                    for p in &mesh.positions {
+                        let p = back.point(&(p / scale));
+                        let past = (p.coords.xy().norm() - 20.0).min((p - c).xy().norm() - 5.0);
+                        assert!(
+                            past < 1e-5 && (-1e-5..10.0 + 1e-5).contains(&p.z),
+                            "{what}: {p:?} is {past} outside"
+                        );
+                    }
+                    // The round's height over each ring about the boss's axis, x from the
+                    // boss, on the part of the ring over the disc: less than the whole ring's
+                    // (Pappus) by what would hang past the rim.
+                    let over_disc = |x: f64| {
+                        let rho = 5.0 + x;
+                        let cos = (400.0 - d * d - rho * rho) / (2.0 * d * rho);
+                        let part = 1.0 - cos.clamp(-1.0, 1.0).acos() / PI;
+                        (r - (r * r - (r - x) * (r - x)).sqrt()) * rho * TAU * part
+                    };
+                    let want = integral(&over_disc, 0.0, r, 20_000);
+                    let gain = (k.mass_properties(out).unwrap().volume - v0) / scale.powi(3);
+                    assert!(
+                        (gain - want).abs() < 1e-4 * want,
+                        "{what}: {gain} for {want}"
+                    );
+                }
+            }
+        }
     }
 }

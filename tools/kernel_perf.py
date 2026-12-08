@@ -9,13 +9,9 @@
    default `target/bench`, so it doesn't undo the local incremental build), and `tools/occt_bench` against the static OCCT
    (`$OCCT`, see tools/occt_bench/build.sh).
 2. Writes the cases (`<out>/cases.txt`):
-   - SMLib's fillet, boolean and offset cases that pass (`tests/smlib_<suite>.rs`);
-   - tessellation and mass properties of the largest SMLib models;
    - STEP import and export of a range of files of OCCT's dataset;
    - with `--known`, the known failures of the same suites too (category `known_<category>`), sampled
      alike: timed to their result or their error, reported apart and kept out of the means.
-   `kernel_bench prep` then writes the case files of each side: OCCT reads the SMLib models as
-   STEP that the native kernel wrote.
 3. Runs each case in its own process (a hung case times out alone), `--reps` runs, medians:
    the native kernel on one thread (`RAYON_NUM_THREADS=1`) and on rayon's default pool, OCCT
    on one thread (as DRAW runs by default). The conformance suite is timed from its test binary
@@ -44,8 +40,6 @@ import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KERNEL = os.path.join(REPO, "crates", "cadrs_kernel")
-TESTS = os.path.join(KERNEL, "tests")
-SMLIB = os.path.join(TESTS, "data", "smlib")
 DATA = os.environ.get("CADRS_OCCT_DATA", os.path.join(REPO, "..", "occt-dataset", "opencascade-dataset-7.8.0"))
 OCCT_CONF = os.path.join(REPO, "..", "bench", "occt_conformance_times.txt")
 
@@ -55,65 +49,6 @@ STEP_FILES = [
     "as1_motor.step", "trj4_s1-pe-214.stp", "trj3_as1-ec-214.stp", "bug27453_165-174_piattello.stp", "r103ec.stp",
     "bug24595_281390.stp", "trj3_s1-ct-214.stp",
 ]
-TESS_MODELS = 10
-
-
-def smlib_cases(with_known=False):
-    out = []
-
-    def passing(suite, pat):
-        """(name, match, category prefix) of the suite's passing cases, and of its known failures
-        (`known_failure(…)`, ignored or not) with `with_known`."""
-        src = open(os.path.join(TESTS, f"smlib_{suite}.rs")).read()
-        for t in re.split(r"\n#\[test\]\n", src)[1:]:
-            name = re.search(r"fn (\w+)\(", t).group(1)
-            # One line per statement whether or not rustfmt spread the call over several.
-            flat = re.sub(r",\s*([)\]}])", r"\1", re.sub(r"([(\[{])\s+", r"\1", re.sub(r"\s*\n\s*", " ", t)))
-            m = re.search(r"(?<!known_failure\()" + pat, flat)
-            if m and not flat.startswith("known_failure("):
-                if not t.lstrip().startswith("#[ignore"):
-                    yield name, m, ""
-                continue
-            m = re.search(r"known_failure\(" + pat, flat)
-            if m and with_known:
-                yield name, m, "known_"
-
-    for name, m, kn in passing("fillets", r'blend\("([^"]+)", &\[([^\]]*)\], (true|false), Op::Fillet\(([-0-9.e]+)\)'):
-        ranges = [f"{a}-{b}" for a, b in re.findall(r"\((\d+), (\d+)\)", m.group(2))]
-        inc = "1" if m.group(3) == "true" else "0"
-        out.append((f"fillets/{name}", f"{kn}smlib_fillet", [f"m = smb {SMLIB}/fillets/{m.group(1)}", f"*r = smbfillet m {m.group(4)} {inc} {' '.join(ranges)}"]))
-    ops = {"U": "bfuse", "I": "bcommon", "D": "bcut"}
-    for name, m, kn in passing("booleans", r'chain\(&\[([^\]]*)\], ([UID]),'):
-        files = re.findall(r'"([^"]+)"', m.group(1))
-        lines = [f"b{i} = smb {SMLIB}/booleans/{f}" for i, f in enumerate(files)]
-        acc = "b0"
-        for i in range(1, len(files)):
-            lines.append(f"*r{i} = {ops[m.group(2)]} {acc} b{i}")
-            acc = f"r{i}"
-        out.append((f"booleans/{name}", f"{kn}smlib_boolean", lines))
-    for name, m, kn in passing("offset", r'offset\("([^"]+)", ([-0-9.e]+), None, None,'):
-        out.append((f"offset/{name}", f"{kn}smlib_offset", [f"m = smb {SMLIB}/offset/{m.group(1)}", f"*r = offset m {m.group(2)}"]))
-    print(f"smlib: {len(out)} fillet, boolean and offset cases", file=sys.stderr)
-    return out
-
-
-def model_cases():
-    files = []
-    for d in os.listdir(SMLIB):
-        for f in os.listdir(os.path.join(SMLIB, d)):
-            if f.endswith(".smb"):
-                p = os.path.join(SMLIB, d, f)
-                files.append((os.path.getsize(p), p))
-    files.sort(reverse=True)
-    out = []
-    for _, p in files[:TESS_MODELS]:
-        stem = os.path.basename(p)[:-4]
-        out.append((f"tess/{stem}", "tess", [f"m = smb {p}", "*tess m 0.001 0.5"]))
-        out.append((f"mass/{stem}", "mass", [f"m = smb {p}", "*mass m"]))
-        # OCCT's default rules are coarse (1e-3 off on the blade hubs); adaptive to 1e-9 is the
-        # native kernel's precision class.
-        out.append((f"mass_eps9/{stem}", "mass_eps9", [f"m = smb {p}", "*mass m 1e-9"]))
-    return out
 
 
 def step_cases(out_dir):
@@ -224,13 +159,6 @@ FLOOR_MS = 0.05
 # What each category times, and what to keep in mind reading it.
 NOTES = [
     "**The categories.**",
-    "- `smlib_<suite>`: SMLib's fillet, boolean and offset cases that pass. OCCT reads the models as STEP",
-    "  the native kernel wrote, the fillet's edges picked by their middle points; OCCT's own failures",
-    "  are listed below.",
-    "- `tess`, `mass`: the largest SMLib models; the chord is 0.001 of the bounding box's diagonal, the",
-    "  angle 0.5 rad. OCCT's default mass properties (fixed Gauss rules) are fast but coarse (1e-3 off in",
-    "  volume on the blade hubs, 7e-5 on the vases); `mass_eps9` times OCCT adaptive to 1e-9, the",
-    "  native kernel's precision class.",
     "- `step_read`, `step_write`: files of OCCT's dataset, read into bodies, and written back.",
     "",
 ]
@@ -424,20 +352,18 @@ def main():
         occt_bin = a.occt_bench or os.path.join(a.out, "occt_bench")
         if not a.occt_bench and not a.cases_only:
             subprocess.run([os.path.join(REPO, "tools", "occt_bench", "build.sh"), occt_bin], check=True)
-        cases = smlib_cases(a.known) + model_cases() + step_cases(a.out)
+        cases = step_cases(a.out)
         only = set(a.only.split(",")) if a.only else None
         if only:
             cases = [c for c in cases if c[1] in only or (c[1].startswith("known_") and c[1][6:] in only)]
         raw = os.path.join(a.out, "cases.txt")
         write_cases(raw, cases)
-        ours_f, occt_f = os.path.join(a.out, "cadrs.cases"), os.path.join(a.out, "occt.cases")
-        subprocess.run([bench, "prep", raw, ours_f, occt_f, os.path.join(a.out, "step")], check=True)
-        names = case_names(ours_f)
+        names = case_names(raw)
         if a.cases_only:
-            print(f"{len(names)} cases in {ours_f} and {occt_f}", file=sys.stderr)
+            print(f"{len(names)} cases in {raw}", file=sys.stderr)
             return
         one = dict(os.environ, RAYON_NUM_THREADS="1")
-        for key, cmd, f, env in [("cadrs_1t", [bench, "run"], ours_f, one), ("occt_1t", [occt_bin], occt_f, one), ("cadrs_mt", [bench, "run"], ours_f, dict(os.environ))]:
+        for key, cmd, f, env in [("cadrs_1t", [bench, "run"], raw, one), ("occt_1t", [occt_bin], raw, one), ("cadrs_mt", [bench, "run"], raw, dict(os.environ))]:
             res, loads = run_side(key, cmd, f, names, env, a.timeout, a.reps)
             old = {n: r for n, r in R.get(key, {}).items() if only and r["category"].removeprefix("known_") not in only}
             R[key] = {**old, **res}

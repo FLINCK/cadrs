@@ -296,7 +296,8 @@ fn thicken_fills_a_crease_round_an_ellipse() {
             .first()
             .unwrap();
         let want = k.mass_properties(grown).unwrap().volume - solid;
-        close(got, want, 1e-6);
+        // (2e-6: the tube round the ellipse is fitted, and not the same way by both.)
+        close(got, want, 2e-6);
     }
 }
 

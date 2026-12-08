@@ -526,13 +526,6 @@ const KNOWN: &[(&str, &str, &str, &str, Known)] = &[
     (
         "unevenly tapered block",
         "*",
-        "chamfer top",
-        "shell open top rounded",
-        Known::Fails,
-    ),
-    (
-        "unevenly tapered block",
-        "*",
         "chamfer top and bottom",
         "shell open top rounded",
         Known::Fails,

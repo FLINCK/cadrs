@@ -10,11 +10,8 @@ pub type V3 = Vector3<f64>;
 pub type P2 = Point2<f64>;
 pub type V2 = Vector2<f64>;
 
-/// The linear modelling tolerance (mm): points closer than this are the same point
-/// (OCCT's `Precision::Confusion`).
-pub const TOL: f64 = 1e-7;
-/// Angular tolerance (radians) for parallel and coincident directions.
-pub const ANG_TOL: f64 = 1e-10;
+/// [`super::tol::CONFUSION`] by its short name.
+pub const TOL: f64 = super::tol::CONFUSION;
 
 pub const PI: f64 = std::f64::consts::PI;
 pub const TAU: f64 = std::f64::consts::TAU;
@@ -494,7 +491,7 @@ pub fn quadratic(a: f64, b: f64, c: f64) -> Vec<f64> {
         // touching a sphere a corner of a profile lies on), so the rounding scales with both,
         // not with b² alone (1e-12 of them: a gap of order 1e-13 mm at most).
         let scale = (b * b + (4.0 * a * c).abs()).max(1.0);
-        if disc > -1e-12 * scale {
+        if disc > -tol::REL_FINE * scale {
             return vec![-b / (2.0 * a)];
         }
         return vec![];

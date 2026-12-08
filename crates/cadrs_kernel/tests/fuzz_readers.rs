@@ -9,7 +9,7 @@
 use cadrs_kernel::exchange::ExchangeFormat;
 use cadrs_kernel::native::math::P3;
 use cadrs_kernel::native::nurbs::{H, NurbsCurve, NurbsSurface};
-use cadrs_kernel::native::{NativeKernel, bodyio, brep_occt, iges, smb, step};
+use cadrs_kernel::native::{NativeKernel, bodyio, brep_occt, iges, step};
 use cadrs_kernel::*;
 use proptest::prelude::*;
 
@@ -20,15 +20,6 @@ fn data(rel: &str) -> Vec<u8> {
             .join(rel),
     )
     .unwrap()
-}
-
-/// An SMLib B-rep to edit (its fixtures moved into per-suite folders).
-fn smb_seed() -> Vec<u8> {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/smlib");
-    ["fillets/shell_fillet.smb", "shell_fillet.smb"]
-        .iter()
-        .find_map(|f| std::fs::read(dir.join(f)).ok())
-        .expect("an SMLib fixture")
 }
 
 /// Numbers that break careless parsers: huge counts, negatives where counts go, non-finite.
@@ -205,7 +196,6 @@ fn seeds_read() {
     ] {
         brep_occt::read(&data(f)).unwrap();
     }
-    smb::read(&smb_seed()).unwrap();
 }
 
 proptest! {
@@ -255,15 +245,6 @@ proptest! {
         if let Ok((b, _)) = brep_occt::read(&bytes) {
             use_body(b);
         }
-    }
-
-    #[test]
-    fn smb_reader_never_panics(e in edits(), raw in proptest::collection::vec(any::<u8>(), 0..256)) {
-        let bytes = apply(smb_seed(), &e);
-        if let Ok((b, _)) = smb::read(&bytes) {
-            use_body(b);
-        }
-        let _ = smb::read(&raw);
     }
 
     #[test]
@@ -387,10 +368,6 @@ fn replay() {
     );
     eprintln!("step: {:?}", step::read(&bytes).map(|m| m.parts.len()));
     eprintln!("iges: {:?}", iges::read(&bytes).map(|m| m.parts.len()));
-    eprintln!(
-        "smb: {:?}",
-        smb::read(&bytes).map(|(b, w)| (b.faces.len(), w))
-    );
     eprintln!("body: {:?}", bodyio::read(&bytes).map(|b| b.faces.len()));
 }
 
@@ -409,20 +386,6 @@ fn brep_reader_regressions() {
     for (file, edits) in cases {
         let bytes = apply(data(file), edits);
         if let Ok((b, _)) = brep_occt::read(&bytes) {
-            use_body(b);
-        }
-    }
-}
-
-/// Inputs the fuzzing found that once panicked, kept as plain cases.
-#[test]
-fn smb_reader_regressions() {
-    // "1e-320" put into the file: a closed spline's restart parameter is not a number, which
-    // NurbsCurve::split unwrapped (now a typed error, and the edge is dropped).
-    let cases: &[&[Edit]] = &[&[Edit::Insert(1562873202180017185, 4)]];
-    for edits in cases {
-        let bytes = apply(smb_seed(), edits);
-        if let Ok((b, _)) = smb::read(&bytes) {
             use_body(b);
         }
     }

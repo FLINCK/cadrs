@@ -679,7 +679,7 @@ impl NativeKernel {
         let Some(f) = b.faces.iter().find_map(|f| f.surf.frame().copied()) else {
             return op(self, body);
         };
-        let aligned = |v: &V3| v.amax() > 1.0 - 1e-12;
+        let aligned = |v: &V3| v.amax() > 1.0 - tol::ANGULAR_FINE;
         if aligned(&f.x) && aligned(&f.y) && aligned(&f.z) {
             return op(self, body);
         }
@@ -995,7 +995,7 @@ impl NativeKernel {
                 let Some(mid) = ways
                     .iter()
                     .fold(V3::zeros(), |a, w| a + w)
-                    .try_normalize(1e-9)
+                    .try_normalize(tol::ANGULAR)
                 else {
                     continue;
                 };
@@ -1012,13 +1012,14 @@ impl NativeKernel {
                         across.x * a.cos() + across.y * a.sin()
                     })
                     .max_by(|a, c| clear(a).total_cmp(&clear(c)));
+                // (1 − |cos| of 1e-3: no face within about 2.6° of the axis.)
                 let Some(axis) = axis.filter(|a| clear(a) > 1e-3) else {
                     continue;
                 };
                 // (And the faces clear of the seam, which runs opposite their middle.)
                 if ways.iter().any(|w| {
                     let flat = w - axis * w.dot(&axis);
-                    flat.norm() > 1e-9 && flat.normalize().dot(&mid) < -0.999
+                    flat.norm() > tol::ANGULAR && flat.normalize().dot(&mid) < -0.999
                 }) {
                     continue;
                 }
@@ -1356,6 +1357,9 @@ pub fn face_info(b: &Body, fi: usize) -> FaceInfo {
     }
 }
 
+/// How far (a share of the radius) a section of a face may stray from round and be an arc.
+const ROUND: f64 = 1e-5;
+
 /// The radius of a face rounded like a constant-radius fillet ([`FaceInfo::fillet_radius`]): a
 /// torus's tube, or a face whose sections one way across its extent in (u, v) are all arcs (each
 /// in a plane, turning at least 2°) of one radius, to a hundred-thousandth of it.
@@ -1389,7 +1393,7 @@ pub fn fillet_radius(b: &Body, fi: usize) -> Option<f64> {
         let (a, m, c) = (pts[0], pts[4], pts[8]);
         let (ab, ac) = (m - a, c - a);
         let n = ab.cross(&ac);
-        if n.norm() <= 1e-12 * ab.norm() * ac.norm() {
+        if n.norm() <= tol::ANGULAR_FINE * ab.norm() * ac.norm() {
             return None;
         }
         let centre = a
@@ -1405,13 +1409,13 @@ pub fn fillet_radius(b: &Body, fi: usize) -> Option<f64> {
         let turn = ((a - centre).normalize().dot(&(c - centre).normalize()))
             .clamp(-1.0, 1.0)
             .acos();
-        (off.fold(0.0, f64::max) <= 1e-5 * r && turn >= 2f64.to_radians()).then_some(r)
+        (off.fold(0.0, f64::max) <= ROUND * r && turn >= 2f64.to_radians()).then_some(r)
     };
     for across in [true, false] {
         let rs: Option<Vec<f64>> = (0..=6).map(|i| section(across, i as f64 / 6.0)).collect();
         if let Some(rs) = rs {
             let r = rs.iter().sum::<f64>() / rs.len() as f64;
-            if rs.iter().all(|x| (x - r).abs() <= 1e-5 * r) {
+            if rs.iter().all(|x| (x - r).abs() <= ROUND * r) {
                 return Some(r);
             }
         }
@@ -1656,7 +1660,7 @@ fn wire_of_segments(segs: Vec<super::sweep::path::Seg>) -> Result<Body> {
         at = next;
     }
     b.wires.push(w);
-    b.fit_tolerances(1e-4);
+    b.fit_tolerances(super::sweep::path::PATH_JOIN);
     if let Some(why) = b
         .check()
         .into_iter()
@@ -1823,7 +1827,7 @@ impl Kernel for NativeKernel {
             let y = pl.normal.cross(&pl.x_dir);
             let c = pl.origin + pl.x_dir.into_inner() * center.x + y * center.y;
             let rad = radius.abs();
-            if (c - first.start()).norm() <= 1e-9 * (1.0 + rad) && {
+            if (c - first.start()).norm() <= tol::REL * (1.0 + rad) && {
                 let (_, d1, _) = first.c.d2(if first.rev { first.t1 } else { first.t0 });
                 // (Square to within two thousandths of a radian, which leaves the
                 // pipe round to two millionths of its radius: a helix drawn in conic
@@ -2337,13 +2341,13 @@ impl Kernel for NativeKernel {
                     continue;
                 };
                 let (centre, rs) = (fr.o, *rs);
-                if (rs - pipe.r).abs() > 1e-9 * pipe.r {
+                if (rs - pipe.r).abs() > tol::REL * pipe.r {
                     continue;
                 }
                 let (first, last) = (&pipe.segs[0], &pipe.segs[pipe.segs.len() - 1]);
                 let ends = [first.0.point(first.1), last.0.point(last.2)];
                 for (e, end) in ends.iter().enumerate() {
-                    if (centre - end).norm() <= 1e-9 * (1.0 + pipe.r) {
+                    if (centre - end).norm() <= tol::REL * (1.0 + pipe.r) {
                         let mut closed = (*pipe).clone();
                         closed.balls[e] = true;
                         self.pipes.insert(made.0, Arc::new(closed));
@@ -4051,7 +4055,8 @@ fn no_edges(edges: &[EdgeId], what: &str) -> Result<()> {
 /// Whether a face of `b` on a periodic surface has a vertex of its own lying inside its seam
 /// (a line it uses twice), not at the seam's ends.
 fn seam_through_a_vertex(b: &Body) -> bool {
-    let near = 1e-7 * b.bbox().diagonal().max(1.0) + super::tol::LOOP_GAP;
+    // A vertex this close to the seam lies on it.
+    let near = tol::REL_CONFUSION * b.bbox().diagonal().max(1.0) + tol::LOOP_GAP;
     b.faces.iter().any(|f| {
         if !f.surf.u_periodic() {
             return false;
@@ -4178,8 +4183,8 @@ fn canonical_motion(
                         Some(b) => {
                             let w = b.dir.into_inner();
                             let off = a.origin - b.origin;
-                            if a.dir.cross(&b.dir).norm() > 1e-12
-                                || (off - w * off.dot(&w)).norm() > 1e-9 * (1.0 + off.norm())
+                            if a.dir.cross(&b.dir).norm() > tol::ANGULAR_FINE
+                                || (off - w * off.dot(&w)).norm() > tol::REL * (1.0 + off.norm())
                             {
                                 return None;
                             }
@@ -4192,7 +4197,7 @@ fn canonical_motion(
             for st in steps {
                 if let RigidStep::Slide { from, to } = st {
                     for v in [from, to] {
-                        if (v - w * v.dot(&w)).norm() > 1e-12 * (1.0 + v.norm()) {
+                        if (v - w * v.dot(&w)).norm() > tol::REL_FINE * (1.0 + v.norm()) {
                             return None;
                         }
                     }
@@ -4219,7 +4224,7 @@ fn canonical_motion(
         SolidMotion::Rigid { steps } => steps.iter().any(|s| matches!(s, RigidStep::Slide { .. })),
         _ => false,
     };
-    let tilted = slides && (w - z).norm() > 1e-15;
+    let tilted = slides && (w - z).norm() > tol::STALL;
     let scale = if size > SWEPT_SIZE {
         (SWEPT_SIZE / size).log2().floor().exp2()
     } else {
@@ -4427,74 +4432,4 @@ pub(crate) fn parasolid_solids(b: &Body) -> Result<Option<Body>> {
     }
     out.solids = solids;
     Ok(Some(out))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The session's shortcuts answer as the trait's defaults do: the tangent chain over edges
-    /// without their lengths, faces and edges kept per body, and `overlaps` by the volume alone.
-    #[test]
-    fn shortcuts_match_the_defaults() {
-        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/smlib/fillets");
-        for name in [
-            "blade_hub.smb",
-            "cyl_on_box_w_fillet.smb",
-            "Heart.smb",
-            "box_diff_3cyls.smb",
-        ] {
-            let b = super::super::smb::read_brep(&std::fs::read(format!("{dir}/{name}")).unwrap())
-                .unwrap()
-                .body;
-            let mut k = NativeKernel::new();
-            let id = k.insert(b);
-            let (edges, vertices) = (k.edges(id).unwrap(), k.vertices(id).unwrap());
-            assert_eq!(edges, edge_infos(k.get(id).unwrap()), "{name}");
-            assert_eq!(k.edges(id).unwrap(), edges, "{name}");
-            assert_eq!(k.faces(id).unwrap(), k.faces(id).unwrap(), "{name}");
-            for e in edges.iter().step_by(3) {
-                assert_eq!(
-                    k.tangent_chain(id, e.id).unwrap(),
-                    crate::tangent_chain_of(&edges, &vertices, e.id, &|a, c| {
-                        let b = k.get(id).unwrap();
-                        let convex = |e: EdgeId| super::super::blend::edge_convex(b, e.0 as usize);
-                        match (convex(a), convex(c)) {
-                            (Some(x), Some(y)) => x == y,
-                            _ => true,
-                        }
-                    })
-                    .unwrap(),
-                    "{name} {:?}",
-                    e.id
-                );
-            }
-        }
-        // `overlaps` of a model with a box across it.
-        for name in ["cyl_on_box_w_fillet.smb", "box_diff_3cyls.smb"] {
-            let b = super::super::smb::read_brep(&std::fs::read(format!("{dir}/{name}")).unwrap())
-                .unwrap()
-                .body;
-            let bb = b.bbox();
-            let mut k = NativeKernel::new();
-            let id = k.insert(b);
-            let c = bb.center();
-            let d = bb.max - bb.min;
-            let Ok(super::super::draw::Shape::Body(tool)) = k.box_at(
-                c.x - 0.1 * d.x,
-                c.y - 0.2 * d.y,
-                c.z - 0.3 * d.z,
-                d.x,
-                d.y,
-                d.z,
-            ) else {
-                panic!("no box")
-            };
-            let full = k
-                .boolean(BoolOp::Intersect, id, &[tool])
-                .and_then(|r| k.mass_properties(r.bodies[0]))
-                .map(|m| m.volume > tol::ROUNDOFF);
-            assert_eq!(k.overlaps(id, tool).ok(), full.ok(), "{name}");
-        }
-    }
 }

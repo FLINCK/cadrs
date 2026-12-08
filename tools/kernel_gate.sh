@@ -15,11 +15,11 @@
 #               $CADRS_GATE_COMMIT, else DIR's git HEAD, with "+dirty" for uncommitted changes)
 #   --out DIR   results.json, summary.txt and stderr.log (default $CARGO_TARGET_DIR/kernel_gate,
 #               else target/kernel_gate)
-#   other options go to tools/kernel_gate.py: --only smlib_offset,smlib_fillets, --skip ...,
+#   other options go to tools/kernel_gate.py: --only conformance,validity, --skip ...,
 #   --hang 900 (seconds before a test is a hang), --binary-timeout 14400, --slow 60
 #
 # Environment: CADRS_OCCT_DATA (the unpacked opencascade-dataset-7.8.0, default
-# ../occt-dataset/opencascade-dataset-7.8.0: STEP files some tests read), CADRS_SMLIB_ORACLE (default target/smlib_oracle/smlib_oracle when built), RUST_TEST_THREADS (3),
+# ../occt-dataset/opencascade-dataset-7.8.0: STEP files some tests read), RUST_TEST_THREADS (3),
 # CARGO_TARGET_DIR, CARGO_BUILD_JOBS.
 set -eu
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -44,10 +44,6 @@ mkdir -p "$out"
 out=$(cd "$out" && pwd)
 export CADRS_OCCT_DATA=${CADRS_OCCT_DATA:-$repo/../occt-dataset/opencascade-dataset-7.8.0}
 export RUST_TEST_THREADS=${RUST_TEST_THREADS:-3}
-# The SMLib oracle (tools/smlib_oracle/README.md), when it's built: smlib_oracle's tests use it.
-if [ -z "${CADRS_SMLIB_ORACLE:-}" ] && [ -x "$repo/target/smlib_oracle/smlib_oracle" ]; then
-    export CADRS_SMLIB_ORACLE="$repo/target/smlib_oracle/smlib_oracle"
-fi
 
 if [ -z "$tree" ]; then
     commit=$(git -C "$repo" rev-parse "$rev")

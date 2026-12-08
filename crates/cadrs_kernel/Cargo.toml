@@ -31,13 +31,12 @@ unsafe_code = "deny"
 neg_cmp_op_on_partial_ord = "allow"
 
 [dev-dependencies]
-# The crate's own test kit (`native::draw`, `native::oracle`) for its integration tests.
+# The crate's own test kit (`native::draw`) for its integration tests.
 cadrs_kernel = { path = ".", features = ["testkit"] }
 proptest.workspace = true
 
 [features]
-# Test-only code: the DRAW harness the generated OCCT suites run on and the SMLib oracle's body
-# writer. Not part of the kernel's API; the crate's own tests turn it on.
+# Test-only code: the DRAW harness the generated OCCT suites run on. Not part of the kernel's API; the crate's own tests turn it on.
 testkit = []
 # GPU compute (Vulkan/Metal/DX12 through wgpu, rust-gpu kernels): large batches of the
 # mass-property quadrature on B-spline faces. Falls back to the CPU without a GPU.

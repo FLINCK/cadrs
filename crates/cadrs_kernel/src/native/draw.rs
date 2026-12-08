@@ -197,8 +197,8 @@ fn one_axis_order(
 ) -> OcctOrder {
     let w =
         |r: f64, th: f64, z: f64| ax.origin + (ax.x * th.cos() + ax.y() * th.sin()) * r + ax.z * z;
-    let sides = TAU - angle > 1e-9;
-    let on_axis = |r: f64| r.abs() < 1e-9;
+    let sides = TAU - angle > super::tol::ANGULAR;
+    let on_axis = |r: f64| r.abs() < super::tol::ROUNDOFF;
     let has_top = !closed && !on_axis(top.0);
     let has_bottom = !closed && !on_axis(bot.0);
     let half = if sides { angle / 2.0 } else { PI };
@@ -206,7 +206,7 @@ fn one_axis_order(
     let mut add = |p: P3| {
         if !edges
             .iter()
-            .any(|q| (q - p).norm() < 1e-9 * (1.0 + p.coords.norm()))
+            .any(|q| (q - p).norm() < super::tol::REL * (1.0 + p.coords.norm()))
         {
             edges.push(p);
         }
@@ -274,7 +274,7 @@ fn sweep_order(
     let add = |edges: &mut Vec<P3>, p: P3| {
         if !edges
             .iter()
-            .any(|q| (q - p).norm() < 1e-9 * (1.0 + p.coords.norm()))
+            .any(|q| (q - p).norm() < super::tol::REL * (1.0 + p.coords.norm()))
         {
             edges.push(p);
         }
@@ -299,7 +299,7 @@ fn sweep_order(
                     add(&mut edges, at(&v, 0.5));
                 } else if !edges
                     .iter()
-                    .any(|q| (q - v).norm() < 1e-9 * (1.0 + v.coords.norm()))
+                    .any(|q| (q - v).norm() < super::tol::REL * (1.0 + v.coords.norm()))
                 {
                     // A vertex on the axis: OCCT's degenerate edge there (BRepSweep_Rotation).
                     degenerate.push(edges.len());
@@ -358,7 +358,7 @@ pub fn ax2_x(v: &V3) -> V3 {
 /// (or exactly 0 when 0 is expected).
 pub fn check_rel(what: &str, got: f64, want: f64) -> Result<()> {
     let ok = if want == 0.0 {
-        got.abs() < 1e-9
+        got.abs() < super::tol::ROUNDOFF
     } else {
         ((got - want) / want).abs() <= 1e-2
     };
@@ -385,7 +385,7 @@ pub fn sub<'a>(subs: &'a [Shape], n: usize, of: &str, kind: &str) -> Result<&'a 
 /// The marker of [`known_failure`]'s panic for a known failure that panicked.
 pub const KNOWN_FAILURE_PANICKED: &str = "a known failure panicked";
 
-/// Ends a generated known failure (`tools/smlib_known_failures/`): `r` is the case's run
+/// Ends a generated known failure: `r` is the case's run
 /// under `catch_unwind`. A known failure must still fail, and fail by returning its error:
 /// this panics (failing the test) when the case passes ("a known failure now passes", the
 /// gate's STALE) or when it panicked, unless the panic's message contains `expected_panic`
@@ -794,7 +794,7 @@ impl NativeKernel {
     /// unless it ends with `W` (a closed wire) or `WW` (an open wire). `face` is the plane of
     /// `S face` (a planar face).
     pub fn profile(&self, face: Option<&Shape>, code: &str) -> Result<Shape> {
-        const CONF: f64 = 1e-7;
+        const CONF: f64 = super::tol::CONFUSION;
         let (mut o, mut zn, mut xn) = (P3::origin(), V3::z(), V3::x());
         if let Some(f) = face {
             let plane = match f {
@@ -866,7 +866,7 @@ impl NativeKernel {
                     xn = zn
                         .cross(&vx)
                         .cross(&zn)
-                        .try_normalize(1e-12)
+                        .try_normalize(super::tol::DEGENERATE)
                         .ok_or_else(|| err("profile: parallel directions"))?;
                     stay_first = true;
                     i += 6;
@@ -1182,7 +1182,7 @@ impl NativeKernel {
             z: V3::z(),
             x: V3::x(),
         });
-        if angle >= 360.0 - 1e-9 {
+        if angle >= 360.0 - WHOLE_TURN_DEG {
             return self.pcylinder_on(&ax, r, h);
         }
         let p = nalgebra::Point2::new;
@@ -1218,7 +1218,7 @@ impl NativeKernel {
             z: V3::z(),
             x: V3::x(),
         });
-        if angle >= 360.0 - 1e-9 {
+        if angle >= 360.0 - WHOLE_TURN_DEG {
             return self.pcone_on(&ax, r1, r2, h);
         }
         let p = nalgebra::Point2::new;
@@ -1320,11 +1320,11 @@ impl NativeKernel {
             nalgebra::Point2::new(0.0, p2.y),
             nalgebra::Point2::new(0.0, p1.y),
         );
-        if p2.x.abs() > 1e-12 {
+        if p2.x.abs() > super::tol::ROUNDOFF_FINE {
             curves.push(l2(p2, q2));
         }
         curves.push(l2(q2, q1));
-        if p1.x.abs() > 1e-12 {
+        if p1.x.abs() > super::tol::ROUNDOFF_FINE {
             curves.push(l2(q1, p1));
         }
         let region = Region {
@@ -1378,7 +1378,7 @@ impl NativeKernel {
             nalgebra::Point2::new(big + r * a1.cos(), r * a1.sin()),
             nalgebra::Point2::new(big + r * a2.cos(), r * a2.sin()),
         );
-        if (a2 - a1).abs() >= TAU - 1e-9 {
+        if (a2 - a1).abs() >= TAU - super::tol::ANGULAR {
             return self.ptorus_a(Some(&ax), big, r, angle);
         }
         let mut curves = vec![Curve2::Arc {
@@ -1392,13 +1392,13 @@ impl NativeKernel {
             nalgebra::Point2::new(0.0, p2.y),
             nalgebra::Point2::new(0.0, p1.y),
         );
-        if p2.x.abs() > 1e-12 {
+        if p2.x.abs() > super::tol::ROUNDOFF_FINE {
             curves.push(l2(p2, q2));
         }
-        if (q2 - q1).norm() > 1e-12 {
+        if (q2 - q1).norm() > super::tol::ROUNDOFF_FINE {
             curves.push(l2(q2, q1));
         }
-        if p1.x.abs() > 1e-12 {
+        if p1.x.abs() > super::tol::ROUNDOFF_FINE {
             curves.push(l2(q1, p1));
         }
         let region = Region {
@@ -1666,7 +1666,7 @@ impl NativeKernel {
             }
             _ => None,
         };
-        if (v - n * along).norm() > 1e-9 * v.norm().max(1.0) {
+        if (v - n * along).norm() > super::tol::REL * v.norm().max(1.0) {
             let r = super::features::prism_along(self, &profile, v)?;
             if let Some(o) = order() {
                 set_order(r.bodies[0], o);
@@ -1773,7 +1773,7 @@ impl NativeKernel {
             a,
         )?;
         if let Shape::Face { loops, .. } = f {
-            let closed = a.abs() >= TAU - 1e-9;
+            let closed = a.abs() >= TAU - super::tol::ANGULAR;
             let at = |p: &P3, s: f64| {
                 let th = a * s;
                 let w = p - o;
@@ -1783,7 +1783,7 @@ impl NativeKernel {
             };
             let swept = |p: &P3| {
                 let w = p - o;
-                (w - d * w.dot(&d)).norm() > 1e-9 * (1.0 + w.norm())
+                (w - d * w.dot(&d)).norm() > super::tol::REL * (1.0 + w.norm())
             };
             set_order(r.bodies[0], sweep_order(loops, &at, &swept, closed));
         }
@@ -1813,7 +1813,8 @@ impl NativeKernel {
                     .map(|e| (e.end() - edges[0].start()).norm())
                     .fold(1.0, f64::max);
                 if edges.iter().any(|e| {
-                    (e.start().z - z).abs() > 1e-6 * size || (e.end().z - z).abs() > 1e-6 * size
+                    (e.start().z - z).abs() > super::tol::REL_POINT * size
+                        || (e.end().z - z).abs() > super::tol::REL_POINT * size
                 }) {
                     // Nearly planar (within its tolerance, as OCCT's FindSurface): offset in the
                     // plane fitting it best, the wire projected onto it.
@@ -1824,6 +1825,7 @@ impl NativeKernel {
                                 .map(move |i| e.curve.point(e.t0 + (e.t1 - e.t0) * i as f64 / 16.0))
                         })
                         .collect();
+                    // Planar to a hundredth of the wire's extent.
                     let (o, n) = super::offset::wire::best_plane(&pts, 1e-2)
                         .ok_or_else(|| err("mkoffset: the wire isn't planar"))?;
                     Plane {
@@ -2070,8 +2072,8 @@ impl NativeKernel {
                 return Err(err("depouille drafts faces of the shape"));
             }
             let nn = V3::from(*n).normalize();
-            let neutral_normal =
-                (nn.cross(&pull).norm() > 1e-9).then(|| nalgebra::Unit::new_normalize(nn));
+            let neutral_normal = (nn.cross(&pull).norm() > super::tol::ANGULAR)
+                .then(|| nalgebra::Unit::new_normalize(nn));
             let spec = DraftSpec {
                 faces: vec![*fid],
                 angle: angle.to_radians(),
@@ -2314,16 +2316,16 @@ impl NativeKernel {
         let wire = |edges: Vec<DEdge>| -> Result<Section> {
             let closed = !edges.is_empty()
                 && (edges[0].start() - edges[edges.len() - 1].end()).norm()
-                    < 1e-6 * (1.0 + edges[0].length());
+                    < super::tol::REL_POINT * (1.0 + edges[0].length());
             let plane = match fit_plane(&edges) {
                 Some(p) => p,
                 None => {
                     // A straight profile: the plane through it nearest square to `hint`.
                     let d = (edges[edges.len() - 1].end() - edges[0].start())
-                        .try_normalize(1e-12)
+                        .try_normalize(super::tol::DEGENERATE)
                         .ok_or_else(|| err("a profile of no length"))?;
                     let n = (hint - d * hint.dot(&d))
-                        .try_normalize(1e-9)
+                        .try_normalize(super::tol::ANGULAR)
                         .unwrap_or_else(|| ax2_x(&d));
                     Plane {
                         origin: edges[0].start(),
@@ -2417,16 +2419,19 @@ impl NativeKernel {
             b.add(&v.p);
             b
         });
-        let sewn = super::surfacing::sew_faces(t.body.clone(), (size.diagonal() * 1e-9).max(1e-7))
-            .ok()
-            .and_then(|mut body| {
-                body.shells.clear();
-                body.solids.clear();
-                super::boolean::assemble_shells(&mut body).ok()?;
-                // A closed shell stays a shell (OCCT makes a solid only when asked).
-                body.solids.clear();
-                body.check().is_empty().then_some(body)
-            });
+        let sewn = super::surfacing::sew_faces(
+            t.body.clone(),
+            (size.diagonal() * super::tol::REL).max(super::tol::CONFUSION),
+        )
+        .ok()
+        .and_then(|mut body| {
+            body.shells.clear();
+            body.solids.clear();
+            super::boolean::assemble_shells(&mut body).ok()?;
+            // A closed shell stays a shell (OCCT makes a solid only when asked).
+            body.solids.clear();
+            body.check().is_empty().then_some(body)
+        });
         Ok(Shape::Body(self.insert(sewn.unwrap_or(t.body))))
     }
 
@@ -2568,7 +2573,7 @@ impl NativeKernel {
             "FR" => super::sweep::Frames::Frenet,
             "FX" => SweepControl::KeepOrientation.into(),
             "CN" => SweepControl::LockDirection(
-                nalgebra::Unit::try_new(V3::from(dir), 1e-12)
+                nalgebra::Unit::try_new(V3::from(dir), super::tol::DEGENERATE)
                     .ok_or_else(|| err("setsweep -CN: a null direction"))?,
             )
             .into(),
@@ -2604,7 +2609,7 @@ impl NativeKernel {
         let tangent = path[si].dir(f);
         if *correct {
             // Turned about its centre so its plane is square to the spine.
-            if let Some(axis) = n.cross(&tangent).try_normalize(1e-12) {
+            if let Some(axis) = n.cross(&tangent).try_normalize(super::tol::DEGENERATE) {
                 let r = nalgebra::Rotation3::from_axis_angle(
                     &nalgebra::Unit::new_unchecked(axis),
                     n.angle(&tangent),
@@ -2629,8 +2634,10 @@ impl NativeKernel {
         // Corners treated as OCCT's right or round corners (on spines of straight segments).
         let corners = path
             .windows(2)
-            .any(|w| w[0].dir(1.0).dot(&w[1].dir(0.0)) < 1.0 - 1e-9)
-            || (closed && path[path.len() - 1].dir(1.0).dot(&path[0].dir(0.0)) < 1.0 - 1e-9);
+            .any(|w| w[0].dir(1.0).dot(&w[1].dir(0.0)) < 1.0 - super::tol::ANGULAR)
+            || (closed
+                && path[path.len() - 1].dir(1.0).dot(&path[0].dir(0.0))
+                    < 1.0 - super::tol::ANGULAR);
         if corners && transition != 'M' && path.iter().all(|s| matches!(s.c, Curve::Line { .. })) {
             return self.corner_pipe(&sec, &path, closed, si, f, transition == 'R', solid);
         }
@@ -2726,7 +2733,8 @@ impl NativeKernel {
             for (fi, f) in built.body.faces.iter().enumerate() {
                 if let super::surface::Surface::Plane { f: fr } = &f.surf {
                     let z = fr.x.cross(&fr.y);
-                    let on = |p: &P3| (p - fr.o).dot(&z).abs() < 1e-7 * (1.0 + lens[k]);
+                    let on =
+                        |p: &P3| (p - fr.o).dot(&z).abs() < super::tol::CONFUSION * (1.0 + lens[k]);
                     if on(&p0) && !on(&p1) {
                         tags[fi].push(Origin::StartCap { region: 0 });
                     } else if on(&p1) && !on(&p0) {
@@ -2806,12 +2814,12 @@ impl NativeKernel {
         use super::loft_build::WireSection;
         let (a, b) = (path[0].start(), path[path.len() - 1].end());
         let len = (b - a).norm();
-        let d = (b - a) / len.max(1e-300);
+        let d = (b - a) / len.max(super::tol::TINY);
         if closed
-            || len < 1e-9
-            || path
-                .iter()
-                .any(|s| !matches!(s.c, Curve::Line { .. }) || s.dir(0.0).dot(&d) < 1.0 - 1e-9)
+            || len < super::tol::ROUNDOFF
+            || path.iter().any(|s| {
+                !matches!(s.c, Curve::Line { .. }) || s.dir(0.0).dot(&d) < 1.0 - super::tol::ANGULAR
+            })
         {
             return Err(KernelError::Unsupported(
                 "sweeps through several sections along a spine that isn't straight",
@@ -2831,12 +2839,12 @@ impl NativeKernel {
             let mut sec = self.section_of(shape, &d)?;
             let center = sec.center();
             let n = sec.plane.normal.into_inner();
-            let at = if n.dot(&d).abs() > 1e-9 {
+            let at = if n.dot(&d).abs() > super::tol::ANGULAR {
                 (sec.plane.origin - a).dot(&n) / n.dot(&d)
             } else {
                 (center - a).dot(&d)
             };
-            if *correct && let Some(axis) = n.cross(&d).try_normalize(1e-12) {
+            if *correct && let Some(axis) = n.cross(&d).try_normalize(super::tol::DEGENERATE) {
                 let r = nalgebra::Rotation3::from_axis_angle(
                     &nalgebra::Unit::new_unchecked(axis),
                     n.angle(&d),
@@ -2857,7 +2865,7 @@ impl NativeKernel {
         secs.sort_by(|x, y| x.0.total_cmp(&y.0));
         if secs
             .windows(2)
-            .any(|w| w[1].0 - w[0].0 < 1e-9 * (1.0 + len))
+            .any(|w| w[1].0 - w[0].0 < super::tol::REL * (1.0 + len))
         {
             return Err(err("buildsweep: two sections at one place on the spine"));
         }
@@ -2905,7 +2913,7 @@ impl NativeKernel {
                 let Sec::Wire(edges) = &secs[iw].1 else {
                     unreachable!()
                 };
-                if w[iw].abs() < 1e-9 {
+                if w[iw].abs() < super::tol::ROUNDOFF {
                     return WireSection::Point(P3::from(c));
                 }
                 let m = Affine {
@@ -2987,7 +2995,7 @@ impl NativeKernel {
         let lens: Vec<f64> = path.iter().map(Seg::length).collect();
         // The least rotation about `o` taking direction a to b.
         let turn = |a: &V3, b: &V3, o: &P3| -> Affine {
-            let r = match a.cross(b).try_normalize(1e-12) {
+            let r = match a.cross(b).try_normalize(super::tol::DEGENERATE) {
                 Some(axis) => nalgebra::Rotation3::from_axis_angle(
                     &nalgebra::Unit::new_unchecked(axis),
                     a.angle(b),
@@ -3059,7 +3067,7 @@ impl NativeKernel {
                 // The corner's outside: the end section's part away from the turn, turned.
                 let next = dirs[(k + 1) % n];
                 let v = verts[k + 1];
-                let Some(axis) = dirs[k].cross(&next).try_normalize(1e-12) else {
+                let Some(axis) = dirs[k].cross(&next).try_normalize(super::tol::DEGENERATE) else {
                     continue;
                 };
                 let inward = next - dirs[k] * next.dot(&dirs[k]);
@@ -3106,7 +3114,7 @@ impl NativeKernel {
     /// along the direction).
     pub fn extsurf(&self, c: &Curve, dx: f64, dy: f64, dz: f64) -> Result<DSurface> {
         let d = V3::new(dx, dy, dz)
-            .try_normalize(1e-12)
+            .try_normalize(super::tol::DEGENERATE)
             .ok_or_else(|| err("extsurf: a null direction"))?;
         Ok(DSurface {
             s: Surface::Extrusion { c: c.clone(), d },
@@ -3128,7 +3136,7 @@ impl NativeKernel {
         dz: f64,
     ) -> Result<DSurface> {
         let zd = V3::new(dx, dy, dz)
-            .try_normalize(1e-12)
+            .try_normalize(super::tol::DEGENERATE)
             .ok_or_else(|| err("revsurf: a null axis"))?;
         let xd = ax2_x(&zd);
         Ok(DSurface {
@@ -3363,8 +3371,8 @@ impl NativeKernel {
             .iter()
             .flat_map(|q| [[q[0], q[1], q[2]], [q[0], q[2], q[3]]])
             .collect();
-        let size = (dx.abs() + dy.abs() + dz.abs()).max(1e-9);
-        let b = crate::Kernel::mesh_solid(self, &tris, 1e-9 * size)?;
+        let size = (dx.abs() + dy.abs() + dz.abs()).max(super::tol::ROUNDOFF);
+        let b = crate::Kernel::mesh_solid(self, &tris, super::tol::REL * size)?;
         let pairs = [
             (c(0, 0, 0), c(0, 0, 1)),
             (c(0, 0, 1), c(0, 1, 1)),
@@ -3498,7 +3506,7 @@ impl NativeKernel {
         };
         let spec = ExtrudeSpec {
             body: BodyKind::Solid,
-            direction: nalgebra::Unit::try_new(dir, 1e-12)
+            direction: nalgebra::Unit::try_new(dir, super::tol::DEGENERATE)
                 .ok_or_else(|| err("a null direction"))?,
             start_offset: start,
             end,
@@ -3518,7 +3526,7 @@ impl NativeKernel {
         ))?;
         let n = pl.normal.into_inner();
         let den = dir.dot(&n);
-        if den.abs() < 1e-12 {
+        if den.abs() < super::tol::DEGENERATE {
             return Err(err("the feature runs parallel to its limit face"));
         }
         Ok((pl.origin - profile.plane.origin).dot(&n) / den)
@@ -4093,8 +4101,11 @@ impl NativeKernel {
             "revol" => {
                 let axis = Axis {
                     origin: P3::new(params[0], params[1], params[2]),
-                    dir: nalgebra::Unit::try_new(V3::new(params[3], params[4], params[5]), 1e-12)
-                        .ok_or_else(|| err("a null axis"))?,
+                    dir: nalgebra::Unit::try_new(
+                        V3::new(params[3], params[4], params[5]),
+                        super::tol::DEGENERATE,
+                    )
+                    .ok_or_else(|| err("a null axis"))?,
                 };
                 let (profile, faces) = self.feat_profile(pbase)?;
                 let mut spec = RevolveSpec {
@@ -4110,13 +4121,15 @@ impl NativeKernel {
                     };
                     let pl = k.plane_of(fb, ff)?;
                     let (z, nu) = (axis.dir.into_inner(), pl.normal.into_inner());
-                    if z.dot(&nu).abs() > 1e-9 || (axis.origin - pl.origin).dot(&nu).abs() > 1e-6 {
+                    if z.dot(&nu).abs() > super::tol::ANGULAR
+                        || (axis.origin - pl.origin).dot(&nu).abs() > super::tol::point()
+                    {
                         return None;
                     }
                     let np = profile.plane.normal.into_inner();
                     let th = np.cross(&nu).dot(&z).atan2(np.dot(&nu)).rem_euclid(PI);
                     let th = (th - from_angle).rem_euclid(PI);
-                    Some(if th < 1e-9 { PI } else { th })
+                    Some(if th < super::tol::ANGULAR { PI } else { th })
                 };
                 if let (None, Some(u)) = (from, until)
                     && let Some(th) = angle_to(self, u, 0.0)
@@ -4129,7 +4142,11 @@ impl NativeKernel {
                 if let (Some(f), Some(u)) = (from, until)
                     && let Some(t0) = angle_to(self, f, 0.0)
                 {
-                    let t0 = if (t0 - PI).abs() < 1e-9 { 0.0 } else { t0 };
+                    let t0 = if (t0 - PI).abs() < super::tol::ANGULAR {
+                        0.0
+                    } else {
+                        t0
+                    };
                     let t1 = angle_to(self, u, t0).ok_or(KernelError::Unsupported(
                         "revolved features between faces that aren't planes through the axis",
                     ))?;
@@ -4201,7 +4218,7 @@ impl NativeKernel {
     ) -> Result<Shape> {
         let (mut d, mut d1) = (V3::from(d), V3::from(d1));
         let mut shift = V3::zeros();
-        if d1.norm() < 1e-12 {
+        if d1.norm() < super::tol::DEGENERATE {
             // A rib centred: the wire moved half way along d, d split both ways.
             shift = d * 0.5;
             d *= 0.5;
@@ -4240,8 +4257,11 @@ impl NativeKernel {
         let n = pl.z.normalize();
         let ax = Axis {
             origin: P3::new(axis[0], axis[1], axis[2]),
-            dir: nalgebra::Unit::try_new(V3::new(axis[3], axis[4], axis[5]), 1e-12)
-                .ok_or_else(|| err("featrf: a null axis"))?,
+            dir: nalgebra::Unit::try_new(
+                V3::new(axis[3], axis[4], axis[5]),
+                super::tol::DEGENERATE,
+            )
+            .ok_or_else(|| err("featrf: a null axis"))?,
         };
         // The side of the axis the wire lies on.
         let radial = {
@@ -4252,7 +4272,7 @@ impl NativeKernel {
             };
             let w = e.curve.point(0.5 * (e.t0 + e.t1)) - ax.origin;
             (w - ax.dir.into_inner() * w.dot(&ax.dir))
-                .try_normalize(1e-12)
+                .try_normalize(super::tol::DEGENERATE)
                 .ok_or_else(|| err("featrf: the wire lies on the axis"))?
         };
         let tool = move |k: &mut Self, region: &Shape| -> Result<Shape> {
@@ -4410,7 +4430,7 @@ impl NativeKernel {
                 hull.max = hull.max.sup(&p);
             }
         }
-        let reach = thick + 1e-6 * size;
+        let reach = thick + super::tol::REL_POINT * size;
         let mut feature: Option<BodyId> = None;
         for side in [side, -side] {
             let (f0, f1) = (e1 + side * big, e0 + side * big);
@@ -4436,6 +4456,7 @@ impl NativeKernel {
             };
             let mid = {
                 let e = &edges[edges.len() / 2];
+                // A thousandth of the size off the wire, into the side's region.
                 e.curve.point(0.5 * (e.t0 + e.t1)) + side * (1e-3 * size) + mid_off
             };
             for piece in super::exchange::split_into_solids(self.get(pb)?) {
@@ -4445,7 +4466,8 @@ impl NativeKernel {
                     pbb.min[i] >= hull.min[i] - reach && pbb.max[i] <= hull.max[i] + reach
                 });
                 if inside
-                    && crate::Kernel::classify(self, id, mid, 1e-9 * size)? == PointClass::Inside
+                    && crate::Kernel::classify(self, id, mid, super::tol::REL * size)?
+                        == PointClass::Inside
                 {
                     feature = Some(match feature {
                         None => id,
@@ -4620,14 +4642,17 @@ impl NativeKernel {
                 let prism =
                     self.feat_extrude(pbase, n, s0, ExtrudeEnd::Blind(value), false, vec![])?;
                 let angle = params[0] * PI / 360.0;
-                if angle.abs() < 1e-12 {
+                if angle.abs() < super::tol::ANGULAR_FINE {
                     prism
                 } else {
                     // The walls: the faces that aren't square to the profile's normal.
                     let walls: Vec<FaceId> = self
                         .faces(prism)?
                         .into_iter()
-                        .filter(|f| f.plane.is_none_or(|p| p.normal.dot(&n).abs() < 1.0 - 1e-9))
+                        .filter(|f| {
+                            f.plane
+                                .is_none_or(|p| p.normal.dot(&n).abs() < 1.0 - super::tol::ANGULAR)
+                        })
                         .map(|f| f.id)
                         .collect();
                     let o = self.feat_profile(pbase)?.0.plane.origin + n * s0;
@@ -4647,8 +4672,11 @@ impl NativeKernel {
             "revol" => {
                 let axis = Axis {
                     origin: P3::new(params[0], params[1], params[2]),
-                    dir: nalgebra::Unit::try_new(V3::new(params[3], params[4], params[5]), 1e-12)
-                        .ok_or_else(|| err("a null axis"))?,
+                    dir: nalgebra::Unit::try_new(
+                        V3::new(params[3], params[4], params[5]),
+                        super::tol::DEGENERATE,
+                    )
+                    .ok_or_else(|| err("a null axis"))?,
                 };
                 let (profile, faces) = self.feat_profile(pbase)?;
                 let a = value.to_radians();
@@ -4855,7 +4883,7 @@ impl NativeKernel {
             .position(|face| match &face.surf {
                 super::surface::Surface::Plane { f: fr } => {
                     let fz = fr.z * if face.sense { 1.0 } else { -1.0 };
-                    fz.dot(&n) < -0.5 && (fr.o - plane.origin).dot(&n).abs() < 1e-9
+                    fz.dot(&n) < -0.5 && (fr.o - plane.origin).dot(&n).abs() < super::tol::ROUNDOFF
                 }
                 _ => false,
             })
@@ -4902,9 +4930,9 @@ impl NativeKernel {
             let m = e.point(e.mid_t());
             if out.iter().any(|o| {
                 let t = o.curve.closest(&m, o.t0.min(o.t1), o.t0.max(o.t1));
-                (o.curve.point(t) - m).norm() < 1e-7
+                (o.curve.point(t) - m).norm() < super::tol::CONFUSION
                     && (o.length() - e.curve.length(e.t[0].min(e.t[1]), e.t[0].max(e.t[1]))).abs()
-                        < 1e-6
+                        < super::tol::point()
             }) {
                 continue;
             }
@@ -5273,7 +5301,7 @@ impl NativeKernel {
                 let mut pts: Vec<P3> = Vec::new();
                 for e in w {
                     for p in [e.start(), e.end()] {
-                        if !pts.iter().any(|q| (q - p).norm() < 1e-7) {
+                        if !pts.iter().any(|q| (q - p).norm() < super::tol::CONFUSION) {
                             pts.push(p);
                         }
                     }
@@ -5362,7 +5390,8 @@ impl NativeKernel {
         if let Some(o) = order_of(b)
             && o.faces.len() == infos.len()
         {
-            // The face nearest each reference point (by distance to its surface and centroid).
+            // The face nearest each reference point (by distance to its surface, ties broken by
+            // a thousandth of the distance to its centroid).
             let body = self.get(b)?;
             return Ok(o
                 .faces
@@ -5415,7 +5444,7 @@ impl NativeKernel {
                 return Err(err("updatevol takes edges of the shape and (u, r) pairs"));
             }
             let (u0, u1) = (pairs[0].0, pairs[pairs.len() - 1].0);
-            let radii = if pairs.len() == 1 || (u1 - u0).abs() < 1e-12 {
+            let radii = if pairs.len() == 1 || (u1 - u0).abs() < super::tol::ROUNDOFF_FINE {
                 vec![(0.0, pairs[0].1), (1.0, pairs[0].1)]
             } else {
                 pairs
@@ -5478,8 +5507,8 @@ impl NativeKernel {
                     .get(id.0 as usize)
                     .ok_or_else(|| err("an unknown edge"))?;
                 let body = self.get(cur)?;
-                let tol =
-                    1e-6 * (1.0 + oe.curve.length(oe.t[0].min(oe.t[1]), oe.t[0].max(oe.t[1])));
+                let tol = super::tol::REL_POINT
+                    * (1.0 + oe.curve.length(oe.t[0].min(oe.t[1]), oe.t[0].max(oe.t[1])));
                 let found = [0.5, 0.3, 0.7, 0.1, 0.9].iter().find_map(|f| {
                     let p = oe.point(oe.t[0] + (oe.t[1] - oe.t[0]) * f);
                     body.edges.iter().position(|e| {
@@ -5525,7 +5554,7 @@ impl NativeKernel {
                     && sec.iter().any(|s| {
                         let (lo, hi) = (s.t0.min(s.t1), s.t0.max(s.t1));
                         (s.curve.point(s.curve.closest(&m, lo, hi)) - m).norm()
-                            < 1e-6 * (1.0 + s.length())
+                            < super::tol::REL_POINT * (1.0 + s.length())
                     })
             })
             .map(|i| EdgeId(i as u64))
@@ -5569,8 +5598,8 @@ impl NativeKernel {
             return Err(err("fillet2d takes a wire"));
         };
         let mut edges = w.clone();
-        let closed =
-            edges.len() > 1 && (edges[0].start() - edges.last().unwrap().end()).norm() < 1e-7;
+        let closed = edges.len() > 1
+            && (edges[0].start() - edges.last().unwrap().end()).norm() < super::tol::CONFUSION;
         let mut out: Vec<DEdge> = Vec::new();
         let n = edges.len();
         let corners = if closed { n } else { n - 1 };
@@ -5581,7 +5610,7 @@ impl NativeKernel {
                 .1
                 .normalize()
                 .dot(&tangent_at(&edges[j]).0.normalize())
-                > 1.0 - 1e-9
+                > 1.0 - super::tol::ANGULAR
             {
                 continue;
             }
@@ -5832,7 +5861,7 @@ impl NativeKernel {
             tris.push([lo[k], lo[j], hi[j]]);
             tris.push([lo[k], hi[j], hi[k]]);
         }
-        let b = crate::Kernel::mesh_solid(self, &tris, 1e-9 * big)?;
+        let b = crate::Kernel::mesh_solid(self, &tris, super::tol::REL * big)?;
         Ok(Shape::Body(b))
     }
 
@@ -5914,7 +5943,7 @@ impl NativeKernel {
         let p = P3::new(x, y, z);
         let n0 = plane.normal.into_inner();
         let side = (p - plane.origin).dot(&n0);
-        if side.abs() < 1e-12 {
+        if side.abs() < super::tol::ROUNDOFF_FINE {
             return Err(err("halfspace: the point lies on the face's plane"));
         }
         let n = n0 * side.signum();
@@ -5978,7 +6007,7 @@ impl NativeKernel {
             if have.iter().any(|h| {
                 h.iter()
                     .zip(&sc)
-                    .all(|(x, y)| (x - y).abs() <= 1e-6 * scale)
+                    .all(|(x, y)| (x - y).abs() <= super::tol::REL_POINT * scale)
             }) {
                 continue;
             }
@@ -6117,6 +6146,7 @@ impl NativeKernel {
         let c =
             P3::from(pts.iter().fold(V3::zeros(), |a, p| a + p.coords) / pts.len().max(1) as f64);
         let spread = pts.iter().map(|p| (p - c).norm()).fold(0.0, f64::max) + rmax;
+        // A spread of at least a micron.
         let l0 = 4.0 * spread.max(1e-3);
         let outer = Ax3 {
             origin: c - V3::new(l0, l0, l0),
@@ -6165,7 +6195,7 @@ impl NativeKernel {
                     *r,
                 )?,
                 Surface::Cone { f, r, a } => {
-                    if r.abs() > 1e-9 {
+                    if r.abs() > super::tol::ROUNDOFF {
                         return Err(KernelError::Unsupported("mkvolume of truncated cones"));
                     }
                     let z = f.z.normalize() * a.cos().signum();
@@ -6188,7 +6218,7 @@ impl NativeKernel {
         let ob = self.body_of(&outer)?;
         let cells = super::cells::split_cells(self, ob, &regions)?;
         let bb = crate::Kernel::bounding_box(self, ob)?;
-        let kept = super::cells::bounded(self, &cells, &bb, 1e-6 * l0)?;
+        let kept = super::cells::bounded(self, &cells, &bb, super::tol::REL_POINT * l0)?;
         Ok(match kept.len() {
             0 => Shape::Empty,
             _ => Shape::Compound(kept.into_iter().map(Shape::Body).collect()),
@@ -6201,7 +6231,7 @@ impl NativeKernel {
             Shape::Empty => Ok(()),
             _ => {
                 let (a, v) = (self.sprops(s)?, self.vprops(s)?);
-                if a.abs() < 1e-9 && v.abs() < 1e-9 {
+                if a.abs() < super::tol::ROUNDOFF && v.abs() < super::tol::ROUNDOFF {
                     Ok(())
                 } else {
                     Err(err(&format!(
@@ -6236,7 +6266,7 @@ impl NativeKernel {
                 ..Default::default()
             },
             Shape::Edge(e) => NbShapes {
-                vertex: if (e.start() - e.end()).norm() < 1e-9 {
+                vertex: if (e.start() - e.end()).norm() < super::tol::ROUNDOFF {
                     1
                 } else {
                     2
@@ -6554,9 +6584,9 @@ fn strip_caps(
     let on = |s: &Section, f: &super::topo::Face| match &f.surf {
         super::surface::Surface::Plane { f: fr } => {
             let n = s.plane.normal.into_inner();
-            fr.x.cross(&fr.y).cross(&n).norm() < 1e-9
+            fr.x.cross(&fr.y).cross(&n).norm() < super::tol::ANGULAR
                 && (fr.o - s.plane.origin).dot(&n).abs()
-                    < 1e-6 * (1.0 + (fr.o - s.plane.origin).norm())
+                    < super::tol::REL_POINT * (1.0 + (fr.o - s.plane.origin).norm())
         }
         _ => false,
     };
@@ -6571,7 +6601,7 @@ fn strip_caps(
 /// The spines of a sweep from fraction `f` of segment `si` of a path (as `sweep::path::spines`):
 /// one onward from there (a closed path all the way round), and one back to the start.
 fn split_spines(path: Vec<Seg>, closed: bool, si: usize, f: f64) -> Vec<(Vec<Seg>, bool)> {
-    let tol = 1e-9;
+    let tol = super::tol::REL;
     let last = path.len() - 1;
     if si == 0 && f < tol {
         return vec![(path, false)];
@@ -6636,7 +6666,7 @@ fn l2(a: nalgebra::Point2<f64>, b: nalgebra::Point2<f64>) -> Curve2 {
 /// The number of distinct edges: coincident ones (the same ends, each one's middle on the other)
 /// once.
 fn distinct_edges(w: &[DEdge]) -> usize {
-    let tol = 1e-6;
+    let tol = super::tol::point();
     let mut seen: Vec<&DEdge> = Vec::new();
     for e in w {
         let (a, b) = (e.start(), e.end());
@@ -6664,7 +6694,7 @@ fn wire_vertices(w: &[DEdge]) -> usize {
         bb.add(a);
         bb.add(b);
     }
-    let tol = (bb.diagonal() * 1e-5).max(1e-6);
+    let tol = (bb.diagonal() * 1e-5).max(super::tol::point());
     // Edges in a chain share a vertex where each ends and the next starts, however short they
     // are (an offset's tiny edges at near-tangent corners are edges of their own).
     if ends.len() > 1 && ends.windows(2).all(|w| (w[0].1 - w[1].0).norm() <= tol) {
@@ -6697,7 +6727,7 @@ fn orient_chain(es: &mut [DEdge]) -> Result<()> {
         if (es[i].end() - p).norm() < (es[i].start() - p).norm() {
             es[i] = es[i].reversed();
         }
-        if (es[i].start() - p).norm() > 1e-6 {
+        if (es[i].start() - p).norm() > super::tol::point() {
             return Err(err("the wire's edges don't connect"));
         }
     }
@@ -6710,7 +6740,7 @@ fn meet(a: &DEdge, b: &DEdge) -> Result<(DEdge, DEdge)> {
         for rb in [false, true] {
             let a2 = if ra { a.reversed() } else { a.clone() };
             let b2 = if rb { b.reversed() } else { b.clone() };
-            if (a2.end() - b2.start()).norm() < 1e-6 {
+            if (a2.end() - b2.start()).norm() < super::tol::point() {
                 return Ok((a2, b2));
             }
         }
@@ -6721,6 +6751,9 @@ fn meet(a: &DEdge, b: &DEdge) -> Result<(DEdge, DEdge)> {
 /// How far past the feature's height (BRepFeat's HeightMax) its limit faces are searched and
 /// its limit solids reach.
 const FEAT_REACH: f64 = 4.0;
+
+/// A primitive's angle (degrees) this near 360 makes the whole primitive.
+const WHOLE_TURN_DEG: f64 = 1e-9;
 
 /// Whether two shapes name the same face.
 fn same_face(a: &Shape, b: &Shape) -> bool {
@@ -6737,7 +6770,7 @@ fn tangent_at(e: &DEdge) -> (V3, V3) {
 /// from the start either way: `d` is the length from the start).
 fn point_at_length(e: &DEdge, d: f64, _from_end: bool) -> Result<P3> {
     let total = e.length();
-    if d < -1e-9 || d > total + 1e-9 {
+    if d < -super::tol::ROUNDOFF || d > total + super::tol::ROUNDOFF {
         return Err(err("the chamfer is longer than its edge"));
     }
     let (lo, hi) =
@@ -6774,12 +6807,12 @@ fn fit_plane(edges: &[DEdge]) -> Option<Plane> {
                 -1.0
             };
     }
-    let nrm = nrm.try_normalize(1e-12)?;
+    let nrm = nrm.try_normalize(super::tol::DEGENERATE)?;
     let o = pts[0];
     let size = pts.iter().map(|p| (p - o).norm()).fold(0.0, f64::max);
     if pts
         .iter()
-        .any(|p| (p - o).dot(&nrm).abs() > (size * 1e-6).max(1e-6))
+        .any(|p| (p - o).dot(&nrm).abs() > (size * super::tol::REL_POINT).max(super::tol::point()))
     {
         return None;
     }
@@ -6809,7 +6842,7 @@ fn face_profile(f: &Shape) -> Result<Profile> {
                 Curve::Circle { c, x, y, r } => {
                     let flip = x.cross(y).dot(&n) < 0.0;
                     let cc = to2(c);
-                    let full = (e.t1 - e.t0).abs() >= TAU - 1e-9;
+                    let full = (e.t1 - e.t0).abs() >= TAU - super::tol::ANGULAR;
                     if full && l.len() == 1 {
                         curves.push(Curve2::Circle {
                             center: cc,
@@ -6887,7 +6920,7 @@ fn face_profile(f: &Shape) -> Result<Profile> {
 fn bezier_spans(c: &super::nurbs::NurbsCurve) -> Vec<Vec<super::nurbs::H>> {
     let p = c.degree;
     let (a, b) = c.range();
-    let eps = 1e-12 * (1.0 + a.abs().max(b.abs()));
+    let eps = super::tol::REL_FINE * (1.0 + a.abs().max(b.abs()));
     let mut inner: Vec<f64> = Vec::new();
     for &k in &c.knots[p + 1..c.knots.len() - p - 1] {
         if k > a + eps && k < b - eps && inner.last().is_none_or(|l| (k - l).abs() > eps) {
@@ -6948,7 +6981,7 @@ fn corner_fillet(a: &DEdge, b: &DEdge, r: f64) -> Result<Fillet> {
         }
     }
     let n = n
-        .try_normalize(1e-12)
+        .try_normalize(super::tol::DEGENERATE)
         .ok_or_else(|| err("the edges are tangent at the corner"))?;
     let xd = ta.normalize();
     let yd = n.cross(&xd);
@@ -6978,13 +7011,13 @@ fn corner_fillet(a: &DEdge, b: &DEdge, r: f64) -> Result<Fillet> {
                     continue;
                 };
                 let (fa, fb) = (a.curve.point(ta_), b.curve.point(tb_));
-                if ((fa - c3).norm() - r).abs() > 1e-6 * r.max(1.0)
-                    || ((fb - c3).norm() - r).abs() > 1e-6 * r.max(1.0)
+                if ((fa - c3).norm() - r).abs() > super::tol::REL_POINT * r.max(1.0)
+                    || ((fb - c3).norm() - r).abs() > super::tol::REL_POINT * r.max(1.0)
                 {
                     continue;
                 }
                 // Not a point fillet (where the curves touch, at a cusp).
-                if (fa - fb).norm() < 1e-9 * r.max(1.0) {
+                if (fa - fb).norm() < super::tol::REL * r.max(1.0) {
                     continue;
                 }
                 let score = (fa - v).norm() + (fb - v).norm();
@@ -7001,7 +7034,7 @@ fn corner_fillet(a: &DEdge, b: &DEdge, r: f64) -> Result<Fillet> {
     let ub = (fb - c3) / r;
     // The arc from fa to fb (a fillet turns by less than a half turn).
     let y = (ub - ua * ua.dot(&ub))
-        .try_normalize(1e-12)
+        .try_normalize(super::tol::DEGENERATE)
         .unwrap_or_else(|| n.cross(&ua));
     let x = ua;
     let ang = ub.dot(&y).atan2(ub.dot(&x));
@@ -7040,7 +7073,7 @@ fn intersect(a: &Prim2, b: &Prim2) -> Vec<nalgebra::Point2<f64>> {
     match (*a, *b) {
         (Prim2::Line { p: p1, d: d1 }, Prim2::Line { p: p2, d: d2 }) => {
             let den = d1.x * d2.y - d1.y * d2.x;
-            if den.abs() < 1e-14 {
+            if den.abs() < super::tol::EXACT {
                 return vec![];
             }
             let w = p2 - p1;
@@ -7069,7 +7102,7 @@ fn intersect(a: &Prim2, b: &Prim2) -> Vec<nalgebra::Point2<f64>> {
             }
             let dv = c2 - c1;
             let dd = dv.norm();
-            if dd < 1e-14 || dd > r1 + r2 || dd < (r1 - r2).abs() {
+            if dd < super::tol::EXACT || dd > r1 + r2 || dd < (r1 - r2).abs() {
                 return vec![];
             }
             let a = (r1 * r1 - r2 * r2 + dd * dd) / (2.0 * dd);
@@ -7091,17 +7124,17 @@ fn foot_param(e: &DEdge, p: &P3) -> Option<f64> {
             let a = w.dot(y).atan2(w.dot(x));
             // Into the edge's range.
             let mut a = a;
-            while a < lo - 1e-9 {
+            while a < lo - super::tol::ANGULAR {
                 a += TAU;
             }
-            while a > hi + 1e-9 {
+            while a > hi + super::tol::ANGULAR {
                 a -= TAU;
             }
             a
         }
         _ => return None,
     };
-    (t >= lo - 1e-9 && t <= hi + 1e-9).then_some(t.clamp(lo, hi))
+    (t >= lo - super::tol::ROUNDOFF && t <= hi + super::tol::ROUNDOFF).then_some(t.clamp(lo, hi))
 }
 
 #[cfg(test)]

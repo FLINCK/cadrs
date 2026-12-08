@@ -1,5 +1,5 @@
 //! Coincident surfaces: where two surfaces are one over a region, their intersection is that
-//! region's boundary (SMLib's `SM_TC_REGION_BOUNDARY` curves): the sides of each surface's
+//! region's boundary: the sides of each surface's
 //! parameter box that lie on the other surface inside its box.
 
 use std::sync::Arc;
@@ -140,9 +140,9 @@ pub fn foot(o: &Surface, p: &P3, hint: Option<(f64, f64)>) -> (f64, (f64, f64)) 
     let (q, su, sv) = o.d1(uv.0, uv.1);
     let r = p - q;
     let d = r.norm();
-    let tang =
-        (r.dot(&su) / su.norm().max(1e-300)).abs() + (r.dot(&sv) / sv.norm().max(1e-300)).abs();
-    if tang <= 1e-7 * (1.0 + d) || o.signed_distance(p).is_some() {
+    let tang = (r.dot(&su) / su.norm().max(tol::TINY)).abs()
+        + (r.dot(&sv) / sv.norm().max(tol::TINY)).abs();
+    if tang <= tol::CONFUSION * (1.0 + d) || o.signed_distance(p).is_some() {
         return (d, uv);
     }
     let c = o.project(p, Some(o.project_coarse(p, 12)));
@@ -334,7 +334,7 @@ pub fn crossing_sides(
             }
             work += 2 * 64;
             for (c, r) in side_runs(s, fix_u, val, range, o, obx, tol) {
-                // Crossing: the normals apart at the run's middle.
+                // Crossing: the normals apart at the run's middle, not tangent.
                 let p = at(0.5 * (r.0 + r.1));
                 let (su, sv) = if fix_u {
                     (val, 0.5 * (r.0 + r.1))
@@ -342,7 +342,7 @@ pub fn crossing_sides(
                     (0.5 * (r.0 + r.1), val)
                 };
                 let (_, ouv) = foot(o, &p, None);
-                if s.normal(su, sv).cross(&o.normal(ouv.0, ouv.1)).norm() <= 1e-3 {
+                if s.normal(su, sv).cross(&o.normal(ouv.0, ouv.1)).norm() <= tol::TANGENT {
                     continue;
                 }
                 // (A side shared by both boxes, found from each: once.)
@@ -721,7 +721,8 @@ pub fn interior_boundary(
         let fit_tol = {
             let mut bb = Bbox::empty();
             uvs.iter().for_each(|q| bb.add(&a.eval(q.0, q.1)));
-            1e-9f64.max(2e-10 * bb.diagonal())
+            // The fit's own tolerance, far below the coincidence's: 2e-10 of the curve's extent.
+            tol::ROUNDOFF.max(2e-10 * bb.diagonal())
         };
         let (c, w) = fit_on(a, uvs, closed, &between, fit_tol);
         work += w;
@@ -766,7 +767,7 @@ fn fit_on(
         for k in 0..uvs.len() - 1 {
             let (p, q) = (uvs[k], uvs[k + 1]);
             let chord = (s.eval(p.0, p.1) - s.eval(q.0, q.1)).norm();
-            if chord <= 1e-7 {
+            if chord <= tol::CONFUSION {
                 continue;
             }
             let m = between(p, q);

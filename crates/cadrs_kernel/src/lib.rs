@@ -62,8 +62,8 @@ pub mod types;
 pub mod testkit {
     pub use crate::native::{
         blend, boolean, brep_occt, classify, curve, draw, evolved, exchange, face_build, features,
-        iges, kernel, local, mass, math, nurbs, offset, oracle, profile, silhouette, smb, ssi,
-        ssi_numeric, step, surface, surfacing, tess, topo, unify, xbuild,
+        iges, kernel, local, mass, math, nurbs, offset, profile, silhouette, ssi, ssi_numeric,
+        step, surface, surfacing, tess, topo, unify, xbuild,
     };
 }
 
@@ -1259,10 +1259,9 @@ pub trait Kernel {
         Err(KernelError::Unsupported("meshed offsets"))
     }
 
-    /// The solid with faces given new surfaces (SMLib's `SmBrep::LocalOperation`, a direct
-    /// edit): the edges and vertices round them recomputed where the new surfaces meet their
-    /// neighbours, the topology kept, each face keeping the side its material is on. Faces are
-    /// `modified`.
+    /// The solid with faces given new surfaces (a direct edit): the edges and vertices round
+    /// them recomputed where the new surfaces meet their neighbours, the topology kept, each face
+    /// keeping the side its material is on. Faces are `modified`.
     fn replace_faces(&mut self, body: BodyId, faces: &[FaceReplacement]) -> Result<OpResult>;
 
     /// Move face's Translate and Rotate (Onshape's Move face): the faces moved rigidly by
@@ -1533,7 +1532,7 @@ pub trait Kernel {
     /// way everywhere (its solid would fold through itself) is an `InvalidParameter` error.
     fn sweep_body(&mut self, body: BodyId, sweep: &BodySweep) -> Result<OpResult>;
 
-    /// A cylindrical box (SMLib's `CreateCylindricalBox`): an annular sector extruded along the
+    /// A cylindrical box: an annular sector extruded along the
     /// frame's normal. Its faces are generated as a revolve's (region 0). Refuses
     /// (`InvalidParameter`) a length or inner radius that isn't above zero, an outer radius not
     /// above the inner, a start angle outside [0, 2π), and an end angle not after the start or
@@ -1775,10 +1774,10 @@ pub trait Kernel {
     ) -> Result<Projection>;
 
     /// The silhouette curves of every face of `body` seen along a direction or from an eye
-    /// point: where the face's normal is square to the line of sight (SMLib's
-    /// `CreateSilhouetteCurves` clipped to the face), hidden or not, as model-space polylines
+    /// point: where the face's normal is square to the line of sight, clipped to the
+    /// face, hidden or not, as model-space polylines
     /// within `tolerance` (mm), with their (u, v). A face seen edge-on (wholly on its
-    /// silhouette) gives the sides of its uv box that lie in it, as SMLib does.
+    /// silhouette) gives the sides of its uv box that lie in it.
     fn silhouettes(
         &self,
         body: BodyId,
@@ -1851,8 +1850,8 @@ pub trait Kernel {
 
     /// A sheet body of one face: the surface of `face` over its natural uv domain (a
     /// B-spline's range, a period of a periodic direction) or over `domain`, bounded by
-    /// iso-curves, with poles as degenerate edges and seams where the domain closes round
-    /// (SMLib's `CreateFaceFromSurface`). The result has no history. `InvalidParameter` for an
+    /// iso-curves, with poles as degenerate edges and seams where the domain closes round.
+    /// The result has no history. `InvalidParameter` for an
     /// unbounded surface without a domain, or a domain outside the surface.
     fn face_from_surface(
         &mut self,
