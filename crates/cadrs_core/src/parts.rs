@@ -718,20 +718,6 @@ pub fn plane_feature_ref(features: &[Feature], plane: FeatureId) -> Option<Plane
     )))
 }
 
-/// A sketch plane on the Mate connector feature `connector` (issue #616): its X and Y are the
-/// sketch's, its Z the normal, and the sketch follows it; `None` if it doesn't build.
-pub fn connector_plane_ref(features: &[Feature], connector: FeatureId) -> Option<PlaneRef> {
-    let i = features.iter().position(|f| f.id == connector)?;
-    if !matches!(features[i].kind, crate::FeatureKind::MateConnector(_)) {
-        return None;
-    }
-    let frame = *rebuild::build(&features[..=i]).connectors.get(&connector)?;
-    Some(PlaneRef::Feature(cadrs_sketch::FeaturePlane::new(
-        connector.0,
-        frame,
-    )))
-}
-
 /// Moves every sketch on a face to where its face is now (after an edit changed the part).
 /// Features are regenerated in order, so a sketch on a face of a part that was itself
 /// extruded from a sketch on a face follows along. A face that no longer exists leaves its

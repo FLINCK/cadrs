@@ -28,6 +28,7 @@ use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy::text::FontWeight;
 use bevy::ui::{InteractionDisabled, UiTransform};
+use cadrs_core::command::Command as _;
 use cadrs_core::commands::{
     AddSketch, DeleteFeature, ReplaceFeature, SetSketchImprinting, SetSketchPlane,
 };
@@ -967,12 +968,15 @@ fn set_plane(world: &mut World, plane: Option<PlaneRef>) {
         return;
     };
     let extent = plane_extent(world);
+    let step = SetSketchPlane {
+        element: s.element,
+        feature: s.feature,
+        plane,
+    };
+    let mut mark = 0;
     if let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() {
-        let _ = doc.execute(&SetSketchPlane {
-            element: s.element,
-            feature: s.feature,
-            plane,
-        });
+        mark = doc.history.undo_len();
+        let _ = doc.execute(&step);
         // Choosing the plane is an undo step of its own (undo is enabled right after it, as in
         // Onshape's `screens/08`); undoing it waits for a plane again.
     }
@@ -984,7 +988,7 @@ fn set_plane(world: &mut World, plane: Option<PlaneRef>) {
         session.replaced_plane = None;
         session.plane_extent = extent;
         session.plane_center = Vec2::ZERO;
-        drop_unused_connectors(world);
+        drop_replaced_connectors(world, mark, step.label());
         close_prompt(world);
         turn_to_sketch_plane(world);
     }
@@ -1215,48 +1219,74 @@ fn sketch_picks(
     mut commands: Commands,
 ) {
     let waiting = session.as_ref().is_some_and(|s| s.waiting_for_plane);
-    let connector = session.as_ref().is_some_and(|s| s.connector_pick);
     for p in picks.read() {
-        match (waiting, p.0) {
-            (true, Some(pick)) if connector => {
-                commands.queue(move |world: &mut World| set_connector_plane(world, pick));
-            }
-            (true, Some(Pick::Plane(k))) => {
-                let plane = k.plane_ref();
-                commands.queue(move |world: &mut World| set_plane(world, Some(plane)));
-            }
-            // Sketch on a Plane feature (P3.7, PS12.3), picked in the view or the list.
-            (true, Some(Pick::Feature(f))) => {
-                commands.queue(move |world: &mut World| {
-                    let plane = world
-                        .get_resource::<ActiveDocument>()
-                        .and_then(|d| d.active_element())
-                        .and_then(|el| {
-                            let features = el.part_features();
-                            cadrs_core::parts::plane_feature_ref(&features, f)
-                                // (A Mate connector in the list: its XY plane, #616.)
-                                .or_else(|| cadrs_core::parts::connector_plane_ref(&features, f))
-                        });
-                    if plane.is_some() {
-                        set_plane(world, plane);
-                    }
-                });
-            }
-            // Sketch on a part's planar face.
-            (true, Some(Pick::Face(f, tag))) => {
-                commands.queue(move |world: &mut World| {
-                    let plane = world
-                        .get_resource::<ActiveDocument>()
-                        .and_then(|d| d.active_element())
-                        .and_then(|el| crate::parts::face_plane_of(el, f.feature, tag));
-                    if plane.is_some() {
-                        set_plane(world, plane);
-                    }
-                });
-            }
-            _ => {}
+        if let (true, Some(pick)) = (waiting, p.0) {
+            commands.queue(move |world: &mut World| pick_plane(world, pick));
         }
     }
+}
+
+/// Puts the waiting sketch on what `pick` stands for: with the mate connector button on a
+/// connector (#616), else (or when the pick has none) the plane itself.
+fn pick_plane(world: &mut World, pick: Pick) {
+    let connector = world
+        .get_resource::<SketchSession>()
+        .is_some_and(|s| s.waiting_for_plane && s.connector_pick);
+    if connector && set_connector_plane(world, pick) {
+        return;
+    }
+    if let Some(plane) = plane_of_pick(world, pick) {
+        set_plane(world, Some(plane));
+    }
+}
+
+/// The plane `pick` is: a default plane, a Plane feature (P3.7, PS12.3), a Mate connector
+/// feature's XY plane (#616) or a part's flat face.
+fn plane_of_pick(world: &mut World, pick: Pick) -> Option<PlaneRef> {
+    let el = world.get_resource::<ActiveDocument>()?.active_element()?;
+    match pick {
+        Pick::Plane(k) => Some(k.plane_ref()),
+        Pick::Feature(f) => {
+            let features = el.part_features();
+            if crate::pattern::is_connector(&features, f) {
+                connector_plane(world, f)
+            } else {
+                cadrs_core::parts::plane_feature_ref(&features, f)
+            }
+        }
+        Pick::Face(f, tag) => crate::parts::face_plane_of(el, f.feature, tag),
+        _ => None,
+    }
+}
+
+/// The sketch plane on the Mate connector feature `connector`, with the frame the last rebuild
+/// gave it (no rebuild is waited for); a toast instead for one that isn't above the sketch.
+fn connector_plane(world: &mut World, connector: FeatureId) -> Option<PlaneRef> {
+    let s = world.get_resource::<SketchSession>()?;
+    let features = world
+        .get_resource::<ActiveDocument>()?
+        .doc
+        .element(s.element)?
+        .features();
+    let at = |id: FeatureId| features.iter().position(|f| f.id == id);
+    if at(connector)? > at(s.feature)? {
+        let theme = world.resource::<Theme>().clone();
+        cadrs_ui::show_toast_for(
+            &mut world.commands(),
+            &theme,
+            tr("sketch-connector-below"),
+            RESTORE_TOAST_SECONDS,
+        );
+        return None;
+    }
+    let frame = *world
+        .resource::<crate::parts::PartCache>()
+        .connectors
+        .get(&connector)?;
+    Some(PlaneRef::Feature(cadrs_sketch::FeaturePlane::new(
+        connector.0,
+        frame,
+    )))
 }
 
 /// Switching tabs finishes the sketch (accept if it can be, otherwise cancel).
@@ -1360,66 +1390,76 @@ fn sync_connector_button(
 }
 
 /// Puts the sketch on the mate connector `pick` stands for (#616): a Mate connector feature
-/// clicked, else a new one at the implicit connector of the origin, face, edge or vertex
-/// clicked, put in the list above the sketch.
-fn set_connector_plane(world: &mut World, pick: Pick) {
+/// clicked, else a new one above the sketch at the implicit connector of what was clicked.
+/// False when the pick stands for no connector.
+fn set_connector_plane(world: &mut World, pick: Pick) -> bool {
     let Some(s) = world.get_resource::<SketchSession>().cloned() else {
-        return;
+        return false;
     };
     let Some(features) = world
         .get_resource::<ActiveDocument>()
         .and_then(|d| d.doc.element(s.element))
         .map(|el| el.features().to_vec())
     else {
-        return;
+        return false;
     };
     let cache = world.resource::<crate::parts::PartCache>();
     let Some(connector) = crate::pattern::connector_of(&features, cache, pick) else {
-        return;
+        return false;
     };
-    // (Not one below the sketch, nor the sketch's own points.)
-    let at = features.iter().position(|f| f.id == s.feature);
-    let above = |f: FeatureId| features.iter().position(|x| x.id == f) < at;
-    if connector.parent().is_some_and(|f| !above(f)) {
-        return;
-    }
     let extent = plane_extent(world);
-    let made = match connector {
+    let mark = world.resource::<ActiveDocument>().history.undo_len();
+    let (made, label) = match connector {
         cadrs_core::mate::ConnectorRef::Feature(f) => {
-            let Some(plane) = cadrs_core::parts::connector_plane_ref(&features, f) else {
-                return;
+            let Some(plane) = connector_plane(world, f) else {
+                return true;
+            };
+            let step = SetSketchPlane {
+                element: s.element,
+                feature: s.feature,
+                plane: Some(plane),
             };
             if world
                 .resource_mut::<ActiveDocument>()
-                .execute(&SetSketchPlane {
-                    element: s.element,
-                    feature: s.feature,
-                    plane: Some(plane),
-                })
+                .execute(&step)
                 .is_err()
             {
-                return;
+                return true;
             }
-            None
+            (None, step.label())
         }
         cadrs_core::mate::ConnectorRef::Implicit(origin) => {
-            let connector = FeatureId::new();
+            // (Not the sketch's own points, nor a part made below it.)
+            let at = features.iter().position(|f| f.id == s.feature);
+            if connector
+                .parent()
+                .is_some_and(|f| features.iter().position(|x| x.id == f) >= at)
+            {
+                return true;
+            }
+            let cache = world.resource::<crate::parts::PartCache>();
+            let Ok(frame) =
+                cadrs_core::mate::origin_frame(&origin, &features, cache.parts.as_slice())
+            else {
+                return true;
+            };
+            let step = cadrs_core::commands::SketchOnConnector {
+                element: s.element,
+                sketch: s.feature,
+                connector: FeatureId::new(),
+                origin,
+                frame,
+            };
             if world
                 .resource_mut::<ActiveDocument>()
-                .execute(&cadrs_core::commands::SketchOnConnector {
-                    element: s.element,
-                    sketch: s.feature,
-                    connector,
-                    origin,
-                })
+                .execute(&step)
                 .is_err()
             {
-                return;
+                return true;
             }
-            Some(connector)
+            (Some(step.connector), step.label())
         }
     };
-    drop_unused_connectors(world);
     let mut session = world.resource_mut::<SketchSession>();
     session.made_connectors.extend(made);
     session.connector_pick = false;
@@ -1428,40 +1468,54 @@ fn set_connector_plane(world: &mut World, pick: Pick) {
     session.prompted = false;
     session.plane_extent = extent;
     session.plane_center = Vec2::ZERO;
+    drop_replaced_connectors(world, mark, label);
     close_prompt(world);
     turn_to_sketch_plane(world);
+    true
+}
+
+/// [`drop_unused_connectors`] after a change of plane, in that change's undo step (the steps
+/// since `mark`): undoing it brings the connector and the sketch on it back together.
+fn drop_replaced_connectors(world: &mut World, mark: usize, label: String) {
+    let Some(element) = world.get_resource::<SketchSession>().map(|s| s.element) else {
+        return;
+    };
+    if drop_unused_connectors(world)
+        && let Some(mut doc) = world.get_resource_mut::<ActiveDocument>()
+    {
+        doc.squash_element_since(mark, element, label);
+    }
 }
 
 /// Deletes the Mate connector features the session's picks made that nothing uses any more (the
-/// sketch went to another connector or plane, or was cancelled).
-fn drop_unused_connectors(world: &mut World) {
+/// sketch went to another connector or plane, or was cancelled); true if any went. Their ids
+/// are kept: an undo brings one back.
+fn drop_unused_connectors(world: &mut World) -> bool {
     let Some(s) = world.get_resource::<SketchSession>().cloned() else {
-        return;
+        return false;
     };
-    let mut kept = Vec::new();
+    let mut dropped = false;
     for c in s.made_connectors {
         let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() else {
-            return;
+            break;
         };
         let Some(features) = doc.doc.element(s.element).map(|el| el.features()) else {
-            return;
+            break;
         };
-        if features.iter().all(|f| f.id != c) {
+        if features.iter().all(|f| f.id != c)
+            || !cadrs_core::feature_list::children(features, c).is_empty()
+        {
             continue;
         }
-        if !cadrs_core::feature_list::children(features, c).is_empty() {
-            kept.push(c);
-            continue;
-        }
-        let _ = doc.execute(&DeleteFeature {
-            element: s.element,
-            feature: c,
-            label: "Remove mate connector".into(),
-        });
+        dropped |= doc
+            .execute(&DeleteFeature {
+                element: s.element,
+                feature: c,
+                label: "Remove mate connector".into(),
+            })
+            .is_ok();
     }
-    if let Some(mut s) = world.get_resource_mut::<SketchSession>() {
-        s.made_connectors = kept;
-    }
+    dropped
 }
 
 fn on_checkbox(

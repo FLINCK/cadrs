@@ -371,6 +371,9 @@ pub struct SketchOnConnector {
     /// The new Mate connector feature's id.
     pub connector: FeatureId,
     pub origin: crate::mate::ConnectorOrigin,
+    /// The connector's frame as the caller has it, so applying waits for no rebuild; the
+    /// sketch follows the built one from then on.
+    pub frame: cadrs_sketch::PlaneFrame,
 }
 
 impl Command for SketchOnConnector {
@@ -401,10 +404,10 @@ impl Command for SketchOnConnector {
             }),
             suppress_by: None,
         };
-        let mut above = el.features()[..at].to_vec();
-        above.push(connector.clone());
-        let plane = crate::parts::connector_plane_ref(&above, self.connector)
-            .ok_or_else(|| CommandError::Invalid("the mate connector doesn't build".into()))?;
+        let plane = PlaneRef::Feature(cadrs_sketch::FeaturePlane::new(
+            self.connector.0,
+            self.frame,
+        ));
         let el = doc
             .element_mut(self.element)
             .ok_or(CommandError::ElementNotFound(self.element))?;

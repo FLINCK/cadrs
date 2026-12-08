@@ -338,7 +338,8 @@ Transform moves, turns, copies or scales **Parts to transform**. Its type:
 **Parts to transform** also takes sketches: click a sketch's row in the feature list, or one of
 its curves or regions in the view. The moved, turned or scaled sketch is the Transform's own:
 features after it (an Extrude, a Revolve) take its regions and curves, and the sketch where you
-drew it is hidden unless **Copy part** is on. A sketch can't be scaled by XYZ.
+drew it is hidden unless **Copy part** is on. A sketch can't be scaled by XYZ. With **Scale about
+centroid** and no parts picked, sketches scale about the centre of the box around their points.
 
 ## Linear pattern
 

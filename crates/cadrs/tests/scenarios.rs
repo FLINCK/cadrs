@@ -2318,6 +2318,12 @@ fn scenario_sketch_on_mate_connector() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sketch_connector_undo() {
+    run_scenario("sketch_connector_undo");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_hole_construction_points() {
     run_scenario("hole_construction_points");
 }

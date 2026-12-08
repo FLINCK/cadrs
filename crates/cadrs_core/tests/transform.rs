@@ -782,6 +782,72 @@ fn sketch_scaled() {
     );
 }
 
+/// "Scale about centroid" of a sketch alone is about the centre of its box: the 20 × 10
+/// rectangle doubled stays centred on (10, 5).
+#[test]
+fn sketch_scaled_about_its_centre() {
+    let mut d = Doc::new();
+    let s = d.sketch(PlaneRef::Top, vec![rect(0.0, 0.0, 20.0, 10.0)]);
+    let mut x = TransformFeature::new(TransformType::ScaleUniformly);
+    x.sketches = vec![s];
+    x.scale = 2.0;
+    x.scale_expr = "2".into();
+    x.scale_centroid = true;
+    let t = d.transform(x);
+    let moved = cadrs_core::transform::transformed_sketch(t, s);
+    extrude_built(&mut d, moved, Vec2::new(10.0, 5.0));
+    let parts = d.parts();
+    close(parts[0].mass.unwrap().volume, 4000.0, 1e-6);
+    close3(center(&parts[0]), [10.0, 5.0, 2.5], 1e-9);
+}
+
+/// A Transform's sketch transformed again, and a sketch on a part's face: 30 mm along X then a
+/// quarter turn about Z; the sketch on the block's top face lifted 10 mm.
+#[test]
+fn sketch_transformed_twice_and_on_a_face() {
+    let mut d = Doc::new();
+    let s = d.sketch(PlaneRef::Top, vec![rect(0.0, 0.0, 20.0, 10.0)]);
+    let mut a = TransformFeature::translate_xyz(Vec::new(), [30.0, 0.0, 0.0]);
+    a.sketches = vec![s];
+    let ta = d.transform(a);
+    let once = cadrs_core::transform::transformed_sketch(ta, s);
+    let mut b = TransformFeature::rotate(
+        Vec::new(),
+        AxisRef::Origin(cadrs_core::document::OriginAxis::Z),
+        90.0,
+    );
+    b.sketches = vec![once];
+    let tb = d.add("Transform", FeatureKind::Transform(b));
+    let twice = cadrs_core::transform::transformed_sketch(tb, once);
+    assert_eq!(
+        cadrs_core::feature_list::parents(&d.features(), tb),
+        vec![ta]
+    );
+    extrude_built(&mut d, twice, Vec2::new(10.0, 5.0));
+    close3(center(&d.parts()[0]), [-5.0, 40.0, 2.5], 1e-9);
+
+    let (mut d, ex, part) = one_block();
+    let top = face_along(&part, [0.0, 0.0, 1.0]);
+    let plane = cadrs_core::parts::face_plane(&d.features(), ex, top.face).expect("the top face");
+    let before = plane.frame().origin;
+    assert!((before[2] - 5.0).abs() < 1e-9);
+    let s = d.sketch(plane, vec![rect(0.0, 0.0, 4.0, 4.0)]);
+    let mut x = TransformFeature::translate_xyz(Vec::new(), [0.0, 0.0, 10.0]);
+    x.sketches = vec![s];
+    let t = d.transform(x);
+    let moved = cadrs_core::transform::transformed_sketch(t, s);
+    let b = d.build();
+    let frame = b
+        .derived_sketches
+        .iter()
+        .find(|f| f.id == moved)
+        .and_then(|f| f.sketch()?.plane)
+        .expect("the moved sketch")
+        .frame();
+    close3(frame.origin, [before[0], before[1], before[2] + 10.0], 1e-9);
+    close3(frame.normal(), [0.0, 0.0, 1.0], 1e-9);
+}
+
 /// Issue #616: a sketch on a Mate connector lies in its XY plane and follows it: the connector
 /// 10 mm up and turned 30° about Z, then 90°.
 #[test]
@@ -797,7 +863,10 @@ fn sketch_on_a_mate_connector() {
         ..MateConnectorFeature::default()
     };
     let mc = d.add("Mate connector", FeatureKind::MateConnector(c.clone()));
-    let plane = cadrs_core::parts::connector_plane_ref(&d.features(), mc).expect("its plane");
+    let plane = PlaneRef::Feature(cadrs_sketch::FeaturePlane::new(
+        mc.0,
+        d.build().connectors[&mc],
+    ));
     let s = d.sketch(plane, vec![rect(0.0, 0.0, 20.0, 10.0)]);
     d.extrude(s, Vec2::new(10.0, 5.0), 5.0);
     let (sin, cos) = 30f64.to_radians().sin_cos();
@@ -810,8 +879,6 @@ fn sketch_on_a_mate_connector() {
     c.rotation_expr = "90 deg".into();
     d.set(mc, FeatureKind::MateConnector(c));
     close3(center(&d.parts()[0]), [-5.0, 10.0, 12.5], 1e-9);
-    // (Only a Mate connector gives one.)
-    assert!(cadrs_core::parts::connector_plane_ref(&d.features(), s).is_none());
 }
 
 /// The sketch dialog's mate connector button on an implicit connector (issue #616): a Mate
@@ -830,6 +897,8 @@ fn sketch_on_an_implicit_connector() {
             sketch: s,
             connector: mc,
             origin: ConnectorOrigin::Face(top),
+            // (A stale frame: the sketch takes the built one.)
+            frame: PlaneRef::Top.frame(),
         },
     )
     .unwrap();

@@ -870,9 +870,10 @@ fn draw_connector_hover(
 }
 
 /// A connector field outside the applied dialogs (P3.10 judge): the Revolve axis's mate
-/// connector button, the sketch plane's (#616) and Mass properties' reference frame. While the field takes a pick, the
-/// connector under the pointer shows its whole glyph (disc and triad) in the hover orange; once
-/// picked, its glyph stays in the selection orange, and a revolve axis is drawn along its Z.
+/// connector button, the sketch plane's (#616) and Mass properties' reference frame. While the
+/// field takes a pick, the connector under the pointer shows its whole glyph (disc and triad) in
+/// the hover orange; once picked, its glyph stays in the selection orange, and a revolve axis is
+/// drawn along its Z.
 #[allow(clippy::too_many_arguments)]
 fn draw_connector_fields(
     extrude: Option<Res<crate::extrude::ExtrudeSession>>,

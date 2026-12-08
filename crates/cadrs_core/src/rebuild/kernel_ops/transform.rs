@@ -193,6 +193,26 @@ fn parts_centroid(state: &State, parts: &[PartId]) -> Option<Point3<f64>> {
         .or_else(|| weighted(&|_| 1.0))
 }
 
+/// The centre of the box around the sketches' points: what sketches alone scale about with
+/// "Scale about centroid" (a sketch has no mass).
+fn sketches_center(before: &[Feature], sketches: &[FeatureId]) -> Option<Point3<f64>> {
+    let mut bounds: Option<(Vector3<f64>, Vector3<f64>)> = None;
+    for f in before.iter().filter(|f| sketches.contains(&f.id)) {
+        let Some((k, plane)) = f.sketch().and_then(|k| Some((k, k.plane?))) else {
+            continue;
+        };
+        let fr = plane.frame();
+        for p in k.geometry.points.values() {
+            let w = v3(fr.origin) + v3(fr.u) * p.pos.x + v3(fr.v) * p.pos.y;
+            bounds = Some(match bounds {
+                Some((lo, hi)) => (lo.inf(&w), hi.sup(&w)),
+                None => (w, w),
+            });
+        }
+    }
+    bounds.map(|(lo, hi)| Point3::from((lo + hi) / 2.0))
+}
+
 fn v3(p: [f64; 3]) -> Vector3<f64> {
     Vector3::new(p[0], p[1], p[2])
 }
@@ -420,6 +440,7 @@ impl Rebuilder {
                 let mut axes = Matrix3::identity();
                 let center = match &x.scale_point {
                     _ if x.scale_centroid => parts_centroid(state, &x.parts)
+                        .or_else(|| sketches_center(before, &x.sketches))
                         .ok_or("The parts to scale have no centroid")?,
                     Some(c) => {
                         let f = super::super::connector_frame(before, state, c).map_err(|e| {
