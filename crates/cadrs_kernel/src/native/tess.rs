@@ -465,7 +465,12 @@ impl<'a> Domain<'a> {
 
     fn wrap(&self, u: f64, v: f64) -> (f64, f64) {
         let w = |x: f64, p: Option<(f64, f64)>| match p {
-            Some((a, w)) if matches!(self.s, Surface::Nurbs(_) | Surface::Extrusion { .. }) => {
+            Some((a, w))
+                if matches!(
+                    self.s,
+                    Surface::Nurbs(_) | Surface::Extrusion { .. } | Surface::RollingBall(_)
+                ) =>
+            {
                 a + (x - a).rem_euclid(w)
             }
             _ => x,
@@ -2458,7 +2463,10 @@ fn mesh_all_with(
     let free = body.faces.iter().any(|f| {
         matches!(
             f.surf,
-            Surface::Nurbs(_) | Surface::Extrusion { .. } | Surface::Revolution { .. }
+            Surface::Nurbs(_)
+                | Surface::Extrusion { .. }
+                | Surface::Revolution { .. }
+                | Surface::RollingBall(_)
         )
     });
     // Faces that are copies of another (a gear's teeth): meshed once a set, the mesh moved to

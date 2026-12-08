@@ -996,7 +996,10 @@ fn crosses(ctx: &Ctx, p: &Pt) -> bool {
     let fitted = |s: &Surface| {
         matches!(
             s,
-            Surface::Nurbs(_) | Surface::Extrusion { .. } | Surface::Revolution { .. }
+            Surface::Nurbs(_)
+                | Surface::Extrusion { .. }
+                | Surface::Revolution { .. }
+                | Surface::RollingBall(_)
         )
     };
     if fitted(ctx.a.s) || fitted(ctx.b.s) || sine < TANGENT_SIN {

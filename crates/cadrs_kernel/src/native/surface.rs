@@ -48,6 +48,9 @@ pub enum Surface {
     Extrusion { c: Curve, d: V3 },
     /// A rational B-spline surface.
     Nurbs(Arc<NurbsSurface>),
+    /// A rolling ball's surface between two faces: u along its centre's curve, v ∈ [0, 1] round
+    /// each section from the first face to the second.
+    RollingBall(Arc<super::rolling::RollingBall>),
 }
 
 /// Point and derivatives: S, Su, Sv, Suu, Suv, Svv.
@@ -166,6 +169,7 @@ impl Surface {
         match self {
             Surface::Plane { .. } | Surface::Nurbs(_) => false,
             Surface::Extrusion { c, .. } => c.is_periodic(),
+            Surface::RollingBall(b) => b.spine.is_periodic(),
             _ => true,
         }
     }
@@ -199,6 +203,7 @@ impl Surface {
             // (The point as [`Self::d2`] makes it, to the bit: a curve's point is its
             // derivatives' first, the same sums.)
             Surface::Extrusion { c, d } => c.point(u) + d * v,
+            Surface::RollingBall(b) => b.point(u, v),
             Surface::Revolution { f, m } => {
                 let l = f.local(&m.point(v));
                 let (s, c) = u.sin_cos();
@@ -326,6 +331,7 @@ impl Surface {
                 [(p + d * v).coords, d1, *d, d2, V3::zeros(), V3::zeros()]
             }
             Surface::Nurbs(n) => n.ders2(u, v),
+            Surface::RollingBall(b) => b.d2(u, v),
         }
     }
 
@@ -488,6 +494,7 @@ impl Surface {
             }
             Surface::Extrusion { c, d } if hint.is_none() => project_extrusion(c, d, p),
             Surface::Extrusion { .. } | Surface::Nurbs(_) => self.project_newton(p, hint),
+            Surface::RollingBall(b) => b.project(p, hint),
         }
     }
 
@@ -1174,6 +1181,14 @@ impl Surface {
                 }
             }
             Surface::Nurbs(n) => (**n).clone(),
+            // (No B-spline is a rolling ball's surface: one within a billionth of its size,
+            // or as near as one comes.)
+            Surface::RollingBall(b) => {
+                let size = b.r + self.patch_bbox(u, v).diagonal();
+                (0..6)
+                    .find_map(|i| b.fitted(u, v, tol::REL * size * 10f64.powi(i)))
+                    .expect("a rolling ball's surface fits a B-spline")
+            }
         }
     }
 
@@ -1196,6 +1211,7 @@ impl Surface {
                     .unwrap_or(if m.is_periodic() { (0.0, TAU) } else { open }),
             ),
             Surface::Cylinder { .. } | Surface::Cone { .. } => ((0.0, TAU), open),
+            Surface::RollingBall(b) => (b.u_range(), (0.0, 1.0)),
         }
     }
 
@@ -1310,6 +1326,19 @@ impl Surface {
                 d: m.vector(d),
             },
             Surface::Nurbs(n) => Surface::Nurbs(Arc::new(n.transformed(m))),
+            Surface::RollingBall(b) => Surface::RollingBall(Arc::new(b.transformed(m))),
+        }
+    }
+
+    /// The surface as the B-spline a file format without its kind is given: itself, but a
+    /// rolling ball's surface over its whole range.
+    pub fn as_spline(&self) -> Surface {
+        match self {
+            Surface::RollingBall(_) => {
+                let (u, v) = self.param_box();
+                Surface::Nurbs(Arc::new(self.to_nurbs(u, v)))
+            }
+            _ => self.clone(),
         }
     }
 
@@ -1322,6 +1351,15 @@ impl Surface {
             Surface::Cone { r, .. } => (r.abs().max(1e-3), 1.0),
             Surface::Sphere { r, .. } => (*r, *r),
             Surface::Torus { rmaj, rmin, .. } => (rmaj + rmin, *rmin),
+            Surface::RollingBall(b) => {
+                let (lo, hi) = b.u_range();
+                let u = if b.spine.is_periodic() || b.spine.nurbs_range().is_some() {
+                    0.5 * (lo + hi)
+                } else {
+                    0.0
+                };
+                (b.spine.tangent(u).norm().max(tol::TINY), b.r * b.angle(u))
+            }
             _ => (1.0, 1.0),
         }
     }
@@ -1542,7 +1580,10 @@ impl Surface {
 /// Whether a surface is compared by samples (B-splines and extrusions: no closed form says
 /// when two are one point set).
 fn sampled_kind(s: &Surface) -> bool {
-    matches!(s, Surface::Nurbs(_) | Surface::Extrusion { .. })
+    matches!(
+        s,
+        Surface::Nurbs(_) | Surface::Extrusion { .. } | Surface::RollingBall(_)
+    )
 }
 
 /// Parameters of a curve to sample a sweep of it at: its range, a whole turn, or a stretch of
@@ -1574,6 +1615,16 @@ fn coincidence_rows(s: &Surface) -> Vec<Vec<(f64, f64)>> {
                     let v = v0 + (v1 - v0) * i as f64 / k as f64;
                     (0..=k)
                         .map(|j| (u0 + (u1 - u0) * j as f64 / k as f64, v))
+                        .collect()
+                })
+                .collect()
+        }
+        Surface::RollingBall(b) => {
+            let (u0, u1) = b.u_range();
+            (0..=4)
+                .map(|i| {
+                    (0..=12)
+                        .map(|j| (u0 + (u1 - u0) * j as f64 / 12.0, i as f64 / 4.0))
                         .collect()
                 })
                 .collect()

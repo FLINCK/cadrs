@@ -492,7 +492,10 @@ fn project(s: &Surface, per: &Periods, p: &P3, hint: Option<(f64, f64)>, off: f6
     if let Some(h) = near {
         if matches!(
             s,
-            Surface::Nurbs(_) | Surface::Extrusion { .. } | Surface::Revolution { .. }
+            Surface::Nurbs(_)
+                | Surface::Extrusion { .. }
+                | Surface::Revolution { .. }
+                | Surface::RollingBall(_)
         ) {
             // Files' edges lie up to their tolerance (1e-4 mm and more) off their faces: only
             // retry when clearly off.

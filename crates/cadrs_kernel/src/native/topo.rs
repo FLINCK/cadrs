@@ -1413,7 +1413,10 @@ impl Body {
                 let swept = sub.faces.iter().any(|f| {
                     matches!(
                         f.surf,
-                        Surface::Extrusion { .. } | Surface::Revolution { .. } | Surface::Nurbs(_)
+                        Surface::Extrusion { .. }
+                            | Surface::Revolution { .. }
+                            | Surface::Nurbs(_)
+                            | Surface::RollingBall(_)
                     )
                 }) && sub.faces.iter().all(|f| match &f.surf {
                     Surface::Nurbs(n) => spans(&n.ku) * spans(&n.kv) <= 64,
@@ -1674,6 +1677,7 @@ impl Body {
             Surface::Revolution { f, m } => pt(&f.o) || curve(m),
             Surface::Extrusion { c, .. } => curve(c),
             Surface::Nurbs(n) => n.cps.iter().flatten().any(|h| pt(&super::nurbs::dehom(h))),
+            Surface::RollingBall(b) => curve(&b.spine) || out(b.r),
         };
         let i = self.faces.iter().position(|f| surf(&f.surf))?;
         Some(format!(
@@ -1829,6 +1833,13 @@ fn surface_issue(s: &Surface) -> Option<String> {
             };
         }
         Surface::Nurbs(n) => return n.validate().err().map(|e| e.message()),
+        Surface::RollingBall(b) => {
+            return if b.r.is_finite() && b.r > 0.0 {
+                curve_issue(&b.spine)
+            } else {
+                Some("a surface isn't finite".into())
+            };
+        }
     };
     (!ok).then(|| "a surface isn't finite".to_string())
 }

@@ -340,6 +340,8 @@ fn surface(s: &Surface) -> (String, UvMap) {
                 },
             )
         }
+        // (OCCT has no rolling ball's surface: its B-spline, on the same parameters.)
+        Surface::RollingBall(_) => surface(&s.as_spline()),
         Surface::Nurbs(n) => {
             let rational = n
                 .cps

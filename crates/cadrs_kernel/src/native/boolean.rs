@@ -967,7 +967,10 @@ fn point_in_face(f: &WFace, p: &P3, tol: f64) -> InFace {
     // A projection from the face's middle can stop short on a B-spline or an extrusion (a
     // local minimum, the end of the range): from the whole surface then.
     if (f.surf.eval(u, v) - p).norm() > tol * 10.0 + tol::ROUNDOFF
-        && matches!(f.surf, Surface::Nurbs(_) | Surface::Extrusion { .. })
+        && matches!(
+            f.surf,
+            Surface::Nurbs(_) | Surface::Extrusion { .. } | Surface::RollingBall(_)
+        )
     {
         let (u2, v2) = f.surf.project(p, None);
         if (f.surf.eval(u2, v2) - p).norm() < (f.surf.eval(u, v) - p).norm() {
@@ -4077,7 +4080,10 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
         matches!(pool.edges[e].curve, Curve::Nurbs(_))
             || matches!(
                 faces[fi].surf,
-                Surface::Nurbs(_) | Surface::Extrusion { .. } | Surface::Revolution { .. }
+                Surface::Nurbs(_)
+                    | Surface::Extrusion { .. }
+                    | Surface::Revolution { .. }
+                    | Surface::RollingBall(_)
             )
     });
     let t_meets = web_time::Instant::now();
@@ -4157,7 +4163,10 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
     let grazing = |e: usize, fi: usize, t: f64| {
         let fitted = matches!(
             faces[fi].surf,
-            Surface::Nurbs(_) | Surface::Extrusion { .. } | Surface::Revolution { .. }
+            Surface::Nurbs(_)
+                | Surface::Extrusion { .. }
+                | Surface::Revolution { .. }
+                | Surface::RollingBall(_)
         );
         // (The edge meets it all but tangentially: a cubic contact's root is anywhere in a
         // band along the edge. A plane's or a quadric's crossings at a hair's angle are
@@ -4630,7 +4639,10 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
         let free = |f: usize| {
             matches!(
                 faces[f].surf,
-                Surface::Nurbs(_) | Surface::Extrusion { .. } | Surface::Revolution { .. }
+                Surface::Nurbs(_)
+                    | Surface::Extrusion { .. }
+                    | Surface::Revolution { .. }
+                    | Surface::RollingBall(_)
             )
         };
         let near_edges = |f: usize, p: &P3| {
@@ -5072,7 +5084,10 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
             let free = |f: usize| {
                 matches!(
                     faces[f].surf,
-                    Surface::Nurbs(_) | Surface::Extrusion { .. } | Surface::Revolution { .. }
+                    Surface::Nurbs(_)
+                        | Surface::Extrusion { .. }
+                        | Surface::Revolution { .. }
+                        | Surface::RollingBall(_)
                 )
             };
             // (Only a crossing: surfaces that touch along the curve, nearly tangent, meet where
@@ -5821,7 +5836,10 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                 let ae = &pool.edges[a.edge];
                 let free = matches!(
                     f.surf,
-                    Surface::Nurbs(_) | Surface::Extrusion { .. } | Surface::Revolution { .. }
+                    Surface::Nurbs(_)
+                        | Surface::Extrusion { .. }
+                        | Surface::Revolution { .. }
+                        | Surface::RollingBall(_)
                 );
                 if !free
                     || ae.degenerate
@@ -6053,7 +6071,10 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
         !cuts[fi].is_empty()
             && matches!(
                 faces[fi].surf,
-                Surface::Nurbs(_) | Surface::Extrusion { .. } | Surface::Revolution { .. }
+                Surface::Nurbs(_)
+                    | Surface::Extrusion { .. }
+                    | Surface::Revolution { .. }
+                    | Surface::RollingBall(_)
             )
     });
     let split: Vec<(Vec<Vec<Vec<Arc>>>, u64)> = super::par::map_heavy(

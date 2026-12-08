@@ -341,7 +341,12 @@ pub(crate) fn merge_faces(
         // B-splines and extrusions: the merged face takes the first's surface and
         // parametrization, so two different ones (coinciding by a sampled test, perhaps over
         // part of their extents) merge only when each one's boundary lies on the other.
-        let sampled = |s: &Surface| matches!(s, Surface::Nurbs(_) | Surface::Extrusion { .. });
+        let sampled = |s: &Surface| {
+            matches!(
+                s,
+                Surface::Nurbs(_) | Surface::Extrusion { .. } | Surface::RollingBall(_)
+            )
+        };
         // (Which takes, first, the middle of one of each face's other edges lying on the other's
         // surface: one projection each, where the sampled comparison of the two surfaces takes
         // eighty-odd; adjacent pieces of different surfaces mostly fail it.)

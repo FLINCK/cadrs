@@ -176,6 +176,20 @@ pub fn iso_curve(s: &Surface, dir: Dir, c: f64) -> Option<Curve> {
         (Surface::Extrusion { c: base, d }, Dir::V) => {
             base.transformed(&Affine::translation(d * c))
         }
+        // (Neither is a curve the kernel has: fitted, by the other parameter.)
+        (Surface::RollingBall(b), dir) => {
+            let (range, at): (_, Box<dyn Fn(f64) -> P3>) = match dir {
+                Dir::U => ((0.0, 1.0), Box::new(|v| b.point(c, v))),
+                Dir::V => (b.u_range(), Box::new(|u| b.point(u, c))),
+            };
+            let size = b.r + (at(range.0) - at(0.5 * (range.0 + range.1))).norm();
+            Curve::Nurbs(std::sync::Arc::new(super::sweep_pipe::fit_curve(
+                &*at,
+                range,
+                16,
+                tol::REL * size,
+            )?))
+        }
         (Surface::Nurbs(n), Dir::U) => {
             let cps: Vec<H> = (0..n.cps[0].len())
                 .map(|j| {

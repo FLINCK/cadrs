@@ -327,6 +327,7 @@ pub mod recognize;
 pub(crate) mod recognize;
 pub(crate) mod region2;
 pub(crate) mod rim_blend;
+pub mod rolling;
 #[cfg(feature = "testkit")]
 pub mod silhouette;
 #[cfg(not(feature = "testkit"))]
