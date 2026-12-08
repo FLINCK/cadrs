@@ -946,6 +946,31 @@ fn fitted_by(
 mod tests {
     use super::*;
 
+    /// Two circles on a sphere a rounding apart (one kept fit serves both) have the same
+    /// p-curve whichever of them is fitted first: faces and parts are fitted on several
+    /// threads, in any order.
+    #[test]
+    fn kept_fit_of_a_circle_on_a_sphere_is_the_same_whichever_twin_came_first() {
+        let s = Surface::Sphere {
+            f: Frame::from_z(P3::new(1.0, 2.0, 3.0), V3::z()),
+            r: 5.0,
+        };
+        let circle = |x: f64| Curve::Circle {
+            c: P3::new(x, 2.0, 3.0),
+            x: V3::y(),
+            y: V3::z(),
+            r: 4.0,
+        };
+        // (The twin a few hundred roundings of the centre away.)
+        let (a, b) = (circle(4.0), circle(4.0 + 256.0 * f64::EPSILON));
+        let fit = |c: &Curve| pcurve(&s, c, 0.2, 1.2, None);
+        let (first, second) = (fit(&a), fit(&b));
+        assert!(matches!(first, Curve::Nurbs(_)), "{first:?}");
+        crate::native::par::clear_caches();
+        assert!(fit(&b) == second, "the second's p-curve was the first's");
+        assert!(fit(&a) == first);
+    }
+
     fn check(s: &Surface, c: &Curve, t0: f64, t1: f64) {
         let pc = pcurve(s, c, t0, t1, None);
         for i in 0..=20 {
