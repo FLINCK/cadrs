@@ -100,7 +100,35 @@ fn debug(what: impl FnOnce() -> String) {
 /// much is reported, never left running. Counted, not timed, so the same input always gets the
 /// same answer whatever the machine's load.
 #[derive(Clone, Debug)]
-struct Budget(std::sync::Arc<std::sync::atomic::AtomicU64>);
+struct Budget(std::sync::Arc<std::sync::atomic::AtomicU64>, bool);
+
+thread_local! {
+    /// Rounds under way get fitted strips only ([`fitted_rounds`]).
+    static FITTED_ROUNDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Rolling-ball strips made ([`geom::rolling_strip`]), by every thread: whether a fillet made
+/// one is whether this moved.
+static ROLLED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// How many rolling-ball strips the fillets have made so far.
+pub(crate) fn rolled() -> u64 {
+    ROLLED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// `f` with its rounds' strips fitted B-splines where they would be rolling balls' surfaces
+/// (`CADRS_FITTED_ROUNDS` does so for a whole run): the way back when one doesn't trim.
+pub fn fitted_rounds<R>(f: impl FnOnce() -> R) -> R {
+    /// Puts the flag back, also when `f` panics and the panic is caught.
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            FITTED_ROUNDS.set(self.0);
+        }
+    }
+    let _restore = Restore(FITTED_ROUNDS.replace(true));
+    f()
+}
 
 /// Ball solves a fillet may take: seven times the most a fillet that's built takes (1.4·10⁵,
 /// OCCT blend complex_g1).
@@ -108,9 +136,24 @@ const BALL_SOLVES: u64 = 1_000_000;
 
 impl Budget {
     fn new(solves: u64) -> Budget {
-        Budget(std::sync::Arc::new(std::sync::atomic::AtomicU64::new(
-            solves,
-        )))
+        // (Read here, on the thread that asked for the fillet: its strips are planned on
+        // others.)
+        let fitted = crate::native::env_flag!("CADRS_FITTED_ROUNDS") || FITTED_ROUNDS.get();
+        Budget(
+            std::sync::Arc::new(std::sync::atomic::AtomicU64::new(solves)),
+            fitted,
+        )
+    }
+    /// A budget of its own for the same fillet.
+    fn apart(&self, solves: u64) -> Budget {
+        Budget(
+            std::sync::Arc::new(std::sync::atomic::AtomicU64::new(solves)),
+            self.1,
+        )
+    }
+    /// Whether the fillet's rounds are fitted strips only.
+    fn fitted(&self) -> bool {
+        self.1
     }
     /// Takes one solve; false when none are left. (Shared by the strips planned in parallel: a
     /// load and a store, not an exchange, as a cap on the work it needn't count every solve of
@@ -973,7 +1016,10 @@ fn edge_fillet(
     }
     // (A round's ball: a chamfer's flat section sweeps no tube to fold. Its balls solved on a
     // budget of their own, so the fillet's work after is as it was.)
-    let shared = std::mem::replace(&mut ef.budget, Budget::new(256));
+    let shared = {
+        let apart = ef.budget.apart(256);
+        std::mem::replace(&mut ef.budget, apart)
+    };
     let folded = if ef.flat {
         None
     } else {
@@ -7755,6 +7801,7 @@ fn build_strip(
     }
     // A ball of one radius between a plane and a cylinder: its surface in closed form.
     if !ef.flat
+        && !ef.budget.fitted()
         && ef.law.is_none()
         && ef.ratio == 1.0
         && ef.ratio_law.is_none()
@@ -7767,6 +7814,7 @@ fn build_strip(
         )
     {
         debug(|| format!("edge {}: a rolling ball's surface", ef.e));
+        ROLLED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         return Ok(strip);
     }
     let ed = &b.edges[ef.e];

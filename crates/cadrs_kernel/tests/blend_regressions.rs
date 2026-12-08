@@ -4704,6 +4704,17 @@ fn a_slant_cut_rods_rim_rounds_in_closed_form() {
         )
     };
     assert_eq!(ellipses(&k, round), (2, 0));
+    // The way back from it, a strip fitted to the same sections: the same round.
+    let fitted = fillet::fitted_rounds(|| k.fillet(cut, &rim, 1.0))
+        .unwrap()
+        .first()
+        .unwrap();
+    assert_eq!(ellipses(&k, fitted), (0, 2));
+    let (a, b) = (
+        k.mass_properties(round).unwrap().volume,
+        k.mass_properties(fitted).unwrap().volume,
+    );
+    assert!((a - b).abs() < 1e-7 * a, "{a} vs {b}");
     let volume = |k: &NativeKernel, b| k.mass_properties(b).unwrap().volume;
     let v = volume(&k, round);
     assert!(v < volume(&k, cut) && v > volume(&k, cut) - 8.0, "{v}");

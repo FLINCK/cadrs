@@ -3553,7 +3553,7 @@ fn fillet_together(
         // do): it must stay valid.
         // (Its input's volume as the caller measured it, for the closed forms' checks.)
         let known = k.known_volume(body);
-        let run_local = || {
+        let run_once = || {
             super::mass::with_known_volume(&b, known, || {
                 super::fillet::fillet_edges_laws(&b, body, &laws, false)
             })
@@ -3567,6 +3567,22 @@ fn fillet_together(
                     None => Ok((out, src)),
                 }
             })
+        };
+        // A round that failed with a rolling ball's surface in it: again with fitted strips,
+        // as it was made before there were any.
+        let run_local = || {
+            let before = super::fillet::rolled();
+            let made = run_once();
+            if made.is_ok() || super::fillet::rolled() == before {
+                return made;
+            }
+            if crate::native::env_flag!("CADRS_BLEND_DEBUG") {
+                eprintln!(
+                    "local fillet: {}; again with fitted strips",
+                    made.as_ref().unwrap_err()
+                );
+            }
+            super::fillet::fitted_rounds(run_once)
         };
         // Rounds with no face in common meeting at a vertex, of straight edges between flat
         // faces, are left to the blend tool, which builds their corner exactly
