@@ -17245,6 +17245,51 @@ mod tests {
         }
     }
 
+    /// Round a leaning hole's rim (an ellipse, where a section isn't square to the edge) the
+    /// search finds the section a ball's own contacts and centre lie in, from the middle ball.
+    #[test]
+    fn the_section_through_a_balls_point_is_that_balls() {
+        use crate::native::draw::{Ax3, Shape};
+        let mut k = NativeKernel::new();
+        let bx = k.box_(60.0, 60.0, 30.0).unwrap();
+        let lean = V3::new(0.5, 0.0, 1.0).normalize();
+        let ax = Ax3 {
+            origin: P3::new(30.0, 30.0, 0.0) - lean * 10.0,
+            z: lean,
+            x: V3::y(),
+        };
+        let cy = k.pcylinder_on(&ax, 6.0, 60.0).unwrap();
+        let Shape::Body(id) = k.bcut(&bx, &cy).unwrap() else {
+            unreachable!()
+        };
+        let b = (**k.get(id).unwrap()).clone();
+        let e = (0..b.edges.len())
+            .find(|&e| {
+                matches!(b.edges[e].curve, Curve::Ellipse { .. })
+                    && (b.edges[e].point(b.edges[e].mid_t()).z - 30.0).abs() < tol::POINT
+            })
+            .unwrap();
+        let budget = Budget::new(BALL_SOLVES, &Rounds::default());
+        let law = [(0.0, 1.0), (1.0, 1.0)];
+        let ef = edge_fillet(&b, e, &law, None, false, &(1.0, None), &budget).unwrap();
+        let ed = &b.edges[e];
+        let from = (ef.tm, ef.mid.clone());
+        for f in [0.3, 0.4, 0.6, 0.7] {
+            let t = ed.t[0] + (ed.t[1] - ed.t[0]) * f;
+            let ball = ef.ball_from(&b, &ef.mid, ef.tm, t).unwrap();
+            let mid =
+                ball.c + ((ball.q[0].p - ball.c) + (ball.q[1].p - ball.c)).normalize() * ef.r();
+            for x in [ball.q[0].p, ball.q[1].p, mid] {
+                let (at, found) = ef.section_through(&b, &x, &from).unwrap();
+                assert!(
+                    (found.c - ball.c).norm() < tol::POINT,
+                    "at {t}: found {at}, its centre {:e} off",
+                    (found.c - ball.c).norm()
+                );
+            }
+        }
+    }
+
     #[test]
     fn a_box_edge_fillet_is_exact() {
         let mut k = NativeKernel::new();
