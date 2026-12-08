@@ -11,6 +11,10 @@
 //!   Steiner again, with the outline's A + P ρ + π ρ² and P + 2π ρ;
 //! - a polygon revolved part or all of a turn: Pappus, V = φ ∫ x dA and S = φ Σ len · x̄, with
 //!   the two end caps where the turn is partial;
+//! - the prism with its upright edges rounded, then grown; a rounded outline revolved (Pappus
+//!   along lines and arcs); the prism less its own inset (a void: both their areas);
+//! - three solids: inclusion and exclusion of their volumes; a solid cut by a plane: its halves'
+//!   volumes sum to it and their areas to its area and the section's twice;
 //! - two overlapping solids in general position (blocks, cylinders, cones, balls and tori): with ∂A cut by B and ∂B cut by A, the volumes
 //!   and the areas of A ∪ B and A ∩ B sum to A's and B's, and so do those of A − B and B − A
 //!   (areas) and A − B and A ∩ B (volume).
@@ -198,6 +202,49 @@ fn a_convex_prism_grown_by_a_ball_keeps_steiners_formula() {
     });
 }
 
+/// The convex polygon `p` grown by a disc of `rho`: each side moved out, then the arc about
+/// its end corner through the corner's turn.
+fn rounded(p: &[Point2<f64>], rho: f64) -> Region {
+    let n = p.len();
+    let mut curves = Vec::new();
+    for i in 0..n {
+        let (a, b, c) = (p[i], p[(i + 1) % n], p[(i + 2) % n]);
+        let (u, v) = ((b - a).normalize(), (c - b).normalize());
+        let out = nalgebra::Vector2::new(u.y, -u.x);
+        curves.push(Curve2::Line {
+            a: a + out * rho,
+            b: b + out * rho,
+            source: None,
+        });
+        curves.push(Curve2::Arc {
+            center: b,
+            radius: rho,
+            start_angle: out.y.atan2(out.x),
+            sweep: (u.x * v.y - u.y * v.x).atan2(u.dot(&v)),
+            source: None,
+        });
+    }
+    Region {
+        outer: Loop { curves },
+        holes: vec![],
+        source: None,
+    }
+}
+
+/// The most every edge of `p` can lose at its two corners to a round of radius 1: the radius
+/// at which an edge vanishes.
+fn widest_round(p: &[Point2<f64>]) -> f64 {
+    let n = p.len();
+    let half = |i: usize| {
+        let (a, b, c) = (p[(i + n - 1) % n], p[i], p[(i + 1) % n]);
+        let (u, v) = ((b - a).normalize(), (c - b).normalize());
+        ((u.x * v.y - u.y * v.x).atan2(u.dot(&v)) / 2.0).tan()
+    };
+    (0..n)
+        .map(|i| (p[(i + 1) % n] - p[i]).norm() / (half(i) + half((i + 1) % n)))
+        .fold(f64::INFINITY, f64::min)
+}
+
 /// Steiner's formula for a prism of base area `a`, outline `around` and height `h`, grown by
 /// a ball of `d`: its volume and area.
 fn grown(a: f64, around: f64, h: f64, d: f64) -> (f64, f64) {
@@ -245,30 +292,7 @@ fn a_prism_on_a_rounded_outline_grown_by_a_ball_keeps_steiners_formula() {
         let p = convex(r, [0.0, 0.0]);
         let n = p.len();
         let (h, rho, d) = (r.range(2.0, 12.0), r.range(0.3, 2.0), r.range(0.2, 3.0));
-        // Each side moved out by rho, then the arc about its end corner through the turn.
-        let mut curves = Vec::new();
-        for i in 0..n {
-            let (a, b, c) = (p[i], p[(i + 1) % n], p[(i + 2) % n]);
-            let (u, v) = ((b - a).normalize(), (c - b).normalize());
-            let out = nalgebra::Vector2::new(u.y, -u.x);
-            curves.push(Curve2::Line {
-                a: a + out * rho,
-                b: b + out * rho,
-                source: None,
-            });
-            curves.push(Curve2::Arc {
-                center: b,
-                radius: rho,
-                start_angle: out.y.atan2(out.x),
-                sweep: (u.x * v.y - u.y * v.x).atan2(u.dot(&v)),
-                source: None,
-            });
-        }
-        let outline = Region {
-            outer: Loop { curves },
-            holes: vec![],
-            source: None,
-        };
+        let outline = rounded(&p, rho);
         let (a, around, _) = measures(&p);
         let want = grown(a + around * rho + PI * rho * rho, around + TAU * rho, h, d);
         let mut k = NativeKernel::new();
@@ -359,6 +383,140 @@ fn a_revolved_polygon_keeps_pappus() {
         let mut k = NativeKernel::new();
         let made = k.revolve(&Profile::new(plane, vec![region(&p)]), axis, phi);
         compare(&k, made, want, &format!("{n} corners turned {phi}"))
+    });
+}
+
+#[test]
+fn a_prism_with_its_upright_edges_rounded_then_grown_keeps_steiners_formula() {
+    run("rounded then grown prisms", |r| {
+        let p = convex(r, [0.0, 0.0]);
+        let (h, d) = (r.range(2.0, 12.0), r.range(0.2, 3.0));
+        let rho = widest_round(&p) * r.range(0.1, 0.6);
+        let (a, around, tans) = measures(&p);
+        // The polygon moved in by rho and grown by a disc of rho.
+        let inner = (
+            a - around * rho + rho * rho * tans,
+            around - 2.0 * rho * tans,
+        );
+        let want = grown(
+            inner.0 + inner.1 * rho + PI * rho * rho,
+            inner.1 + TAU * rho,
+            h,
+            d,
+        );
+        let mut k = NativeKernel::new();
+        let body = prism(&mut k, &p, h);
+        let upright: Vec<EdgeId> = k
+            .edges(body)
+            .unwrap()
+            .iter()
+            .filter(|e| (e.end.z - e.start.z).abs() > h / 2.0)
+            .map(|e| e.id)
+            .collect();
+        let about = format!("{} corners, h {h}, rho {rho}, d {d}", p.len());
+        let round = match k.fillet(body, &upright, rho) {
+            Ok(round) => round.bodies[0],
+            Err(e) => return Some(format!("{about}: the rounds: {e}")),
+        };
+        let spec = OffsetSpec {
+            distance: d,
+            faces: vec![],
+            sharp: false,
+        };
+        let made = k.offset(round, &spec);
+        compare(&k, made, want, &about)
+    });
+}
+
+#[test]
+fn a_revolved_rounded_outline_keeps_pappus() {
+    run("revolved rounded outlines", |r| {
+        let at = [r.range(11.0, 14.0), r.range(-3.0, 3.0)];
+        let p = convex(r, at);
+        let rho = r.range(0.3, 2.0);
+        let whole = r.below(3) == 0;
+        let phi = if whole { TAU } else { r.range(0.3, 6.0) };
+        let outline = rounded(&p, rho);
+        // ∫ x dA = ½ ∮ x² dy and ∫ x ds, along each line and arc.
+        let (mut moment, mut swept) = (0.0, 0.0);
+        for c in &outline.outer.curves {
+            match *c {
+                Curve2::Line { a, b, .. } => {
+                    moment += (b.y - a.y) * (a.x * a.x + a.x * b.x + b.x * b.x) / 6.0;
+                    swept += (b - a).norm() * (a.x + b.x) / 2.0;
+                }
+                Curve2::Arc {
+                    center,
+                    radius,
+                    start_angle,
+                    sweep,
+                    ..
+                } => {
+                    let f = |t: f64| {
+                        let (s, c) = t.sin_cos();
+                        center.x * center.x * s
+                            + center.x * radius * (t + s * c)
+                            + radius * radius * (s - s.powi(3) / 3.0)
+                    };
+                    let (t0, t1) = (start_angle, start_angle + sweep);
+                    moment += radius / 2.0 * (f(t1) - f(t0));
+                    swept += radius * (center.x * sweep + radius * (t1.sin() - t0.sin()));
+                }
+                _ => unreachable!(),
+            }
+        }
+        let (a, around, _) = measures(&p);
+        let caps = if whole {
+            0.0
+        } else {
+            2.0 * (a + around * rho + PI * rho * rho)
+        };
+        let plane = Plane {
+            origin: Point3::origin(),
+            x_dir: Vector3::x_axis(),
+            normal: -Vector3::y_axis(),
+        };
+        let axis = Axis {
+            origin: Point3::origin(),
+            dir: Vector3::z_axis(),
+        };
+        let mut k = NativeKernel::new();
+        let made = k.revolve(&Profile::new(plane, vec![outline]), axis, phi);
+        let about = format!("{} corners, rho {rho}, turned {phi}", p.len());
+        compare(&k, made, (phi * moment, phi * swept + caps), &about)
+    });
+}
+
+#[test]
+fn a_prism_hollowed_by_its_own_inset_has_both_their_areas() {
+    run("hollowed prisms", |r| {
+        let p = convex(r, [0.0, 0.0]);
+        let h = r.range(4.0, 12.0);
+        let t = (widest_round(&p).min(h / 2.0) * r.range(0.1, 0.6)).min(1.5);
+        let (a, around, tans) = measures(&p);
+        let (a2, around2, h2) = (
+            a - around * t + t * t * tans,
+            around - 2.0 * t * tans,
+            h - 2.0 * t,
+        );
+        let want = (
+            a * h - a2 * h2,
+            2.0 * a + around * h + 2.0 * a2 + around2 * h2,
+        );
+        let mut k = NativeKernel::new();
+        let body = prism(&mut k, &p, h);
+        let spec = OffsetSpec {
+            distance: -t,
+            faces: vec![],
+            sharp: true,
+        };
+        let about = format!("{} corners, h {h}, wall {t}", p.len());
+        let inner = match k.offset(body, &spec) {
+            Ok(inner) => inner.bodies[0],
+            Err(e) => return Some(format!("{about}: the inset: {e}")),
+        };
+        let made = k.boolean(BoolOp::Subtract, body, &[inner]);
+        compare(&k, made, want, &about)
     });
 }
 
@@ -703,4 +861,115 @@ fn cylinder_past_a_whole_cones_apex() {
         [-0.9718867948279251, 1.0872839820284863, 1.4295728279576352],
     );
     union_and_common_sum(&mut k, a, b);
+}
+
+/// A boolean's bodies' volume and area, nothing for an empty result; an invalid body is an
+/// error.
+fn op(
+    k: &mut NativeKernel,
+    op: BoolOp,
+    x: BodyId,
+    y: BodyId,
+) -> std::result::Result<(Vec<BodyId>, (f64, f64)), String> {
+    let made = match k.boolean(op, x, &[y]) {
+        Err(KernelError::EmptyResult(_)) => return Ok((vec![], (0.0, 0.0))),
+        made => made.map_err(|e| format!("{op:?}: {e}"))?,
+    };
+    match meta_common::invalid(k, &made.bodies) {
+        Some(why) => Err(format!("{op:?}: {why}")),
+        None => {
+            let m = measured(k, &made.bodies);
+            Ok((made.bodies, m))
+        }
+    }
+}
+
+#[test]
+fn three_solids_keep_inclusion_and_exclusion() {
+    run("three solids", |r| {
+        let mut k = NativeKernel::new();
+        let placed: Vec<(BodyId, String)> = (0..3).map(|_| placed(&mut k, r)).collect();
+        let said = placed
+            .iter()
+            .map(|(_, s)| format!("\n  {s}"))
+            .collect::<String>();
+        let [a, b, c] = [placed[0].0, placed[1].0, placed[2].0];
+        let all = (|| {
+            let v = |k: &NativeKernel, x: BodyId| measured(k, &[x]).0;
+            let singles = v(&k, a) + v(&k, b) + v(&k, c);
+            let (ab, vab) = op(&mut k, BoolOp::Intersect, a, b)?;
+            let vac = op(&mut k, BoolOp::Intersect, a, c)?.1;
+            let vbc = op(&mut k, BoolOp::Intersect, b, c)?.1;
+            // (A common part in several pieces, or a union in several, isn't taken further.)
+            let abc = match ab[..] {
+                [] => 0.0,
+                [ab] => op(&mut k, BoolOp::Intersect, ab, c)?.1.0,
+                _ => return Ok(None),
+            };
+            let (join, _) = op(&mut k, BoolOp::Union, a, b)?;
+            let [join] = join[..] else {
+                return Ok(None);
+            };
+            let all = op(&mut k, BoolOp::Union, join, c)?.1;
+            Ok::<_, String>(Some((all.0, singles - vab.0 - vac.0 - vbc.0 + abc)))
+        })();
+        match all {
+            Err(why) => Some(format!("{why}{said}")),
+            Ok(Some((got, want))) if off(got, want) => Some(format!(
+                "the union's volume {got} against {want} ({:e}){said}",
+                got / want - 1.0
+            )),
+            Ok(_) => None,
+        }
+    });
+}
+
+#[test]
+fn a_plane_cuts_a_solid_into_its_volume_and_its_area_with_the_cut_twice() {
+    run("plane cuts", |r| {
+        let mut k = NativeKernel::new();
+        let (a, said) = placed(&mut k, r);
+        let n = Vector3::new(r.range(-1.0, 1.0), r.range(-1.0, 1.0), r.range(0.2, 1.0)).normalize();
+        let at = Point3::new(r.range(-1.0, 1.0), r.range(-1.0, 1.0), r.range(-1.0, 1.0));
+        // The half space past the plane, as a block standing on it.
+        let half = k
+            .primitive(&Primitive::block(
+                Point3::new(-60.0, -60.0, 0.0),
+                Point3::new(60.0, 60.0, 120.0),
+            ))
+            .unwrap()
+            .bodies[0];
+        let turn = Rotation3::rotation_between(&Vector3::z(), &n).unwrap();
+        let half = k
+            .transform_affine(half, *turn.matrix(), at.coords)
+            .unwrap()
+            .bodies[0];
+        let whole = measured(&k, &[a]);
+        let all = (|| {
+            let past = op(&mut k, BoolOp::Intersect, a, half)?.1;
+            let before = op(&mut k, BoolOp::Subtract, a, half)?.1;
+            let cut = k
+                .section_area(a, at, n)
+                .map_err(|e| format!("the section: {e}"))?;
+            Ok::<_, String>((past, before, cut))
+        })();
+        let (past, before, cut) = match all {
+            Ok(all) => all,
+            Err(why) => return Some(format!("{why}\n  {said}\n  cut at {at:?} square to {n:?}")),
+        };
+        let wrong = [
+            ("volume", past.0 + before.0, whole.0),
+            ("area", past.1 + before.1, whole.1 + 2.0 * cut),
+        ]
+        .iter()
+        .filter(|(_, got, want)| off(*got, *want))
+        .map(|(what, got, want)| format!("{what}: {got} against {want} ({:e})", got / want - 1.0))
+        .collect::<Vec<_>>();
+        (!wrong.is_empty()).then(|| {
+            format!(
+                "{}\n  {said}\n  cut at {at:?} square to {n:?}",
+                wrong.join("; ")
+            )
+        })
+    });
 }
