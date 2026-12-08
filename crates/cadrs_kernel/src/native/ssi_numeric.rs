@@ -560,6 +560,9 @@ struct Ctx<'a> {
     region: Bbox,
     /// The size of the problem (the region's diagonal).
     size: f64,
+    /// The smaller surface's patch's size, which a march steps by: a curve found in a far
+    /// smaller region (boxes overlapping at a touching corner) is followed out over the patch.
+    reach: f64,
     /// Cells smaller than this aren't cut further.
     tiny: f64,
     /// How far apart the two surfaces may be at a point of the intersection.
@@ -1532,7 +1535,7 @@ fn march(ctx: &Ctx, seed: Pt, traced: &[(Traced, Bbox)]) -> Option<Traced> {
         ((q - p0).dot(&t0), [qu.dot(&t0), qv.dot(&t0), 0.0, 0.0])
     })
     .unwrap_or(start);
-    let h_max = ctx.size / 40.0;
+    let h_max = ctx.reach / 40.0;
     let h_min = ctx.size * 1e-7;
     let mut halves: [Vec<Pt>; 2] = [Vec::new(), Vec::new()];
     let mut ends = [End::Stuck; 2];
@@ -1927,6 +1930,7 @@ pub fn intersect_stats(
         bt,
         region: r,
         size,
+        reach: ba.diagonal().min(bbx.diagonal()).max(size),
         tiny: TINY * size,
         tol,
     };
