@@ -616,25 +616,21 @@ fn fitted_kept(s: &Surface, c: &Curve, t0: f64, t1: f64) -> Curve {
         });
     // A circle on a sphere is kept in the sphere's own frame, to a part in 10¹¹ of its radius:
     // its p-curve is the same wherever the two stand together (a filleted solid's corners, the
-    // same solid moved), and fitted there.
+    // same solid moved), and fitted there. Fitted to the circle as kept, not as the first to
+    // ask had it: the p-curve of each is the same whichever is fitted first (faces and parts
+    // are fitted on several threads).
     let mut canonical: Option<(Surface, Curve)> = None;
     let mut h = super::fingerprint::Key128::new();
     match (s, c) {
         (Surface::Sphere { f, r }, Curve::Circle { c: cc, x, y, r: rc }) => {
-            let l = f.local(cc);
+            let step = r * 1e-11;
+            let q = |v: V3| (v / step).map(f64::round);
             let dir = |v: &V3| V3::new(v.dot(&f.x), v.dot(&f.y), v.dot(&f.z));
-            let (lx, ly) = (dir(x), dir(y));
-            let q = |v: f64| (v / (r * 1e-11)).round();
-            h.f64s(&[-1.5e300, *r, q(*rc)]);
-            h.f64s(&[
-                q(l.x),
-                q(l.y),
-                q(l.z),
-                q(lx.x * r),
-                q(lx.y * r),
-                q(lx.z * r),
-            ]);
-            h.f64s(&[q(ly.x * r), q(ly.y * r), q(ly.z * r)]);
+            let (l, lx, ly) = (q(f.local(cc)), q(dir(x) * *r), q(dir(y) * *r));
+            let rc = (rc / step).round();
+            h.f64s(&[-1.5e300, *r, rc]);
+            h.f64s(&[l.x, l.y, l.z, lx.x, lx.y, lx.z]);
+            h.f64s(&[ly.x, ly.y, ly.z]);
             canonical = Some((
                 Surface::Sphere {
                     f: Frame {
@@ -646,10 +642,10 @@ fn fitted_kept(s: &Surface, c: &Curve, t0: f64, t1: f64) -> Curve {
                     r: *r,
                 },
                 Curve::Circle {
-                    c: P3::from(l),
-                    x: lx,
-                    y: ly,
-                    r: *rc,
+                    c: P3::from(l * step),
+                    x: lx * step / *r,
+                    y: ly * step / *r,
+                    r: rc * step,
                 },
             ));
         }
