@@ -36,7 +36,7 @@ use cadrs_ui::i18n::{tr, tr_with};
 use cadrs_ui::inline_edit::DOUBLE_CLICK_TIME;
 use cadrs_ui::{
     DimEdit, DimEditBox, DimEditCancel, DimEditCommit, DimEditPreview, ListedVariable, NewVariable,
-    Theme, VariableList,
+    Theme,
 };
 
 use crate::sketch::{ActiveSketchTool, PartStudioMode, SketchSession, SketchTool};
