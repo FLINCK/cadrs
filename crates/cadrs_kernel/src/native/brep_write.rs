@@ -413,7 +413,7 @@ impl Writer {
         }
         let mut surf_of = Vec::with_capacity(b.faces.len());
         for f in &b.faces {
-            let (rec, map) = surface(&super::step::exported(b, f));
+            let (rec, map) = surface(&super::step::exported(b, f, true));
             self.surfaces.push(rec);
             surf_of.push((self.surfaces.len(), map));
         }

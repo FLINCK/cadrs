@@ -3185,11 +3185,12 @@ impl std::fmt::Display for Real {
 }
 
 /// A face's surface as a file is given it: its own, but a rolling ball's surface (which no
-/// format has) as its B-spline over the face.
-pub fn exported(b: &Body, f: &Face) -> Surface {
-    if !matches!(f.surf, Surface::RollingBall(_)) {
+/// format has) as a B-spline over the face, on the same (u, v) where the file keeps the
+/// face's curves in them (`curves_on_it`).
+pub fn exported(b: &Body, f: &Face, curves_on_it: bool) -> Surface {
+    let Surface::RollingBall(ball) = &f.surf else {
         return f.surf.clone();
-    }
+    };
     let uv = b
         .faces
         .iter()
@@ -3204,6 +3205,10 @@ pub fn exported(b: &Body, f: &Face) -> Surface {
                 ((u0 - pad, u1 + pad), v)
             }
         });
+    // (A format with no curves in (u, v) takes the lighter form with exact sections.)
+    if !curves_on_it && let Some(strip) = ball.arcs(uv.map_or(ball.param_box().0, |x| x.0)) {
+        return Surface::Nurbs(std::sync::Arc::new(strip));
+    }
     f.surf.as_spline(uv)
 }
 
@@ -3685,7 +3690,7 @@ impl Writer {
     }
 
     fn face(&mut self, b: &Body, f: &Face, eid: &[u64], rev: bool) -> Option<u64> {
-        let (sid, written) = self.surface(&exported(b, f));
+        let (sid, written) = self.surface(&exported(b, f, false));
         let same = same_sense(b, f, &written);
         let mut bounds = Vec::new();
         for (li, l) in f.loops.iter().enumerate() {

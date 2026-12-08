@@ -19,6 +19,7 @@
 use super::curve::Curve;
 use super::math::*;
 use super::nurbs::NurbsSurface;
+use super::surface::Surface;
 use super::tol;
 
 /// Sections sampled round the spine to check a surface and to start a nearest-point search.
@@ -218,7 +219,7 @@ pub struct RollingBall {
     /// 1 where the natural normal (Su × Sv) points away from the spine, −1 where to it.
     out: f64,
     /// The B-splines made of it so far ([`Self::spline`]), by their rectangle.
-    splines: std::sync::Mutex<Vec<(Rect, NurbsSurface)>>,
+    splines: std::sync::Mutex<Vec<(Rect, Option<NurbsSurface>)>>,
 }
 
 /// A rectangle of parameters: u's range, then v's.
@@ -571,19 +572,79 @@ impl RollingBall {
     /// The surface over a parameter rectangle as a B-spline on the same parameters: within a
     /// billionth of its size, or as near as a fit comes.
     pub fn spline(&self, u: (f64, f64), v: (f64, f64)) -> NurbsSurface {
-        let kept = || (self.splines.lock()).unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some((_, made)) = kept().iter().find(|x| x.0 == (u, v)) {
+        self.kept((u, v), || {
+            let size = self.size();
+            (0..4).find_map(|k| self.fitted(u, v, tol::REL * size * 10f64.powi(k)))
+        })
+        .unwrap_or_else(|| self.interpolated(u, v))
+    }
+
+    /// The strip over `u` as a B-spline whose sections are the balls' arcs exactly (rational,
+    /// so on another v than the surface's: for a file, which keeps no curves in (u, v)),
+    /// within a billionth of its size; None for an arc too near a half turn.
+    pub fn arcs(&self, u: (f64, f64)) -> Option<NurbsSurface> {
+        /// (No rectangle's v: the key of this form among the B-splines kept.)
+        const ARCS: (f64, f64) = (f64::NEG_INFINITY, f64::INFINITY);
+        self.kept((u, ARCS), || self.arcs_at(u))
+    }
+
+    fn arcs_at(&self, u: (f64, f64)) -> Option<NurbsSurface> {
+        use super::fillet_geom::{Ball, Contact, nurbs_strip};
+        let ball = |t: f64| {
+            let (c, e1, e2, theta) = self.frame(t);
+            let at = |phi: f64| {
+                let n = e1 * phi.cos() + e2 * phi.sin();
+                Contact {
+                    uv: P2::origin(),
+                    p: c + n * self.r,
+                    n,
+                }
+            };
+            Ball {
+                c,
+                q: [at(0.0), at(theta)],
+                flat: false,
+            }
+        };
+        let closed = (u.1 - u.0 - TAU).abs() <= tol::ANGULAR;
+        let near = tol::REL * self.size();
+        let mut n = (((u.1 - u.0) / TAU * ROUND as f64).ceil() as usize).max(4);
+        while n <= ROUND * ROUND {
+            let ts: Vec<f64> = (0..=n)
+                .map(|i| u.0 + (u.1 - u.0) * i as f64 / n as f64)
+                .collect();
+            let balls: Vec<Ball> = ts.iter().map(|&t| ball(t)).collect();
+            let Surface::Nurbs(strip) = nurbs_strip(&balls, &ts, closed, &[])?.surf else {
+                return None;
+            };
+            // Midway between its sections, at its edges and its middle line.
+            let on = ts.windows(2).all(|w| {
+                let t = 0.5 * (w[0] + w[1]);
+                [0.0, 0.5, 1.0].iter().all(|&v| {
+                    let p = strip.point(t, v);
+                    (self.nearest(&p, Some(t)).1 - self.r).abs() <= near
+                })
+            });
+            if on {
+                return Some(strip.as_ref().clone());
+            }
+            n *= 2;
+        }
+        None
+    }
+
+    /// The B-spline kept under `key` (None: there is none), or `make`'s, kept now.
+    fn kept(&self, key: Rect, make: impl FnOnce() -> Option<NurbsSurface>) -> Option<NurbsSurface> {
+        let all = || (self.splines.lock()).unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((_, made)) = all().iter().find(|x| x.0 == key) {
             return made.clone();
         }
-        let size = self.size();
-        let made = (0..4)
-            .find_map(|k| self.fitted(u, v, tol::REL * size * 10f64.powi(k)))
-            .unwrap_or_else(|| self.interpolated(u, v));
-        let mut all = kept();
+        let made = make();
+        let mut all = all();
         if all.len() == SPLINES_KEPT {
             all.remove(0);
         }
-        all.push(((u, v), made.clone()));
+        all.push((key, made.clone()));
         made
     }
 
@@ -958,12 +1019,37 @@ mod tests {
     }
 
     #[test]
+    fn its_arcs_form_lies_on_it_with_exact_sections() {
+        for s in cases() {
+            for u in [(0.0, TAU), (5.9, 6.9)] {
+                let strip = s.arcs(u).unwrap();
+                assert_eq!((strip.du, strip.dv), (3, 2));
+                for i in 0..=200 {
+                    let t = u.0 + (u.1 - u.0) * i as f64 / 200.0;
+                    for j in 0..=6 {
+                        let p = strip.point(t, j as f64 / 6.0);
+                        let (pu, pv) = s.project(&p, Some((t, 0.5)));
+                        assert!((s.point(pu, pv) - p).norm() <= tol::REL * s.size());
+                        assert!((-tol::REL_POINT..=1.0 + tol::REL_POINT).contains(&pv));
+                    }
+                }
+            }
+        }
+        // An arc near a half turn has no single rational piece.
+        let wide = leaning(V3::new(1.45f64.sin(), 0.0, 1.45f64.cos()), 5.0, 0.5, false).unwrap();
+        assert!(wide.arcs((0.0, TAU)).is_none());
+    }
+
+    #[test]
     fn a_spline_asked_for_again_is_the_one_kept() {
         let s = &cases()[0];
         let rect = ((0.0, TAU), (0.0, 1.0));
         let first = s.spline(rect.0, rect.1);
         assert_eq!(s.splines.lock().unwrap().len(), 1);
         assert_eq!(s.spline(rect.0, rect.1).cps, first.cps);
+        assert!(s.arcs(rect.0).is_some() && s.arcs(rect.0).is_some());
+        assert_eq!(s.splines.lock().unwrap().len(), 2);
+        s.splines.lock().unwrap().pop();
         assert_eq!(s.splines.lock().unwrap().len(), 1);
         for k in 0..2 * SPLINES_KEPT {
             s.spline((0.0, 1.0 + k as f64 * 0.1), rect.1);
