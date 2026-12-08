@@ -221,6 +221,8 @@ pub struct RollingBall {
     out: f64,
     /// Typical lengths per unit of u and v ([`Self::metric`]), once asked for.
     metric: std::sync::OnceLock<(f64, f64)>,
+    /// The two rails and how far an arc bulges past its chord at most ([`Self::bbox`]).
+    hull: std::sync::OnceLock<([Curve; 2], f64)>,
     /// The B-splines made of it so far ([`Self::spline`]), by their rectangle; a copy or a
     /// moved one starts with none.
     splines: std::sync::Mutex<Vec<(Rect, Option<NurbsSurface>)>>,
@@ -382,6 +384,7 @@ impl RollingBall {
             round,
             out: 1.0,
             metric: std::sync::OnceLock::new(),
+            hull: std::sync::OnceLock::new(),
             splines: std::sync::Mutex::default(),
         }
     }
@@ -429,6 +432,30 @@ impl RollingBall {
                 self.r * mean(&|u| self.angle(u)),
             )
         })
+    }
+
+    /// A box that holds the surface over `u`: its rails' boxes, grown by the widest arc's
+    /// rise over its chord (the arcs are widest at the spine's axes' ends, which are sampled),
+    /// where that is within the spine's box grown by the radius.
+    pub fn bbox(&self, u: (f64, f64)) -> Bbox {
+        let (rails, bulge) = self.hull.get_or_init(|| {
+            let widest = (0..ROUND)
+                .map(|i| self.angle(TAU * i as f64 / ROUND as f64))
+                .fold(0.0, f64::max);
+            (
+                [self.rail(0), self.rail(1)],
+                self.r * (1.0 - (widest / 2.0).cos()),
+            )
+        });
+        let mut bb = super::boolean::curve_bbox(&rails[0], u.0, u.1);
+        bb.union(&super::boolean::curve_bbox(&rails[1], u.0, u.1));
+        let bb = bb.grow(bulge * (1.0 + tol::REL_POINT) + tol::ROUNDOFF_FINE * self.size());
+        // (And within the radius of the centre's curve, the nearer on some sides.)
+        let near = super::boolean::curve_bbox(&self.spine, u.0, u.1).grow(self.r);
+        Bbox {
+            min: bb.min.sup(&near.min),
+            max: bb.max.inf(&near.max),
+        }
     }
 
     /// The parameters' ranges: once round the spine, and from the first contact to the second.
@@ -775,6 +802,26 @@ mod tests {
                     (s.normal(u, v) - n).norm() < tol::REL_POINT,
                     "{away} at {u}, {v}"
                 );
+            }
+        }
+    }
+
+    /// The box holds every point of the stretch asked for, within the spine's grown by the
+    /// radius.
+    #[test]
+    fn the_box_holds_the_surface_and_no_more_than_its_arcs() {
+        for away in [false, true] {
+            let s = between(if away { 4.0 } else { 8.0 }, 1.5, away).unwrap();
+            for (u0, u1) in [(0.0, TAU), (0.4, 1.1), (2.0, 5.5)] {
+                let bb = s.bbox((u0, u1));
+                for i in 0..=60 {
+                    for j in 0..=8 {
+                        let p = s.point(u0 + (u1 - u0) * i as f64 / 60.0, j as f64 / 8.0);
+                        assert!(bb.contains(&p), "{away} {u0}..{u1}: {p:?} outside");
+                    }
+                }
+                let loose = crate::native::boolean::curve_bbox(s.spine(), u0, u1).grow(s.r());
+                assert!(bb.diagonal() < loose.diagonal());
             }
         }
     }
