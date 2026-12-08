@@ -112,7 +112,7 @@ thread_local! {
 static ROLLED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// How many rolling-ball strips the fillets have made so far.
-pub(crate) fn rolled() -> u64 {
+pub fn rolled() -> u64 {
     ROLLED.load(std::sync::atomic::Ordering::Relaxed)
 }
 

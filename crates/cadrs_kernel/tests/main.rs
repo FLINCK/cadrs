@@ -44,6 +44,7 @@ mod onshape_step;
 mod profile_gaps;
 mod profile_slit;
 mod publish;
+mod rolling_rounds;
 mod scratch_dump_replay;
 mod shell_crossing_walls;
 mod small_models;

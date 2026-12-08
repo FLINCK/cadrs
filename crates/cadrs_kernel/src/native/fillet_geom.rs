@@ -1036,6 +1036,18 @@ pub fn rolling_strip(surfs: [&Surface; 2], mid: &Ball, r: f64, spine: &Spine) ->
     {
         return None;
     }
+    // Nor does it fold: its normal keeps to one side of each section's arc (a ball wider than
+    // its centre's curve bends turns the surface inside out there).
+    let side = |u: f64, v: f64| {
+        let [p, su, sv, ..] = ball.d2(u, v);
+        su.cross(&sv).dot(&(p - ball.spine.point(u).coords)) / (su.norm() * sv.norm() * r)
+    };
+    let first = side(um, 0.5).signum();
+    if (0..64).any(|i| {
+        (0..=4).any(|j| side(TAU * i as f64 / 64.0, j as f64 / 4.0) * first < tol::TANGENT)
+    }) {
+        return None;
+    }
     Some(Strip {
         surf: Surface::RollingBall(std::sync::Arc::new(ball)),
         rails,
