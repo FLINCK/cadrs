@@ -714,35 +714,46 @@ pub fn same_parameter(b: &mut Body, tolerance: f64) {
 }
 
 /// The refitting of [`same_parameter`] alone: each p-curve that strays from its edge by more
-/// than the edge's tolerance (and `tolerance`) projected again where that strays less. The
-/// tolerances are left as they are.
+/// than the edge's tolerance (and `tolerance`) projected again where that strays less (each by
+/// itself, on the threads). The tolerances are left as they are.
 pub fn refit_pcurves(b: &mut Body, tolerance: f64) {
-    for fi in 0..b.faces.len() {
-        for li in 0..b.faces[fi].loops.len() {
-            for k in 0..b.faces[fi].loops[li].len() {
-                let f = &b.faces[fi];
-                let c = &f.loops[li][k];
-                let e = &b.edges[c.edge];
-                if e.degenerate {
-                    continue;
-                }
-                let gap = pc_gap(b, &f.surf, c);
-                if gap <= e.tol.max(tolerance) {
-                    continue;
-                }
-                let near = c.pc.point(e.mid_t());
-                let pc = super::pcurve::pcurve(
-                    &f.surf,
-                    &e.curve,
-                    e.t[0],
-                    e.t[1],
-                    Some(P2::new(near.x, near.y)),
-                );
-                let better = Coedge { pc, ..c.clone() };
-                if pc_gap(b, &f.surf, &better) < gap {
-                    b.faces[fi].loops[li][k] = better;
-                }
-            }
+    let coedges: Vec<(usize, usize, usize)> = b
+        .faces
+        .iter()
+        .enumerate()
+        .flat_map(|(fi, f)| {
+            f.loops
+                .iter()
+                .enumerate()
+                .flat_map(move |(li, l)| (0..l.len()).map(move |k| (fi, li, k)))
+        })
+        .collect();
+    let body = &*b;
+    let better = super::par::map(&coedges, |&(fi, li, k)| {
+        let f = &body.faces[fi];
+        let c = &f.loops[li][k];
+        let e = &body.edges[c.edge];
+        if e.degenerate {
+            return None;
+        }
+        let gap = pc_gap(body, &f.surf, c);
+        if gap <= e.tol.max(tolerance) {
+            return None;
+        }
+        let near = c.pc.point(e.mid_t());
+        let pc = super::pcurve::pcurve(
+            &f.surf,
+            &e.curve,
+            e.t[0],
+            e.t[1],
+            Some(P2::new(near.x, near.y)),
+        );
+        let better = Coedge { pc, ..c.clone() };
+        (pc_gap(body, &f.surf, &better) < gap).then_some(better)
+    });
+    for ((fi, li, k), c) in coedges.into_iter().zip(better) {
+        if let Some(c) = c {
+            b.faces[fi].loops[li][k] = c;
         }
     }
 }
