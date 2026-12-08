@@ -1067,8 +1067,8 @@ fn axis_color(axis: usize, active: bool) -> Color {
     }
 }
 
-/// Places the arrows at the middle of the parts to transform, where they are moved to (with the
-/// dragged value while dragged).
+/// Places the arrows at the middle of the parts and sketches to transform, where they are moved
+/// to (with the dragged value while dragged).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn place_xyz_arrows(
     session: Option<Res<crate::applied::AppliedSession>>,
@@ -1116,6 +1116,21 @@ pub(crate) fn place_xyz_arrows(
                 };
                 lo = lo.min(Vec3::new(a[0] as f32, a[1] as f32, a[2] as f32));
                 hi = hi.max(Vec3::new(b[0] as f32, b[1] as f32, b[2] as f32));
+            }
+            // And around its sketches' points (#616).
+            let features = doc.as_ref()?.doc.element(s.element)?.features();
+            for f in features.iter().filter(|f| x.sketches.contains(&f.id)) {
+                let Some((sk, plane)) = f.sketch().and_then(|k| Some((k, k.plane?))) else {
+                    continue;
+                };
+                let fr = plane.frame();
+                for p in sk.geometry.points.values() {
+                    let w = Vec3::from_array(std::array::from_fn(|i| {
+                        (fr.origin[i] + fr.u[i] * p.pos.x + fr.v[i] * p.pos.y) as f32
+                    }));
+                    lo = lo.min(w);
+                    hi = hi.max(w);
+                }
             }
             (lo.x <= hi.x)
                 .then(|| (lo + hi) / 2.0 + Vec3::new(x.dx as f32, x.dy as f32, x.dz as f32))

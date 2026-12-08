@@ -1260,6 +1260,7 @@ mod tests {
                 show_final: false,
                 connector_pick: false,
                 made_connectors: Vec::new(),
+                replaced_plane: None,
             });
         (app, dim)
     }

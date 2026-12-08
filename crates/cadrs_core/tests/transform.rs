@@ -737,7 +737,11 @@ fn sketch_rotated() {
     // Moved, not copied: the drawn sketch counts as used (hidden).
     let features = d.features();
     assert_eq!(features.last().unwrap().input_sketches(), vec![s]);
-    extrude_built(&mut d, moved, Vec2::new(10.0, 5.0));
+    let ex = extrude_built(&mut d, moved, Vec2::new(10.0, 5.0));
+    // The extrude of the moved sketch is the Transform's child, and the Transform the sketch's.
+    let features = d.features();
+    assert_eq!(cadrs_core::feature_list::parents(&features, ex), vec![t]);
+    assert_eq!(cadrs_core::feature_list::children(&features, s), vec![t]);
     let parts = d.parts();
     assert_eq!(parts.len(), 1);
     close(parts[0].mass.unwrap().volume, 1000.0, 1e-6);

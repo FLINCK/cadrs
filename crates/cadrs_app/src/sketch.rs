@@ -134,6 +134,9 @@ pub struct SketchSession {
     /// The Mate connector features this session's implicit picks made (one nothing uses goes
     /// with a cancel, or with the next pick).
     pub made_connectors: Vec<FeatureId>,
+    /// The plane the mate connector button took off the sketch: back on it if the button is
+    /// turned off with nothing picked.
+    pub replaced_plane: Option<PlaneRef>,
 }
 
 impl SketchSession {
@@ -628,6 +631,7 @@ fn start_session(
         show_final: false,
         connector_pick: false,
         made_connectors: Vec::new(),
+        replaced_plane: None,
     });
     *world.resource_mut::<ActiveSketchTool>() = ActiveSketchTool::default();
     world.resource_mut::<SketchViewSettings>().show_expressions = false;
@@ -977,6 +981,7 @@ fn set_plane(world: &mut World, plane: Option<PlaneRef>) {
     session.prompted = false;
     if plane.is_some() {
         session.connector_pick = false;
+        session.replaced_plane = None;
         session.plane_extent = extent;
         session.plane_center = Vec2::ZERO;
         drop_unused_connectors(world);
@@ -1315,18 +1320,26 @@ fn on_connector_button(
     }
 }
 
-/// Turns the mate connector button on or off. On, a sketch that has a plane lets go of it: the
-/// connector picked next replaces it.
+/// Turns the mate connector button on or off. On, a sketch that has a plane lets go of it for the
+/// connector picked next; off with nothing picked, it goes back on that plane.
 pub fn toggle_connector_pick(world: &mut World) {
-    let Some(s) = world.get_resource::<SketchSession>() else {
+    let Some(s) = world.get_resource::<SketchSession>().cloned() else {
         return;
     };
     let on = !s.connector_pick;
+    let mut replaced = None;
     if on && !s.waiting_for_plane {
+        replaced = session_plane(Some(&s), world.get_resource::<ActiveDocument>()).map(|p| p.1);
         set_plane(world, None);
+    } else if !on
+        && s.waiting_for_plane
+        && let Some(plane) = s.replaced_plane
+    {
+        set_plane(world, Some(plane));
     }
     if let Some(mut s) = world.get_resource_mut::<SketchSession>() {
         s.connector_pick = on;
+        s.replaced_plane = replaced;
     }
 }
 
@@ -1410,6 +1423,7 @@ fn set_connector_plane(world: &mut World, pick: Pick) {
     let mut session = world.resource_mut::<SketchSession>();
     session.made_connectors.extend(made);
     session.connector_pick = false;
+    session.replaced_plane = None;
     session.waiting_for_plane = false;
     session.prompted = false;
     session.plane_extent = extent;
@@ -3632,6 +3646,7 @@ mod toolbar_tests {
                 show_final: false,
                 connector_pick: false,
                 made_connectors: Vec::new(),
+                replaced_plane: None,
             })
             .add_systems(Update, sync_sketch_toolbar);
         let theme = Theme::default();
