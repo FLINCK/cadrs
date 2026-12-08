@@ -2046,3 +2046,253 @@ fn histories_of_features_keep_what_any_solid_keeps() {
         }
     });
 }
+
+/// `x` is a valid solid that a plane cuts into its volume, and its area with the cut's twice.
+fn sound(k: &mut NativeKernel, x: BodyId) {
+    sound_at(k, x, [0.4, -0.3, 2.5], [0.3, -0.5, 0.6]);
+}
+
+/// [`sound`] for the plane through `at` square to `n`.
+fn sound_at(k: &mut NativeKernel, x: BodyId, at: [f64; 3], n: [f64; 3]) {
+    assert_eq!(meta_common::invalid(k, &[x]), None);
+    let whole = measured(k, &[x]);
+    let n = Vector3::from(n).normalize();
+    let at = Point3::from(at);
+    let half = k
+        .primitive(&Primitive::block(
+            Point3::new(-60.0, -60.0, 0.0),
+            Point3::new(60.0, 60.0, 120.0),
+        ))
+        .unwrap()
+        .bodies[0];
+    let turn = Rotation3::rotation_between(&Vector3::z(), &n).unwrap();
+    let half = k
+        .transform_affine(half, *turn.matrix(), at.coords)
+        .unwrap()
+        .bodies[0];
+    let past = op(k, BoolOp::Intersect, x, half).unwrap().1;
+    let before = op(k, BoolOp::Subtract, x, half).unwrap().1;
+    let cut = k.section_area(x, at, n).unwrap();
+    assert!(
+        !off(past.0 + before.0, whole.0),
+        "volume {past:?} + {before:?} against {whole:?}"
+    );
+    assert!(
+        !off(past.1 + before.1, whole.1 + 2.0 * cut),
+        "area {past:?} + {before:?} against {whole:?} and the cut {cut}"
+    );
+}
+
+fn drilled(
+    k: &mut NativeKernel,
+    body: BodyId,
+    from: [f64; 3],
+    dir: [f64; 3],
+    radius: f64,
+) -> BodyId {
+    let tool = k
+        .primitive(&Primitive::cylinder(
+            Point3::from(from),
+            Vector3::from(dir),
+            radius,
+            60.0,
+        ))
+        .unwrap()
+        .bodies[0];
+    k.boolean(BoolOp::Subtract, body, &[tool]).unwrap().bodies[0]
+}
+
+fn grown_by(k: &mut NativeKernel, body: BodyId, distance: f64, sharp: bool) -> BodyId {
+    let spec = OffsetSpec {
+        distance,
+        faces: vec![],
+        sharp,
+    };
+    k.offset(body, &spec).unwrap().bodies[0]
+}
+
+/// A prism drilled through one of its bottom edges and grown sharp (case 5 of 400): the hole
+/// narrows off the edge its mouth crossed, which no move of the faces as they are joined
+/// makes, and the grown body is the grown prism drilled at the narrowed radius.
+#[test]
+fn a_hole_through_an_edge_grown_sharp_leaves_the_edge() {
+    let mut k = NativeKernel::new();
+    let p = [
+        Point2::new(1.9624689197652254, 4.069505369007585),
+        Point2::new(-5.308013234220617, 2.016758979922691),
+        Point2::new(-2.1877666045034885, -4.0100628192049745),
+        Point2::new(5.982904884713869, 0.3915729757740041),
+        Point2::new(4.430386715329799, 2.9081273896051476),
+    ];
+    let from = [-10.535955965109276, -23.81884659064086, -11.010858525955882];
+    let dir = [0.2960302249071719, 0.8373519363895998, 0.45957354206481116];
+    let (radius, d) = (0.6367617591418733, 0.3007852403099635);
+    let whole = prism(&mut k, &p, 5.5526954719769055);
+    let body = drilled(&mut k, whole, from, dir, radius);
+    let body = grown_by(&mut k, body, d, true);
+    sound(&mut k, body);
+    let grown = grown_by(&mut k, whole, d, true);
+    let want = drilled(&mut k, grown, from, dir, radius - d);
+    let (got, want) = (measured(&k, &[body]), measured(&k, &[want]));
+    assert!(
+        !off(got.0, want.0) && !off(got.1, want.1),
+        "{got:?} against {want:?}"
+    );
+}
+
+/// A rounded prism with one top edge chamfered between its rounds, grown sharp (case 34 of
+/// 400): each end of the chamfer is a step on the line where a side and a round are tangent,
+/// and the grown step stands on the side, the line running on past it to the top.
+#[test]
+fn a_chamfer_ending_at_a_round_grown_sharp_steps_onto_the_side() {
+    let mut k = NativeKernel::new();
+    let p = [
+        Point2::new(2.494006928664589, 6.253782959700365),
+        Point2::new(-1.0852107487644316, 6.630445250780147),
+        Point2::new(-6.676829095498875, 1.4800587401531586),
+        Point2::new(-0.5870295100455302, -6.690634770936619),
+        Point2::new(4.05548066907176, -5.4099034335650735),
+    ];
+    let (rho, h, c, d) = (
+        1.0727978706110373,
+        8.633880535602719,
+        0.5371660467478208,
+        0.10152601675969404,
+    );
+    let body = k
+        .extrude(
+            &Profile::new(Plane::top(), vec![rounded(&p, rho)]),
+            Extent::Blind(h),
+        )
+        .unwrap()
+        .bodies[0];
+    let side = (p[1] - p[0]).norm();
+    let edge = k
+        .edges(body)
+        .unwrap()
+        .into_iter()
+        .find(|e| {
+            (e.start.z - h).abs() < 1e-9
+                && (e.end.z - h).abs() < 1e-9
+                && (e.length - side).abs() < 1e-9
+                && e.circle.is_none()
+        })
+        .unwrap()
+        .id;
+    let body = k
+        .chamfer(body, &[edge], ChamferSpec::EqualDistance(c))
+        .unwrap()
+        .bodies[0];
+    let body = grown_by(&mut k, body, d, true);
+    sound(&mut k, body);
+    let (a, around, _) = measures(&p);
+    let (r, tall) = (rho + d, h + 2.0 * d);
+    let section = a + around * r + PI * r * r;
+    // (The chamfer's legs grow by d (2 − √2), and each of its ends comes in by d.)
+    let (leg, long) = (c + d * (2.0 - 2f64.sqrt()), side - 2.0 * d);
+    let want = (
+        section * tall - leg * leg / 2.0 * long,
+        2.0 * section + (around + TAU * r) * tall - (2.0 - 2f64.sqrt()) * leg * long + leg * leg,
+    );
+    let got = measured(&k, &[body]);
+    assert!(
+        !off(got.0, want.0) && !off(got.1, want.1),
+        "{got:?} against {want:?}"
+    );
+}
+
+/// A rounded prism drafted until its rounds close (case 391 of 400): each round leans into a
+/// cone whose apex is below the top, where its two tangent lines meet and its sides go on
+/// to meet in an edge, as the outline's insets stacked say.
+#[test]
+fn a_round_drafted_past_its_radius_closes_at_its_cones_apex() {
+    let mut k = NativeKernel::new();
+    let p = [
+        Point2::new(3.4302227473265137, -4.115004949897539),
+        Point2::new(3.2590370333413823, 4.396923619887859),
+        Point2::new(-0.3601087228070085, 6.427994804915461),
+        Point2::new(-3.4569125786029113, 4.067930904090231),
+        Point2::new(-4.2610932318576555, -1.881867940937327),
+        Point2::new(0.5418621844231247, -6.401216598394825),
+    ];
+    let (rho, h, angle) = (
+        0.7029196308498437,
+        8.066869683804713,
+        0.08933082694438033f64,
+    );
+    let body = k
+        .extrude(
+            &Profile::new(Plane::top(), vec![rounded(&p, rho)]),
+            Extent::Blind(h),
+        )
+        .unwrap()
+        .bodies[0];
+    let spec = DraftSpec {
+        faces: faces_facing(&k, body, 0.0),
+        angle,
+        pull: Vector3::z_axis(),
+        neutral: Point3::origin(),
+        neutral_normal: None,
+        tangent_propagation: true,
+    };
+    let body = k.draft(body, &spec).unwrap().bodies[0];
+    let (a, around, tans) = measures(&p);
+    // (Up to the apexes the outline is the polygon grown by what is left of the radius, above
+    // them the polygon inset by `s`, to `past` at the top.)
+    let t = angle.tan();
+    let (apex, past) = (rho / t, h * t - rho);
+    let want = (
+        a * h + around * rho * apex / 2.0 + PI * rho * rho * apex / 3.0
+            - around * past * past / (2.0 * t)
+            + tans * past.powi(3) / (3.0 * t),
+        2.0 * a + around * rho + PI * rho * rho - around * past
+            + tans * past * past
+            + (around * h - tans * past * past / t + PI * rho * apex) / angle.cos(),
+    );
+    let got = measured(&k, &[body]);
+    assert!(
+        !off(got.0, want.0) && !off(got.1, want.1),
+        "{got:?} against {want:?}"
+    );
+    sound(&mut k, body);
+}
+
+/// A rounded prism with a top edge chamfered, then its top and bottom rims rounded, grown
+/// sharp (case 137 of 400): where the top, a rim's round and a corner's all touch, the three
+/// pin no point, and a corner solved onto them stood 9e-6 mm along the rim from its edges'
+/// ends, the body's volume 4.5e-8 off.
+#[test]
+fn a_corner_of_three_tangent_faces_grown_sharp_moves_along_their_normal() {
+    let mut k = NativeKernel::new();
+    let p = [
+        Point2::new(-2.0932387719278243, -5.6117169602351575),
+        Point2::new(2.477252116453523, -4.483355282978672),
+        Point2::new(2.2754390738531507, 5.130832960696962),
+        Point2::new(1.158219713829776, 7.156974522755508),
+        Point2::new(-2.8295849938205486, 2.82232841383292),
+        Point2::new(-3.026779282467139, -0.6859653765479807),
+    ];
+    let body = k
+        .extrude(
+            &Profile::new(Plane::top(), vec![rounded(&p, 0.6658899877294959)]),
+            Extent::Blind(8.70018025733112),
+        )
+        .unwrap()
+        .bodies[0];
+    let chamfer = ChamferSpec::EqualDistance(0.16029288287713828);
+    let body = k
+        .chamfer(body, &[EdgeId(12), EdgeId(22)], chamfer)
+        .unwrap()
+        .bodies[0];
+    let body = k
+        .fillet(body, &[EdgeId(31), EdgeId(49)], 0.49967488998994924)
+        .unwrap()
+        .bodies[0];
+    let body = grown_by(&mut k, body, 0.2302023449202763, true);
+    sound_at(
+        &mut k,
+        body,
+        [0.8822223439263126, -0.2815735540119346, 3.2675109424256483],
+        [-0.38748018392405487, -0.665350062738022, 0.6380974855621127],
+    );
+}
