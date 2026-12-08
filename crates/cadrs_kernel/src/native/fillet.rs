@@ -9730,7 +9730,15 @@ fn cliff(
         // its box's side the projection would stop at).
         let grown = grown_face(&b.faces[g]);
         let face = grown.as_ref().unwrap_or(&b.faces[g]);
-        let pts = trace(b, ef, face, &ma, &mz)?;
+        // (From its other end where it starts at a pinch, the face's surface tangent to the
+        // strip there: no way along the cut to start with.)
+        let pts = if a.w == Some((1 - k) as f64) {
+            let mut pts = trace(b, ef, face, &mz, &ma)?;
+            pts.reverse();
+            pts
+        } else {
+            trace(b, ef, face, &ma, &mz)?
+        };
         let ce = fit(nb, pts, va, vz, face, centre(a), centre(z));
         if open.iter().any(Option::is_some) {
             let inside = inside_face(b, g, &nb.edges[ce]);
@@ -9746,6 +9754,7 @@ fn cliff(
                 inside,
             };
             return join_cut(
+                nb,
                 OpenCut {
                     runs: vec![run],
                     joints: Vec::new(),
@@ -9767,7 +9776,7 @@ fn cliff(
             if let Some(x) = grown {
                 nb.faces[g].surf = x.surf;
             }
-            fe.extend(grow_to_cut(nb, g, ce, out)?);
+            fe.extend(grow_to_cut(nb, g, &[(ce, true)], out)?);
         }
         return Ok(());
     }
@@ -9920,9 +9929,9 @@ fn cliff(
     }
     let cut = OpenCut { runs, joints, open };
     if open.iter().any(Option::is_some) {
-        join_cut(cut, out)
+        join_cut(nb, cut, out)
     } else {
-        apply_cut(&cut, out)
+        apply_cut(nb, &cut, out)
     }
 }
 
@@ -9997,7 +10006,7 @@ impl OpenCut {
 /// Adds a strip's piece of a cut running through tangent junctions to the pieces so far,
 /// joining it to those it meets at a junction's point; a cut reaching crossings at both ends is
 /// applied.
-fn join_cut(cut: OpenCut, out: &mut Pieces) -> Result<()> {
+fn join_cut(nb: &mut Body, cut: OpenCut, out: &mut Pieces) -> Result<()> {
     let mut cut = cut;
     while let Some(i) = out.open_cuts.iter().position(|x| {
         x.open
@@ -10018,7 +10027,7 @@ fn join_cut(cut: OpenCut, out: &mut Pieces) -> Result<()> {
         };
     }
     if cut.open.iter().all(Option::is_none) {
-        apply_cut(&cut, out)
+        apply_cut(nb, &cut, out)
     } else {
         out.open_cuts.push(cut);
         Ok(())
@@ -10028,9 +10037,15 @@ fn join_cut(cut: OpenCut, out: &mut Pieces) -> Result<()> {
 /// A cut by the faces beyond the rail's face put into them: inside them (a fillet removing
 /// material) it splits them; outside (adding material) they grow to it, joined round corners
 /// along their edges' extensions.
-fn apply_cut(cut: &OpenCut, out: &mut Pieces) -> Result<()> {
+fn apply_cut(nb: &mut Body, cut: &OpenCut, out: &mut Pieces) -> Result<()> {
     let runs = &cut.runs;
     let joints = &cut.joints;
+    // (On one face: round its seam where the cut passes it.)
+    if let [r] = &runs[..]
+        && !r.inside
+    {
+        return grow_to_cut(nb, r.face, &r.edges, out).map(|_| ());
+    }
     if runs.iter().all(|r| r.inside) && joints.iter().all(|j| matches!(j, Joint::OnEdge)) {
         for r in runs {
             out.cuts
@@ -10174,14 +10189,22 @@ fn seam_crossing_of(nb: &Body, g: usize, ce: usize, seam: usize) -> Option<(f64,
     ((at - c0).norm() <= 1e-4 * (1.0 + c0.coords.abs().max())).then_some((tc, at, tx))
 }
 
-/// Face `g` grown to the cut `ce` outside it (from its boundary to its boundary): the stretch of
-/// its boundary between the cut's ends nearer the cut's middle replaced by the cut. Where that
-/// stretch goes round the face's seam (a boss's wall, the cut below its rim), the cut is split
-/// where it crosses the seam's line and the seam runs on to there. Returns the strip's edges
-/// along the cut.
-fn grow_to_cut(nb: &mut Body, g: usize, ce: usize, out: &mut Pieces) -> Result<Vec<usize>> {
+/// Face `g` grown to a cut outside it, the edges `path` in turn (forward or not) from its
+/// boundary to its boundary: the stretch of its boundary between the cut's ends nearer the cut's
+/// middle replaced by the cut. Where that stretch goes round the face's seam (a boss's wall, the
+/// cut below its rim), the seam runs on to where the cut meets its line: a vertex between the
+/// path's edges or, a single edge's, where it crosses, the edge split there. Returns the cut's
+/// edges.
+fn grow_to_cut(
+    nb: &mut Body,
+    g: usize,
+    path: &[(usize, bool)],
+    out: &mut Pieces,
+) -> Result<Vec<usize>> {
     let bad = || unsupported("a fillet's cut outside a face that doesn't meet its boundary");
-    let (va, vz) = (nb.edges[ce].v[0], nb.edges[ce].v[1]);
+    let start = |nb: &Body, &(e, fwd): &(usize, bool)| nb.edges[e].v[usize::from(!fwd)];
+    let (&head, &tail) = (path.first().ok_or_else(bad)?, path.last().ok_or_else(bad)?);
+    let (va, vz) = (start(nb, &head), start(nb, &(tail.0, !tail.1)));
     let face = &nb.faces[g];
     let l = face
         .loops
@@ -10207,8 +10230,10 @@ fn grow_to_cut(nb: &mut Body, g: usize, ce: usize, out: &mut Pieces) -> Result<V
         }
         v
     };
-    let ed = &nb.edges[ce];
-    let mid = ed.point(ed.mid_t());
+    let mid = match path {
+        [(ce, _)] => nb.edges[*ce].point(nb.edges[*ce].mid_t()),
+        _ => nb.verts[start(nb, &path[path.len() / 2])].p,
+    };
     let dist = |w: &[usize]| -> f64 {
         w.iter()
             .flat_map(|&i| {
@@ -10239,11 +10264,11 @@ fn grow_to_cut(nb: &mut Body, g: usize, ce: usize, out: &mut Pieces) -> Result<V
             face: g,
             from: va,
             to: vz,
-            path: vec![(ce, true)],
+            path: path.to_vec(),
             via: None,
             stretch,
         });
-        return Ok(vec![ce]);
+        return Ok(path.iter().map(|x| x.0).collect());
     }
     // Round the seam: the stretch up to it and on from it (the seam's two coedges, the far side
     // of the face between them, stay).
@@ -10258,50 +10283,63 @@ fn grow_to_cut(nb: &mut Body, g: usize, ce: usize, out: &mut Pieces) -> Result<V
     if pre.is_empty() || post.is_empty() || nb.co_end(&l[s1]) != sv {
         return Err(bad());
     }
-    let l0 = l[way[0]].clone();
-    let (tc, at, x_t) = seam_crossing_of(nb, g, ce, l[s0].edge).ok_or_else(bad)?;
+    let from_va = nb.co_start(&l[way[0]]) == va;
     let se = &nb.edges[l[s0].edge];
     let (seam_curve, se_t, se_v) = (se.curve.clone(), se.t, se.v);
-    let ed = nb.edges[ce].clone();
-    // The seam's curve run on to there from its end at the seam vertex.
-    let tsv = if se_v[0] == sv { se_t[0] } else { se_t[1] };
-    let tx = x_t;
-    let cv = nb.add_vertex(at);
-    let x = add_edge(nb, seam_curve, tsv, tx, sv, cv);
-    nb.edges[ce].t = [ed.t[0], tc];
-    nb.edges[ce].v = [va, cv];
-    let ce2 = nb.add_edge(ed.curve.clone(), tc, ed.t[1], cv, vz);
-    let to_sv = nb.edges[x].v[0] == cv;
-    // The way taken runs from va (the cut's start) or from vz.
-    let (pre_path, post_path) = if nb.co_start(&l0) == va {
-        (vec![(ce, true), (x, to_sv)], vec![(x, !to_sv), (ce2, true)])
+    // The cut up to the seam's line and on from it, the vertex there and its seam parameter.
+    let (mut before, mut after, cv, tx) = if let [(ce, true)] = *path {
+        let (tc, at, tx) = seam_crossing_of(nb, g, ce, l[s0].edge).ok_or_else(bad)?;
+        let ed = nb.edges[ce].clone();
+        let cv = nb.add_vertex(at);
+        nb.edges[ce].t = [ed.t[0], tc];
+        nb.edges[ce].v = [va, cv];
+        let ce2 = nb.add_edge(ed.curve.clone(), tc, ed.t[1], cv, vz);
+        (vec![(ce, true)], vec![(ce2, true)], cv, tx)
     } else {
+        let on_line = |x: &(usize, bool)| {
+            let q = nb.verts[start(nb, x)].p;
+            let t = seam_curve.closest(&q, se_t[0] - 1e6, se_t[1] + 1e6);
+            ((seam_curve.point(t) - q).norm() <= tol::point()).then_some(t)
+        };
+        let (i, tx) = (1..path.len())
+            .find_map(|i| on_line(&path[i]).map(|t| (i, t)))
+            .ok_or_else(bad)?;
         (
-            vec![(ce2, false), (x, to_sv)],
-            vec![(x, !to_sv), (ce, false)],
+            path[..i].to_vec(),
+            path[i..].to_vec(),
+            start(nb, &path[i]),
+            tx,
         )
     };
-    let (first, last) = (
-        nb.co_start(&l0),
-        if nb.co_start(&l0) == va { vz } else { va },
-    );
+    // The seam's curve run on to there from its end at the seam vertex.
+    let tsv = if se_v[0] == sv { se_t[0] } else { se_t[1] };
+    let x = add_edge(nb, seam_curve, tsv, tx, sv, cv);
+    let to_sv = nb.edges[x].v[0] == cv;
+    let cut: Vec<usize> = before.iter().chain(&after).map(|x| x.0).collect();
+    // The way taken runs from va (the cut's start) or from vz.
+    if !from_va {
+        let turned = |p: &[(usize, bool)]| p.iter().rev().map(|&(e, f)| (e, !f)).collect();
+        (before, after) = (turned(&after), turned(&before));
+    }
+    before.push((x, to_sv));
+    after.insert(0, (x, !to_sv));
     out.patches.push(Patch {
         face: g,
-        from: first,
+        from: if from_va { va } else { vz },
         to: sv,
-        path: pre_path,
+        path: before,
         via: None,
         stretch: pre,
     });
     out.patches.push(Patch {
         face: g,
         from: sv,
-        to: last,
-        path: post_path,
+        to: if from_va { vz } else { va },
+        path: after,
         via: None,
         stretch: post,
     });
-    Ok(vec![ce, ce2])
+    Ok(cut)
 }
 
 const WHOLE_STRIP: &str = "a fillet whose cut by a face crosses the whole strip";
@@ -10379,7 +10417,7 @@ impl StripRails<'_> {
     }
 
     /// Rail k's crossing `c` of its face's boundary: its vertex there and its rail parameter.
-    fn at(&self, nb: &mut Body, k: usize, c: &Crossing, near: f64) -> Result<(usize, f64)> {
+    fn at(&self, nb: &mut Body, k: usize, c: &Crossing) -> Result<(usize, f64)> {
         // A junction's point: the strip's end vertex there for this rail.
         if let Some(w) = c.w {
             let p = c.ball.arc_point(w);
@@ -10394,7 +10432,7 @@ impl StripRails<'_> {
                 "a fillet rail's crossing isn't on its face's boundary",
             )
         })?;
-        Ok((v, self.st.rail_param(k, &p, c.t, near)))
+        Ok((v, self.st.rail_param(k, &p, c.t, c.t)))
     }
 
     /// Rail k from vertex v0 (parameter t0) to v1 (t1): a cut in its face, an edge of the strip.
@@ -10581,8 +10619,8 @@ impl StripRails<'_> {
             // (No rail to or from a junction's point at an end: the rail is off its face there.)
             let mut tail = true;
             for (a, z) in &offs[k] {
-                let xa = self.at(nb, k, a, at.1)?;
-                let xz = self.at(nb, k, z, at.1)?;
+                let xa = self.at(nb, k, a)?;
+                let xz = self.at(nb, k, z)?;
                 if a.w.is_none() {
                     self.rail(nb, k, at, xa, &mut fe, given, out);
                 }
@@ -10620,8 +10658,8 @@ impl StripRails<'_> {
         let mut x = [[(0usize, 0.0f64); 2]; 2]; // [leave, return][rail]
         for k in 0..2 {
             let (a, z) = &offs[k][0];
-            x[0][k] = self.at(nb, k, a, self.rt[0][k])?;
-            x[1][k] = self.at(nb, k, z, self.rt[0][k])?;
+            x[0][k] = self.at(nb, k, a)?;
+            x[1][k] = self.at(nb, k, z)?;
             self.rail(
                 nb,
                 k,
@@ -11388,7 +11426,8 @@ struct Crossing {
     /// At an open strip's end at a tangent junction where the rail is off its face (the
     /// stretch off it runs on into the next strip): the fraction across the section, from the
     /// first contact, where the section leaves the faces beyond, there onto face `into`'s
-    /// surface; `edge` is then the edge between the rail's face and `into`. `None` on the rail.
+    /// surface (the other contact's where the strip is pinched to a point there); `edge` is
+    /// then the edge between the rail's face and `into`. `None` on the rail.
     w: Option<f64>,
 }
 
@@ -11411,8 +11450,8 @@ impl Crossing {
 /// beyond rail k's face, the rail being off that face there (its stretch off the face runs on
 /// into the next strip): going across from the rail, the first point on the surface of one of
 /// the faces the rail lies beyond (across their edges with its face, near it, and outside
-/// them: the walls of the pocket it hangs over). The fraction across from the rail, and that
-/// face.
+/// them: the walls of the pocket it hangs over). The fraction across from the rail (1 where
+/// the section only reaches such a face at its other contact), and that face.
 fn junction_point(b: &Body, ef: &EdgeFillet, ball: &Ball, k: usize) -> Option<(f64, usize)> {
     let fi = ef.faces[k];
     let f = &b.faces[fi];
@@ -11454,26 +11493,30 @@ fn junction_point(b: &Body, ef: &EdgeFillet, ball: &Ball, k: usize) -> Option<(f
     let n = 64;
     let mut best: Option<(f64, usize)> = None;
     for &g in &walls {
-        let Some(i) = (1..=n).find(|&i| sd(g, &at(i as f64 / n as f64)) <= 0.0) else {
-            continue;
+        let s = match (1..=n).find(|&i| sd(g, &at(i as f64 / n as f64)) <= 0.0) {
+            Some(i) => super::math::root_between(
+                |s| sd(g, &at(s)),
+                (i - 1) as f64 / n as f64,
+                i as f64 / n as f64,
+            ),
+            // Touching it at the other contact.
+            None if sd(g, &at(1.0)) <= tol::point() => 1.0,
+            None => continue,
         };
-        let s = super::math::root_between(
-            |s| sd(g, &at(s)),
-            (i - 1) as f64 / n as f64,
-            i as f64 / n as f64,
-        );
         if best.is_none_or(|x| s < x.0) {
             best = Some((s, g));
         }
     }
-    // (Short of the other contact: the strip keeps a piece of its section.)
-    best.filter(|x| x.0 < 1.0 - HAIR)
+    // (Within a hair of the other contact the section is cut to nothing: the strip ends there
+    // in a point.)
+    best.map(|x| if x.0 < 1.0 - HAIR { x } else { (1.0, x.1) })
 }
 
 /// Adds a closed strip's rails, seam and face. A rail may run off its face over an edge and
 /// back (a fillet round a boss near the end face's rim): the strip is cut there by the face
 /// beyond, which it hangs over (SMLib's cliff roll-over), from where the rail leaves to where it
-/// comes back.
+/// comes back; in two cuts where that face touches the other rail at the edge's vertex on the
+/// way (a boss's foot touching the rim of the face it stands on), the strip a point there.
 fn closed_strip(
     b: &Body,
     nb: &mut Body,
@@ -11661,8 +11704,11 @@ fn closed_strip(
     enum Event {
         Seam(f64, Ball),
         Off(Box<(Crossing, Crossing)>),
+        /// The other rail's stretch off its face pinches the strip to a point on this one.
+        Pinch(f64, Ball),
     }
     let mut events: [Vec<Event>; 2] = [Vec::new(), Vec::new()];
+    let mut pinch: Option<usize> = None; // (its vertex)
     for k in 0..2 {
         if let Some(sb) = &seams[k] {
             let t = ts + wrap(ef.spine.param_of(&sb.c, ts) - ts, 0.0, period);
@@ -11706,11 +11752,39 @@ fn closed_strip(
                     "a closed fillet's rail crossings don't pair up",
                 ));
             }
-            events[k].push(Event::Off(Box::new((a, z))));
+            // The face beyond touching the other rail at the edge's vertex on the way (its
+            // edge there tangent to the picked one): the strip ends in a point there from
+            // both sides, the cut in two.
+            let tv = ts + wrap(ed.t[0] - ts, 0.0, period);
+            let touch = (a.into == z.into && a.t < tv && tv < z.t)
+                .then(|| ef.ball_from(b, &ef.mid, ef.tm, tv))
+                .flatten()
+                .filter(|x| junction_point(b, ef, x, k) == Some((1.0, a.into)));
+            let Some(ball) = touch else {
+                events[k].push(Event::Off(Box::new((a, z))));
+                continue;
+            };
+            let at = Crossing {
+                t: tv,
+                ball,
+                w: Some((1 - k) as f64),
+                ..a
+            };
+            events[k].push(Event::Off(Box::new((a, at))));
+            events[k].push(Event::Off(Box::new((at, z))));
+            let p = ball.q[1 - k].p;
+            let v = vertex_on_boundary(nb, ef.faces[1 - k], &p, tol)
+                .unwrap_or_else(|| nb.add_vertex(p));
+            pinch = Some(v);
+            if !seams[1 - k].is_some_and(|s| (s.c - ball.c).norm() <= tol) {
+                events[1 - k].push(Event::Pinch(tv, ball));
+            }
         }
-        events[k].sort_by(|a, b| {
+    }
+    for es in &mut events {
+        es.sort_by(|a, b| {
             let t = |e: &Event| match e {
-                Event::Seam(t, _) => *t,
+                Event::Seam(t, _) | Event::Pinch(t, _) => *t,
                 Event::Off(x) => x.0.t,
             };
             t(a).total_cmp(&t(b))
@@ -11848,24 +11922,33 @@ fn closed_strip(
                     rail_to(nb, tr, v, at_v, at_t, &mut fe, out);
                     (at_v, at_t) = (v, tr);
                 }
+                Event::Pinch(t, x) => {
+                    let Some(v) = pinch else { continue };
+                    let tr = st.rail_param(k, &x.q[k].p, *t, *t);
+                    rail_to(nb, tr, v, at_v, at_t, &mut fe, out);
+                    (at_v, at_t) = (v, tr);
+                }
                 Event::Off(x) => {
                     let (a, z) = &**x;
-                    let (pa, pz) = (a.ball.q[k].p, z.ball.q[k].p);
-                    let va = vertex_on_boundary(nb, ef.faces[k], &pa, tol).ok_or_else(|| {
-                        failed(
-                            "trimming",
-                            "a fillet rail's crossing isn't on its face's boundary",
-                        )
-                    })?;
-                    let vz = vertex_on_boundary(nb, ef.faces[k], &pz, tol).ok_or_else(|| {
-                        failed(
-                            "trimming",
-                            "a fillet rail's crossing isn't on its face's boundary",
-                        )
-                    })?;
-                    let ta = st.rail_param(k, &pa, a.t, a.t);
-                    let tz = st.rail_param(k, &pz, z.t, z.t);
-                    rail_to(nb, ta, va, at_v, at_t, &mut fe, out);
+                    // Its vertex and rail parameter: on its face's boundary or, where the
+                    // strip is pinched, the other rail's vertex there.
+                    let mut end = |c: &Crossing| -> Result<(usize, f64)> {
+                        let p = c.ball.q[k].p;
+                        let v = match (c.w, pinch) {
+                            (Some(_), Some(v)) => v,
+                            _ => vertex_on_boundary(nb, ef.faces[k], &p, tol).ok_or_else(|| {
+                                failed(
+                                    "trimming",
+                                    "a fillet rail's crossing isn't on its face's boundary",
+                                )
+                            })?,
+                        };
+                        Ok((v, st.rail_param(k, &p, c.t, c.t)))
+                    };
+                    let ((va, ta), (vz, tz)) = (end(a)?, end(z)?);
+                    if a.w.is_none() {
+                        rail_to(nb, ta, va, at_v, at_t, &mut fe, out);
+                    }
                     cliff(b, nb, ef, (k, a, va), (k, z, vz), &mut fe, out)?;
                     (at_v, at_t) = (vz, tz);
                 }
@@ -14445,7 +14528,8 @@ fn trim(
                     // A rail off its face at a tangent junction (a stretch off it running on
                     // into the next strip): the strip's corner there is where its section
                     // leaves the faces beyond (shared with the next strip), the section cut
-                    // there.
+                    // there (to nothing where that is its other contact: the strip ends in a
+                    // point, the section's edge of no length [`collapse`]d).
                     let mut cut: Option<(usize, f64)> = None; // (side, fraction across)
                     if cliffs && matches!(key, SectionKey::Junction(_)) {
                         for k in 0..2 {
