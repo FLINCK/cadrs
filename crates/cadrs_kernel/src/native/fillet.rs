@@ -1482,6 +1482,14 @@ enum MitreEnd {
     },
 }
 
+/// Whether strips of radius `r` turning through `turn` (radians) round a concave edge's end
+/// mitre rather than meet in a three-sided corner ([`TriCorner`]): where the mitre stays within
+/// r (1 − cos(turn / 2)) of the ball's swing, less than the gaps a fitted body's edges keep
+/// ([`tol::fit_cap_fitted`]). That corner is then a sliver r × the turn wide.
+pub(crate) fn mitres_within_fit(r: f64, turn: f64, size: f64) -> bool {
+    r * (1.0 - (0.5 * turn).cos()) <= tol::fit_cap_fitted(size)
+}
+
 /// Where two picked edges meet at an angle at a vertex of three edges, the third left as it is:
 /// the strips run into each other along a mitre (a bevel corner), from the contact
 /// on their common face of the ball touching all three faces to where the mitre reaches one of
@@ -3210,6 +3218,33 @@ fn first_contact(b: &Body, ef: &EdgeFillet, k: usize, x: Exit) -> Exit {
     }
 }
 
+/// Whether face `f`'s boundary runs on tangent from its edge `e` at e's end away from vertex `v`.
+fn boundary_runs_on(b: &Body, f: usize, e: usize, v: usize) -> bool {
+    let ed = &b.edges[e];
+    let at = if ed.v[0] == v { 1 } else { 0 };
+    let w = ed.v[at];
+    let Some(l) = b.faces[f]
+        .loops
+        .iter()
+        .find(|l| l.iter().any(|c| c.edge == e))
+    else {
+        return false;
+    };
+    let Some(i) = l.iter().position(|c| c.edge == e) else {
+        return false;
+    };
+    let n = l.len();
+    let next = [&l[(i + 1) % n], &l[(i + n - 1) % n]]
+        .into_iter()
+        .find(|c| c.edge != e && b.edges[c.edge].v.contains(&w) && !b.edges[c.edge].degenerate);
+    let Some(c) = next else { return false };
+    let o = &b.edges[c.edge];
+    let to = o.curve.d2(o.t[if o.v[0] == w { 0 } else { 1 }]).1;
+    let te = ed.curve.d2(ed.t[at]).1;
+    let (to, te) = (to.normalize(), te.normalize());
+    to.dot(&te).abs() > crate::TANGENT_ANGLE.cos()
+}
+
 /// The free end j of fillet `ef`: where each rail leaves its face (across an edge at the
 /// vertex there, else the nearest other edge of the face).
 fn free_end(b: &Body, ef: &EdgeFillet, j: usize) -> Result<[Exit; 2]> {
@@ -3245,6 +3280,11 @@ fn free_end(b: &Body, ef: &EdgeFillet, j: usize) -> Result<[Exit; 2]> {
                 continue;
             }
             if beyond(b, c.edge, fk) != Some(into) {
+                continue;
+            }
+            // Past the far end the face's boundary may run on tangent to the edge (a round
+            // after a wall): the rail leaves over that next edge, not on this one's extension.
+            if far_end && boundary_runs_on(b, fk, c.edge, v) {
                 continue;
             }
             // The edge's curve run on past the vertex.
@@ -5987,8 +6027,16 @@ fn end_chain_traced(b: &Body, ef: &EdgeFillet, j: usize, exits: &[Exit; 2]) -> R
     // rail's exit instead.
     let meet =
         |cur: usize, after: usize, d: usize, u: usize, from: &Mark| -> Result<Option<Link>> {
-            let (_, at) =
-                trace_until(b, ef, &b.faces[cur], from, &to, Some(&b.faces[after]), None)?;
+            // A face on the same surface, or tangent along d (a wall running into a round), is
+            // reached at d: its signed distance never changes sign.
+            let (_, at) = if same_surface(&b.faces[cur].surf, &b.faces[after].surf)
+                || edge_convexity(b, d).is_none()
+            {
+                let side = edge_side(&b.faces[cur], &b.edges[d]);
+                trace_to(b, ef, &b.faces[cur], from, &to, Some(&side), None)?
+            } else {
+                trace_until(b, ef, &b.faces[cur], from, &to, Some(&b.faces[after]), None)?
+            };
             let Some(mark) = at else {
                 debug(|| {
                     format!(
@@ -7054,6 +7102,7 @@ fn plan(
             efs.push(f);
         }
     }
+    hand_over_rolls(b, &mut efs, &mut roll_ends);
     let rim_verts: Vec<usize> = rims.iter().flat_map(|rc| rc.v).collect();
     let welds = welds(b, &mut efs, &rim_verts)?;
     let mut ends: Vec<[Option<End>; 2]> = vec![[None, None]; efs.len()];
@@ -7065,11 +7114,16 @@ fn plan(
         let ef = &efs[i];
         // (The roll's (u, v) is on one of the faces either side of the edge rolled over: from
         // there, or afresh where that lands elsewhere on the other's surface.)
+        // (In the order of the strip's faces: a strip handed the roll ([`hand_over_rolls`]) may
+        // have the two the other way round.)
+        let off = |k: usize, m: usize| b.faces[ef.faces[k]].surf.distance(&ball.q[m].p);
+        let swap = off(0, 1) + off(1, 0) < off(0, 0) + off(1, 1);
         let q: [Contact; 2] = std::array::from_fn(|k| {
+            let m = if swap { 1 - k } else { k };
             let g = &b.faces[ef.faces[k]];
-            let p = &ball.q[k].p;
+            let p = &ball.q[m].p;
             let at = |hint: Option<P2>| geom::contact(g, geom::foot(g, p, hint));
-            let c = at(Some(ball.q[k].uv));
+            let c = at(Some(ball.q[m].uv));
             if (c.p - p).norm() <= tol::REL_POINT * (1.0 + ef.r()) {
                 c
             } else {
@@ -7350,7 +7404,9 @@ fn plan(
                     // three-sided corner face instead (a mixed-convexity corner).
                     let third = all.iter().copied().find(|&e| e != ea.e && e != eb.e);
                     let mixed = third.and_then(|x| edge_convexity(b, x)) == Some(ea.k[0] > 0.0);
-                    let tri = (mixed && !ea.flat && tri_first).then(|| {
+                    let turn = da.dot(&-db).clamp(-1.0, 1.0).acos();
+                    let slight = mitres_within_fit(ea.r(), turn, b.bbox().diagonal());
+                    let tri = (mixed && !ea.flat && tri_first && !slight).then(|| {
                         tri_corner(b, &efs, here[0], here[1], v, third.unwrap_or(usize::MAX))
                     });
                     let mitred = match tri {
@@ -7649,6 +7705,72 @@ type EdgePieces = Vec<(EdgeFillet, [Option<usize>; 2])>;
 /// the neighbour runs on, at the vertex): its sections are the neighbour's (its face would have
 /// no area, its section edge used four times). The piece before ends at the vertex, meeting the
 /// neighbour there; the roll goes, those after it numbered down.
+/// A strip's last piece, rolled onto the faces of the next edge's strip before their vertex,
+/// left out: that strip starts at the roll instead (one face there, as Onshape's, not a sliver
+/// fitted apart on the same surface).
+fn hand_over_rolls(
+    b: &Body,
+    efs: &mut Vec<EdgeFillet>,
+    roll_ends: &mut Vec<(usize, usize, usize)>,
+) {
+    let mut by_vertex: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
+    for (i, f) in efs.iter().enumerate() {
+        for j in 0..2 {
+            if f.at_vertex[j] && !f.closed {
+                by_vertex.entry(b.edges[f.e].v[j]).or_default().push((i, j));
+            }
+        }
+    }
+    let faces = |f: &EdgeFillet| {
+        let mut fs = f.faces;
+        fs.sort_unstable();
+        fs
+    };
+    let mut gone: Vec<usize> = Vec::new();
+    for (v, here) in by_vertex {
+        let &[x, y] = here.as_slice() else { continue };
+        for ((i, j), (o, oj)) in [(x, y), (y, x)] {
+            let (f, g) = (&efs[i], &efs[o]);
+            let Some(id) = roll_ends
+                .iter()
+                .find(|r| r.0 == i && r.1 == 1 - j)
+                .map(|r| r.2)
+            else {
+                continue;
+            };
+            if f.e == g.e
+                || faces(f) != faces(g)
+                || (f.k[0] < 0.0) != (g.k[0] < 0.0)
+                || f.law.is_some()
+                || g.law.is_some()
+                || (f.r() - g.r()).abs() > tol::REL * (1.0 + f.r())
+            {
+                continue;
+            }
+            debug(|| {
+                format!(
+                    "vertex {v}: edge {}'s piece rolled onto edge {}'s faces is left out; that strip starts at the roll",
+                    f.e, g.e
+                )
+            });
+            efs[o].at_vertex[oj] = false;
+            roll_ends.push((o, oj, id));
+            gone.push(i);
+            break;
+        }
+    }
+    gone.sort_unstable();
+    for &i in gone.iter().rev() {
+        efs.remove(i);
+        roll_ends.retain(|r| r.0 != i);
+        for r in roll_ends.iter_mut() {
+            if r.0 > i {
+                r.0 -= 1;
+            }
+        }
+    }
+}
+
 fn drop_hair_pieces(b: &Body, each: &mut [(EdgePieces, Vec<Ball>)]) {
     // The faces of each piece ending at a vertex, by vertex.
     let mut at_vertex: HashMap<usize, Vec<(usize, [usize; 2])>> = HashMap::new();

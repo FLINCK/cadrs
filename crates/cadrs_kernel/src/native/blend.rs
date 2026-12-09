@@ -3308,6 +3308,42 @@ fn merge_edges(b: &mut Body) {
     b.fit_tolerances_searched(tol::fit_cap_fitted(b.bbox().diagonal()));
 }
 
+/// The local fillet's result with neighbouring new faces on one surface made one, naming each
+/// strip it came from: a strip's stretch rolled onto the next edge's faces before a tangent
+/// junction and that edge's strip (Onshape's one face there). As it was where that isn't valid.
+fn merge_strips(input: &Body, out: Body, src: Vec<Vec<FaceSrc>>) -> (Body, Vec<Vec<FaceSrc>>) {
+    let new = |f: usize| src[f].iter().all(|s| matches!(s, FaceSrc::New(_))) && !src[f].is_empty();
+    let mut merged = out.clone();
+    let from: Vec<Vec<(usize, usize)>> = (0..out.faces.len()).map(|f| vec![(0, f)]).collect();
+    let from = super::unify::merge_faces(&mut merged, from, &|f, g| new(f) && new(g));
+    if from.len() == out.faces.len() {
+        return (out, src);
+    }
+    merge_edges(&mut merged);
+    merged.shells.clear();
+    merged.solids.clear();
+    if super::boolean::assemble_shells(&mut merged).is_err()
+        || merged.solids.len() != out.solids.len()
+        || merged.faces.len() != from.len()
+        || local_problem(input, &merged).is_some()
+    {
+        return (out, src);
+    }
+    let src = from
+        .iter()
+        .map(|fs| {
+            let mut s: Vec<FaceSrc> = Vec::new();
+            for x in fs.iter().flat_map(|&(_, f)| src[f].iter()) {
+                if !s.contains(x) {
+                    s.push(x.clone());
+                }
+            }
+            s
+        })
+        .collect();
+    (merged, src)
+}
+
 /// The first defect of a local blend's result `out` of `input`: by the full check
 /// ([`CheckLevel::Full`](super::topo::CheckLevel::Full)), or by the fast one where the input
 /// itself doesn't pass the full one (its own defects carry over into the result).
@@ -4412,6 +4448,7 @@ fn fillet_together(
         }
         match local {
             Ok((out, src)) => {
+                let (out, src) = merge_strips(&b, out, src);
                 let res = Tracked { body: out, src }.into_result(k, body);
                 if !spec.allow_overflow {
                     check_overflow(k, body, &all, &res)?;
