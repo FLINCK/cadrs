@@ -391,6 +391,7 @@ pub mod sweep;
 pub(crate) mod sweep;
 pub(crate) mod sweep_ball_pass;
 pub(crate) mod sweep_cache;
+pub(crate) mod sweep_envelope;
 #[cfg(feature = "testkit")]
 pub mod sweep_faces;
 #[cfg(not(feature = "testkit"))]
