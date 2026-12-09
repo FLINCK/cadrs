@@ -1987,6 +1987,7 @@ model-publish-parts = ボディ
 model-publish-edges = カーブとエッジ
 model-publish-sketches = スケッチ
 model-publish-connectors = コネクタ
+model-publish-exclude-bom = 部品表から除外
 
 ## crates/cadrs_app/src/revolve_dialog.rs
 model-revolve-full = 全周

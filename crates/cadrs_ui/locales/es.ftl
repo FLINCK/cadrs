@@ -1987,6 +1987,7 @@ model-publish-parts = Cuerpos
 model-publish-edges = Curvas y aristas
 model-publish-sketches = Croquis
 model-publish-connectors = Conectores
+model-publish-exclude-bom = Excluir de la LDM
 
 ## crates/cadrs_app/src/revolve_dialog.rs
 model-revolve-full = Completa

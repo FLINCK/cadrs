@@ -415,6 +415,17 @@ impl Rebuilder {
                 );
                 out.curves.push((cid, label(&q.name)));
             }
+            for q in &packages {
+                out.packages.push(crate::derived::DerivedPackage {
+                    id: derived_entity(id, q.feature, k),
+                    name: label(&q.name),
+                    part: q
+                        .part
+                        .filter(|p| selected.iter().any(|s| s.part.id == *p))
+                        .map(|p| d.part_of(id, p, k)),
+                    in_bom: q.in_bom,
+                });
+            }
         }
         // A derived board in the source comes across with its parts: each copy's board frame
         // moved, its parts and footprints under this copy's ids (the layout view and the edit

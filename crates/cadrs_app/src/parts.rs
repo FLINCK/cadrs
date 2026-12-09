@@ -1002,6 +1002,9 @@ pub struct PartCache {
     /// rebuild.
     pub derived: HashMap<FeatureId, cadrs_core::derived::DerivedOutput>,
     pub derived_sketches: Vec<Feature>,
+    /// The Publish geometry packages of the last rebuild (issue #598: the Parts list shows one
+    /// with no part too).
+    pub published: Vec<cadrs_core::publish::Published>,
     /// P3I.3: the sheet metal models' contexts from the last rebuild (the table and flat view).
     pub sheet_metal: Vec<cadrs_core::sheetmetal::SheetMetalContext>,
     /// Issue #266: the Frame features' members from the last rebuild (the Cut list panel).
@@ -1957,6 +1960,38 @@ impl PartCache {
         (center, half.clamp(15.0, PLANE_HALF))
     }
 
+    /// Whether `part` is a package a Derived feature brought in: listed as a composite part,
+    /// as where it was published.
+    pub fn is_derived_package(&self, part: PartId) -> bool {
+        self.derived
+            .values()
+            .any(|o| o.packages.iter().any(|q| q.part == Some(part)))
+    }
+
+    /// The packages with no part (only sketches, mate connectors or edges), top to bottom of
+    /// the feature list: the studio's own by their feature, a Derived feature's by the copy's
+    /// id, each with its name.
+    pub fn bare_packages(&self, features: &[Feature]) -> Vec<(FeatureId, String)> {
+        features
+            .iter()
+            .flat_map(|f| {
+                let own = self
+                    .published
+                    .iter()
+                    .filter(move |q| q.feature == f.id && q.part.is_none())
+                    .map(|q| (q.feature, q.name.clone()));
+                let derived = self
+                    .derived
+                    .get(&f.id)
+                    .into_iter()
+                    .flat_map(|o| o.packages.iter())
+                    .filter(|q| q.part.is_none())
+                    .map(|q| (q.id, q.name.clone()));
+                own.chain(derived)
+            })
+            .collect()
+    }
+
     /// The regions of a sketch, if it is visible.
     pub fn sketch_regions(&self, sketch: FeatureId) -> Option<&SketchRegions> {
         self.regions.iter().find(|r| r.sketch == sketch)
@@ -2209,6 +2244,9 @@ impl PartCache {
         if self.derived != build.derived {
             self.derived = build.derived.clone();
             self.generation += 1;
+        }
+        if self.published != build.published {
+            self.published = build.published.clone();
         }
         if self.sheet_metal != build.sheet_metal {
             self.sheet_metal = build.sheet_metal.clone();

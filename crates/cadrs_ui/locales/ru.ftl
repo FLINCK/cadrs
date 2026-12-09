@@ -1987,6 +1987,7 @@ model-publish-parts = Тела
 model-publish-edges = Кривые и рёбра
 model-publish-sketches = Эскизы
 model-publish-connectors = Соединители
+model-publish-exclude-bom = Исключить из спецификации
 
 ## crates/cadrs_app/src/revolve_dialog.rs
 model-revolve-full = Полный

@@ -1987,6 +1987,7 @@ model-publish-parts = Corps
 model-publish-edges = Courbes et arêtes
 model-publish-sketches = Esquisses
 model-publish-connectors = Connecteurs
+model-publish-exclude-bom = Exclure de la nomenclature
 
 ## crates/cadrs_app/src/revolve_dialog.rs
 model-revolve-full = Complète

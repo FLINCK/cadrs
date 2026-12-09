@@ -2951,6 +2951,7 @@ model-publish-parts = Bodies
 model-publish-edges = Curves and edges
 model-publish-sketches = Sketches
 model-publish-connectors = Connectors
+model-publish-exclude-bom = Exclude from BOM
 # The Cut list dialog's checkbox: every frame member is listed, not only the parts picked.
 model-cut-list-all = All frame members
 # The Cut list dialog's list of parts, empty: what to pick.
