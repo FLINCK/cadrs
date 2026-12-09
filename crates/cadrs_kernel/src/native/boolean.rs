@@ -190,6 +190,14 @@ const CROSSING: &str = "crossing";
 thread_local! {
     /// How many booleans taking an input one solid at a time this thread is within.
     static PER_SOLID: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The work this thread's runs have counted ([`Work::spend`]), for a ladder to see what its
+    /// runs so far cost.
+    static SPENT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// [`SPENT`] when the outermost boolean on this thread began: its ladders, at the bodies'
+    /// own size and scaled, share one budget for their retries.
+    static SPENT_AT_START: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+    /// What this thread's last outermost boolean spent ([`last_spent`]).
+    static LAST_SPENT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// The result a run on this thread just refused for crossing faces (and nothing else),
     /// for [`ladder`] to fall back on.
     static REFUSED: std::cell::RefCell<Option<BoolOut>> = const { std::cell::RefCell::new(None) };
@@ -226,6 +234,7 @@ impl Work {
     /// Counts `w` more; fails once the budget is spent.
     fn spend(&mut self, w: u64, stage: &'static str) -> Result<()> {
         self.done = self.done.saturating_add(w);
+        SPENT.with(|c| c.set(c.get().saturating_add(w)));
         if self.done > self.budget {
             return Err(KernelError::BudgetExhausted {
                 stage,
@@ -1566,6 +1575,29 @@ fn ball_turned_to(a: &Body, other: &Body, op: BoolOp) -> Option<Body> {
 
 /// [`boolean_bodies_with`] (counted with `CADRS_PROFILE`).
 fn boolean_bodies_counted(a: &Body, b: &Body, op: BoolOp, opts: BoolOptions) -> Result<BoolOut> {
+    if SPENT_AT_START.with(|c| c.get()).is_some() {
+        return boolean_bodies_within(a, b, op, opts);
+    }
+    let start = SPENT.with(|s| s.get());
+    SPENT_AT_START.with(|c| c.set(Some(start)));
+    let r = boolean_bodies_within(a, b, op, opts);
+    SPENT_AT_START.with(|c| c.set(None));
+    let spent = SPENT.with(|s| s.get()).saturating_sub(start);
+    LAST_SPENT.with(|c| c.set(spent));
+    if super::env_flag!("CADRS_BOOL_DEBUG") {
+        eprintln!("boolean: {spent} units of work");
+    }
+    r
+}
+
+/// Whether this thread's last boolean spent its retries' budget ([`BoolOptions::work_budget`],
+/// the default's): a caller with another way to try the same two bodies leaves it.
+pub fn spent_out() -> bool {
+    LAST_SPENT.with(|c| c.get()) > DEFAULT_WORK_BUDGET
+}
+
+/// [`boolean_bodies_counted`], inside the outermost boolean's budget for retries.
+fn boolean_bodies_within(a: &Body, b: &Body, op: BoolOp, opts: BoolOptions) -> Result<BoolOut> {
     // Small bodies are worked on larger, and very large ones smaller: the merge tolerances are
     // absolute ([`tol::point()`] and the retries up to a hundred times it), so a part a few
     // microns across would have its features taken for coincident, and one tens of metres
@@ -1869,7 +1901,19 @@ fn ladder(a: &Body, b: &Body, op: BoolOp, mut opts: BoolOptions) -> Result<BoolO
         trace_margin: Some(opts.tol.point * 10.0),
     };
     CUTS.with(|c| c.borrow_mut().clear());
+    let spent_before = SPENT_AT_START
+        .with(|c| c.get())
+        .unwrap_or_else(|| SPENT.with(|c| c.get()));
     let first = attempt(run(a, b, Mode::Bool(op), at(opts.tol.point)));
+    // A boolean's retries together get one run's budget: two solids of 600 faces a hair apart
+    // all over spent 13 s a run, and the ladders ran it nine times and more to no end.
+    let spent_out = || {
+        let over = SPENT.with(|c| c.get()).saturating_sub(spent_before) > opts.work_budget;
+        if over && super::env_flag!("CADRS_BOOL_DEBUG") {
+            eprintln!("boolean: the retries' work budget is spent");
+        }
+        over
+    };
     // A retry merges what lies within a coarser tolerance: faces all but on one surface become
     // one face. Surfaces of different kinds are never one: where the first run cut two that
     // graze, what lies between them may be thinner than a retry's tolerance (a crescent
@@ -1917,7 +1961,7 @@ fn ladder(a: &Body, b: &Body, op: BoolOp, mut opts: BoolOptions) -> Result<BoolO
         }
         _ => false,
     };
-    if !opts.retry || !matches!(&first, Err(e) if broken(e)) {
+    if !opts.retry || !matches!(&first, Err(e) if broken(e)) || spent_out() {
         return first;
     }
     // Within the fuzzy value: faces a gap off the other input's surfaces moved onto them, and
@@ -1958,7 +2002,7 @@ fn ladder(a: &Body, b: &Body, op: BoolOp, mut opts: BoolOptions) -> Result<BoolO
     // (Not again from within such a split: a piece's boolean that fails would split the other
     // input in turn, and so on down, one level per solid: hundreds of parts overflow the
     // stack.)
-    if PER_SOLID.with(|c| c.get()) < 2 {
+    if PER_SOLID.with(|c| c.get()) < 2 && !spent_out() {
         PER_SOLID.with(|c| c.set(c.get() + 1));
         let r = per_target_solid(a, b, op, opts).or_else(|| per_tool_solid(a, b, op, opts));
         PER_SOLID.with(|c| c.set(c.get() - 1));
@@ -1985,7 +2029,7 @@ fn ladder(a: &Body, b: &Body, op: BoolOp, mut opts: BoolOptions) -> Result<BoolO
         glue_touching_caps(a, opts.tol.point),
         glue_touching_caps(b, opts.tol.point),
     );
-    if ga.is_some() || gb.is_some() {
+    if (ga.is_some() || gb.is_some()) && !spent_out() {
         let (a2, b2) = (
             ga.as_ref().map_or(a, |g| &g.0),
             gb.as_ref().map_or(b, |g| &g.0),
@@ -2012,6 +2056,9 @@ fn ladder(a: &Body, b: &Body, op: BoolOp, mut opts: BoolOptions) -> Result<BoolO
         .take(rungs)
         .filter(|_| !super::env_flag!("CADRS_DEBUG_NO_RETRY"))
     {
+        if spent_out() {
+            break;
+        }
         if let Some((mut r, clean)) = retried(run(a, b, Mode::Bool(op), at(t))) {
             cover_absorbed_faces(&mut r, a, b, t);
             if clean {
@@ -2026,7 +2073,7 @@ fn ladder(a: &Body, b: &Body, op: BoolOp, mut opts: BoolOptions) -> Result<BoolO
     // surface of its own kind within the largest, its edges given the distance as tolerance,
     // and run again.
     for wide in [opts.tol.retries[1], 10.0 * opts.tol.retries[1]] {
-        if wide <= fuzzy || rungs < 2 || super::env_flag!("CADRS_DEBUG_NO_RETRY") {
+        if wide <= fuzzy || rungs < 2 || super::env_flag!("CADRS_DEBUG_NO_RETRY") || spent_out() {
             continue;
         }
         let Some((fa, fb, keep_a, keep_b)) = fuzzy_merge(a, b, wide, opts.tol.point, true) else {

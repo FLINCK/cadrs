@@ -84,13 +84,22 @@ The runner's rebuild measures 47104967.906 mm³ and 2480886.579 mm² against the
   reference's. The drawing gives no dimensions.
 - **Open:** where the 1848 mm³ lies; cadrs reads no CATPart.
 
-### ☐ A boolean with NIST CTC-02's solid as read from STEP fails or does not end
-The reference in common with a box failed for 25 of 48 boxes; the reference less cadrs's rebuild
-(two solids of 637 and 487 faces) had not ended after 580 s.
+### ☐ NIST CTC-02 as read from STEP less cadrs's rebuild fails, after 75 s
+"the boolean left an open shell", each way round; the reference in common with a box failed for
+25 of 48 boxes (not run again).
 
-- **Wanted:** both end, in seconds, with the pieces that differ.
-- **Known:** the file declares an uncertainty of 0.01 and some edges stand 0.0096 off their faces.
+- **Wanted:** the pieces that differ, in seconds.
+- **Known:** two solids of 637 and 487 faces a hair apart all over. A run takes 13 to 25 s and
+  12 to 18 million units of work, nearly all in nine pairs of faces: the reference's B-spline
+  blends against the rebuild's blends, which touch along a rail. The numeric search
+  (`ssi_numeric::search`) cuts such a pair down to its smallest cells all along the curve: 2.2
+  million cell pairs and 160 000 touching points a pair, each a projection onto a B-spline
+  (`CADRS_SSI_DEBUG=1` prints the counts). The ladders and the kernel's second try ran it nine
+  times and more (over 580 s, not ended) until a boolean's retries shared one work budget. The
+  file declares an uncertainty of 0.01 and some edges stand 0.0096 off their faces.
   Scratch programs: `kernels/cadrs/examples/boxcmp.rs`, `stepdiff.rs` in the bench checkout.
+- **Open:** a curve two surfaces touch along followed from its first point, not found cell by
+  cell.
 
 ### ☐ NIST CTC-02 read from STEP measures 3.8e-6 high
 `import_step` then `mass_properties`: 47106994.945 mm³ against the harness's 47106816.176 (Open

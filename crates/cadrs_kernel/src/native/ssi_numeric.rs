@@ -2153,6 +2153,17 @@ pub fn intersect_stats(
     let mut seeds = Vec::new();
     let mut touches = Vec::new();
     let mut coin: Vec<UvBox> = Vec::new();
+    if crate::native::env_flag!("CADRS_SSI_DEBUG") {
+        eprintln!(
+            "ssi_numeric: {} starting pairs searched in {:?}; cell pairs {:?}, seeds {}, touches {}, tol {tol:e}, tiny {:e}",
+            pairs.len(),
+            clock.elapsed(),
+            found.iter().map(|f| f.pairs).collect::<Vec<_>>(),
+            found.iter().map(|f| f.seeds.len()).sum::<usize>(),
+            found.iter().map(|f| f.touches.len()).sum::<usize>(),
+            ctx.tiny,
+        );
+    }
     for f in found {
         stats.pairs += f.pairs;
         stats.truncated |= f.pairs > PAIR_BUDGET;

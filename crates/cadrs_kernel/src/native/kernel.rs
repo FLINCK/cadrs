@@ -2457,6 +2457,7 @@ impl Kernel for NativeKernel {
         // microradian): again with those faces moved onto the target's surfaces.
         if r.is_err()
             && snap
+            && !super::boolean::spent_out()
             && let Some(snapped) =
                 super::snap::snapped(self.get(target)?, self.get(tools[0])?, false)
         {
