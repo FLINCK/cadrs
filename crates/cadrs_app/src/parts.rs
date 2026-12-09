@@ -2385,6 +2385,26 @@ pub fn hidden_sketches(
         .collect()
 }
 
+/// Takes out of `hidden` the sketches of the Transforms in `errors`: one that failed moved
+/// nothing, so its sketches show where they were drawn (#616).
+fn show_unmoved_sketches(
+    hidden: &mut HashSet<FeatureId>,
+    el: &cadrs_core::Element,
+    features: &[Feature],
+    errors: &HashMap<FeatureId, String>,
+) {
+    for f in features {
+        if let cadrs_core::FeatureKind::Transform(x) = &f.kind
+            && errors.contains_key(&f.id)
+        {
+            let used = consumed_sketches(features, Some(f.id));
+            hidden.retain(|s| {
+                !x.sketches.contains(s) || used.contains(s) || el.sketch_visibility(*s).is_some()
+            });
+        }
+    }
+}
+
 /// Rebuild snapshots are kept next to the documents folder (`<data>/cache/session`, see
 /// [`cadrs_core::rebuild::session`]); those nobody used for 30 days, and the least recently used
 /// beyond 2 GB, are removed in the background.
@@ -2918,6 +2938,7 @@ fn update_part_cache(
             .collect()
     };
     let mut hidden = hidden_sketches(el, &effective, over.editing);
+    show_unmoved_sketches(&mut hidden, el, &effective, &cache.errors);
     // Sketches that aren't built (below the rollback bar, suppressed) aren't shown either.
     if active
         .0
@@ -7415,6 +7436,32 @@ mod tests {
                 6.0
             ));
         }
+    }
+
+    /// A sketch a Transform moves is hidden where it was drawn, unless the Transform failed
+    /// (#616).
+    #[test]
+    fn a_failed_transform_leaves_its_sketch_shown() {
+        use cadrs_core::samples::linked_block as lb;
+        let doc = lb::document().unwrap();
+        let el = doc.element(lb::STUDIO).unwrap().clone();
+        let sketch = el.feature(lb::SKETCH).unwrap().clone();
+        let mut x = cadrs_core::transform::TransformFeature::translate_xyz(Vec::new(), [0.0; 3]);
+        x.sketches = vec![sketch.id];
+        let t = Feature {
+            id: FeatureId::new(),
+            name: "Transform 1".into(),
+            kind: cadrs_core::FeatureKind::Transform(x),
+            suppress_by: None,
+        };
+        let features = vec![sketch.clone(), t.clone()];
+        let mut hidden = hidden_sketches(&el, &features, None);
+        assert!(hidden.contains(&sketch.id), "moved: hidden where drawn");
+        show_unmoved_sketches(&mut hidden, &el, &features, &HashMap::new());
+        assert!(hidden.contains(&sketch.id));
+        let errors = HashMap::from([(t.id, "failed".to_string())]);
+        show_unmoved_sketches(&mut hidden, &el, &features, &errors);
+        assert!(!hidden.contains(&sketch.id), "not moved: shown");
     }
 
     /// A Derived feature's sketches show as the tab's own do (#453: they started hidden, and a
