@@ -69,7 +69,7 @@ face", "needs flat side and middle faces").
 ### ☐ #628, #629: nothing is pushed and the issues are not answered
 - **Open:** push `claude/rolling-ball-surface` and reply on the issues when the owner says.
 
-## brep-bench (593 of 612 on 2026-12-09; `~/work/brep-bench`, `python3 harness/run.py --kernel cadrs`)
+## brep-bench (594 of 612 on 2026-12-09; `~/work/brep-bench`, `python3 harness/run.py --kernel cadrs`)
 
 ### ☐ A fill wider than a pocket's corners has two answers
 Cylinder corners get springrep's quarter-ellipse patch (`fillet::rim_corners`), cone corners the
@@ -129,9 +129,18 @@ foot is six slabs in common, each wall's fill drawn in its section).
 "the blend's section degenerates along the edge (after the local fillet: tangent fillets whose
 sections don't meet is not supported by this kernel)".
 
-### ☐ `fillet/pocket-floor-round-eased-through-tighter-corners` is refused
-"a fillet's rail doesn't split its face (then: variable fillets of curved edges is not supported
-by this kernel)".
+- **Wanted:** each crease's fill carried on between the bars' rounds to the top face and the foot.
+- **Known:** the bench has no answer for it yet (`settled = false`).
+
+### ☐ A round as tight as a rim it turns is not built by the local fillet
+A pocket's floor rim rounded at its corners' own radius: "a fillet welding to its neighbour down
+to nothing", then "the fillet's trimming leaks into faces it doesn't touch"
+(`CADRS_FILLET_DEBUG=1`); the blend tool builds it.
+
+- **Wanted:** the local fillet's strip closed to a sphere's pole where its rail on the floor is
+  one point.
+- **Known:** the straight sides' strips are welded across the floor and narrowed towards the
+  corner (their laws fall from 4 to 1.4), which is not the round asked for.
 
 ### ☐ Two probes of the parameterized cases are refused
 - `chamfer/sector-rim-distance-angle` at an angle of 7.2e-5°: "the blend left edge 2 as it was"
@@ -299,10 +308,10 @@ From the review at `ee6876a7`.
 ### ☐ 12 of the slow set's 25 tests fail
 `<kernel test binary> --ignored --skip histories_of`, unchanged since 2026-12-08 (at `cfe671f8`).
 
-### ☐ The Fusion replay and the ratings are from an older kernel; brep-bench stands at 593 of 612
-- **Known:** brep-bench 593 of 612 on 2026-12-09 (43.6 s):
-  `drafted-cross-inside-corners-run-into-its-rounds` and
-  `pocket-floor-round-eased-through-tighter-corners` refused; `integration/benchy` refused as a
+### ☐ The Fusion replay and the ratings are from an older kernel; brep-bench stands at 594 of 612
+- **Known:** brep-bench 594 of 612 on 2026-12-09 (593 in the whole run of 43.6 s, and the
+  fillet cases run again): `drafted-cross-inside-corners-run-into-its-rounds` refused;
+  `integration/benchy` refused as a
   likeness, which locks `swept/tumbling-benchy`. Fusion replay 8267 of 8625 on 2026-12-08.
   Independent ratings at `ee6876a7`: kernel 6.3, rolling ball 8.1.
 

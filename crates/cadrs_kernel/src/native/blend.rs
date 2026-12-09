@@ -6035,19 +6035,92 @@ pub fn fillet_variable(
             e
         }
     };
+    if let Some(r) = eased_through(k, body, &b, laws) {
+        return Ok(r);
+    }
     // (A failure of the tool names the local fillet's too: the stage that gave up first.)
-    fillet_variable_tool(k, body, &b, laws, slopes).map_err(|e| e.after("the local fillet", &first))
+    fillet_variable_tool(k, body, &b, laws, slopes, Tracked::of((*b).clone()), true)
+        .map(|t| t.into_result(k, body))
+        .map_err(|e| e.after("the local fillet", &first))
 }
 
-/// [`fillet_variable`] by a lofted tool: straight edges between flat faces.
-fn fillet_variable_tool(
+/// Laws that ease straight edges' rounds down to one radius ρ at their ends, with every curved
+/// edge at ρ throughout: the round of ρ all along, then each straight edge's own over it (a
+/// wider ball's round holds a narrower one's). `None` for other laws, or where either stage
+/// fails.
+fn eased_through(
     k: &mut NativeKernel,
     body: BodyId,
     b: &Body,
     laws: &[FilletLaw],
+) -> Option<OpResult> {
+    let rho = laws
+        .iter()
+        .flat_map(|l| l.radii.iter().map(|x| x.1))
+        .fold(f64::INFINITY, f64::min);
+    let at = |r: f64| (r - rho).abs() <= tol::REL * (1.0 + rho);
+    let straight = |l: &FilletLaw| {
+        matches!(
+            b.edges.get(l.edge.0 as usize).map(|e| &e.curve),
+            Some(Curve::Line { .. })
+        )
+    };
+    let varies = |l: &FilletLaw| l.radii.iter().any(|x| !at(x.1));
+    let ends_at = |l: &FilletLaw| {
+        let lo = l.radii.iter().min_by(|a, c| a.0.total_cmp(&c.0));
+        let hi = l.radii.iter().max_by(|a, c| a.0.total_cmp(&c.0));
+        lo.is_some_and(|x| at(x.1)) && hi.is_some_and(|x| at(x.1))
+    };
+    let wide: Vec<FilletLaw> = laws.iter().filter(|l| varies(l)).cloned().collect();
+    if !(rho > 0.0)
+        || wide.is_empty()
+        || wide.len() == laws.len()
+        || !wide.iter().all(|l| straight(l) && ends_at(l))
+    {
+        return None;
+    }
+    let debug = |stage: &str, why: &dyn std::fmt::Display| {
+        if crate::native::env_flag!("CADRS_BLEND_DEBUG") {
+            eprintln!("eased fillet: {stage}: {why}");
+        }
+    };
+    let all: Vec<EdgeId> = laws.iter().map(|l| l.edge).collect();
+    let first = fillet(k, body, &all, &FilletSpec::radius(rho))
+        .inspect_err(|e| debug("the round all along", e))
+        .ok()?;
+    let [mid] = first.bodies[..] else {
+        return None;
+    };
+    // The first round's faces by their origins in `body`, so the result's history skips it.
+    let made = std::sync::Arc::clone(k.get(mid).ok()?);
+    k.release(mid);
+    let mut src = vec![Vec::new(); made.faces.len()];
+    for (f, i) in &first.history.modified {
+        src[f.0 as usize].push(FaceSrc::Input(i.face.0 as usize));
+    }
+    for (f, o) in &first.history.generated {
+        src[f.0 as usize].push(FaceSrc::New(*o));
+    }
+    let cur = Tracked {
+        body: (*made).clone(),
+        src,
+    };
+    fillet_variable_tool(k, body, b, &wide, &[], cur, false)
+        .inspect_err(|e| debug("the wider rounds over it", e))
+        .ok()
+        .map(|t| t.into_result(k, body))
+}
+
+/// [`fillet_variable`] by a lofted tool: straight edges between flat faces.
+fn fillet_variable_tool(
+    _k: &mut NativeKernel,
+    body: BodyId,
+    b: &Body,
+    laws: &[FilletLaw],
     slopes: &[Vec<f64>],
-) -> Result<OpResult> {
-    let mut cur = Tracked::of(b.clone());
+    mut cur: Tracked,
+    past_ends: bool,
+) -> Result<Tracked> {
     for (li, law) in laws.iter().enumerate() {
         let dr: &[f64] = slopes.get(li).map_or(&[], |s| &s[..]);
         let e = law.edge.0 as usize;
@@ -6122,67 +6195,77 @@ fn fillet_variable_tool(
         // Sections: the law's points, and one past each end with the end radius (none past an
         // end of radius zero: the round closes to the corner there, a point section).
         let mut stations: Vec<(f64, f64)> = Vec::new();
-        if pts[0].1 > 0.0 {
+        if past_ends && pts[0].1 > 0.0 {
             stations.push((-ext, pts[0].1));
         }
         stations.extend(pts.iter().map(|(f, r)| (f * len, *r)));
-        if pts.last().unwrap().1 > 0.0 {
+        if past_ends && pts.last().unwrap().1 > 0.0 {
             stations.push((len + ext, pts.last().unwrap().1));
         }
-        let mut sections = Vec::new();
-        for (s, r) in &stations {
-            let o = p_start + t * *s;
-            let plane = Plane {
-                origin: o,
-                x_dir: nalgebra::Unit::new_normalize(x),
-                normal: nalgebra::Unit::new_normalize(t),
-            };
-            if *r == 0.0 {
-                sections.push((Vec::new(), plane));
-                continue;
+        // A law of straight pieces is lofted piece by piece (through all its sections at once
+        // the loft would run smoothly over the law's corners); a smooth one in one.
+        let smooth = dr.len() == law.radii.len() && law.radii.len() > 1;
+        let spans: Vec<&[(f64, f64)]> = if smooth {
+            vec![&stations[..]]
+        } else {
+            stations.windows(2).collect()
+        };
+        for span in spans {
+            let mut sections = Vec::new();
+            for (s, r) in span {
+                let o = p_start + t * *s;
+                let plane = Plane {
+                    origin: o,
+                    x_dir: nalgebra::Unit::new_normalize(x),
+                    normal: nalgebra::Unit::new_normalize(t),
+                };
+                if *r == 0.0 {
+                    sections.push((Vec::new(), plane));
+                    continue;
+                }
+                let (lp, _, _) = section_loop(
+                    &corner,
+                    SectionKind::Circle { r: *r },
+                    Src::Edge {
+                        body: body.0,
+                        edge: e as u64,
+                    },
+                )?;
+                sections.push((lp, plane));
             }
-            let (lp, _, _) = section_loop(
-                &corner,
-                SectionKind::Circle { r: *r },
-                Src::Edge {
-                    body: body.0,
-                    edge: e as u64,
-                },
-            )?;
-            sections.push((lp, plane));
-        }
-        let mut tk = NativeKernel::new();
-        let built = super::loft_build::loft_pieces(&tk, &sections, 0)?;
-        let lr = super::features::Tagged::from_built(built).into_result(&mut tk);
-        let mut tool = (**tk.get(lr.bodies[0])?).clone();
-        // The sides swept by the sections' straight pieces lie on the edge's faces: as planes,
-        // the boolean sees them coincide.
-        super::unify::planarize(&mut tool);
-        // The face swept by the arcs is the fillet face.
-        let mut src = vec![Vec::new(); tool.faces.len()];
-        for (f, o) in &lr.history.generated {
-            if let Origin::ProfileCurve { curve, .. } = o {
-                // The arc is the second curve of each section loop.
-                if *curve == unsourced_curve(0, 1)
-                    || matches!(tool.faces[f.0 as usize].surf, Surface::Nurbs(_))
-                        && is_arc_face(&tool, f.0 as usize)
-                {
-                    src[f.0 as usize].push(FaceSrc::New(Origin::FromEdge {
-                        body,
-                        edge: EdgeId(e as u64),
-                    }));
+            let mut tk = NativeKernel::new();
+            let built = super::loft_build::loft_pieces(&tk, &sections, 0)?;
+            let lr = super::features::Tagged::from_built(built).into_result(&mut tk);
+            let mut tool = (**tk.get(lr.bodies[0])?).clone();
+            // The sides swept by the sections' straight pieces lie on the edge's faces: as planes,
+            // the boolean sees them coincide.
+            super::unify::planarize(&mut tool);
+            // The face swept by the arcs is the fillet face.
+            let mut src = vec![Vec::new(); tool.faces.len()];
+            for (f, o) in &lr.history.generated {
+                if let Origin::ProfileCurve { curve, .. } = o {
+                    // The arc is the second curve of each section loop.
+                    if *curve == unsourced_curve(0, 1)
+                        || matches!(tool.faces[f.0 as usize].surf, Surface::Nurbs(_))
+                            && is_arc_face(&tool, f.0 as usize)
+                    {
+                        src[f.0 as usize].push(FaceSrc::New(Origin::FromEdge {
+                            body,
+                            edge: EdgeId(e as u64),
+                        }));
+                    }
                 }
             }
+            cur = cur.apply(
+                &tool,
+                &src,
+                if convex {
+                    BoolOp::Subtract
+                } else {
+                    BoolOp::Union
+                },
+            )?;
         }
-        cur = cur.apply(
-            &tool,
-            &src,
-            if convex {
-                BoolOp::Subtract
-            } else {
-                BoolOp::Union
-            },
-        )?;
     }
     if !b.solids.is_empty() && cur.body.solids.is_empty() {
         return Err(KernelError::InvalidResult {
@@ -6190,7 +6273,7 @@ fn fillet_variable_tool(
             why: "the fillet left an open body".into(),
         });
     }
-    Ok(cur.into_result(k, body))
+    Ok(cur)
 }
 
 /// A loft face that isn't flat (the one the arcs swept).

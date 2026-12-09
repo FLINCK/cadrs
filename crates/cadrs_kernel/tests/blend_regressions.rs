@@ -5100,3 +5100,62 @@ fn fillet_round_a_drafted_pads_root_either_way_round() {
         "{area} {area_mirrored}"
     );
 }
+
+/// A pocket's floor rim rounded by a law: 6 at each side's middle, falling to the corners' own
+/// 4 at its ends, and 4 round each corner, an eighth of a ball (brep-bench's
+/// `fillet/pocket-floor-round-eased-through-tighter-corners`).
+#[test]
+fn fillet_a_pocket_floor_by_a_law_eased_to_its_corners() {
+    use std::f64::consts::PI;
+    let (rho, mid, a) = (4.0f64, 6.0f64, 25.0f64);
+    let mut k = NativeKernel::new();
+    let body = |s: draw::Shape| match s {
+        draw::Shape::Body(b) => b,
+        _ => panic!("not a body"),
+    };
+    let bx = body(k.box_at(-40.0, -40.0, 0.0, 80.0, 80.0, 16.0).unwrap());
+    let p = body(k.box_at(-a, -a, 6.0, 2.0 * a, 2.0 * a, 11.0).unwrap());
+    let uprights: Vec<EdgeId> = [[-a, -a], [a, -a], [a, a], [-a, a]]
+        .iter()
+        .map(|c| edge_at(&k, p, [c[0], c[1], 11.5]))
+        .collect();
+    let p = k.fillet(p, &uprights, rho).unwrap().bodies[0];
+    let b = k.boolean(BoolOp::Subtract, bx, &[p]).unwrap().bodies[0];
+    let on_floor = |p: &nalgebra::Point3<f64>| (p.z - 6.0).abs() < 1e-9;
+    let rim = k
+        .edges_where(b, &|e| {
+            on_floor(&e.start) && on_floor(&e.mid) && on_floor(&e.end)
+        })
+        .unwrap();
+    assert_eq!(rim.len(), 8);
+    let edges = k.edges(b).unwrap();
+    let laws: Vec<FilletLaw> = rim
+        .iter()
+        .map(|&edge| {
+            let straight = edges
+                .iter()
+                .any(|e| e.id == edge && e.curve == CurveKind::Line);
+            let radii = if straight {
+                vec![(0.0, rho), (0.5, mid), (1.0, rho)]
+            } else {
+                vec![(0.0, rho), (1.0, rho)]
+            };
+            FilletLaw { edge, radii }
+        })
+        .collect();
+    let out = k.fillet_variable(b, &laws, true).unwrap().bodies[0];
+    assert!(k.get(out).unwrap().check().is_empty());
+    let m = k.mass_properties(out).unwrap();
+    let want = 82296.0 - 3608.0 * PI / 3.0;
+    assert!(
+        (m.volume - want).abs() < 1e-9 * want,
+        "{} vs {want}",
+        m.volume
+    );
+    let area = 17920.0 + 64.0 * PI + 840.0 * 1.571438280885978;
+    assert!(
+        (m.surface_area - area).abs() < 1e-9 * area,
+        "{} vs {area}",
+        m.surface_area
+    );
+}
