@@ -298,9 +298,9 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
        the body (which faces' contacts and edges' sweeps reach the boundary near a point)
        rather than by halving the mesh until they show.
      - *Too slow* for the bench's 60 s. The boat: makers 17 s, refining 34 s, the first
-       round done by 59 s, the second by 187 s. The thread: makers 87 s, refining 149 s,
-       the first round by 247 s; it turns in place, so a boundary point has the body near
-       it at 650 of the 2048 instants and the cover test (`Env::buried`) is three quarters
+       round done by 59 s, the second by 187 s. The thread: makers 63 s, refining 92 s,
+       the first round by 163 s; it turns in place, so a boundary point has the body near
+       it at 650 of the 2048 instants and the cover test (`Env::buried`) is half
        of the time. Wanted: the cover test from the instants' intervals a neighbour already
        found, and the exact inside test (`Env::outside`) without a search of the face's
        outline each time.

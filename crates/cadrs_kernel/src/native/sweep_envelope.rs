@@ -742,28 +742,47 @@ impl<'a> Env<'a> {
         let reach = 4.0 * self.defl;
         let dips = self.dips_in(w, reach, &self.scan(w, reach, under));
         dips.into_iter().any(|(v, t)| {
-            if v < -4.0 * self.defl || self.outside(t, w) < deep {
+            if v < -4.0 * self.defl {
                 return true;
             }
-            // (The least of the faces' own distance about the mesh's dip.)
-            let (mut a, mut z) = ((t - dt).max(0.0), (t + dt).min(1.0));
-            let (mut c, mut d) = (z - g * (z - a), a + g * (z - a));
-            let (mut fc, mut fd) = (self.outside(c, w), self.outside(d, w));
-            for _ in 0..16 {
-                if fc.min(fd) < deep {
+            // (A dip the mesh has twice its error away is not on the body.)
+            if v > 2.0 * self.defl {
+                return false;
+            }
+            // The least of the faces' own distance about the mesh's dip: by a parabola
+            // through three instants, four times over.
+            let (lo, hi) = ((t - dt).max(0.0), (t + dt).min(1.0));
+            let mut h = 0.5 * dt;
+            let mut at = t;
+            let mut f0 = self.outside(at, w);
+            for _ in 0..4 {
+                if f0 < deep {
                     return true;
                 }
-                if fc < fd {
-                    (z, d, fd) = (d, c, fc);
-                    c = z - g * (z - a);
-                    fc = self.outside(c, w);
-                } else {
-                    (a, c, fc) = (c, d, fd);
-                    d = a + g * (z - a);
-                    fd = self.outside(d, w);
+                let (a, z) = ((at - h).max(lo), (at + h).min(hi));
+                let (fa, fz) = (self.outside(a, w), self.outside(z, w));
+                if fa.min(fz) < deep {
+                    return true;
                 }
+                // (The parabola's lowest instant, or the lower end where it has none.)
+                let (da, dz) = (a - at, z - at);
+                let mut next = if fa < fz { a } else { z };
+                if da < 0.0 && dz > 0.0 {
+                    let (sa, sz) = ((fa - f0) / da, (fz - f0) / dz);
+                    let curve = (sz - sa) / (dz - da);
+                    if curve > 0.0 {
+                        next = (at + 0.5 * da - 0.5 * sa / curve).clamp(lo, hi);
+                    }
+                }
+                let fn_ = self.outside(next, w);
+                let best = [(fa, a), (f0, at), (fz, z), (fn_, next)]
+                    .into_iter()
+                    .min_by(|p, q| p.0.total_cmp(&q.0))
+                    .unwrap_or((f0, at));
+                (f0, at) = best;
+                h *= 0.25;
             }
-            false
+            f0 < deep
         })
     }
 }
