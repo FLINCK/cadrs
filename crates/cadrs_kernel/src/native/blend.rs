@@ -4579,10 +4579,20 @@ pub fn chamfer(
     let mut local_error: Option<KernelError> = None;
     // (Local trimming passes over edges whose faces join smoothly.)
     let sharp = sharp_edges(&b, edges)?;
+    // (Between picked edges at both its ends the chamfer fans instead: their edges on the face
+    // meet short of the bend.)
+    let runs_on = |e: usize| {
+        b.edges[e].v.iter().all(|v| {
+            sharp
+                .iter()
+                .any(|x| x.0 as usize != e && b.edges[x.0 as usize].v.contains(v))
+        })
+    };
     if let ChamferSpec::EqualDistance(d) = spec
-        && sharp
-            .iter()
-            .any(|e| super::fillet::chamfer_folds(&b, e.0 as usize, d))
+        && sharp.iter().any(|e| {
+            let e = e.0 as usize;
+            !runs_on(e) && super::fillet::chamfer_folds(&b, e, d)
+        })
     {
         return Err(KernelError::TooLarge {
             op: "chamfer",

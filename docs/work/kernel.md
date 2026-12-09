@@ -120,9 +120,40 @@ CASCADE reads 47106842.253).
 Part Studio (`cadrs_core::import::AddImport`) has parts of 47100785.505 mm³ and 2481839.185 mm²
 (2026-12-09) against 47106816.176 and 2480623.935; `import_step` alone reads 3.8e-6 high (above).
 
-### ☐ `shell_opening_blends::a_chamfer_wider_than_the_rounds_fans` fails
-`cargo test -r -p cadrs_core --test core` at `5cd0a219`: "fillet 1, chamfer 2: Chamfer 1: … the
-chamfer's distance is larger than the edge's curve where it bends into a flat face".
+### ☐ `integration/benchy` is refused: the rails' upper rims are not rounded
+The runner is next.BREP's construction ported (`kernels/cadrs/src/shared/benchy` in the bench
+checkout, not committed there): "the boolean's result is invalid: edge 4 is used by 3 faces
+(after the local fillet: the fillet's ball is lost along the edge)".
+
+- **Wanted:** the case passing: 15550.9999 mm³ and 9432.4036 mm² within 2e-5.
+- **Done when:** `python3 harness/run.py --kernel cadrs --case integration/benchy` passes.
+- **Known:** with the refused steps left out (`BENCHY_SKIP=1`, which still ends in a refusal)
+  the boat is valid at 15551.186 mm³ (1.2e-5 high) and 9454.625 mm² (2.4e-3 high); the skipped
+  rounds are about half of the area's gap. Each step below is reached with
+  `BENCHY_STAGE=<stage> BENCHY_SKIP=1 BENCHY_DEBUG=1 brep-bench-cadrs integration/benchy out.stl`
+  (stages in `shared/benchy/mod.rs`); none is a test of the kernel's yet.
+  - Rails' upper rims (stage `rail`): 19 edges at 0.2 on the band of 2728.98 mm³. Aft of x = 6,
+    the 11 edges of both sides fail and either side's 6 pass, as do both at 0.15; cut at x = 0
+    to 5 instead of −10, "the blend changed the volume by −0.696, more than its tools hold".
+  - Fore rail: single edges at 0.2 between the top plane and the cylinders of radius 41.01 and
+    79.2 or the bow's loft: "a fillet end that doesn't cross an edge round its vertex".
+  - The band's section prism in common with the bow's loft: "the boolean left an open shell",
+    either way round.
+  - The well's creases at 1, running over rounds of 1 (stage `open_round`): "the fillet is too
+    large for the faces at the edge"; at 0.8 the fillet end's refusal; 0.5 is built. The runner
+    leaves that corner sharp and rounds it in the same Fillet.
+  - A hawse bridge with its bore united with the well's tool, or cut from the hull: "edge 30 is
+    used by 3 faces" to port, an open shell to starboard; the bridge's floor strip, 1 wide, lies
+    on the foredeck's plane. The runner cuts the bore and the bridge one after the other,
+    without the strip.
+  - The shell's 14 upright corners at 0.6 (stage `shell`): "the blend's section degenerates along
+    the edge (after the local fillet: a fillet along an edge that is convex in part)".
+  - The shoulder's fill united with the shell (stage `shell`): an open shell; the fill is a
+    sliver lying on the hull's own faces.
+  - `split_faces` by a closed curve inside one face (a hawse pad's outline): "The split curve
+    doesn't run across the faces". The runner splits by the curve extruded to a tube.
+  - `sew_solid` of the wheelhouse's 48 B-spline faces and 2 fills (stage `roof_lower`): "face 10
+    loop 0 coedge 0 (edge 56): p-curve off the edge by 1.397e-6" in the full check.
 
 ### ☐ A fillet has no mitred corner
 Where fills along two edges meet at a sharp corner the Fillet rolls round it as a torus; the
@@ -157,8 +188,8 @@ to nothing", then "the fillet's trimming leaks into faces it doesn't touch"
 - `offset/blind-bored-block-grown` with a bore 2e-5 across: "the boolean left an open shell".
 
 ### ☐ 15 cases are "built", not passed
-14 swept cases and `offset/elliptic-cylinder-shrunk-past-its-curvature`; `integration/benchy` is
-a likeness and keeps `swept/tumbling-benchy` locked.
+14 swept cases and `offset/elliptic-cylinder-shrunk-past-its-curvature`; `integration/benchy`
+(above) keeps `swept/tumbling-benchy` locked.
 
 ## Results that are valid but not exact
 
@@ -320,8 +351,8 @@ From the review at `ee6876a7`.
 ### ☐ The Fusion replay and the ratings are from an older kernel; brep-bench stands at 594 of 612
 - **Known:** brep-bench 594 of 612 at `5cd0a219` (2026-12-09, 45.7 s):
   `drafted-cross-inside-corners-run-into-its-rounds` refused;
-  `integration/benchy` refused as a
-  likeness, which locks `swept/tumbling-benchy`. Fusion replay 8267 of 8625 on 2026-12-08.
+  `integration/benchy` refused (above),
+  which locks `swept/tumbling-benchy`. Fusion replay 8267 of 8625 on 2026-12-08.
   Independent ratings at `ee6876a7`: kernel 6.3, rolling ball 8.1.
 
 ## Structure (from the review at `ee6876a7`)
