@@ -3725,3 +3725,275 @@ fn cylinders_touching_at_a_point_meet_in_two_loops_from_it() {
         }
     }
 }
+
+/// As [`compare`], the volume alone (for shapes whose area has no short closed form).
+fn compare_volume(
+    k: &NativeKernel,
+    made: Result<OpResult>,
+    want: f64,
+    about: &str,
+) -> Option<String> {
+    let made = match made {
+        Ok(made) => made,
+        Err(e) => return Some(format!("{about}: {e}")),
+    };
+    if let Some(why) = meta_common::invalid(k, &made.bodies) {
+        return Some(format!("{about}: {why}"));
+    }
+    let got = measured(k, &made.bodies).0;
+    off(got, want).then(|| {
+        format!(
+            "{about}: volume {got} against {want} ({:e})",
+            got / want - 1.0
+        )
+    })
+}
+
+/// The flat face of `body` facing `n`.
+fn flat_face(k: &NativeKernel, body: BodyId, n: Vector3<f64>) -> FaceId {
+    k.faces(body)
+        .unwrap()
+        .into_iter()
+        .find(|f| f.plane.is_some_and(|pl| pl.normal.dot(&n) > 1.0 - 1e-9))
+        .expect("a face that way")
+        .id
+}
+
+/// The block x 0…l, y 0…w from z = 0 up to the plane z = h + a·x + b·y, and that plane's normal.
+fn under_a_leaning_top(k: &mut NativeKernel, [l, w, h, a, b]: [f64; 5]) -> (BodyId, Vector3<f64>) {
+    let p = |x, y| Point2::new(x, y);
+    let high = 2.0 * (h + a.abs() * l + b.abs() * w) + 10.0;
+    let tall = prism(k, &[p(0.0, 0.0), p(l, 0.0), p(l, w), p(0.0, w)], high);
+    let nm = Vector3::new(-a, -b, 1.0).normalize();
+    let cut = Plane {
+        origin: Point3::new(0.0, 0.0, h),
+        x_dir: Unit::new_normalize(Vector3::new(1.0, 0.0, a)),
+        normal: Unit::new_normalize(nm),
+    };
+    let s = 4.0 * (l + w + high);
+    let above = k
+        .extrude(
+            &Profile::new(cut, vec![region(&[p(-s, -s), p(s, -s), p(s, s), p(-s, s)])]),
+            Extent::Blind(2.0 * high),
+        )
+        .unwrap()
+        .bodies[0];
+    (
+        k.boolean(BoolOp::Subtract, tall, &[above]).unwrap().bodies[0],
+        nm,
+    )
+}
+
+/// A full round between the sides y = 0 and y = w over a top leaning across them (z = h + b·y)
+/// is the half cylinder of radius w/2 touching all three: the sides end at
+/// h + b·w/2 − r·√(1 + b²), and the section loses r²(2√(1 + b²) − π/2). Onshape's, to all its
+/// digits, on the plates of #628.
+#[test]
+fn a_full_round_over_a_top_leaning_across_is_the_cylinder_touching_all_three() {
+    run("full round over a top leaning across", |r| {
+        let (w, l) = (r.range(1.0, 8.0), r.range(3.0, 20.0));
+        let b = r.range(-1.5, 1.5);
+        let h = w * (1.5 + b.abs()) + r.range(1.0, 10.0);
+        let mut k = NativeKernel::new();
+        let (body, nm) = under_a_leaning_top(&mut k, [l, w, h, 0.0, b]);
+        let about = format!("w {w}, l {l}, h {h}, b {b}");
+        let (left, right) = (
+            flat_face(&k, body, -Vector3::y()),
+            flat_face(&k, body, Vector3::y()),
+        );
+        let made = k.full_round(body, left, flat_face(&k, body, nm), right);
+        let (rad, s) = (w / 2.0, b.hypot(1.0));
+        let level = h + b * rad - rad * s;
+        let section = w * level + PI * rad * rad / 2.0;
+        compare(
+            &k,
+            made,
+            (
+                l * section,
+                l * w + 2.0 * l * level + l * PI * rad + 2.0 * section,
+            ),
+            &about,
+        )
+    });
+}
+
+/// The same with the top leaning along the plate too (z = h + a·x + b·y): sheared level along x
+/// the round's section is a half ellipse r by r·√(1 + a²), so it takes
+/// l·r²(2√(1 + a² + b²) − (π/2)√(1 + a²)).
+#[test]
+fn a_full_round_over_a_top_leaning_both_ways_takes_a_half_ellipse_less() {
+    run("full round over a top leaning both ways", |r| {
+        let (w, l) = (r.range(1.0, 8.0), r.range(3.0, 20.0));
+        let (a, b) = (r.range(-0.6, 0.6), r.range(-1.5, 1.5));
+        let h = w * (1.5 + b.abs()) + a.abs() * l + r.range(1.0, 10.0);
+        let mut k = NativeKernel::new();
+        let (body, nm) = under_a_leaning_top(&mut k, [l, w, h, a, b]);
+        let about = format!("w {w}, l {l}, h {h}, a {a}, b {b}");
+        let (left, right) = (
+            flat_face(&k, body, -Vector3::y()),
+            flat_face(&k, body, Vector3::y()),
+        );
+        let made = k.full_round(body, left, flat_face(&k, body, nm), right);
+        let rad = w / 2.0;
+        let whole = l * w * (h + a * l / 2.0 + b * w / 2.0);
+        let taken = l * rad * rad * (2.0 * (1.0 + a * a + b * b).sqrt() - PI / 2.0 * a.hypot(1.0));
+        compare_volume(&k, made, whole - taken, &about)
+    });
+}
+
+/// A wall (y = 0, x −50…50, z −40…0, 40 deep) with a plate `t` thick over x −25…25 leaning out
+/// of it at `lean` from the level, its lower face leaving the wall at z = −`drop` and its back
+/// face the top: #629's shape.
+fn leaning_plate(k: &mut NativeKernel, lean: f64, t: f64, drop: f64) -> BodyId {
+    let p = |x, y| Point2::new(x, y);
+    let low = Plane {
+        origin: Point3::new(0.0, 0.0, -40.0),
+        ..Plane::top()
+    };
+    let wall = [p(-50.0, 0.0), p(50.0, 0.0), p(50.0, 40.0), p(-50.0, 40.0)];
+    let block = k
+        .extrude(&Profile::new(low, vec![region(&wall)]), Extent::Blind(40.0))
+        .unwrap()
+        .bodies[0];
+    // Sketch (u, v) is the model's (y, z), extruded along +x from x = −25.
+    let side = Plane {
+        origin: Point3::new(-25.0, 0.0, 0.0),
+        x_dir: Vector3::y_axis(),
+        normal: Vector3::x_axis(),
+    };
+    let (s, c, len) = (lean.sin(), lean.cos(), 50.0);
+    let back = t * s - (drop - t * c) / s * c;
+    let outline = [
+        p(back, -drop),
+        p(back, 0.0),
+        p(-len * c + t * s, -drop + len * s + t * c),
+        p(-len * c, -drop + len * s),
+        p(0.0, -drop),
+    ];
+    let plate = k
+        .extrude(
+            &Profile::new(side, vec![region(&outline)]),
+            Extent::Blind(50.0),
+        )
+        .unwrap()
+        .bodies[0];
+    k.boolean(BoolOp::Union, block, &[plate]).unwrap().bodies[0]
+}
+
+/// What a round of radius `r` adds along the upright edge between that wall and the plate's
+/// side: at each height the round's section within the side's width there, the lower face
+/// cutting the rest off, ∫₀^W (L − w·tan α)(r − √(r² − (r − w)²)) dw with W = min(r, L·cot α).
+fn upright_fill(r: f64, lean: f64, drop: f64) -> f64 {
+    let t = lean.tan();
+    let s0 = r - r.min(drop / t);
+    let f1 = |s: f64| s / 2.0 * (r * r - s * s).sqrt() + r * r / 2.0 * (s / r).asin();
+    let f2 = |s: f64| -(r * r - s * s).powf(1.5) / 3.0;
+    let c0 = drop - r * t;
+    c0 * r * (r - s0) + t * r * (r * r - s0 * s0) / 2.0
+        - c0 * (f1(r) - f1(s0))
+        - t * (f2(r) - f2(s0))
+}
+
+/// A round along the upright edge between a wall and a leaning plate's side, from narrower than
+/// the side to twice its width: one cylinder, cut off by the plate's lower face where the side
+/// ends (Onshape's "allow edge overflow", whose volumes and areas agree on #629's shapes).
+#[test]
+fn a_round_wider_than_the_face_beside_its_edge_is_cut_by_the_face_beyond() {
+    run("round wider than the face beside its edge", |r| {
+        let lean = r.range(30.0_f64, 75.0).to_radians();
+        let drop = r.range(2.0, 8.0);
+        let (lo, hi) = (drop * lean.cos(), drop / lean.cos());
+        let t = lo + r.range(0.2, 0.8) * (hi - lo);
+        let rad = (drop / lean.tan() * r.range(0.3, 2.0)).min(20.0);
+        let sides: &[f64] = match r.below(3) {
+            0 => &[1.0],
+            1 => &[-1.0],
+            _ => &[-1.0, 1.0],
+        };
+        let mut k = NativeKernel::new();
+        let body = leaning_plate(&mut k, lean, t, drop);
+        let before = measured(&k, &[body]).0;
+        let edges: Vec<EdgeId> = k
+            .edges(body)
+            .unwrap()
+            .iter()
+            .filter(|e| {
+                (e.start.x - e.end.x).abs() < 1e-9
+                    && e.start.y.abs() < 1e-9
+                    && e.end.y.abs() < 1e-9
+                    && sides.iter().any(|s| (e.start.x - s * 25.0).abs() < 1e-9)
+            })
+            .map(|e| e.id)
+            .collect();
+        let about = format!(
+            "lean {}°, t {t}, drop {drop}, r {rad}, sides {sides:?}",
+            lean.to_degrees()
+        );
+        if edges.len() != sides.len() {
+            return Some(format!("{about}: {} upright edges", edges.len()));
+        }
+        let made = k.fillet(body, &edges, rad);
+        let want = before + sides.len() as f64 * upright_fill(rad, lean, drop);
+        compare_volume(&k, made, want, &about)
+    });
+}
+
+/// A step's riser lower than the round at its foot: the round is cut off by the tread, and adds
+/// the part of its section within the riser's height, r·h − (πr²/4 − (s/2)√(r² − s²) −
+/// (r²/2)·asin(s/r)) with s = r − h.
+#[test]
+fn a_round_higher_than_the_riser_it_rolls_on_is_cut_by_the_tread() {
+    run("round higher than its riser", |r| {
+        let (h, len) = (r.range(0.5, 5.0), r.range(3.0, 25.0));
+        let rad = h * r.range(0.4, 2.5);
+        // (A round a hair higher than the riser leaves the tread a strip narrower than the
+        // kernel resolves, which it drops.)
+        if rad > h && rad - (rad * rad - (rad - h) * (rad - h)).sqrt() < 1e-4 {
+            return None;
+        }
+        let (floor, tread) = (rad + r.range(1.0, 10.0), r.range(2.0, 10.0));
+        let p = |x, y| Point2::new(x, y);
+        // Sketch (u, v) is the model's (y, z): the tread over y 0…tread at z = h, then the floor.
+        let side = Plane {
+            origin: Point3::origin(),
+            x_dir: Vector3::y_axis(),
+            normal: Vector3::x_axis(),
+        };
+        let outline = [
+            p(0.0, -5.0),
+            p(tread + floor, -5.0),
+            p(tread + floor, 0.0),
+            p(tread, 0.0),
+            p(tread, h),
+            p(0.0, h),
+        ];
+        let mut k = NativeKernel::new();
+        let body = k
+            .extrude(
+                &Profile::new(side, vec![region(&outline)]),
+                Extent::Blind(len),
+            )
+            .unwrap()
+            .bodies[0];
+        let edges: Vec<EdgeId> = k
+            .edges(body)
+            .unwrap()
+            .iter()
+            .filter(|e| {
+                [e.start, e.end]
+                    .iter()
+                    .all(|q| (q.y - tread).abs() < 1e-9 && q.z.abs() < 1e-9)
+            })
+            .map(|e| e.id)
+            .collect();
+        let about = format!("riser {h}, r {rad}, tread {tread}, floor {floor}, length {len}");
+        let made = k.fillet(body, &edges, rad);
+        let (w, s) = (h.min(rad), rad - h.min(rad));
+        let section = rad * w
+            - (PI * rad * rad / 4.0
+                - s / 2.0 * (rad * rad - s * s).sqrt()
+                - rad * rad / 2.0 * (s / rad).asin());
+        let whole = len * (5.0 * (tread + floor) + h * tread);
+        compare_volume(&k, made, whole + len * section, &about)
+    });
+}

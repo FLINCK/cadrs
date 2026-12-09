@@ -1777,6 +1777,13 @@ fn cylinder_loops(f1: &Frame, r1: f64, f2: &Frame, r2: f64) -> Option<Vec<IntCur
     if a < tol::ANGULAR {
         return None;
     }
+    // Unequal cylinders touch along a generator only with their axes |r2 − r1| apart.
+    if !equal {
+        let apart = (f2.o - f1.o).dot(&z1.cross(&z2)).abs() / a.sqrt();
+        if (apart - (r2 - r1).abs()).abs() > tol::REL_POINT * (r1 + r2) {
+            return None;
+        }
+    }
     // The quadratic a s² + 2 b s + c = 0 along the generator at θ, and its discriminant.
     let quad = |t: f64| {
         let q = perp(f1.o + (x1 * t.cos() + y1 * t.sin()) * r1 - f2.o);

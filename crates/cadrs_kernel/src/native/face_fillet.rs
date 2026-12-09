@@ -131,6 +131,7 @@ pub fn fillet_faces(
         u1: to2(&u1).normalize(),
         u2: to2(&u2).normalize(),
         convex: true,
+        back: None,
     };
     let src = Src::Curve {
         region: fa.0,

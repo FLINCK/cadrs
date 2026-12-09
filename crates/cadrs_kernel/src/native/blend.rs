@@ -205,6 +205,8 @@ pub struct Corner2 {
     pub u1: V2,
     pub u2: V2,
     pub convex: bool,
+    /// How far a fill's tool may reach into the material behind the edge ([`room_behind`]).
+    pub back: Option<f64>,
 }
 
 /// The loop (in 2D) of the region a blend removes (convex) or adds (concave), and the index of
@@ -510,7 +512,8 @@ fn finish(
     let bis = (c.u1 + c.u2).normalize();
     let size = (c1.coords.norm()).max(c2.coords.norm());
     // The corner pushed out of the wedge, so no tool face lies on a body face.
-    let pc = P2::origin() - bis * (size * 0.5 + TOOL_MARGIN);
+    let push = (size * 0.5 + TOOL_MARGIN).min(c.back.unwrap_or(f64::INFINITY));
+    let pc = P2::origin() - bis * push;
     let line = |a: P2, b: P2| {
         let d = b - a;
         let l = d.norm();
@@ -542,6 +545,38 @@ fn finish(
         lp = super::profile::reverse_loop(&lp);
     }
     Ok((lp, c1, c2))
+}
+
+/// Half the way from a concave edge into the material behind it, along the bisector of its
+/// faces, to where the body ends: a fill's tool reaching further comes out of a thin wall's back.
+fn room_behind(b: &Body, e: usize, s1: (usize, bool), s2: (usize, bool)) -> f64 {
+    let ed = &b.edges[e];
+    let rays: Vec<(P3, V3)> = (1..=5)
+        .map(|i| {
+            let t = ed.t[0] + (ed.t[1] - ed.t[0]) * i as f64 / 6.0;
+            let (_, w1) = face_dirs(b, s1.0, e, s1.1, t);
+            let (_, w2) = face_dirs(b, s2.0, e, s2.1, t);
+            (ed.point(t), -(w1 + w2).normalize())
+        })
+        .collect();
+    let boxes: Vec<_> = (0..b.faces.len()).map(|f| b.face_bbox(f)).collect();
+    let among: Vec<usize> = (0..b.faces.len())
+        .filter(|&f| {
+            rays.iter()
+                .any(|(o, d)| super::bvh::ray_box(&boxes[f], o, d, 0.0, f64::INFINITY))
+        })
+        .collect();
+    let mut polys = vec![Vec::new(); b.faces.len()];
+    for &f in &among {
+        polys[f] = super::classify::face_polygons(b, &b.faces[f]);
+    }
+    let near = tol::point();
+    rays.iter()
+        .flat_map(|(o, d)| super::classify::ray_hits_among(b, &polys, &among, Some(&boxes), o, d))
+        .map(|(t, _, _)| t)
+        .filter(|t| *t > near)
+        .fold(f64::INFINITY, f64::min)
+        * 0.5
 }
 
 /// The faces on either side of an edge, with the coedges.
@@ -652,6 +687,7 @@ pub fn edge_tool_range(
     let (n1, w1) = face_dirs(b, s1.0, e, s1.1, tm);
     let (n2, w2) = face_dirs(b, s2.0, e, s2.1, tm);
     let convex = sides_convex(b, e, s1, s2, tm);
+    let back = (!convex).then(|| room_behind(b, e, s1, s2));
     let phi = n1.dot(&n2).clamp(-1.0, 1.0).acos();
     let section = kind(phi);
     // (A chamfer by a distance and an angle: the angle and the faces' own leave a second
@@ -686,6 +722,7 @@ pub fn edge_tool_range(
                 u1: to2(&w1).normalize(),
                 u2: to2(&w2).normalize(),
                 convex,
+                back,
             };
             let (lp, _, _) = section_loop(&corner, section, src)?;
             let len = (ed.t[1] - ed.t[0]) * d.norm();
@@ -750,6 +787,7 @@ pub fn edge_tool_range(
                 u1: to2(&w1).normalize(),
                 u2: to2(&w2).normalize(),
                 convex,
+                back,
             };
             // A face curved in the meridian plane (a sphere, a torus): the rolling ball's centre
             // solved on the exact surfaces, not on the faces' tangent lines at the edge.
@@ -820,6 +858,7 @@ pub fn edge_tool_range(
                         u1: to[0].normalize(),
                         u2: to[1].normalize(),
                         convex,
+                        back,
                     };
                     let kind = SectionKind::Chamfer {
                         d1: to[0].norm(),
@@ -2021,8 +2060,27 @@ fn blend_once(
             }
         }
         let tool = edge_tool_range(&b, body, e, kind.as_ref(), *swap, (0.0, 1.0), extend)?;
-        // The section's contact points must lie on the faces (the blend fits).
-        check_fits(&b, e, kind.as_ref())?;
+        // The section's contact points must lie on the faces (the blend fits), or a round
+        // filling the edge hangs over the faces beyond a side narrower than it, which cut it.
+        let hangs = match check_fits(&b, e, kind.as_ref()) {
+            Ok(()) => Vec::new(),
+            Err(too_large) => {
+                let beyond = match (tool.convex, kind(PI / 2.0)) {
+                    (false, SectionKind::Circle { r }) => faces_beyond(&b, e, r),
+                    _ => None,
+                };
+                match beyond {
+                    Some(_) if !OVERFLOW.get() => {
+                        return Err(KernelError::TooLarge {
+                            op: "fillet",
+                            why: NEEDS_OVERFLOW.into(),
+                        });
+                    }
+                    Some(h) => h,
+                    None => return Err(too_large),
+                }
+            }
+        };
         let (mut tb, mut ts) = (tool.body, tool.src);
         for (end, v, others) in plans {
             let p = b.verts[v].p;
@@ -2182,6 +2240,14 @@ fn blend_once(
         for (o, n) in walls {
             (tb, ts) = trim_tool(&tb, &ts, o, n)?;
         }
+        // (Planes first: [`cut_beyond`] passes over one the tool, cut by planes alone, is within.)
+        let flat = |x: &(usize, usize)| matches!(b.faces[x.1].surf, Surface::Plane { .. });
+        let (planes, curved): (Vec<_>, Vec<_>) = hangs.into_iter().partition(flat);
+        for (k, g) in planes.into_iter().chain(curved) {
+            let side = [s1, s2][k];
+            let into = face_dirs(&b, side.0, e, side.1, ed.mid_t()).1;
+            (tb, ts) = cut_beyond(&b, &tb, &ts, g, into)?;
+        }
         let op = if tool.convex {
             cut_volume += super::mass::body_volume(&tb).abs();
             BoolOp::Subtract
@@ -2293,6 +2359,155 @@ fn ball_centre(b: &Body, v: usize, r: f64) -> Option<P3> {
         normals[2].transpose(),
     ]);
     Some(p + m.try_inverse()? * V3::new(-r, -r, -r))
+}
+
+thread_local! {
+    /// Whether a fill may run on past a face narrower than it (Allow edge overflow).
+    static OVERFLOW: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// Why a fill wider than a face beside its edge is refused with Allow edge overflow off.
+const NEEDS_OVERFLOW: &str =
+    "The fillet runs onto another face; turn on Allow edge overflow to let it";
+
+/// The faces a round filling straight edge `e` between flat faces hangs over, as (side, face):
+/// those across the convex edges its strip of a side face (`r / tan(θ/2)` wide) leaves that
+/// face over. None unless those faces' surfaces bound exactly what the side holds of the strip.
+fn faces_beyond(b: &Body, e: usize, r: f64) -> Option<Vec<(usize, usize)>> {
+    let ed = &b.edges[e];
+    if !matches!(ed.curve, Curve::Line { .. }) {
+        return None;
+    }
+    let sides = edge_sides(b, e).ok()?;
+    let tm = ed.mid_t();
+    let w = sides.map(|s| face_dirs(b, s.0, e, s.1, tm).1);
+    let theta = w[0].dot(&w[1]).clamp(-1.0, 1.0).acos();
+    let a = r / (theta / 2.0).tan();
+    if !(a > 0.0) || !a.is_finite() {
+        return None;
+    }
+    let reach = tol::REL_POINT * (1.0 + a);
+    let (along, across) = (33, 16);
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    for (k, &(fi, _)) in sides.iter().enumerate() {
+        let f = &b.faces[fi];
+        if !matches!(f.surf, Surface::Plane { .. }) {
+            return None;
+        }
+        let polys = super::classify::face_polygons(b, f);
+        let inside = |q: &P3| {
+            let (u, v) = f.surf.project(q, None);
+            super::classify::in_face(&polys, &f.surf, P2::new(u, v), tol::CONFUSION)
+                != super::classify::InFace::Outside
+        };
+        let mut samples: Vec<(P3, bool)> = Vec::new();
+        for i in 0..along {
+            let t = ed.t[0] + (ed.t[1] - ed.t[0]) * (i as f64 + 0.5) / along as f64;
+            let p = ed.point(t);
+            let at = |s: f64| p + w[k] * (a * s);
+            let mut last_in = 0.0;
+            let mut left = false;
+            for j in 1..=across {
+                let s = j as f64 / across as f64;
+                let on = inside(&at(s));
+                samples.push((at(s), on));
+                if on {
+                    // (Back on the face past an edge of it: more than faces beyond bound.)
+                    if left {
+                        return None;
+                    }
+                    last_in = s;
+                    continue;
+                }
+                if left {
+                    continue;
+                }
+                left = true;
+                let (mut lo, mut hi) = (last_in, s);
+                for _ in 0..40 {
+                    let m = 0.5 * (lo + hi);
+                    if inside(&at(m)) {
+                        lo = m;
+                    } else {
+                        hi = m;
+                    }
+                }
+                let x = at(hi);
+                let over = f
+                    .loops
+                    .iter()
+                    .flatten()
+                    .filter(|c| c.edge != e && !b.edges[c.edge].degenerate)
+                    .map(|c| (c.edge, super::fillet::edge_distance(b, c.edge, &x)))
+                    .min_by(|p, q| p.1.total_cmp(&q.1))?
+                    .0;
+                if edge_convex(b, over) != Some(true) {
+                    return None;
+                }
+                let g = edge_sides(b, over)
+                    .ok()?
+                    .iter()
+                    .map(|s| s.0)
+                    .find(|&g| g != fi)?;
+                if sides.iter().any(|s| s.0 == g) {
+                    return None;
+                }
+                if !out.contains(&(k, g)) {
+                    out.push((k, g));
+                }
+            }
+        }
+        for (q, on) in &samples {
+            let d = out
+                .iter()
+                .filter(|x| x.0 == k)
+                .map(|&(_, g)| out_dist(&b.faces[g], q).0)
+                .fold(f64::MIN, f64::max);
+            if d.abs() > reach && (d < 0.0) != *on {
+                return None;
+            }
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// The fill `tool` less what lies past face `g`'s surface, which grows over the cut; `into` is
+/// the way the tool hangs over `g` (into the side face that ends there).
+fn cut_beyond(
+    b: &Body,
+    tool: &Body,
+    src: &[Vec<FaceSrc>],
+    g: usize,
+    into: V3,
+) -> Result<(Body, Vec<Vec<FaceSrc>>)> {
+    let f = &b.faces[g];
+    if let Surface::Plane { f: fr } = &f.surf {
+        // (Cut there already by the end face's plane: a tool cut by planes lies within its
+        // vertices' hull.)
+        let reach = tol::REL_POINT * (1.0 + tool.bbox().diagonal());
+        if tool.verts.iter().all(|q| out_dist(f, &q.p).0 <= reach) {
+            return Ok((tool.clone(), src.to_vec()));
+        }
+        let n = fr.x.cross(&fr.y).normalize() * if f.sense { 1.0 } else { -1.0 };
+        return trim_tool(tool, src, fr.o, n);
+    }
+    // The surface under the tool swept on the way the tool hangs is the air past it.
+    let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+    let mut hint = None;
+    for q in &tool.verts {
+        let (u, v) = f.surf.project_extended(&q.p, hint);
+        hint = Some((u, v));
+        lo = [lo[0].min(u), lo[1].min(v)];
+        hi = [hi[0].max(u), hi[1].max(v)];
+    }
+    let pad = [0.1 * (hi[0] - lo[0]), 0.1 * (hi[1] - lo[1])];
+    let domain = (
+        (lo[0] - pad[0], hi[0] + pad[0]),
+        (lo[1] - pad[1], hi[1] + pad[1]),
+    );
+    let sheet = super::face_build::face_from_surface(&f.surf, Some(domain))?;
+    let behind = super::curve_loft::extruded(&sheet, into, 0.0, 2.0 * tool.bbox().diagonal())?;
+    cut_tool(tool, src, &behind)
 }
 
 /// Whether faces meeting at an edge with the angle `theta` between them (across the material
@@ -3375,6 +3590,19 @@ pub fn fillet(
     edges: &[EdgeId],
     spec: &FilletSpec,
 ) -> Result<OpResult> {
+    let was = OVERFLOW.replace(spec.allow_overflow);
+    let r = fillet_or_apart(k, body, edges, spec);
+    OVERFLOW.set(was);
+    r
+}
+
+/// [`fillet`] with whether a fill may overflow set.
+fn fillet_or_apart(
+    k: &mut NativeKernel,
+    body: BodyId,
+    edges: &[EdgeId],
+    spec: &FilletSpec,
+) -> Result<OpResult> {
     let r = fillet_together(k, body, edges, spec);
     if r.is_err()
         && super::tol::rules().parasolid()
@@ -3726,6 +3954,9 @@ fn fillet_together(
             let FilletSize::Radius(radius) = spec.size else {
                 return Err(named(e));
             };
+            if matches!(&e, KernelError::TooLarge { why, .. } if why == NEEDS_OVERFLOW) {
+                return Err(e);
+            }
             // Neither builds a round wider than a face beside its edge: say which.
             let picked: Vec<usize> = all.iter().map(|e| e.0 as usize).collect();
             if let Some((edge, face)) = super::fillet::round_leaves_face(&b, &picked, radius) {
@@ -3795,7 +4026,7 @@ fn check_overflow(k: &NativeKernel, body: BodyId, edges: &[EdgeId], r: &OpResult
                     if !fresh && !from.is_empty() && !from.iter().any(|x| allowed.contains(x)) {
                         return Err(KernelError::TooLarge {
                             op: "fillet",
-                            why: "The fillet runs onto another face; turn on Allow edge overflow to let it".into(),
+                            why: NEEDS_OVERFLOW.into(),
                         });
                     }
                 }
@@ -5359,6 +5590,7 @@ fn fillet_variable_tool(
             u1: to2(&w1).normalize(),
             u2: to2(&w2).normalize(),
             convex,
+            back: (!convex).then(|| room_behind(b, e, s1, s2)),
         };
         let rmax = pts.iter().map(|p| p.1).fold(0.0, f64::max);
         let ext = rmax * 4.0 + 1.0;
