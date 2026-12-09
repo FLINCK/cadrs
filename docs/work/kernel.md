@@ -309,8 +309,8 @@ From the review at `ee6876a7`.
 `<kernel test binary> --ignored --skip histories_of`, unchanged since 2026-12-08 (at `cfe671f8`).
 
 ### ☐ The Fusion replay and the ratings are from an older kernel; brep-bench stands at 594 of 612
-- **Known:** brep-bench 594 of 612 on 2026-12-09 (593 in the whole run of 43.6 s, and the
-  fillet cases run again): `drafted-cross-inside-corners-run-into-its-rounds` refused;
+- **Known:** brep-bench 594 of 612 at `5cd0a219` (2026-12-09, 45.7 s):
+  `drafted-cross-inside-corners-run-into-its-rounds` refused;
   `integration/benchy` refused as a
   likeness, which locks `swept/tumbling-benchy`. Fusion replay 8267 of 8625 on 2026-12-08.
   Independent ratings at `ee6876a7`: kernel 6.3, rolling ball 8.1.
