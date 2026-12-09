@@ -528,12 +528,14 @@ impl<'a> Env<'a> {
         let at = |face: usize| {
             let surf = &self.b.faces[face].surf;
             let (u, v) = surf.project(&p, None);
-            let within =
-                super::uvdomain::FaceDomain::new(surf, &self.polys[face]).contains(u, v, false);
-            (
-                within,
-                (p - surf.eval(u, v)).dot(&self.out(face, P2::new(u, v))),
-            )
+            let out = self.out(face, P2::new(u, v));
+            let off = p - surf.eval(u, v);
+            let signed = off.dot(&out);
+            // (A foot the point is not square over is the surface's own rim, short of it.)
+            let square = (off - out * signed).norm() <= self.slack + 0.01 * off.norm();
+            let within = square
+                && super::uvdomain::FaceDomain::new(surf, &self.polys[face]).contains(u, v, false);
+            (within, signed)
         };
         let own = at(face);
         if own.0 && own.1.abs() > 4.0 * self.defl {
@@ -1795,6 +1797,51 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
     let motion = Motion::Steps(steps);
     let env = Env::new(b, &motion).ok_or("the body's mesh doesn't close")?;
     let place = |t: f64| super::sweep_solid::rigid_at(steps, t);
+    if let Ok(v) = std::env::var("CADRS_SWEEP_PROBE") {
+        let q: Vec<f64> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+        let (w, t) = (P3::new(q[0], q[1], q[2]), q[3]);
+        let p = Env::seat(&env.motion.place(t), &w);
+        let near = env.md.nearest(&p);
+        eprintln!(
+            "probe: seated {:?}, mesh {near:?}, outside {}",
+            p.coords.as_slice(),
+            env.outside(t, &w)
+        );
+        let face = near.1 as usize;
+        let mut faces = vec![face];
+        for c in b.faces[face].loops.iter().flatten() {
+            let e = &b.edges[c.edge];
+            let s = e.curve.closest(&p, e.t[0], e.t[1]);
+            let apart = (e.curve.point(s) - p).norm();
+            if apart < 1.0 {
+                eprintln!(
+                    "  edge {} at {s:.4} is {apart:.4} away, faces {:?}, tol {:.2e}",
+                    c.edge, &env.edge_faces[c.edge], e.tol
+                );
+                faces.extend(env.edge_faces[c.edge].iter().copied());
+            }
+        }
+        faces.sort_unstable();
+        faces.dedup();
+        for f in faces {
+            let surf = &b.faces[f].surf;
+            let (u, v) = surf.project(&p, None);
+            let (at, su, sv) = surf.d1(u, v);
+            let within =
+                super::uvdomain::FaceDomain::new(surf, &env.polys[f]).contains(u, v, false);
+            eprintln!(
+                "  face {f} ({}, sense {}): foot ({u:.4}, {v:.4}) {:?} within {within}, normal {:?}, out {:?}, signed {:.5}, box {:?}",
+                format!("{surf:?}").chars().take(14).collect::<String>(),
+                b.faces[f].sense,
+                at.coords.as_slice(),
+                su.cross(&sv).normalize().as_slice(),
+                env.out(f, P2::new(u, v)).as_slice(),
+                (p - at).dot(&env.out(f, P2::new(u, v))),
+                surf.param_box(),
+            );
+        }
+        return Err("probed".into());
+    }
     let (pts, tris, h) =
         super::sweep_solid::meshed_triangles(b, &place).ok_or("the body's mesh doesn't close")?;
     let mut net = Net::new(&env, pts, tris, h);
