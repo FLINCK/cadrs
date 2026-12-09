@@ -2218,6 +2218,50 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
                     b.faces.len(),
                     b.edges.len()
                 );
+                let brief = |m: &Maker| match *m {
+                    Maker::Start { face, .. } => format!("S{face}"),
+                    Maker::End { face, .. } => format!("E{face}"),
+                    Maker::Face { face, t, .. } => format!("F{face}@{t:.4}"),
+                    Maker::Edge { edge, s, t } => format!("e{edge}:{s:.3}@{t:.4}"),
+                };
+                let mut kinds: std::collections::BTreeMap<String, usize> = Default::default();
+                for (k, (&ti, f)) in junctions.iter().zip(&found).filter(|p| !p.1.1).enumerate() {
+                    let t = net.tris[ti];
+                    let ms: Vec<Maker> = t.iter().filter_map(|&i| net.makers[i as usize]).collect();
+                    let mut kind: Vec<char> = ms
+                        .iter()
+                        .map(|m| brief(m).chars().next().unwrap_or('?'))
+                        .collect();
+                    kind.sort_unstable();
+                    *kinds.entry(kind.into_iter().collect()).or_default() += 1;
+                    if k < 14 {
+                        let side = (0..3)
+                            .map(|k| {
+                                (net.pts[t[k] as usize] - net.pts[t[(k + 1) % 3] as usize]).norm()
+                            })
+                            .fold(0.0, f64::max);
+                        let off: Vec<String> = ms
+                            .iter()
+                            .map(|m| {
+                                env.foot(m, &f.0.0).map_or("none".into(), |g| {
+                                    format!("{:.1e}", (g.1 - f.0.0).norm())
+                                })
+                            })
+                            .collect();
+                        eprintln!(
+                            "    off: {:?}, side {side:.3}, moved {:.3}, from its sheets {off:?}",
+                            ms.iter().map(brief).collect::<Vec<_>>(),
+                            (f.0.0
+                                - (net.pts[t[0] as usize].coords
+                                    + net.pts[t[1] as usize].coords
+                                    + net.pts[t[2] as usize].coords)
+                                    .scale(1.0 / 3.0))
+                            .coords
+                            .norm()
+                        );
+                    }
+                }
+                eprintln!("    off junctions by their makers' kinds: {kinds:?}");
                 if crate::native::env_flag!("CADRS_SWEEP_STOP") {
                     return Err("stopped after a round".into());
                 }
