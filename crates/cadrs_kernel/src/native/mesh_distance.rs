@@ -188,10 +188,61 @@ impl MeshDistance {
         self.nearest(p).0
     }
 
+    /// How far `p` is from the mesh (unsigned) where that is under `cap`, else a bound no
+    /// more than it and no less than `cap`: far points cost a few boxes, not a search.
+    pub fn distance_under(&self, p: &P3, cap: f64) -> f64 {
+        let root = box_dist2(&self.nodes[0].bb, p).sqrt();
+        if root >= cap {
+            return root;
+        }
+        let mut best = cap * cap;
+        let mut stack: Vec<u32> = vec![0];
+        while let Some(n) = stack.pop() {
+            let node = &self.nodes[n as usize];
+            if box_dist2(&node.bb, p) >= best {
+                continue;
+            }
+            match node.kind {
+                Kind::Leaf(lo, hi) => {
+                    for &t in &self.order[lo as usize..hi as usize] {
+                        let tri = &self.tris[t as usize];
+                        let (d2, _) = closest(
+                            p,
+                            &self.pts[tri[0] as usize],
+                            &self.pts[tri[1] as usize],
+                            &self.pts[tri[2] as usize],
+                        );
+                        best = best.min(d2);
+                    }
+                }
+                Kind::Inner(l, r) => {
+                    let (dl, dr) = (
+                        box_dist2(&self.nodes[l as usize].bb, p),
+                        box_dist2(&self.nodes[r as usize].bb, p),
+                    );
+                    if dl < dr {
+                        stack.push(r);
+                        stack.push(l);
+                    } else {
+                        stack.push(l);
+                        stack.push(r);
+                    }
+                }
+            }
+        }
+        best.sqrt()
+    }
+
     /// [`MeshDistance::distance`], with the face of the body nearest `p` and how far the
     /// nearest triangle's corners on the body's edges are from `p` (infinite with none).
     pub fn nearest(&self, p: &P3) -> (f64, u32, f64) {
-        let mut best = (f64::INFINITY, 0u32, Near::Face);
+        self.nearest_under(p, f64::INFINITY)
+            .unwrap_or((f64::INFINITY, 0, f64::INFINITY))
+    }
+
+    /// [`MeshDistance::nearest`] where `p` is nearer the mesh than `cap`, else None.
+    pub fn nearest_under(&self, p: &P3, cap: f64) -> Option<(f64, u32, f64)> {
+        let mut best = (cap * cap, u32::MAX, Near::Face);
         let mut stack: Vec<u32> = vec![0];
         while let Some(n) = stack.pop() {
             let node = &self.nodes[n as usize];
@@ -230,6 +281,9 @@ impl MeshDistance {
             }
         }
         let (d2, t, near) = best;
+        if t == u32::MAX {
+            return None;
+        }
         let tri = &self.tris[t as usize];
         let (n, q) = match near {
             Near::Face => (self.face_n[t as usize], self.pts[tri[0] as usize]),
@@ -251,11 +305,11 @@ impl MeshDistance {
             .filter(|&&i| self.rim[i as usize])
             .map(|&i| (self.pts[i as usize] - p).norm())
             .fold(f64::INFINITY, f64::min);
-        (
+        Some((
             if (p - q).dot(&n) < 0.0 { -d } else { d },
             self.face[t as usize],
             rim,
-        )
+        ))
     }
 }
 

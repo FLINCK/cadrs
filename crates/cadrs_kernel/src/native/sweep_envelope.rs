@@ -34,6 +34,15 @@ pub(crate) enum Maker {
 
 /// How many instants the motion is sampled at for a point's nearest.
 const SAMPLES: usize = 2048;
+pub(crate) static COUNT: [std::sync::atomic::AtomicUsize; 9] =
+    [const { std::sync::atomic::AtomicUsize::new(0) }; 9];
+/// Adds the milliseconds since `since` to a counter.
+fn spent(k: usize, since: web_time::Instant) {
+    COUNT[k].fetch_add(
+        since.elapsed().as_micros() as usize,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
 
 /// A body and its motion, prepared for [`Env::maker`].
 pub(crate) struct Env<'a> {
@@ -51,8 +60,10 @@ pub(crate) struct Env<'a> {
     /// How far a point of the body's frame moves from one sample to the next, at most: its
     /// turn's part (times the point's distance from the origin) and its shift's.
     stride: (f64, f64),
-    /// Each face's loops in its (u, v).
+    /// Each face's loops in its (u, v), to a thousandth of a millimetre.
     polys: Vec<Vec<Vec<P2>>>,
+    /// Each edge's box, grown by the longest of 32 chords along it.
+    edge_boxes: Vec<Bbox>,
 }
 
 impl<'a> Env<'a> {
@@ -89,9 +100,40 @@ impl<'a> Env<'a> {
             polys: b
                 .faces
                 .iter()
-                .map(|f| super::classify::face_polygons(b, f))
+                .map(|f| super::classify::face_polygons_coarse(b, f, 100.0))
+                .collect(),
+            edge_boxes: b
+                .edges
+                .iter()
+                .map(|e| {
+                    let mut bb = Bbox::empty();
+                    if e.degenerate {
+                        return bb;
+                    }
+                    let at = |i: usize| e.curve.point(e.t[0] + (e.t[1] - e.t[0]) * i as f64 / 32.0);
+                    let mut chord = 0.0f64;
+                    for i in 0..=32 {
+                        bb.add(&at(i));
+                        if i > 0 {
+                            chord = chord.max((at(i) - at(i - 1)).norm());
+                        }
+                    }
+                    bb.grow(chord)
+                })
                 .collect(),
         })
+    }
+
+    /// No more than how far p is from an edge: from its box.
+    fn edge_far(&self, edge: usize, p: &P3) -> f64 {
+        let bb = &self.edge_boxes[edge];
+        let d = |x: f64, lo: f64, hi: f64| (lo - x).max(x - hi).max(0.0);
+        V3::new(
+            d(p.x, bb.min.x, bb.max.x),
+            d(p.y, bb.min.y, bb.max.y),
+            d(p.z, bb.min.z, bb.max.z),
+        )
+        .norm()
     }
 
     /// x in the body's frame at a place.
@@ -108,24 +150,102 @@ impl<'a> Env<'a> {
     /// The instants at which the body's mesh comes nearest x, each a dip of its distance over
     /// the motion no farther than `reach`: (distance, t), the nearest first.
     pub(crate) fn dips(&self, x: &P3, reach: f64) -> Vec<(f64, f64)> {
-        // (A sample farther than `reach` by more than the point can move in k samples is
-        // followed by k such: they are passed over, as infinitely far.)
-        let step = (self.stride.0 * x.coords.norm() + self.stride.1).max(tol::TINY);
+        self.dips_in(x, reach, &self.scan(x, reach, None))
+    }
+
+    /// How far a point of the swept frame moves in the body's from one sample to the next.
+    fn step(&self, x: &P3) -> f64 {
+        let mut was = Self::seat(&self.places[0], x);
+        let mut most = tol::TINY;
+        for place in &self.places[1..] {
+            let p = Self::seat(place, x);
+            most = most.max((p - was).norm());
+            was = p;
+        }
+        most
+    }
+
+    /// The reach at which to scan x so that the scans of points within `near` of it, at
+    /// `reach`, can go by its samples ([`Env::scan`]'s `under`).
+    fn reach_over(&self, x: &P3, reach: f64, near: f64) -> f64 {
+        reach + near + 2.0 * self.step(x)
+    }
+
+    /// The mesh's signed distance from x at each sample of the motion, infinite or a lower
+    /// bound where it is farther than `reach` by two samples' movement. `under` is such a
+    /// scan of a point `under.2` from x, made at reach `under.1`: where that one was far
+    /// enough, this one is not measured.
+    fn scan(&self, x: &P3, reach: f64, under: Option<(&[f64], f64, f64)>) -> Vec<f64> {
+        let t0 = web_time::Instant::now();
+        let v = self.scan_(x, reach, under);
+        spent(5, t0);
+        v
+    }
+    fn scan_(&self, x: &P3, reach: f64, under: Option<(&[f64], f64, f64)>) -> Vec<f64> {
+        let step = self.step(x);
         let mut vals = vec![f64::INFINITY; self.places.len()];
         let mut i = 0;
+        COUNT[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         while i < vals.len() {
-            vals[i] = self.md.distance(&Self::seat(&self.places[i], x));
-            i += 1 + ((vals[i] - reach).max(0.0) / step) as usize;
+            if let Some((of, _, apart)) = under {
+                let bound = of[i] - apart;
+                if bound > reach + 2.0 * step {
+                    vals[i] = bound;
+                    i += 1;
+                    continue;
+                }
+            }
+            COUNT[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let p = Self::seat(&self.places[i], x);
+            // (Signed only where it is near: the sign of a far point is not asked.)
+            if let Some(near) = self.md.nearest_under(&p, reach + 2.0 * step) {
+                vals[i] = near.0;
+                i += 1;
+                continue;
+            }
+            let far = self.md.distance_under(&p, reach + 16.0 * step);
+            // (The samples after a far one are no nearer than it less how far the point has
+            // moved by then: they are bounded, not measured.)
+            vals[i] = far;
+            i += 1;
+            while i < vals.len() {
+                let bound = far - (Self::seat(&self.places[i], x) - p).norm();
+                if bound <= reach + 2.0 * step {
+                    break;
+                }
+                vals[i] = bound;
+                i += 1;
+            }
         }
+        vals
+    }
+
+    /// [`Env::dips`] from x's [`Env::scan`] at `reach` or more.
+    fn dips_in(&self, x: &P3, reach: f64, vals: &[f64]) -> Vec<(f64, f64)> {
+        let t0 = web_time::Instant::now();
+        let v = self.dips_in_(x, reach, vals);
+        spent(6, t0);
+        v
+    }
+    fn dips_in_(&self, x: &P3, reach: f64, vals: &[f64]) -> Vec<(f64, f64)> {
+        let step = self.step(x);
         let n = vals.len();
         let f = |t: f64| self.md.distance(&Self::seat(&self.motion.place(t), x));
         let g = 0.5 * (5f64.sqrt() - 1.0);
         let mut out = Vec::new();
+        // (A sample is compared with the nearest ones measured: one passed over is no less.)
+        let mut before = f64::INFINITY;
         for i in 0..n {
-            if (i > 0 && vals[i] > vals[i - 1]) || (i + 1 < n && vals[i] >= vals[i + 1]) {
+            if !vals[i].is_finite() {
                 continue;
             }
-            if !vals[i].is_finite() || vals[i] > reach + 2.0 * step {
+            let was = std::mem::replace(&mut before, vals[i]);
+            let after = vals[i + 1..]
+                .iter()
+                .copied()
+                .find(|v| v.is_finite())
+                .unwrap_or(f64::INFINITY);
+            if vals[i] > was || vals[i] >= after || vals[i] > reach + 2.0 * step {
                 continue;
             }
             let dt = 1.0 / SAMPLES as f64;
@@ -135,7 +255,8 @@ impl<'a> Env<'a> {
             );
             let (mut c, mut d) = (z - g * (z - a), a + g * (z - a));
             let (mut fc, mut fd) = (f(c), f(d));
-            for _ in 0..40 {
+            COUNT[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            for _ in 0..24 {
                 if fc < fd {
                     (z, d, fd) = (d, c, fc);
                     c = z - g * (z - a);
@@ -356,9 +477,18 @@ impl<'a> Env<'a> {
 
     /// [`Env::maker`], looking also where `seeds` (makers of points near x) say.
     pub(crate) fn maker_from(&self, x: &P3, reach: f64, seeds: &[Maker]) -> Option<(Maker, P3)> {
-        let best = self.candidates(x, reach, seeds);
+        // (One scan of the motion for x serves its candidates' points, all within reach.)
+        let wide = self.reach_over(x, 4.0 * self.defl, reach + 2.0 * self.defl);
+        let over = reach + 2.0 * self.defl;
+        let vals = self.scan(x, wide.max(over), None);
+        let t0 = web_time::Instant::now();
+        let best = self.candidates_in(x, reach, seeds, &vals);
+        spent(8, t0);
         // Of the sheets that pass here, the nearest whose point no instant covers.
-        let kept: Vec<&(f64, Maker, P3)> = best.iter().filter(|c| !self.buried(&c.2)).collect();
+        let kept: Vec<&(f64, Maker, P3)> = best
+            .iter()
+            .filter(|c| !self.buried_under(&c.2, Some((&vals, wide.max(over), (c.2 - x).norm()))))
+            .collect();
         // (A sheet a seed is of before any other: a point between two sheets is of one of
         // them unless a third covers both there.)
         let seeded: Vec<&(f64, Maker, P3)> = kept
@@ -385,6 +515,19 @@ impl<'a> Env<'a> {
     /// The sheets that are the body's within `reach` of x, each with its distance, maker and
     /// point there, whether or not an instant covers the point.
     pub(crate) fn candidates(&self, x: &P3, reach: f64, seeds: &[Maker]) -> Vec<(f64, Maker, P3)> {
+        let vals = self.scan(x, reach + 2.0 * self.defl, None);
+        self.candidates_in(x, reach, seeds, &vals)
+    }
+
+    /// [`Env::candidates`] from x's [`Env::scan`] at `reach` and twice the mesh's error, or
+    /// more.
+    fn candidates_in(
+        &self,
+        x: &P3,
+        reach: f64,
+        seeds: &[Maker],
+        vals: &[f64],
+    ) -> Vec<(f64, Maker, P3)> {
         let reach = reach + 2.0 * self.defl;
         let ends = tol::REL_POINT;
         let mut best: Vec<(f64, Maker, P3)> = Vec::new();
@@ -396,7 +539,7 @@ impl<'a> Env<'a> {
         };
         // Where to look: each dip's nearest face of the mesh, and each seed's own.
         let mut starts: Vec<(usize, f64, Option<(usize, f64)>)> = self
-            .dips(x, reach)
+            .dips_in(x, reach, vals)
             .into_iter()
             .map(|(_, t)| {
                 let p = Self::seat(&self.motion.place(t), x);
@@ -428,6 +571,7 @@ impl<'a> Env<'a> {
                 .iter()
                 .flatten()
                 .filter(|c| !self.b.edges[c.edge].degenerate)
+                .filter(|c| self.edge_far(c.edge, &p) <= reach + 4.0 * self.defl)
                 .filter_map(|c| {
                     let e = &self.b.edges[c.edge];
                     let s = e.curve.closest(&p, e.t[0], e.t[1]);
@@ -517,12 +661,19 @@ impl<'a> Env<'a> {
     /// How far w lies outside the body at t (negative inside): by its mesh's distance, or
     /// within the mesh's error of its boundary by the nearest face's own surface.
     fn outside(&self, t: f64, w: &P3) -> f64 {
+        COUNT[3].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let p = Self::seat(&self.motion.place(t), w);
-        let (d, face, _) = self.md.nearest(&p);
+        let (d, face, rim) = self.md.nearest(&p);
         if d.abs() > 4.0 * self.defl {
             return d;
         }
         let face = face as usize;
+        if rim.is_infinite() {
+            // (The nearest triangle touches no edge: the point is over its face's inside.)
+            let surf = &self.b.faces[face].surf;
+            let (u, v) = surf.project(&p, None);
+            return (p - surf.eval(u, v)).dot(&self.out(face, P2::new(u, v)));
+        }
         // (The mesh's nearest face is not always the body's near an edge: of that face and
         // those across its edges that pass here, the nearest whose foot is within it.)
         let at = |face: usize| {
@@ -548,6 +699,11 @@ impl<'a> Env<'a> {
             if e.degenerate {
                 continue;
             }
+            let far = self.edge_far(c.edge, &p);
+            if far > 8.0 * self.defl {
+                to_edge = to_edge.min(far);
+                continue;
+            }
             let s = e.curve.closest(&p, e.t[0], e.t[1]);
             let apart = (e.curve.point(s) - p).norm();
             to_edge = to_edge.min(apart);
@@ -568,10 +724,24 @@ impl<'a> Env<'a> {
 
     /// Whether the body covers w at some instant: w is inside the sweep, not on its boundary.
     fn buried(&self, w: &P3) -> bool {
+        self.buried_under(w, None)
+    }
+
+    /// [`Env::buried`], by the scan of a point near w ([`Env::scan`]'s `under`).
+    fn buried_under(&self, w: &P3, under: Option<(&[f64], f64, f64)>) -> bool {
+        let t0 = web_time::Instant::now();
+        let v = self.buried_under_(w, under);
+        spent(7, t0);
+        v
+    }
+    fn buried_under_(&self, w: &P3, under: Option<(&[f64], f64, f64)>) -> bool {
+        COUNT[4].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let deep = -self.slack;
         let dt = 1.0 / SAMPLES as f64;
         let g = 0.5 * (5f64.sqrt() - 1.0);
-        self.dips(w, 4.0 * self.defl).into_iter().any(|(v, t)| {
+        let reach = 4.0 * self.defl;
+        let dips = self.dips_in(w, reach, &self.scan(w, reach, under));
+        dips.into_iter().any(|(v, t)| {
             if v < -4.0 * self.defl || self.outside(t, w) < deep {
                 return true;
             }
@@ -579,7 +749,7 @@ impl<'a> Env<'a> {
             let (mut a, mut z) = ((t - dt).max(0.0), (t + dt).min(1.0));
             let (mut c, mut d) = (z - g * (z - a), a + g * (z - a));
             let (mut fc, mut fd) = (self.outside(c, w), self.outside(d, w));
-            for _ in 0..24 {
+            for _ in 0..16 {
                 if fc.min(fd) < deep {
                     return true;
                 }
@@ -1443,6 +1613,54 @@ impl Net {
         moved.len()
     }
 
+    /// A corner without a maker given one sought from its neighbours' within `reach`, else a
+    /// neighbour's sheet's nearest point whatever covers it (a few corners of a mesh are
+    /// where no sheet is found: under an edge the mesh rounded off), over and again from the
+    /// corners that have one: how many are left without.
+    pub(crate) fn adopt(&mut self, env: &Env, reach: f64) -> usize {
+        use rayon::prelude::*;
+        for _ in 0..8 {
+            let mut around: std::collections::HashMap<usize, Vec<Maker>> = Default::default();
+            for t in &self.tris {
+                for k in 0..3 {
+                    let (a, z) = (t[k] as usize, t[(k + 1) % 3] as usize);
+                    for (i, j) in [(a, z), (z, a)] {
+                        if self.makers[i].is_none()
+                            && let Some(m) = self.makers[j]
+                        {
+                            around.entry(i).or_default().push(m);
+                        }
+                    }
+                }
+            }
+            if around.is_empty() {
+                break;
+            }
+            let found: Vec<(usize, Maker, P3)> = around
+                .par_iter()
+                .filter_map(|(&i, ms)| {
+                    let x = self.pts[i];
+                    env.maker_from(&x, reach, ms)
+                        .or_else(|| {
+                            ms.iter()
+                                .filter_map(|m| env.foot(m, &x))
+                                .filter(|f| (f.1 - x).norm() <= reach)
+                                .min_by(|p, q| (p.1 - x).norm().total_cmp(&(q.1 - x).norm()))
+                        })
+                        .map(|(m, w)| (i, m, w))
+                })
+                .collect();
+            if found.is_empty() {
+                break;
+            }
+            for (i, m, w) in found {
+                self.makers[i] = Some(m);
+                self.pts[i] = w;
+            }
+        }
+        self.makers.iter().filter(|m| m.is_none()).count()
+    }
+
     /// The regions of one sheet: each corner's (None for a corner without a maker), and how
     /// many there are.
     pub(crate) fn regions(&self, env: &Env) -> (Vec<Option<u32>>, usize) {
@@ -1842,10 +2060,28 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
         }
         return Err("probed".into());
     }
+    let clock = web_time::Instant::now();
+    let lap = |what: &str| {
+        if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+            eprintln!(
+                "  {what} by {:.1} s; dips, samples, minima, outside, buried; us in scan, dips, buried, candidates {:?}",
+                clock.elapsed().as_secs_f64(),
+                COUNT
+                    .iter()
+                    .map(|c| c.load(std::sync::atomic::Ordering::Relaxed))
+                    .collect::<Vec<_>>()
+            );
+        }
+    };
     let (pts, tris, h) =
         super::sweep_solid::meshed_triangles(b, &place).ok_or("the body's mesh doesn't close")?;
+    lap("meshed");
     let mut net = Net::new(&env, pts, tris, h);
+    lap("makers");
+    net.adopt(&env, 2.0 * h);
+    lap("adopted");
     net.refine(&env, fine * h, 14);
+    lap("refined");
     for _ in 0..3 {
         if net.absorb(&env, 4, 0.5 * fine * h) == 0 {
             break;
@@ -1904,6 +2140,7 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
             // sides about it halved further.
             let off: Vec<P3> = found.iter().filter(|f| !f.1).map(|f| f.0.0).collect();
             if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+                lap("junctions");
                 eprintln!(
                     "  round {round}: {} regions, {} junctions, {} not on their sheets, {} of them curves' ends",
                     n,
@@ -2151,6 +2388,7 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
             (kept, tangent)
         })
         .unzip();
+    lap("curves' points");
     let chord = |pts: &[At]| -> Vec<f64> {
         let mut params = vec![0.0];
         for w in pts.windows(2) {
