@@ -7960,6 +7960,79 @@ mod tests {
         assert_eq!(pick_face(&cache, &view, other).map(|(p, ..)| p), None);
     }
 
+    /// Issue 639: where a section view cuts a part away, a pick lands on what shows through
+    /// the cut behind it, not on the part that is no longer drawn.
+    #[test]
+    fn a_section_view_picks_what_shows_through_the_cut() {
+        let circle = cadrs_sketch::SketchOp::AddCircle {
+            center: cadrs_sketch::Vec2::new(0.0, 0.0),
+            radius: 10.0,
+            construction: false,
+        };
+        // A cylinder from Z 0 to 10, and a copy above it from Z 20 to 30.
+        let below = extruded(circle.clone(), &[10.0]).remove(0);
+        let mut above = below.clone();
+        above.id = PartId::new(FeatureId::new(), 0);
+        above.solid = cadrs_core::assembly::transform_solid(
+            &below.solid,
+            &cadrs_core::assembly::Pose::translation([0.0, 0.0, 20.0]),
+        )
+        .into();
+        let mut cache = PartCache {
+            parts: vec![below.clone(), above.clone()].into(),
+            ..Default::default()
+        };
+        let view = ViewState::standard(crate::camera::StandardView::Top);
+        let at = view.project(Vec3::new(3.0, -2.0, 0.0));
+        let picked = |c: &PartCache| pick_face(c, &view, at).map(|(p, _, t)| (p, t));
+        let (part, whole) = picked(&cache).expect("the upper cylinder is under the pointer");
+        assert_eq!(part, above.id);
+        // Everything above Z 15 cut away: the upper cylinder is gone, the lower one's top shows.
+        cache.section = Some(SectionPick {
+            cut: crate::section_view::Cut::single(Vec3::Z * 15.0, Vec3::Z),
+            excluded: vec![],
+            caps: vec![],
+        });
+        let (part, cut) = picked(&cache).expect("the lower cylinder shows through the cut");
+        assert_eq!(part, below.id);
+        assert!((cut - whole - 20.0).abs() < 1e-2, "{cut} after {whole}");
+        assert_eq!(
+            pick_opaque_face(&cache, &view, at, None).map(|(p, ..)| p),
+            Some(below.id)
+        );
+        // A sketch above the cut isn't drawn (`sketch_draw`), so its region isn't picked.
+        let mut sketch = cadrs_sketch::Sketch::new();
+        circle.apply(&mut sketch).unwrap();
+        let drawn = FeatureId::new();
+        cache.regions = vec![SketchRegions {
+            sketch: drawn,
+            frame: PlaneFrame {
+                origin: [0.0, 0.0, 40.0],
+                u: [1.0, 0.0, 0.0],
+                v: [0.0, 1.0, 0.0],
+            },
+            regions: cadrs_sketch::region::regions_shared(&sketch),
+        }];
+        let section = cache.section.take();
+        assert_eq!(pick_region(&cache, &view, at).map(|(s, ..)| s), Some(drawn));
+        cache.section = section;
+        assert_eq!(pick_region(&cache, &view, at), None);
+        // A cut through a part: the pointer over its cap picks nothing behind the cap.
+        cache.section = Some(SectionPick {
+            cut: crate::section_view::Cut::single(Vec3::Z * 25.0, Vec3::Z),
+            excluded: vec![],
+            caps: vec![[
+                Vec3::new(-50.0, -50.0, 25.0),
+                Vec3::new(50.0, -50.0, 25.0),
+                Vec3::new(0.0, 50.0, 25.0),
+            ]],
+        });
+        assert_eq!(picked(&cache), None);
+        // A part the section leaves whole is picked as ever.
+        cache.section.as_mut().unwrap().excluded = vec![above.id];
+        assert_eq!(picked(&cache).map(|(p, _)| p), Some(above.id));
+    }
+
     /// What a rotate drag turns about (`crate::viewport::part_point`): the point on the part
     /// under the pointer, in orthographic and perspective; nothing beside the part.
     #[test]
