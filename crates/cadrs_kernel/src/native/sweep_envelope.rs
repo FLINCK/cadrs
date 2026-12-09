@@ -514,9 +514,40 @@ impl<'a> Env<'a> {
             return d;
         }
         let face = face as usize;
-        let surf = &self.b.faces[face].surf;
-        let (u, v) = surf.project(&p, None);
-        (p - surf.eval(u, v)).dot(&self.out(face, P2::new(u, v)))
+        // (The mesh's nearest face is not always the body's near an edge: of that face and
+        // those across its edges that pass here, the nearest whose foot is within it.)
+        let at = |face: usize| {
+            let surf = &self.b.faces[face].surf;
+            let (u, v) = surf.project(&p, None);
+            let within =
+                super::uvdomain::FaceDomain::new(surf, &self.polys[face]).contains(u, v, false);
+            (
+                within,
+                (p - surf.eval(u, v)).dot(&self.out(face, P2::new(u, v))),
+            )
+        };
+        let own = at(face);
+        if own.0 && own.1.abs() > 4.0 * self.defl {
+            return own.1;
+        }
+        let mut best = own.0.then_some(own.1);
+        for c in self.b.faces[face].loops.iter().flatten() {
+            let e = &self.b.edges[c.edge];
+            if e.degenerate {
+                continue;
+            }
+            let s = e.curve.closest(&p, e.t[0], e.t[1]);
+            if (e.curve.point(s) - p).norm() > 8.0 * self.defl {
+                continue;
+            }
+            for &other in self.edge_faces[c.edge].iter().filter(|&&f| f != face) {
+                let (within, dist) = at(other);
+                if within && best.is_none_or(|b: f64| dist.abs() < b.abs()) {
+                    best = Some(dist);
+                }
+            }
+        }
+        best.unwrap_or(if own.1.abs() < d.abs() { own.1 } else { d })
     }
 
     /// Whether the body covers w at some instant: w is inside the sweep, not on its boundary.
