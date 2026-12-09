@@ -1763,13 +1763,12 @@ fn equal_cylinders_crossing(
 /// θ, exact at every θ (the generator's meeting with the second is a quadratic in s). Fitted by
 /// θ as cubics through exact points, halved until within a tenth of the point tolerance. None
 /// where some generator misses the second or touches it (the loops join: the numeric engine's),
-/// equal cylinders a hair off meeting (their loops a hair apart where they nearly touch).
+/// equal cylinders a hair off meeting (their loops a hair apart where they nearly touch). Unequal
+/// cylinders touching at one generator: the two loops from the touching point round to it.
 fn cylinder_loops(f1: &Frame, r1: f64, f2: &Frame, r2: f64) -> Option<Vec<IntCurve>> {
-    // (Equal radii only, the pair whose loops nearly meet at two points at once: a fillet's
-    // cylinder crossing a smaller round near touching it is the numeric engine's, quicker by far.)
-    if (r1 - r2).abs() > tol::REL_POINT * (r1 + r2) {
-        return None;
-    }
+    // (Unequal radii only where they touch: a fillet's cylinder crossing a smaller round near
+    // touching it is the numeric engine's, quicker by far.)
+    let equal = (r1 - r2).abs() <= tol::REL_POINT * (r1 + r2);
     let (z1, z2) = (f1.z.normalize(), f2.z.normalize());
     let (x1, y1) = (f1.x.normalize(), z1.cross(&f1.x.normalize()));
     let perp = |v: V3| v - z2 * v.dot(&z2);
@@ -1829,6 +1828,75 @@ fn cylinder_loops(f1: &Frame, r1: f64, f2: &Frame, r2: f64) -> Option<Vec<IntCur
         })
     };
     let room = tol::REL_FINE * a * r2 * r2;
+    if !equal {
+        // Touching at one generator θ₀ with every other meeting the second twice (a tube inside
+        // the round it rolls in, their axes askew): the discriminant has a double root there, so
+        // s± cross, and each is a loop from the touching point round to it again.
+        let i0 = (0..N).min_by(|&i, &j| discs[i].total_cmp(&discs[j]))?;
+        let apart = |i: usize| (i + N - i0) % N > 1 && (i0 + N - i) % N > 1;
+        if (0..N).any(|i| apart(i) && discs[i] <= room) {
+            return None;
+        }
+        // (Golden section on the discriminant between the samples either side of its least.)
+        let step = TAU / N as f64;
+        let (mut lo, mut hi) = ((i0 as f64 - 1.0) * step, (i0 as f64 + 1.0) * step);
+        let g = 0.5 * (5.0f64.sqrt() - 1.0);
+        for _ in 0..80 {
+            let (x1, x2) = (hi - g * (hi - lo), lo + g * (hi - lo));
+            if quad(x1).1 < quad(x2).1 {
+                hi = x2;
+            } else {
+                lo = x1;
+            }
+        }
+        let t0 = 0.5 * (lo + hi);
+        if quad(t0).1.abs() > room {
+            return None;
+        }
+        // (As close as a traced curve is refined: a tenth of the point tolerance showed in a volume.)
+        let close = FIT_REL * (r1 + r2);
+        let mut out = Vec::new();
+        for sign in [1.0, -1.0] {
+            let at = |t: f64| {
+                let d = if t <= t0 || t >= t0 + TAU {
+                    0.0
+                } else {
+                    quad(t).1.max(0.0)
+                };
+                point(t, sign * d.sqrt())
+            };
+            let mut ts: Vec<f64> = (0..=64).map(|i| t0 + TAU * i as f64 / 64.0).collect();
+            let mut fit = None;
+            for _ in 0..14 {
+                let pts: Vec<P3> = ts.iter().map(|&t| at(t)).collect();
+                let c = NurbsCurve::interpolate(&pts, &ts, 3, None, None);
+                let mut next = Vec::with_capacity(ts.len() * 2);
+                let mut fine = true;
+                for w in ts.windows(2) {
+                    next.push(w[0]);
+                    let tm = 0.5 * (w[0] + w[1]);
+                    if (c.point(tm) - at(tm)).norm() > close {
+                        next.push(tm);
+                        fine = false;
+                    }
+                }
+                next.push(t0 + TAU);
+                fit = Some(c);
+                if fine {
+                    break;
+                }
+                ts = next;
+            }
+            out.push(IntCurve {
+                c: Curve::Nurbs(std::sync::Arc::new(fit?)),
+                t0,
+                t1: t0 + TAU,
+                closed: true,
+                pcs: None,
+            });
+        }
+        return Some(out);
+    }
     // Only near touching: where some generator comes within a hair of touching the second
     // cylinder (the loops nearly meet there, two equal cylinders a hair off crossing), which the
     // numeric engine follows badly; elsewhere it is faster and as good.

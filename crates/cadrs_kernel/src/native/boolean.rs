@@ -1573,7 +1573,14 @@ fn boolean_bodies_counted(a: &Body, b: &Body, op: BoolOp, opts: BoolOptions) -> 
     // boolean runs at an ordinary size and its result is scaled back exactly.
     // (The inputs' boxes, asked for by every stage below, made once.)
     let _boxes = super::topo::keep_boxes(&[a, b]);
-    let size = a.bbox().diagonal().max(b.bbox().diagonal());
+    let (sa, sb) = (a.bbox().diagonal(), b.bbox().diagonal());
+    // (No larger than the result can be: a part scaled down with the half-space's box that cuts
+    // it, a hundred times its size, came back 32 times as loose.)
+    let size = match op {
+        BoolOp::Subtract if sa > 0.0 => sa.max(sb.min(LARGE_MODEL)),
+        BoolOp::Intersect if sa.min(sb) > 0.0 => sa.min(sb).max(sa.max(sb).min(LARGE_MODEL)),
+        _ => sa.max(sb),
+    };
     if size > 0.0 && (size < SMALL_MODEL || size > LARGE_MODEL) && size.is_finite() {
         let k = (WORKING_SIZE / size).log2().floor().exp2();
         let grow = Affine {
@@ -1973,7 +1980,7 @@ fn ladder(a: &Body, b: &Body, op: BoolOp, mut opts: BoolOptions) -> Result<BoolO
         2
     };
     // A ring whose start and end caps touch (a blend swept all the way round): closed up, and
-    // run again at each tolerance.
+    // run again (at the first tolerance: no run at a larger one was seen to mend one).
     let (ga, gb) = (
         glue_touching_caps(a, opts.tol.point),
         glue_touching_caps(b, opts.tol.point),
@@ -1983,30 +1990,19 @@ fn ladder(a: &Body, b: &Body, op: BoolOp, mut opts: BoolOptions) -> Result<BoolO
             ga.as_ref().map_or(a, |g| &g.0),
             gb.as_ref().map_or(b, |g| &g.0),
         );
-        let retries = opts
-            .tol
-            .retries
-            .into_iter()
-            .take(rungs)
-            .filter(|_| !super::env_flag!("CADRS_DEBUG_NO_RETRY"));
-        for t in std::iter::once(opts.tol.point).chain(retries) {
-            if let Some((mut r, clean)) = retried(run(a2, b2, Mode::Bool(op), at(t))) {
-                if t > opts.tol.point {
-                    cover_absorbed_faces(&mut r, a2, b2, t);
-                }
-                // Back to the inputs' face numbers.
-                for srcs in &mut r.from {
-                    for (o, f) in srcs.iter_mut() {
-                        if let Some((_, keep)) = if *o == 0 { &ga } else { &gb } {
-                            *f = keep[*f];
-                        }
+        if let Some((mut r, clean)) = retried(run(a2, b2, Mode::Bool(op), at(opts.tol.point))) {
+            // Back to the inputs' face numbers.
+            for srcs in &mut r.from {
+                for (o, f) in srcs.iter_mut() {
+                    if let Some((_, keep)) = if *o == 0 { &ga } else { &gb } {
+                        *f = keep[*f];
                     }
                 }
-                if clean {
-                    return Ok(r);
-                }
-                refused.get_or_insert(r);
             }
+            if clean {
+                return Ok(r);
+            }
+            refused.get_or_insert(r);
         }
     }
     for t in opts

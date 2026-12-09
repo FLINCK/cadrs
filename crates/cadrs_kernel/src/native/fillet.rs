@@ -8533,8 +8533,8 @@ fn quick_pcurve(s: &Surface, c: &Curve, t0: f64, t1: f64) -> Option<Curve> {
         return None;
     }
     // Two samples a span, else (the interpolation off near an end, where a cubic's end
-    // conditions bend it) four.
-    [2, 4]
+    // conditions bend it, or a circle's angle against a rational surface's parameter) more.
+    [2, 4, 8]
         .into_iter()
         .find_map(|k| quick_fit(s, c, t0, t1, &pieces, k))
 }
@@ -8579,10 +8579,11 @@ fn quick_fit(s: &Surface, c: &Curve, t0: f64, t1: f64, pieces: &[f64], k: usize)
 }
 
 /// Whether a p-curve whose image misses its curve by `gap` at most is kept, the curve lying
-/// `off` off the surface itself and `size` from the origin: as close as the curve allows, to the
-/// merge level of the size. One rule for fitted and given p-curves.
+/// `off` off the surface itself and `size` from the origin: as close as the curve allows, to
+/// what exact geometry keeps (a fit kept at the merge level left its edge looser than a merge).
+/// One rule for fitted and given p-curves.
 fn pcurve_close_enough(gap: f64, off: f64, size: f64) -> bool {
-    gap <= 1.5 * off + tol::REL_POINT * (1.0 + size)
+    gap <= 1.5 * off + tol::CONFUSION.max(tol::REL_FINE * size)
 }
 
 /// A p-curve the strip gives for curve `c` on [t0, t1] on `s`, brought into the face's chart
@@ -11293,10 +11294,15 @@ fn common_edge(b: &Body, a: usize, c: usize) -> Option<usize> {
 /// moved onto both surfaces, refined as a boolean's curves are. `None` where a point can't be
 /// put on both (the surfaces tangent there).
 fn strip_cut(s: &Surface, g: &Face, xs: &[P3]) -> Option<(Curve, f64, f64)> {
+    surfaces_cut(s, &g.surf, xs)
+}
+
+/// [`strip_cut`] for any two surfaces.
+fn surfaces_cut(s: &Surface, g: &Surface, xs: &[P3]) -> Option<(Curve, f64, f64)> {
     use super::ssi_numeric::{Pt, refine_at};
     let last = xs.len().checked_sub(1).filter(|&l| l > 0)?;
     let size = xs.iter().fold(0.0f64, |m, p| m.max(p.coords.abs().max()));
-    if let Some((c, c0, c1)) = exact_end_curve(s, &g.surf, &xs[0], &xs[last], &xs[last / 2]) {
+    if let Some((c, c0, c1)) = exact_end_curve(s, g, &xs[0], &xs[last], &xs[last / 2]) {
         let tol = tol::REL_POINT * (1.0 + size);
         let on = |x: &P3| (c.point(c.closest(x, c0.min(c1), c0.max(c1))) - x).norm() <= tol;
         if xs.iter().all(on) {
@@ -11307,26 +11313,26 @@ fn strip_cut(s: &Surface, g: &Face, xs: &[P3]) -> Option<(Curve, f64, f64)> {
     let mut pts: Vec<Pt> = xs
         .iter()
         .map(|p| {
-            let (a, b) = (s.project(p, hint[0]), g.surf.project(p, hint[1]));
+            let (a, b) = (s.project(p, hint[0]), g.project(p, hint[1]));
             hint = [Some(a), Some(b)];
             Pt { p: *p, a, b }
         })
         .collect();
     for i in 1..last {
         let q = pts[i];
-        pts[i] = refine_at(s, &g.surf, &q, &pts[i + 1], &q.p, 0.0)
+        pts[i] = refine_at(s, g, &q, &pts[i + 1], &q.p, 0.0)
             .filter(|x| (x.p - q.p).norm() < 0.5 * (pts[i + 1].p - q.p).norm())?;
     }
     // The cut's direction at an end, square to both surfaces' normals, the way to the next point.
     let lead = |i: usize, next: usize| -> Option<V3> {
         let d = s
             .normal(pts[i].a.0, pts[i].a.1)
-            .cross(&g.surf.normal(pts[i].b.0, pts[i].b.1));
+            .cross(&g.normal(pts[i].b.0, pts[i].b.1));
         let d = d.try_normalize(tol::ANGULAR_POINT)?;
         Some(d * d.dot(&(pts[next].p - pts[i].p)).signum())
     };
     let leads = [lead(0, 1), lead(last, last - 1).map(|d| -d)];
-    let ic = super::ssi::fit_curve_led(s, &g.surf, pts, false, &[], leads);
+    let ic = super::ssi::fit_curve_led(s, g, pts, false, &[], leads);
     let ends = (ic.c.point(ic.t0) - xs[0])
         .norm()
         .max((ic.c.point(ic.t1) - xs[last]).norm());
@@ -14289,7 +14295,8 @@ fn trim(
                             None => {
                                 let ca = (ma.w == 0.0).then_some(ma.ball.c);
                                 let cz = (mz.w == 1.0).then_some(mz.ball.c);
-                                let (c, c0, c1) = fit_cut(&xs, Some(&b.faces[*g]), [ca, cz]);
+                                let (c, c0, c1) = strip_cut(&st.surf, &b.faces[*g], &xs)
+                                    .unwrap_or_else(|| fit_cut(&xs, Some(&b.faces[*g]), [ca, cz]));
                                 add_edge(&mut nb, c, c0, c1, *va, *vz)
                             }
                         };
@@ -14470,8 +14477,14 @@ fn trim(
                                         })
                                         .then_some((c, c0, c1))
                                 });
-                            let (c, c0, c1) =
-                                exact.unwrap_or_else(|| fit_cut(&xs, None, [None, None]));
+                            // (Else the two strips' own curve, as close as a boolean's.)
+                            let (c, c0, c1) = exact
+                                .or_else(|| {
+                                    let o =
+                                        other.and_then(|i2| pre.get(i2)?.as_ref()?.as_ref().ok());
+                                    surfaces_cut(&st.surf, &o?.3.surf, &xs)
+                                })
+                                .unwrap_or_else(|| fit_cut(&xs, None, [None, None]));
                             let x = add_edge(&mut nb, c, c0, c1, ps, qv);
                             out.section_edges.insert(key, x);
                             x
@@ -14497,8 +14510,10 @@ fn trim(
                             let last = xs.len() - 1;
                             xs[0] = nb.verts[qv].p;
                             xs[last] = nb.verts[rv[j][ko]].p;
-                            let (c, c0, c1) =
-                                fit_cut(&xs, Some(&b.faces[exit.into]), [None, Some(exit.ball.c)]);
+                            let into = &b.faces[exit.into];
+                            let (c, c0, c1) = strip_cut(&st.surf, into, &xs).unwrap_or_else(|| {
+                                fit_cut(&xs, Some(into), [None, Some(exit.ball.c)])
+                            });
                             let ee = add_edge(&mut nb, c, c0, c1, qv, rv[j][ko]);
                             if !inside_face(b, exit.into, &nb.edges[ee]) {
                                 return Err(unsupported("a mitre's end outside the face beyond"));
@@ -14610,7 +14625,9 @@ fn trim(
                             } else {
                                 [Some(balls[0].c), Some(balls[1].c)]
                             };
-                            let (c, c0, c1) = fit_cut(&xs, Some(&square_plane(&vp, n)), centres);
+                            let square = square_plane(&vp, n);
+                            let (c, c0, c1) = strip_cut(&st.surf, &square, &xs)
+                                .unwrap_or_else(|| fit_cut(&xs, Some(&square), centres));
                             add_edge(&mut nb, c, c0, c1, rv[j][0], rv[j][1])
                         }
                     };
@@ -14723,7 +14740,8 @@ fn trim(
                     }
                     let mut cap_edges = Vec::new();
                     for (xs, cs, [v0, v1]) in pieces {
-                        let (c, c0, c1) = fit_cut(&xs, Some(&cap), cs);
+                        let (c, c0, c1) = strip_cut(&st.surf, &cap, &xs)
+                            .unwrap_or_else(|| fit_cut(&xs, Some(&cap), cs));
                         let e = add_edge(&mut nb, c, c0, c1, v0, v1);
                         across.push(e);
                         cap_edges.push(e);
@@ -17405,7 +17423,7 @@ mod tests {
     use super::*;
 
     /// A p-curve the strip gives is kept on the same terms as a fitted one: one missing its
-    /// curve by more than the merge level of the size goes (to be fitted instead).
+    /// curve by more than exact geometry does goes (to be fitted instead).
     #[test]
     fn given_pcurves_are_kept_as_fitted_ones_are() {
         let s = Surface::Plane { f: Frame::world() };
@@ -17414,7 +17432,8 @@ mod tests {
             o: P3::new(0.0, v, 0.0),
             d: V3::x(),
         };
-        assert!(given_pcurve(&s, &c, 0.0, l, off_by(1e-6), None).is_some());
+        assert!(given_pcurve(&s, &c, 0.0, l, off_by(0.5 * tol::CONFUSION), None).is_some());
+        assert!(given_pcurve(&s, &c, 0.0, l, off_by(tol::point()), None).is_none());
         assert!(given_pcurve(&s, &c, 0.0, l, off_by(5e-5), None).is_none());
     }
     use crate::Kernel;

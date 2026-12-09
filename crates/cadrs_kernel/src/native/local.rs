@@ -158,8 +158,8 @@ fn tangent_lines(b: &Body, surfs: &[Surface], ef: &super::topo::EdgeFaces) -> Ve
             if na.dot(&nb) < 1.0 - tol::ANGULAR {
                 break;
             }
-            // Along the normal onto the first new surface.
-            moved.push(q + na * along_onto(&surfs[fs[0]], &q, &na, len));
+            // Along the normal onto the new surfaces.
+            moved.push(q + na * along_onto_both(&surfs[fs[0]], &surfs[fs[1]], &q, &na, len));
         }
         if moved.len() != 3 {
             continue;
@@ -1316,8 +1316,24 @@ pub(crate) fn replace_surfaces_checked(
                 .copied()
                 .find(|&e| !b.edges[e].degenerate && ef[e].len() == 2 && ef[e][0] == ef[e][1])?;
             let f = ef[e][0];
-            let (u, _) = b.faces[f].surf.project(&b.verts[v].p, None);
-            let iso = surfs[f].iso_u(u)?;
+            let old = &b.faces[f].surf;
+            let (u, w) = old.project(&b.verts[v].p, None);
+            // (A torus's other seam runs round u, at one v: the iso line across it.)
+            let ed = &b.edges[e];
+            let (ua, va) = old.project(&ed.point(ed.t[0]), None);
+            let (ub, vb) = old.project(&ed.point(ed.mid_t()), None);
+            let turn = |d: f64| {
+                let d = d.rem_euclid(TAU);
+                d.min(TAU - d)
+            };
+            let round_u = !matches!(old, Surface::Nurbs(_))
+                && surfs[f].v_periodic()
+                && turn(ua - ub) > turn(va - vb);
+            let iso = if round_u {
+                surfs[f].iso_v(w)?
+            } else {
+                surfs[f].iso_u(u)?
+            };
             let others: Vec<&Surface> = vf[v]
                 .iter()
                 .filter(|&&g| g != f)
@@ -2446,6 +2462,20 @@ fn along_onto(s: &Surface, q: &P3, n: &V3, len: f64) -> f64 {
         }
     }
     x
+}
+
+/// [`along_onto`] either of two surfaces tangent along the point's edge, the shorter way that
+/// lands on both: a torus moved past its own axis has two sheets along a normal, and Newton
+/// from the old point may reach the one its neighbour did not move to.
+fn along_onto_both(a: &Surface, b: &Surface, q: &P3, n: &V3, len: f64) -> f64 {
+    let on = tol::REL * (1.0 + len);
+    let (sa, sb) = (along_onto(a, q, n, len), along_onto(b, q, n, len));
+    let both = |s: f64| a.distance(&(q + n * s)).max(b.distance(&(q + n * s))) < on;
+    match (both(sa), both(sb)) {
+        (true, true) if sb.abs() < sa.abs() => sb,
+        (false, true) => sb,
+        _ => sa,
+    }
 }
 
 /// `b` moved to `surfs` with one corner of four faces come apart: the first vertex four faces

@@ -149,8 +149,14 @@ fn run(what: &str, case: impl Fn(&mut Rng) -> Option<String>) {
         .filter_map(|i| {
             let mut r = Rng::new(seed ^ (i as u64).wrapping_mul(0x9e37_79b9));
             let began = std::time::Instant::now();
+            if std::env::var_os("CADRS_PROC_TRACE").is_some() {
+                eprintln!("trace: case {i}");
+            }
             let why = case(&mut r);
             let took = began.elapsed().as_secs_f64();
+            if std::env::var_os("CADRS_PROC_TRACE").is_some() {
+                eprintln!("trace: took {took:.2}");
+            }
             if took > slow {
                 eprintln!("{what}, seed {seed}: case {i} took {took:.1} s");
             }
@@ -1957,6 +1963,15 @@ fn history(
             Ok(made)
                 if made.bodies.len() == 1 && meta_common::invalid(k, &made.bodies).is_none() =>
             {
+                // (`CADRS_PROC_TRACE=1`: each feature's loosest entity before and after it.)
+                if std::env::var_os("CADRS_PROC_TRACE").is_some() {
+                    let (was, is) = (
+                        k.max_tolerance(body).unwrap(),
+                        k.max_tolerance(made.bodies[0]).unwrap(),
+                    );
+                    let loosened = is > 10.0 * was && is > cadrs_kernel::native::tol::point();
+                    eprintln!("trace: step {at} {what} {was:e} -> {is:e} loosened={loosened}");
+                }
                 body = made.bodies[0];
             }
             Ok(made) => {
@@ -3399,4 +3414,314 @@ fn a_mitre_ending_a_hair_short_of_the_third_edge_ends_on_its_rail() {
     assert!(measured(&k, &[body]).0 < before.0);
     exact(&k, body);
     sound(&mut k, body);
+}
+
+/// A prism with an upright edge rounded, then the bottom edges beside it by a smaller radius
+/// (seed 101, case 315 of 400): the rounds' cylinders meet in a quartic.
+#[test]
+fn a_round_ending_on_a_wider_round_meets_it_in_a_curve_as_close_as_a_merge() {
+    let mut k = NativeKernel::new();
+    let p = [
+        Point2::new(-6.18148820246526, 2.0901742558034666),
+        Point2::new(-5.961927251024747, -2.866120889690479),
+        Point2::new(1.9930243104715961, -7.331813751297479),
+        Point2::new(6.316963992759839, 1.3879701308008234),
+        Point2::new(-0.6564101293093987, 7.672255826394521),
+    ];
+    let body = prism(&mut k, &p, 6.305538169300487);
+    let body = k
+        .fillet(body, &[EdgeId(1)], 0.24901639880107224)
+        .unwrap()
+        .bodies[0];
+    let body = k
+        .fillet(
+            body,
+            &[EdgeId(14), EdgeId(7), EdgeId(0)],
+            0.19720587877858597,
+        )
+        .unwrap()
+        .bodies[0];
+    exact(&k, body);
+    sound(&mut k, body);
+}
+
+/// A rounded outline's top rim rounded wider than its corners (case 122 of 400): a rim's circle
+/// lies on the corner's patch off its parameter, and a p-curve fitted in two spans was taken
+/// 1.2e-6 mm off it.
+#[test]
+fn a_rim_round_s_circles_on_its_corner_patches_have_p_curves_as_close_as_a_merge() {
+    let mut k = NativeKernel::new();
+    let p = [
+        Point2::new(-4.630024443526905, 2.292485427839061),
+        Point2::new(-5.2117431598288935, -1.7227629304265695),
+        Point2::new(0.46364985393276953, -3.7060980603604956),
+        Point2::new(5.342866293233866, -1.5540044873545633),
+        Point2::new(3.205717201229284, 3.1168667992567873),
+    ];
+    let body = k
+        .extrude(
+            &Profile::new(Plane::top(), vec![rounded(&p, 0.3756531983571102)]),
+            Extent::Blind(6.515256635850675),
+        )
+        .unwrap()
+        .bodies[0];
+    let body = k
+        .fillet(
+            body,
+            &[EdgeId(12), EdgeId(4), EdgeId(15)],
+            0.537236504294544,
+        )
+        .unwrap()
+        .bodies[0];
+    exact(&k, body);
+    sound(&mut k, body);
+}
+
+/// A drilled prism with three edges by the hole's mouth rounded (case 214 of 400): a round's
+/// cylinder leaving through a face is cut by it in an ellipse, which was a cubic through points.
+#[test]
+fn a_round_leaving_through_a_face_is_cut_by_it_exactly() {
+    let mut k = NativeKernel::new();
+    let p = [
+        Point2::new(4.371996306738378, 2.485026653259502),
+        Point2::new(0.11666659393946466, 5.785158525685493),
+        Point2::new(-3.486051028518233, 4.015338974176132),
+        Point2::new(-4.698264819041339, -1.3952811087887655),
+        Point2::new(-1.7343111441656853, -5.402746222806293),
+        Point2::new(0.6860859017329729, -5.728430265985586),
+        Point2::new(4.587405216929133, -1.8487045408176745),
+        Point2::new(4.829128435865089, 0.40656486762152655),
+    ];
+    let body = prism(&mut k, &p, 5.454896733316504);
+    let body = drilled(
+        &mut k,
+        body,
+        [
+            -14.723012784557604,
+            -22.395966174324755,
+            -11.798170667110032,
+        ],
+        [0.4991368707120901, 0.7186271924471275, 0.4841873011256095],
+        0.5926840855853951,
+    );
+    let body = k
+        .fillet(
+            body,
+            &[EdgeId(25), EdgeId(23), EdgeId(28)],
+            0.3311579509843995,
+        )
+        .unwrap()
+        .bodies[0];
+    exact(&k, body);
+    sound(&mut k, body);
+}
+
+/// A rounded outline with its top rim rounded, grown sharp (case 73 of 400): the circle between
+/// a corner's torus and the rim's round moves with them, and was met again as a fitted curve
+/// where the grown torus reaches past its axis.
+#[test]
+fn a_rounded_rim_grown_sharp_keeps_the_circles_between_its_rounds() {
+    let mut k = NativeKernel::new();
+    let p = [
+        Point2::new(4.024187841265084, -3.9105675913255435),
+        Point2::new(3.2832253232743938, 4.725728280195279),
+        Point2::new(0.10646711914617148, 6.027718180613771),
+        Point2::new(-5.1511454034865585, 1.359476144207024),
+        Point2::new(-3.0842477354745075, -4.896921838909915),
+    ];
+    let body = k
+        .extrude(
+            &Profile::new(Plane::top(), vec![rounded(&p, 0.3367942482594081)]),
+            Extent::Blind(5.352549161658299),
+        )
+        .unwrap()
+        .bodies[0];
+    let body = k
+        .fillet(body, &[EdgeId(27)], 0.2715113043162751)
+        .unwrap()
+        .bodies[0];
+    let body = grown_by(&mut k, body, 0.3767727916881951, true);
+    exact(&k, body);
+    sound(&mut k, body);
+}
+
+/// The same with a hole, grown by more than the corners' radius (case 348 of 400): along a
+/// normal the grown torus and the round share two points, and the farther was taken.
+#[test]
+fn a_rounded_rim_grown_sharp_past_its_corners_keeps_the_circles_between_its_rounds() {
+    let mut k = NativeKernel::new();
+    let p = [
+        Point2::new(6.868555289651191, -1.0283354001935312),
+        Point2::new(1.0439943753392842, 7.709609908236109),
+        Point2::new(-2.216156695577792, 7.388999566724112),
+        Point2::new(-5.293616548339538, -5.032052462347665),
+        Point2::new(-3.1015301124534704, -6.9737584136195805),
+    ];
+    let body = k
+        .extrude(
+            &Profile::new(Plane::top(), vec![rounded(&p, 0.6137926958553976)]),
+            Extent::Blind(8.766337163489126),
+        )
+        .unwrap()
+        .bodies[0];
+    let body = k
+        .fillet(body, &[EdgeId(9), EdgeId(23)], 0.2496884005787554)
+        .unwrap()
+        .bodies[0];
+    let body = drilled(
+        &mut k,
+        body,
+        [8.748920689709907, 13.546329314416855, -19.68605577656384],
+        [-0.30540017954411686, -0.512867858322625, 0.8023074786102802],
+        1.3310884147113549,
+    );
+    let body = grown_by(&mut k, body, 0.30438067823287107, true);
+    exact(&k, body);
+    sound(&mut k, body);
+}
+
+/// A rounded outline joined by a torus, grown sharp (seed 303, case 231 of 400): the torus's
+/// seam round its tube ended on a vertex put on its other seam's line, 0.8 mm off.
+#[test]
+fn a_torus_boss_grown_sharp_keeps_its_seam_s_ends_on_it() {
+    let mut k = NativeKernel::new();
+    let p = [
+        Point2::new(-3.169674977695488, 4.6856549580602165),
+        Point2::new(-4.466568010893269, -2.8624631699978695),
+        Point2::new(-1.4636675880011862, -5.73928667267675),
+        Point2::new(4.873910543307954, -1.7048793339899877),
+        Point2::new(2.1854098845776617, 5.411067671308298),
+    ];
+    let body = k
+        .extrude(
+            &Profile::new(Plane::top(), vec![rounded(&p, 0.32020532100224725)]),
+            Extent::Blind(9.649482242440456),
+        )
+        .unwrap()
+        .bodies[0];
+    let boss = placed_as(
+        &mut k,
+        Primitive::torus(
+            Point3::origin(),
+            Vector3::z(),
+            3.4390755791778007,
+            1.0681790237463509,
+        ),
+        [
+            [
+                -0.43627909303593126,
+                -0.48801563330174613,
+                0.7559770463663835,
+            ],
+            [
+                -0.7946676812781134,
+                -0.18513969071150344,
+                -0.5781233183805303,
+            ],
+            [
+                0.42209457389524974,
+                -0.8529736435414315,
+                -0.3070376753948008,
+            ],
+        ],
+        [-0.4483395324644244, 1.4113618991699353, -0.6766281716462885],
+    );
+    let body = k.boolean(BoolOp::Union, body, &[boss]).unwrap().bodies[0];
+    let body = grown_by(&mut k, body, 0.23063581117339482, true);
+    exact(&k, body);
+    sound(&mut k, body);
+}
+
+/// A chamfered, drilled prism shelled (seed 101, case 8 of 400): the cavity's faces are cut by
+/// half-spaces' boxes a hundred times the part, and the cuts ran scaled down with them.
+#[test]
+fn a_small_part_shelled_is_as_exact_as_it_was() {
+    let mut k = NativeKernel::new();
+    let p = [
+        Point2::new(2.7138754995733856, -3.0134755088246683),
+        Point2::new(3.790173413412857, 1.5748953299673387),
+        Point2::new(1.0314233735961436, 3.875908018213163),
+        Point2::new(-2.0009369775310635, 3.500078498777319),
+        Point2::new(-4.09830886516309, -0.4339495546464354),
+        Point2::new(-0.570694262688419, -3.9646783408440953),
+    ];
+    let body = prism(&mut k, &p, 5.069479955251631);
+    let body = k
+        .chamfer(
+            body,
+            &[EdgeId(0)],
+            ChamferSpec::EqualDistance(0.23170267217216078),
+        )
+        .unwrap()
+        .bodies[0];
+    let body = drilled(
+        &mut k,
+        body,
+        [-9.692086171623028, 20.800009880388796, -18.350309060101644],
+        [0.3484591614530594, -0.6276351719937013, 0.696168301257582],
+        1.5731013816296302,
+    );
+    let body = k
+        .shell(body, &[FaceId(4)], 0.28106650056151294)
+        .unwrap()
+        .bodies[0];
+    exact(&k, body);
+    sound(&mut k, body);
+}
+
+/// A tube inside a wider round, their axes askew, touching at one point (case 1 of 400, a
+/// grown round's edge tube): the two curves cross there, and the march through the crossing
+/// left curves of thousands of poles.
+#[test]
+fn cylinders_touching_at_a_point_meet_in_two_loops_from_it() {
+    use cadrs_kernel::native::curve::Curve;
+    use cadrs_kernel::native::math::{Bbox, Frame};
+    use cadrs_kernel::native::surface::Surface;
+    let tube = Surface::Cylinder {
+        f: Frame {
+            o: Point3::new(0.004391045437224461, 8.78561668583517, -3.6527952946181372),
+            x: Vector3::new(
+                0.31060644099054296,
+                -std::f64::consts::FRAC_1_SQRT_2,
+                0.6352351051502022,
+            ),
+            y: Vector3::new(
+                0.31060644099054296,
+                std::f64::consts::FRAC_1_SQRT_2,
+                0.6352351051502022,
+            ),
+            z: Vector3::new(-0.8983581009989151, 0.0, 0.43926384140926433),
+        },
+        r: 0.3296384549256922,
+    };
+    let round = Surface::Cylinder {
+        f: Frame {
+            o: Point3::new(2.1088181143513958, 8.380418752323243, -3.5776239681102666),
+            x: Vector3::new(0.0, 1.0, 0.0),
+            y: Vector3::new(0.035697799032054445, 0.0, -0.9993626304521633),
+            z: Vector3::new(-0.9993626304521633, 0.0, -0.035697799032054445),
+        },
+        r: 0.7348363884376189,
+    };
+    let mut bb = Bbox::empty();
+    bb.add(&Point3::new(-1.0, 8.0, -4.7));
+    bb.add(&Point3::new(1.0, 10.0, -2.7));
+    let curves = cadrs_kernel::native::ssi::surface_surface(
+        &tube,
+        ((0.0, TAU), (-1.5, 1.5)),
+        &round,
+        ((0.0, TAU), (0.5, 3.5)),
+        &bb,
+    );
+    assert!(!curves.is_empty());
+    for c in &curves {
+        if let Curve::Nurbs(n) = &c.c {
+            assert!(n.cps.len() < 1000, "{} poles", n.cps.len());
+        }
+        for i in 0..=200 {
+            let p = c.c.point(c.t0 + (c.t1 - c.t0) * i as f64 / 200.0);
+            let off = tube.distance(&p).max(round.distance(&p));
+            assert!(off <= cadrs_kernel::native::tol::CONFUSION, "{off:e} off");
+        }
+    }
 }
