@@ -3827,6 +3827,7 @@ fn make_native_unchecked(
             kind,
             curves: seeds.clone(),
             points: Vec::new(),
+            expressions: Vec::new(),
         },
     })?;
     let g = sketch_of(s, el, id)?;
