@@ -339,6 +339,24 @@ pub(crate) fn target_label(world: &World, el: &Element, target: &ParamTarget) ->
     target.label(el.features(), &settings, &name)
 }
 
+/// The headings of an input's columns: a target's own label, and an instance's input by its
+/// instance ("Spindle <1> · Power").
+pub(crate) fn column_labels(world: &World, element: ElementId, input: &ConfigInput) -> Vec<String> {
+    let doc = &world.resource::<ActiveDocument>().doc;
+    let Some(el) = doc.element(element) else {
+        return Vec::new();
+    };
+    let none = |_: cadrs_core::PartId| String::new();
+    input
+        .params
+        .iter()
+        .map(|p| match p.target {
+            ParamTarget::InstanceInput { .. } => cfg::label_in(&p.target, doc, el, &none),
+            _ => p.target.label(el.features(), &doc.properties, &none),
+        })
+        .collect()
+}
+
 fn rebuild(world: &mut World) {
     let Some((element, el)) = studio(world) else {
         return;
@@ -350,15 +368,18 @@ fn rebuild(world: &mut World) {
     let theme_key = format!("{:?}", world.resource::<Theme>().background);
     // (A custom property's column is headed by its name: #494, "(deleted property)" before.)
     let settings = world.resource::<ActiveDocument>().doc.properties.clone();
+    let labels: Vec<Vec<String>> = c
+        .inputs
+        .iter()
+        .map(|i| column_labels(world, element, i))
+        .collect();
     // (An output's kind and label follow the feature it configures.)
-    let outputs: Vec<(cfg::ColumnKind, String)> = c
+    let outputs: Vec<(cfg::ColumnKind, &String)> = c
         .inputs
         .iter()
         .flat_map(|i| &i.params)
-        .map(|p| {
-            let label = p.target.label(el.features(), &settings, &|_| String::new());
-            (p.kind(el.features()), label)
-        })
+        .zip(labels.iter().flatten())
+        .map(|(p, label)| (p.kind(el.features()), label))
         .collect();
     let own = cfg::assembly_targets::configurable_own(&el, &settings);
     let key = PanelKey(format!(
@@ -417,6 +438,7 @@ fn rebuild(world: &mut World) {
         side_panel_header(p, &t, &tr("config-title"), "configuration-panel-close");
         p.spawn(Node {
             padding: UiRect::new(Val::Px(8.0), Val::Px(8.0), Val::Px(6.0), Val::Px(6.0)),
+            column_gap: Val::Px(6.0),
             ..default()
         })
         .with_children(|r| {
@@ -436,13 +458,7 @@ fn rebuild(world: &mut World) {
                         .small()
                         .build(&t),
                 )
-                .insert((
-                    Tooltip::new(tr("config-properties-tooltip")),
-                    Node {
-                        margin: UiRect::left(Val::Px(6.0)),
-                        ..default()
-                    },
-                ));
+                .insert(Tooltip::new(tr("config-properties-tooltip")));
             }
         });
         if c.inputs.is_empty() {
@@ -492,6 +508,7 @@ fn rebuild(world: &mut World) {
                         resolved: *r,
                         features: &features,
                         settings: &settings,
+                        labels: &labels[k],
                         units,
                         problem,
                         link: config_table::ColumnsLink {

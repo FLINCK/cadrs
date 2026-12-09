@@ -4512,7 +4512,7 @@
                         ),
                         (
                             id: ("c4c00490-a000-0000-0000-000000000904"),
-                            name: "Tool_changer",
+                            name: "Toolchanger",
                             kind: Checkbox(
                                 default: false,
                             ),

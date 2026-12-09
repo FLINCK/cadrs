@@ -421,6 +421,12 @@ fn scenario_studio_configure_properties() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_studio_configure_cnc_router() {
+    run_scenario("studio_configure_cnc_router");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_studio_sketch_drag() {
     run_scenario("studio_sketch_drag");
 }

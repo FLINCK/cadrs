@@ -21,7 +21,7 @@
 //! | Table | 600 × 900, 1200 × 1200, 1200 × 2400 | `#Table_X`, `#Table_Y` (the planks' and rails' `Length` and the gantry's `Width` read them); planks 5 to 8 suppressed on the 600 table; the right rail's offset; the router's Part number |
 //! | Spindle | 1.5 kW, 2.2 kW, 4.5 kW | the spindle instance's `Power` |
 //! | Axes | 3-axis, 4-axis, 5-axis | the 4th axis and the trunnion, each suppressed but in its row |
-//! | Tool_changer | a checkbox | the tool rack, suppressed unless checked |
+//! | Toolchanger | a checkbox | the tool rack, suppressed unless checked |
 //!
 //! Units are mm. The origin is the table top's back left corner, at the left rail's outer
 //! face: X across the table, the table running towards −Y (a part with a length is extruded
@@ -779,7 +779,7 @@ fn assembly(s: &mut dyn Studio) -> Result<(), CommandError> {
     ];
     let mut changer = ConfigInput {
         id: TOOL_CHANGER,
-        ..ConfigInput::checkbox("Tool_changer", false)
+        ..ConfigInput::checkbox("Toolchanger", false)
     };
     changer.params = vec![suppressed(RACK_INSTANCE, "No_tool_rack", &[true, false])];
     configure(s, ROUTER, vec![table, spindle, axes, changer])?;

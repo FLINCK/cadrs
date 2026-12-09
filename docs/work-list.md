@@ -259,6 +259,9 @@ left its flat reading.
   button makes Part number, Description, … a text column; a parent's BOM lists each
   configuration with its own, and a cell edited there is that configuration's. `{Input}` in an
   assembly's property and the BOM's Configuration column read the assembly's configuration.
+- ✔ A configurable CNC router (#490, `samples::cnc_router`, `fixtures/cnc_router.cadrs`):
+  table size, spindle, 4th or 5th axis and tool changer from one assembly's configuration.
+  MCP: `get_bom`, `set_properties`, and `set_instance_configuration`'s `expressions`.
 - ☐ A property of a configured subassembly that has no column is the studio's in every
   configuration (a part's is kept for that configuration alone): one rule for both. **S**
 - ✔ Node view of a studio's instances and mates: an instance is one Studio node whose sockets are

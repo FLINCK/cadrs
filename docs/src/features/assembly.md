@@ -67,6 +67,11 @@ tab bar's **+** menu makes one with **Create CAD Studio**.
   Editing such a property in that bill of materials or in the Properties dialog changes the
   configuration that row shows; a property without a row in the table is the same in every
   configuration.
+- An input of an instance's studio can also read the assembly's own variable in place of a
+  value (a column's or a Value input's `#name`, as `#Table_Y + 120 mm`), so a rail is as long
+  as the table in every configuration. `fixtures/cnc_router.cadrs` is a worked example: one
+  assembly whose configuration picks the table size, the spindle, a 4th or 5th axis and a tool
+  changer, with a part number and a bill of materials for each.
 - A drawing, a bill of materials, an export and an instance of the studio elsewhere all take the
   parts it builds together with the instances it places.
 - **Insert** lists every other studio. One with a configuration shows its inputs in the dialog,
