@@ -68,6 +68,8 @@ impl Plugin for SketchDrawPlugin {
             .gizmo_group::<SketchHoverGizmos>()
             .gizmo_group::<SketchWideGizmos>()
             .gizmo_group::<SketchDotGizmos>()
+            .gizmo_group::<SketchSquareGizmos>()
+            .gizmo_group::<SketchSelectedSquareGizmos>()
             .gizmo_group::<SketchRingGizmos>()
             .gizmo_group::<SketchAcceptedGizmos>()
             .gizmo_group::<SketchAcceptedDotGizmos>()
@@ -335,6 +337,12 @@ pub struct SketchWideGizmos;
 /// Point dots, drawn as tiny thick circles.
 #[derive(Default, Reflect, GizmoConfigGroup)]
 pub struct SketchDotGizmos;
+/// Coincident points: each a filled square, one line as wide as it is long.
+#[derive(Default, Reflect, GizmoConfigGroup)]
+pub struct SketchSquareGizmos;
+/// Selected coincident points: a larger square.
+#[derive(Default, Reflect, GizmoConfigGroup)]
+pub struct SketchSelectedSquareGizmos;
 /// Sketches that are not being edited: thin grey edges.
 #[derive(Default, Reflect, GizmoConfigGroup)]
 pub struct SketchAcceptedGizmos;
@@ -349,6 +357,15 @@ pub struct SketchHiddenGizmos;
 
 /// The dot lines' width in logical pixels under a mouse ([`sync_dot_widths`]).
 const DOT_WIDTH: f32 = 3.0;
+/// A point's radius in logical pixels under a mouse, to the middle of its dot line.
+const POINT: f32 = 1.5;
+/// A selected point's.
+const SELECTED_POINT: f32 = 2.0;
+
+/// The side of the square of a coincident point of radius `px`: as wide as a [`dot`] of it.
+fn square_side(px: f32) -> f32 {
+    2.0 * px + DOT_WIDTH
+}
 
 fn configure_gizmos(mut store: ResMut<GizmoConfigStore>) {
     let layers = RenderLayers::layer(OVERLAY_LAYER);
@@ -366,6 +383,14 @@ fn configure_gizmos(mut store: ResMut<GizmoConfigStore>) {
     set(6.5, store.config_mut::<SketchWideGizmos>().0);
     set(1.5, store.config_mut::<SketchRingGizmos>().0);
     set(DOT_WIDTH, store.config_mut::<SketchDotGizmos>().0);
+    set(
+        square_side(POINT),
+        store.config_mut::<SketchSquareGizmos>().0,
+    );
+    set(
+        square_side(SELECTED_POINT),
+        store.config_mut::<SketchSelectedSquareGizmos>().0,
+    );
     // A little heavier than a hairline (P3B.7 judge), lighter than the sketch being edited.
     set(1.6, store.config_mut::<SketchAcceptedGizmos>().0);
     // Sketches not being edited are hidden behind parts (a hair in front of a face they lie
@@ -408,16 +433,18 @@ fn sync_gizmo_layers(
     set::<SketchWideGizmos>(&mut store, &want);
     set::<SketchRingGizmos>(&mut store, &want);
     set::<SketchDotGizmos>(&mut store, &want);
+    set::<SketchSquareGizmos>(&mut store, &want);
+    set::<SketchSelectedSquareGizmos>(&mut store, &want);
 }
 
-/// The dot line's width in physical pixels for a window of scale `scale`.
-fn dot_width(scale: f32) -> f32 {
-    DOT_WIDTH * scale * crate::sketch_glyphs::mark_scale()
+/// Logical pixels to a gizmo line's physical ones, for marks sized in logical pixels that grow
+/// under a finger, in a window of scale `scale`.
+fn mark_px(scale: f32) -> f32 {
+    scale * crate::sketch_glyphs::mark_scale()
 }
 
-/// Keeps the dot lines as wide as the dots they fill, which are sized in logical pixels and
-/// grow under a finger: a gizmo's width is in physical pixels, so on a phone a point's square
-/// came apart into three ticks.
+/// Keeps the dot and square lines as wide as the marks they fill: a gizmo's width is in
+/// physical pixels, so on a phone a point's dot was a hollow ring.
 fn sync_dot_widths(
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     mut store: ResMut<GizmoConfigStore>,
@@ -425,15 +452,17 @@ fn sync_dot_widths(
     let Ok(window) = windows.single() else {
         return;
     };
-    let want = dot_width(window.scale_factor());
+    let k = mark_px(window.scale_factor());
     // (Through the `ResMut`, as [`sync_gizmo_layers`].)
     fn set<C: GizmoConfigGroup>(store: &mut ResMut<GizmoConfigStore>, want: f32) {
         if store.config::<C>().0.line.width != want {
             store.config_mut::<C>().0.line.width = want;
         }
     }
-    set::<SketchDotGizmos>(&mut store, want);
-    set::<SketchAcceptedDotGizmos>(&mut store, want);
+    set::<SketchDotGizmos>(&mut store, DOT_WIDTH * k);
+    set::<SketchAcceptedDotGizmos>(&mut store, DOT_WIDTH * k);
+    set::<SketchSquareGizmos>(&mut store, square_side(POINT) * k);
+    set::<SketchSelectedSquareGizmos>(&mut store, square_side(SELECTED_POINT) * k);
 }
 
 /// World position of a sketch point.
@@ -619,8 +648,8 @@ fn dot<C: GizmoConfigGroup>(
         .resolution(10);
 }
 
-/// A coincident point: a filled square `px` + 1.5 px from its middle to its sides (as wide as a
-/// [`dot`] of the same `px`), drawn as rows of the 3 px dot line.
+/// A coincident point: a filled square as wide as a [`dot`] of the same `px`, drawn as one
+/// line across its middle, as wide as it is long (the width is its group's, [`square_side`]).
 fn square_dot<C: GizmoConfigGroup>(
     g: &mut Gizmos<C>,
     frame: &PlaneFrame,
@@ -629,16 +658,12 @@ fn square_dot<C: GizmoConfigGroup>(
     px_per_mm: f32,
     color: Color,
 ) {
-    let px = px * crate::sketch_glyphs::mark_scale();
-    let half = ((px + 1.5) / px_per_mm) as f64;
-    let row = (px / px_per_mm) as f64;
-    for y in [-row, 0.0, row] {
-        g.line(
-            world(frame, p + SVec2::new(-half, y)),
-            world(frame, p + SVec2::new(half, y)),
-            color,
-        );
-    }
+    let half = (square_side(px) / 2.0 * crate::sketch_glyphs::mark_scale() / px_per_mm) as f64;
+    g.line(
+        world(frame, p + SVec2::new(-half, 0.0)),
+        world(frame, p + SVec2::new(half, 0.0)),
+        color,
+    );
 }
 
 /// A label drawn this frame.
@@ -781,6 +806,8 @@ fn draw_sketches(
         mut wide_g,
         mut accepted_dots,
         mut hidden,
+        mut squares_g,
+        mut selected_squares_g,
     ): (
         Gizmos<SketchLineGizmos>,
         Gizmos<SketchThinGizmos>,
@@ -792,6 +819,8 @@ fn draw_sketches(
         Gizmos<SketchWideGizmos>,
         Gizmos<SketchAcceptedDotGizmos>,
         Gizmos<SketchHiddenGizmos>,
+        Gizmos<SketchSquareGizmos>,
+        Gizmos<SketchSelectedSquareGizmos>,
     ),
 ) {
     set_nudge(&area.flat.map_or(view.view, |f| f.view));
@@ -1313,16 +1342,16 @@ fn draw_sketches(
             let hovered =
                 hover.0 == Some(e) || hot_points.contains(&id) || pattern_hot_points.contains(&id);
             let (color, r) = if hovered {
-                (hover_core(), 1.5)
+                (hover_core(), POINT)
             } else if selection.contains(e)
                 || sel_points.contains(&id)
                 || pattern_sel_points.contains(&id)
             {
-                (selected(), 2.0)
+                (selected(), SELECTED_POINT)
             } else if sketch.point_is_orphaned(id) {
-                (conflict(), 1.5)
+                (conflict(), POINT)
             } else {
-                (status_color(analysis.point(id)), 1.5)
+                (status_color(analysis.point(id)), POINT)
             };
             if hovered {
                 snap_disc(&mut dots, &frame, p.pos, map.px_per_mm());
@@ -1358,7 +1387,12 @@ fn draw_sketches(
                 continue;
             }
             if squares.contains(&id) {
-                square_dot(&mut dots, &frame, p.pos, r, map.px_per_mm(), color);
+                let (frame, ppm) = (&frame, map.px_per_mm());
+                if r == SELECTED_POINT {
+                    square_dot(&mut selected_squares_g, frame, p.pos, r, ppm, color);
+                } else {
+                    square_dot(&mut squares_g, frame, p.pos, r, ppm, color);
+                }
             } else {
                 dot(&mut dots, &frame, p.pos, r, map.px_per_mm(), color);
             }
@@ -3991,14 +4025,14 @@ fn sync_box_select(
 mod tests {
     use super::*;
 
-    /// A point's square stays filled on a dense display: its rows (2 px apart at the widest, a
-    /// selected point's) are no further apart in physical pixels than the dot line is wide.
+    /// A point's square is as tall (its line's width) as it is long, and as wide as the round
+    /// dot of a point that is not coincident.
     #[test]
-    fn a_squares_rows_touch_at_every_display_scale() {
-        for scale in [1.0, 1.5, 2.0, 3.0] {
-            let rows = 2.0 * crate::sketch_glyphs::mark_scale() * scale;
-            assert!(rows <= dot_width(scale), "scale {scale}");
+    fn a_points_square_is_as_wide_as_its_dot() {
+        for px in [POINT, SELECTED_POINT] {
+            assert_eq!(square_side(px), 2.0 * (px + DOT_WIDTH / 2.0));
         }
+        assert_eq!(square_side(POINT), 6.0);
     }
 
     /// #346: a hovered or selected pattern's highlight asks sets, not lists: the 2500 curves
