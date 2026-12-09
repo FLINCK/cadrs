@@ -51,6 +51,9 @@ pub struct ProfileGroup {
     /// [`join_runs`] takes them): elsewhere the spans of one spline that carry on smoothly are
     /// one curve of the profile, so one face of what it sweeps. `None`: every span its own.
     pub spline_stops: Option<Vec<Vec2>>,
+    /// Other keys of the regions, each with the region's key
+    /// ([`crate::RegionRef::other_keys`]).
+    pub other_keys: Vec<(u64, u64)>,
 }
 
 impl ProfileGroup {
@@ -61,6 +64,7 @@ impl ProfileGroup {
             regions,
             chains: Vec::new(),
             spline_stops: None,
+            other_keys: Vec::new(),
         }
     }
 }
@@ -546,6 +550,10 @@ pub struct OpGeom {
     depth: f64,
     /// A revolve's axis and angles (P3.4); `None` for an extrude.
     revolve: Option<Revolution>,
+    /// Other keys of the regions swept, each with the region's key
+    /// ([`ProfileGroup::other_keys`]).
+    #[serde(default)]
+    other_keys: Vec<(u64, u64)>,
 }
 
 impl OpGeom {
@@ -623,6 +631,10 @@ impl OpGeom {
             dir: normalize(dir),
             depth,
             revolve: None,
+            other_keys: groups
+                .iter()
+                .flat_map(|g| g.other_keys.iter().copied())
+                .collect(),
         }
     }
 
@@ -647,6 +659,7 @@ impl OpGeom {
                 .collect(),
             dir: dir(self.dir),
             depth: self.depth,
+            other_keys: self.other_keys.clone(),
             revolve: self.revolve.map(|rv| Revolution {
                 origin: point(rv.origin),
                 axis: dir(rv.axis),
@@ -1285,6 +1298,14 @@ pub fn solid_of_at(
             }
         }
     }
+
+    for (op, g) in geoms {
+        if !g.other_keys.is_empty() && out.faces.iter().any(|f| f.name.op == *op) {
+            out.region_keys
+                .extend(g.other_keys.iter().map(|&(was, now)| (*op, was, now)));
+        }
+    }
+    out.region_keys.sort_unstable();
 
     // The other names of merged faces, each with the frame the face has under that name (a
     // face split since: each piece has them).

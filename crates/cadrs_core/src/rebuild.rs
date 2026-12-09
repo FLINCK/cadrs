@@ -5857,7 +5857,13 @@ pub fn sweep_groups_of(
         let i = group(&mut out, r.sketch, plane.frame());
         let stops = curve_stops(&sk.geometry);
         let region = crate::brep::join_runs(&region, &stops);
-        out[i].1.regions.push((r.key(), region));
+        let key = r.key();
+        let others = r.other_keys(sk.geometry.curves.keys());
+        out[i].1.regions.push((key, region));
+        out[i]
+            .1
+            .other_keys
+            .extend(others.into_iter().map(|was| (was, key)));
         out[i].1.spline_stops = Some(stops);
     }
     for &s in e.sketches {
@@ -5874,8 +5880,14 @@ pub fn sweep_groups_of(
             let stops = curve_stops(&sk.geometry);
             out[i].1.spline_stops = Some(stops.clone());
             for r in whole_sketch_regions(&sk.geometry) {
-                let key = RegionRef::new(s, &r).key();
+                let region = RegionRef::new(s, &r);
+                let key = region.key();
                 if !out[i].1.regions.iter().any(|(k, _)| *k == key) {
+                    let others = region.other_keys(sk.geometry.curves.keys());
+                    out[i]
+                        .1
+                        .other_keys
+                        .extend(others.into_iter().map(|was| (was, key)));
                     out[i]
                         .1
                         .regions
