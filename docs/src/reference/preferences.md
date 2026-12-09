@@ -134,6 +134,21 @@ How files from other CAD programs are read.
 
   Automatic: cadrs's own reader, with the part's feature history; cadmpeg where it finds no body. cadrs only: the history, or the saved body beside it. cadmpeg: the part's body alone, as STEP.
 
+## Exports
+
+What is exported, and where, each time a document gets a new version.
+
+### Drawings
+
+- **Auto export drawings:** Export at each new version, off by default.
+
+  Each drawing of a document is exported when the document gets a new version.
+- **Export folder**
+- **PDF sheet**
+- **DXF sheet**
+
+  The name of the drawing sheet exported in each format. Leave one empty to skip that format.
+
 ## Collaboration
 
 Sharing documents, peer to peer.
