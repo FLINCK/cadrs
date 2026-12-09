@@ -64,7 +64,9 @@ Scenario(
         // A21.2: six hex cap screws on the Retaining Plate's hole edges.
         Hover(ui("instance-row-14")),
         Wait(3),
-        Click(ui("instance-row-14-eye")),
+        RightClick(ui("instance-row-14")),
+        WaitFor("asm-hide"),
+        Click(ui("asm-hide")),
         RightClick(ui("instance-row-3")),
         WaitFor("asm-zoom-selection"),
         Click(ui("asm-zoom-selection")),
@@ -93,7 +95,9 @@ Scenario(
         Click(ui("insert-dialog-accept")),
         Hover(ui("instance-row-14")),
         Wait(3),
-        Click(ui("instance-row-14-eye")),
+        RightClick(ui("instance-row-14")),
+        WaitFor("asm-show"),
+        Click(ui("asm-show")),
         Key("F"),
         // A21.3: select the six (same part and configuration), into a folder "Hardware".
         RightClick(ui("instance-row-18")),

@@ -145,7 +145,6 @@ impl Plugin for DocumentPlugin {
             .add_systems(Update, sync_root_row.run_if(in_state(AppState::Document)))
             .add_observer(on_origin_eye)
             .add_observer(on_plane_eye)
-            .add_observer(on_sketch_eye)
             .add_observer(restore_name_button::<InlineEditCommit>)
             .add_observer(restore_name_button::<cadrs_ui::InlineEditCancel>)
             .add_systems(OnExit(AppState::Document), clear_toasts)
@@ -5212,8 +5211,8 @@ fn rebuild_feature_rows(
                 }
             }
             let edited = editing == Some(*id);
-            // P3I.9: a Form hidden with its eye is greyed out too (`form-12.png`), and a Plane
-            // feature hidden with its eye (or H), as a hidden default plane's row is.
+            // P3I.9: a hidden Form is greyed out too (`form-12.png`), and a Plane
+            // feature (hidden from its menu or with H), as a hidden default plane's row is.
             let consumed = *kind == RowKind::ConsumedSketch
                 || (matches!(*kind, RowKind::Sm9("sheet-metal-form") | RowKind::Plane) && !*shown);
             let fg = if inactive {
@@ -5271,58 +5270,15 @@ fn rebuild_feature_rows(
                 // P3G.4 (DV3.5): the chevron opens what it brought in.
                 item = item.disclosure(Some(*open));
             }
-            // An instance's eye hides it in the view.
             let placed_row = key.5.iter().find(|x| x.0 == *id);
-            if let Some((_, _, k, hidden, _, opens, _)) = placed_row {
-                // The chevron opens what is under it (a subassembly's instances, its parts,
-                // its connectors).
-                if let Some((open, _)) = opens {
-                    item = item.disclosure(Some(*open));
-                }
-                item = item.toggle(
-                    format!("instance-row-{k}-eye"),
-                    "visible",
-                    "hidden",
-                    !*hidden,
-                );
+            // The chevron opens what is under it (a subassembly's instances, its parts, its
+            // connectors). A feature's row has no eye: its menu's Hide / Show and H do that.
+            if let Some((_, _, _, _, _, Some((open, _)), _)) = placed_row {
+                item = item.disclosure(Some(*open));
             }
-            // A constraint's eye shows its glyph in the view, its chevron what is under it.
             let constraint_row = key.6.iter().find(|x| x.0 == *id);
-            if let Some((_, _, k, under)) = constraint_row {
-                if let Some(open) = under.open {
-                    item = item.disclosure(Some(open));
-                }
-                if *k > 0 {
-                    item = item.toggle(
-                        format!("mate-row-{k}-eye"),
-                        "visible",
-                        "hidden",
-                        under.shown,
-                    );
-                }
-            }
-            // P3I.9 (SM20, `form-10.png`): a Form's eye shows or hides its sketch on the flat view,
-            // and a Plane's the plane (#66).
-            if kind.is_sketch()
-                || matches!(*kind, RowKind::Sm9("sheet-metal-form") | RowKind::Plane)
-            {
-                // The eye shows or hides the sketch (PS1.5); it shows while the row is hovered.
-                let tip = tr_with(
-                    if *shown {
-                        "shell-doc-hide-named"
-                    } else {
-                        "shell-doc-show-named"
-                    },
-                    &[("name", name.as_str())],
-                );
-                item = item
-                    .toggle(
-                        format!("{row_name}-visibility"),
-                        "visible",
-                        "hidden",
-                        *shown,
-                    )
-                    .toggle_tooltip(tip);
+            if let Some(open) = constraint_row.and_then(|x| x.3.open) {
+                item = item.disclosure(Some(open));
             }
             let in_folder = folder.is_some();
             row_slots.0.insert(*id, slots.next_index());
@@ -6099,6 +6055,10 @@ fn on_feature_context_menu(
         .as_ref()
         .and_then(|d| d.active_element()?.feature(row.0))
         .is_some_and(|f| matches!(f.kind, cadrs_core::FeatureKind::Plane(_)));
+    let is_form = doc
+        .as_ref()
+        .and_then(|d| d.active_element()?.feature(row.0))
+        .is_some_and(|f| matches!(f.kind, cadrs_core::FeatureKind::Form(_)));
     let appearance = match kind {
         Some((true, _)) => Some(
             MenuItem::new(
@@ -6308,7 +6268,7 @@ fn on_feature_context_menu(
             tr("shell-doc-add-to-folder"),
         ))
         .separator();
-    if is_sketch || is_plane {
+    if is_sketch || is_plane || is_form {
         menu = menu.item(if shown {
             MenuItem::new("feature-hide", tr("common-hide")).icon("hidden")
         } else {
@@ -6687,60 +6647,6 @@ pub fn rename_feature(world: &mut World, id: FeatureId) {
     let mut commands = world.commands();
     begin_inline_edit(&mut commands, &theme, row, name, opts);
     world.flush();
-}
-
-/// The eye on a sketch's row shows or hides the sketch (PS1.5), and on a Plane's the plane
-/// (#66), as an undoable step.
-fn on_sketch_eye(ev: On<cadrs_ui::TreeRowToggled>, q: Query<&FeatureRow>, mut commands: Commands) {
-    let Ok(row) = q.get(ev.entity) else {
-        return;
-    };
-    let sketch = row.0;
-    commands.queue(move |world: &mut World| {
-        // An instance's entry: its eye hides the instance.
-        let instance =
-            world
-                .get_resource::<ActiveDocument>()
-                .and_then(|d| match placed_target(d, sketch)? {
-                    cadrs_core::assembly::placed::Placed::Instance(i) => {
-                        let e = d.active_element()?;
-                        Some((e.id, i, e.studio_assembly()?.instance(i)?.hidden))
-                    }
-                    _ => None,
-                });
-        // (A constraint's eye is its glyph's: `mates_list` shows and hides it.)
-        if world
-            .get_resource::<ActiveDocument>()
-            .is_some_and(|d| placed_target(d, sketch).is_some())
-            && instance.is_none()
-        {
-            return;
-        }
-        if let Some((element, i, hidden)) = instance {
-            crate::assembly::run(
-                world,
-                &cadrs_core::assembly::commands::SetInstancesHidden {
-                    element,
-                    instances: vec![i],
-                    hidden: !hidden,
-                },
-            );
-            return;
-        }
-        let shown = crate::feature_menu::sketch_shown(world, sketch);
-        let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() else {
-            return;
-        };
-        let Some(el) = doc.active_element() else {
-            return;
-        };
-        let element = el.id;
-        let _ = doc.execute(&cadrs_core::commands::SetSketchVisibility {
-            element,
-            sketch,
-            visible: Some(!shown),
-        });
-    });
 }
 
 /// The eye on the origin row hides the origin, or shows it again as it was drawn before
