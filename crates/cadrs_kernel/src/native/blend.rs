@@ -2062,25 +2062,42 @@ fn blend_once(
         let tool = edge_tool_range(&b, body, e, kind.as_ref(), *swap, (0.0, 1.0), extend)?;
         // The section's contact points must lie on the faces (the blend fits), or a round
         // filling the edge hangs over the faces beyond a side narrower than it, which cut it.
+        let beyond = || match (tool.convex, kind(PI / 2.0)) {
+            (false, SectionKind::Circle { r }) => faces_beyond(&b, e, r),
+            _ => None,
+        };
+        let needs_overflow = || KernelError::TooLarge {
+            op: "fillet",
+            why: NEEDS_OVERFLOW.into(),
+        };
         let hangs = match check_fits(&b, e, kind.as_ref()) {
-            Ok(()) => Vec::new(),
-            Err(too_large) => {
-                let beyond = match (tool.convex, kind(PI / 2.0)) {
-                    (false, SectionKind::Circle { r }) => faces_beyond(&b, e, r),
-                    _ => None,
-                };
-                match beyond {
-                    Some(_) if !OVERFLOW.get() => {
-                        return Err(KernelError::TooLarge {
-                            op: "fillet",
-                            why: NEEDS_OVERFLOW.into(),
-                        });
+            // (Fitting somewhere along its edge, it may hang over a side that narrows elsewhere.)
+            Ok(()) => match beyond() {
+                Some(h) if OVERFLOW.get() => h,
+                // (Over one face alone it may be ending on the face at its edge's end.)
+                Some(h) if h.iter().any(|x| matches!(x, Beyond::Chain { .. })) => {
+                    return Err(needs_overflow());
+                }
+                _ => Vec::new(),
+            },
+            Err(too_large) => match beyond() {
+                Some(_) if !OVERFLOW.get() => return Err(needs_overflow()),
+                Some(h) => h,
+                None => return Err(too_large),
+            },
+        };
+        if crate::native::env_flag!("CADRS_BLEND_DEBUG") {
+            for h in &hangs {
+                match h {
+                    Beyond::Face { side, face } => {
+                        eprintln!("blend edge {e}: side {side} hangs over face {face}")
                     }
-                    Some(h) => h,
-                    None => return Err(too_large),
+                    Beyond::Chain { side, edges, .. } => {
+                        eprintln!("blend edge {e}: side {side} hangs over edges {edges:?}")
+                    }
                 }
             }
-        };
+        }
         let (mut tb, mut ts) = (tool.body, tool.src);
         for (end, v, others) in plans {
             let p = b.verts[v].p;
@@ -2241,12 +2258,24 @@ fn blend_once(
             (tb, ts) = trim_tool(&tb, &ts, o, n)?;
         }
         // (Planes first: [`cut_beyond`] passes over one the tool, cut by planes alone, is within.)
-        let flat = |x: &(usize, usize)| matches!(b.faces[x.1].surf, Surface::Plane { .. });
-        let (planes, curved): (Vec<_>, Vec<_>) = hangs.into_iter().partition(flat);
-        for (k, g) in planes.into_iter().chain(curved) {
-            let side = [s1, s2][k];
+        let mut hangs = hangs;
+        hangs.sort_by_key(|h| match h {
+            Beyond::Face { face, .. } if matches!(b.faces[*face].surf, Surface::Plane { .. }) => 0,
+            Beyond::Face { .. } => 1,
+            Beyond::Chain { .. } => 2,
+        });
+        for h in hangs {
+            let side = [s1, s2][h.side()];
             let into = face_dirs(&b, side.0, e, side.1, ed.mid_t()).1;
-            (tb, ts) = cut_beyond(&b, &tb, &ts, g, into)?;
+            (tb, ts) = match h {
+                Beyond::Face { face, .. } => cut_beyond(&b, &tb, &ts, face, into)?,
+                Beyond::Chain {
+                    edges,
+                    width,
+                    samples,
+                    ..
+                } => cut_chain(&b, &tb, &ts, side.0, &edges, into, width, &samples)?,
+            };
         }
         let op = if tool.convex {
             cut_volume += super::mass::body_volume(&tb).abs();
@@ -2370,10 +2399,81 @@ thread_local! {
 const NEEDS_OVERFLOW: &str =
     "The fillet runs onto another face; turn on Allow edge overflow to let it";
 
-/// The faces a round filling straight edge `e` between flat faces hangs over, as (side, face):
-/// those across the convex edges its strip of a side face (`r / tan(θ/2)` wide) leaves that
-/// face over. None unless those faces' surfaces bound exactly what the side holds of the strip.
-fn faces_beyond(b: &Body, e: usize, r: f64) -> Option<Vec<(usize, usize)>> {
+/// What cuts a fill where it hangs over a side face narrower than it.
+enum Beyond {
+    /// The surface of the face across a far edge of side `side`, which with the others of its
+    /// side bounds exactly what the side holds of the strip.
+    Face { side: usize, face: usize },
+    /// Side `side`'s far edges in turn, each swept square to the side as the face across it runs
+    /// on: those faces join one another, and no surface of theirs bounds the strip alone.
+    Chain {
+        side: usize,
+        edges: Vec<usize>,
+        /// The strip's width on the side, and its points with whether the side holds each.
+        width: f64,
+        samples: Vec<(P3, bool)>,
+    },
+}
+
+impl Beyond {
+    fn side(&self) -> usize {
+        match self {
+            Beyond::Face { side, .. } | Beyond::Chain { side, .. } => *side,
+        }
+    }
+}
+
+/// Whether the faces across `edges` (each with its face) of flat face `fi` run on square to it:
+/// a plane square to it across a line, a cylinder along its normal across an arc, so that each
+/// edge swept along the normal lies on the face across it.
+fn swept_square(b: &Body, fi: usize, edges: &[(usize, usize)]) -> bool {
+    let f = &b.faces[fi];
+    let Surface::Plane { f: fr } = &f.surf else {
+        return false;
+    };
+    let n = fr.x.cross(&fr.y).normalize();
+    edges.iter().all(|&(x, g)| {
+        let xe = &b.edges[x];
+        xe.v[0] != xe.v[1]
+            && match (&xe.curve, &b.faces[g].surf) {
+                (Curve::Line { .. }, Surface::Plane { f: gr }) => {
+                    gr.x.cross(&gr.y).normalize().dot(&n).abs() < tol::ANGULAR_POINT
+                }
+                (Curve::Circle { .. }, Surface::Cylinder { f: gr, .. }) => {
+                    gr.z.normalize().cross(&n).norm() < tol::ANGULAR_POINT
+                }
+                _ => false,
+            }
+    })
+}
+
+/// `edges` (each with the face across it) in turn, each joined to the next at a vertex; None
+/// unless they make one open run.
+fn in_turn(b: &Body, edges: &[(usize, usize)]) -> Option<Vec<(usize, usize)>> {
+    let ends = |i: usize| b.edges[edges[i].0].v;
+    let shared = |i: usize, v: usize| (0..edges.len()).any(|j| j != i && ends(j).contains(&v));
+    // From an edge with an end no other shares, by its other end to the next.
+    let (mut at, mut from) = (0..edges.len()).find_map(|i| {
+        let [a, z] = ends(i);
+        (a != z && !shared(i, a))
+            .then_some((i, a))
+            .or((a != z && !shared(i, z)).then_some((i, z)))
+    })?;
+    let mut run = vec![at];
+    while run.len() < edges.len() {
+        let [a, z] = ends(at);
+        let to = if a == from { z } else { a };
+        let next = (0..edges.len()).find(|j| !run.contains(j) && ends(*j).contains(&to))?;
+        (at, from) = (next, to);
+        run.push(at);
+    }
+    Some(run.into_iter().map(|i| edges[i]).collect())
+}
+
+/// What a round filling straight edge `e` between flat faces hangs over: on each side, the faces
+/// across the convex edges its strip of the side face (`r / tan(θ/2)` wide) leaves that face
+/// over. None unless those bound exactly what the side holds of the strip.
+fn faces_beyond(b: &Body, e: usize, r: f64) -> Option<Vec<Beyond>> {
     let ed = &b.edges[e];
     if !matches!(ed.curve, Curve::Line { .. }) {
         return None;
@@ -2388,16 +2488,32 @@ fn faces_beyond(b: &Body, e: usize, r: f64) -> Option<Vec<(usize, usize)>> {
     }
     let reach = tol::REL_POINT * (1.0 + a);
     let (along, across) = (33, 16);
-    let mut out: Vec<(usize, usize)> = Vec::new();
+    let mut out: Vec<Beyond> = Vec::new();
     for (k, &(fi, _)) in sides.iter().enumerate() {
         let f = &b.faces[fi];
         if !matches!(f.surf, Surface::Plane { .. }) {
             return None;
         }
-        let polys = super::classify::face_polygons(b, f);
+        // The far edges left over, each with the face across it.
+        let mut hits: Vec<(usize, usize)> = Vec::new();
+        // The face across far edge `over`, which must be convex and not a side of `e`.
+        let across_edge = |over: usize| {
+            if edge_convex(b, over) != Some(true) {
+                return None;
+            }
+            let g = edge_sides(b, over)
+                .ok()?
+                .iter()
+                .map(|s| s.0)
+                .find(|&g| g != fi)?;
+            (!sides.iter().any(|s| s.0 == g)).then_some(g)
+        };
+        // (With their boxes: those know an arc from the chords it is stepped in.)
+        let polys = super::classify::face_polygons_kept(b, f);
         let inside = |q: &P3| {
             let (u, v) = f.surf.project(q, None);
-            super::classify::in_face(&polys, &f.surf, P2::new(u, v), tol::CONFUSION)
+            let uv = P2::new(u, v);
+            super::classify::in_face_boxed(&polys.0, &polys.1, &f.surf, uv, tol::CONFUSION)
                 != super::classify::InFace::Outside
         };
         let mut samples: Vec<(P3, bool)> = Vec::new();
@@ -2441,34 +2557,210 @@ fn faces_beyond(b: &Body, e: usize, r: f64) -> Option<Vec<(usize, usize)>> {
                     .map(|c| (c.edge, super::fillet::edge_distance(b, c.edge, &x)))
                     .min_by(|p, q| p.1.total_cmp(&q.1))?
                     .0;
-                if edge_convex(b, over) != Some(true) {
-                    return None;
-                }
-                let g = edge_sides(b, over)
-                    .ok()?
-                    .iter()
-                    .map(|s| s.0)
-                    .find(|&g| g != fi)?;
-                if sides.iter().any(|s| s.0 == g) {
-                    return None;
-                }
-                if !out.contains(&(k, g)) {
-                    out.push((k, g));
+                let g = across_edge(over)?;
+                if !hits.contains(&(over, g)) {
+                    hits.push((over, g));
                 }
             }
         }
-        for (q, on) in &samples {
-            let d = out
+        if hits.is_empty() {
+            continue;
+        }
+        // The far edge past an end of one of them inside the strip bounds it too, however short:
+        // the samples pass over one shorter than their spacing.
+        let (from, dir) = (ed.point(ed.t[0]), ed.point(ed.t[1]) - ed.point(ed.t[0]));
+        let (len, dir) = (dir.norm(), dir.normalize());
+        let within = |v: usize| {
+            let d = b.verts[v].p - from;
+            let (s, t) = (d.dot(&dir), d.dot(&w[k]));
+            s > reach && s < len - reach && t > reach && t < a - reach
+        };
+        let mut seen = 0;
+        while seen < hits.len() {
+            for v in b.edges[hits[seen].0].v.into_iter().filter(|&v| within(v)) {
+                for c in f.loops.iter().flatten() {
+                    let x = &b.edges[c.edge];
+                    let new = c.edge != e && hits.iter().all(|h| h.0 != c.edge);
+                    if new && !x.degenerate && x.v.contains(&v) {
+                        hits.push((c.edge, across_edge(c.edge)?));
+                    }
+                }
+            }
+            seen += 1;
+        }
+        // (Several faces' surfaces together are told from the side's outline by samples alone,
+        // which pass over a sliver between them: their edges swept are exact.)
+        if hits.len() > 1
+            && swept_square(b, fi, &hits)
+            && let Some(run) = in_turn(b, &hits)
+        {
+            out.push(Beyond::Chain {
+                side: k,
+                edges: run.iter().map(|x| x.0).collect(),
+                width: a,
+                samples,
+            });
+            continue;
+        }
+        let alone = samples.iter().all(|(q, on)| {
+            let d = hits
                 .iter()
-                .filter(|x| x.0 == k)
                 .map(|&(_, g)| out_dist(&b.faces[g], q).0)
                 .fold(f64::MIN, f64::max);
-            if d.abs() > reach && (d < 0.0) != *on {
-                return None;
-            }
+            d.abs() <= reach || (d < 0.0) == *on
+        });
+        if !alone {
+            return None;
         }
+        let mut faces: Vec<usize> = hits.iter().map(|x| x.1).collect();
+        faces.sort_unstable();
+        faces.dedup();
+        out.extend(faces.into_iter().map(|face| Beyond::Face { side: k, face }));
     }
     (!out.is_empty()).then_some(out)
+}
+
+/// The fill `tool` less what lies past the far edges `edges` of flat side face `fi` (in turn,
+/// joined end to end), each swept square to the face, so each face across one grows over the
+/// cut along its own edge only. `into` is the way the tool hangs over them, `width` its strip's
+/// width on the face, `samples` the strip's points with whether the face holds each.
+#[allow(clippy::too_many_arguments)]
+fn cut_chain(
+    b: &Body,
+    tool: &Body,
+    src: &[Vec<FaceSrc>],
+    fi: usize,
+    edges: &[usize],
+    into: V3,
+    width: f64,
+    samples: &[(P3, bool)],
+) -> Result<(Body, Vec<Vec<FaceSrc>>)> {
+    let refused = || KernelError::TooLarge {
+        op: "blend",
+        why: "the blend is too large for the faces at the edge".into(),
+    };
+    let f = &b.faces[fi];
+    let Surface::Plane { f: fr } = &f.surf else {
+        return Err(refused());
+    };
+    let n = fr.x.cross(&fr.y).normalize() * if f.sense { 1.0 } else { -1.0 };
+    // The face's plane with `into` as its y: (along the edges, the way the tool hangs).
+    let along = into.cross(&n).normalize();
+    let first = &b.edges[edges[0]];
+    // Each edge from the vertex it shares with the one before to the one it shares with the next.
+    let mut from = match edges.get(1) {
+        Some(&y) if b.edges[y].v.contains(&first.v[0]) => first.v[1],
+        _ => first.v[0],
+    };
+    let o = b.verts[from].p;
+    let plane = Plane {
+        origin: o,
+        x_dir: nalgebra::Unit::new_normalize(along),
+        normal: nalgebra::Unit::new_normalize(n),
+    };
+    let to2 = |p: &P3| nalgebra::Point2::new((p - o).dot(&along), (p - o).dot(&into));
+    let mut curves: Vec<Curve2> = Vec::new();
+    // (The run's corners and a point inside each edge, for its extent and its way round.)
+    let mut pts = vec![to2(&o)];
+    for &x in edges {
+        let xe = &b.edges[x];
+        let fwd = xe.v[0] == from;
+        if !fwd && xe.v[1] != from {
+            return Err(refused());
+        }
+        let (t0, t1) = if fwd {
+            (xe.t[0], xe.t[1])
+        } else {
+            (xe.t[1], xe.t[0])
+        };
+        let (p0, p1) = (xe.point(t0), xe.point(t1));
+        curves.push(match &xe.curve {
+            Curve::Line { .. } => Curve2::Line {
+                a: to2(&p0),
+                b: to2(&p1),
+                source: None,
+            },
+            Curve::Circle { c, x: cx, y: cy, r } => {
+                let d = p0 - c;
+                Curve2::Arc {
+                    center: to2(c),
+                    radius: *r,
+                    start_angle: d.dot(&into).atan2(d.dot(&along)),
+                    sweep: (t1 - t0) * cx.cross(cy).dot(&n).signum(),
+                    source: None,
+                }
+            }
+            _ => return Err(refused()),
+        });
+        pts.push(to2(&xe.point(0.5 * (t0 + t1))));
+        pts.push(to2(&p1));
+        from = if fwd { xe.v[1] } else { xe.v[0] };
+    }
+    // Closed past the tool's reach: straight out from the run's ends, and across.
+    let far = pts.iter().map(|p| p.y).fold(width, f64::max) + width;
+    let (a, z) = (pts[0], pts[pts.len() - 1]);
+    let (za, aa) = (
+        nalgebra::Point2::new(z.x, far),
+        nalgebra::Point2::new(a.x, far),
+    );
+    let line = |a, b| Curve2::Line { a, b, source: None };
+    curves.extend([line(z, za), line(za, aa), line(aa, a)]);
+    pts.extend([za, aa]);
+    // Counter-clockwise, as a region's outer loop is.
+    let area: f64 = (0..pts.len())
+        .map(|i| {
+            let (p, q) = (pts[i], pts[(i + 1) % pts.len()]);
+            p.x * q.y - q.x * p.y
+        })
+        .sum();
+    if area < 0.0 {
+        curves.reverse();
+        for c in curves.iter_mut() {
+            *c = match *c {
+                Curve2::Line { a, b, source } => Curve2::Line { a: b, b: a, source },
+                Curve2::Arc {
+                    center,
+                    radius,
+                    start_angle,
+                    sweep,
+                    source,
+                } => Curve2::Arc {
+                    center,
+                    radius,
+                    start_angle: start_angle + sweep,
+                    sweep: -sweep,
+                    source,
+                },
+                _ => return Err(refused()),
+            };
+        }
+    }
+    let region = Region {
+        outer: Loop { curves },
+        holes: vec![],
+        source: None,
+    };
+    let regions = super::profile::regions(&Profile::new(plane, vec![region]))?;
+    let mf = super::profile::merge_regions(&regions)?;
+    let kind = Prism { plane, dir: n };
+    // Over the tool's whole height from the face: its back corner lies under the face.
+    let heights = tool.verts.iter().map(|q| (q.p - o).dot(&n));
+    let (low, high) = heights.fold((0.0_f64, width), |(l, h), x| (l.min(x), h.max(x)));
+    let pad = 0.1 * width;
+    let behind = sweep::sweep(&plane, &mf, &kind, low - pad, high + pad, false)?.body;
+    // It holds the strip's points the face doesn't, and no others.
+    let inside = super::classify::Classifier::lazy(&behind);
+    for (q, on) in samples {
+        let held = match inside.classify(&(q + n * (0.5 * width)), tol::point()) {
+            crate::PointClass::Inside => true,
+            crate::PointClass::Outside => false,
+            crate::PointClass::OnBoundary => continue,
+        };
+        if held == *on {
+            return Err(refused());
+        }
+    }
+    cut_tool(tool, src, &behind)
 }
 
 /// The fill `tool` less what lies past face `g`'s surface, which grows over the cut; `into` is
@@ -3951,6 +4243,9 @@ fn fillet_together(
         // Neither method builds full rounds that meet at a corner: say so (OCCT's fillet does;
         // a slightly smaller radius leaves a strip of each face here).
         Err(e) => {
+            if crate::native::env_flag!("CADRS_BLEND_DEBUG") {
+                eprintln!("blend tool: {e}");
+            }
             let FilletSize::Radius(radius) = spec.size else {
                 return Err(named(e));
             };

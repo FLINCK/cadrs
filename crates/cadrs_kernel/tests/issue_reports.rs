@@ -2725,28 +2725,61 @@ fn a_round_wider_than_a_leaning_plates_side_at_other_leans() {
 /// A root's round that ends under the top: the side is bounded by its end arc and then by the
 /// lower face's edge, and the round hangs over both.
 #[test]
-#[ignore = "a fill hanging over two faces that join smoothly is cut by neither's surface alone: refused"]
 fn a_round_wider_than_a_side_bounded_by_a_root_and_the_lower_face() {
     for lean in [65.0_f64, 75.0] {
         let width = 5.0 / lean.to_radians().tan();
         upright_rounds(lean, 6.0, 5.0, Some(20.0), 1.3 * width, &[-1.0, 1.0]);
+    }
+    // The lower face's stretch of the side is 0.03 mm high: every sample of the strip passes it.
+    upright_rounds(70.0, 6.0, 5.0, Some(30.0), 3.0, &[-1.0, 1.0]);
+}
+
+/// #629's own model: the side is a strip 0.44 mm wide at the top (0.17 at 88°), the end of an
+/// R30 round beside a face drafted 5° (2°), which the local fillet refuses ("a rail that doesn't
+/// leave its face").
+#[test]
+fn a_round_beside_a_drafted_face_and_its_roots_round() {
+    for lean in [85.0, 88.0] {
+        for r in [1.0, 3.0, 8.0] {
+            upright_rounds(lean, 6.0, 5.0, Some(30.0), r, &[-1.0, 1.0]);
+        }
+    }
+}
+
+/// A round that fits the side at the top and not below, where the root's end arc narrows it to
+/// nothing: it hangs over the arc and the lower face there.
+#[test]
+fn a_round_narrower_than_the_top_of_a_side_it_hangs_over_below() {
+    for (lean, t, drop, root, r) in [
+        (50.0_f64, 6.0, 5.0, 5.0, 2.0),
+        (60.0, 12.0, 10.0, 10.0, 3.0),
+        (65.0, 12.0, 10.0, 20.0, 2.0),
+    ] {
+        assert!(r < drop / lean.to_radians().tan());
+        upright_rounds(lean, t, drop, Some(root), r, &[-1.0, 1.0]);
     }
 }
 
 /// With Allow edge overflow off the round wider than the side is refused, and says to turn it on.
 #[test]
 fn a_round_wider_than_the_face_beside_its_edge_is_refused_without_overflow() {
-    let mut k = NativeKernel::new();
-    let b = leaning_plate(&mut k, 50.0_f64.to_radians(), 6.0, 5.0, None);
-    let e = plate_uprights(&k, b, 1.0);
-    let spec = FilletSpec {
-        size: FilletSize::Radius(5.0),
-        allow_overflow: false,
-        profile: FilletProfile::Circular,
-        propagate: true,
-    };
-    let said = k.fillet_with(b, &e, &spec).unwrap_err().to_string();
-    assert!(said.contains("Allow edge overflow"), "{said}");
+    // (The last fits the side at the top and hangs over the root's arc and the lower face below.)
+    for (root, r) in [(None, 5.0), (Some(5.0), 5.0), (Some(5.0), 2.0)] {
+        let mut k = NativeKernel::new();
+        let b = leaning_plate(&mut k, 50.0_f64.to_radians(), 6.0, 5.0, root);
+        let e = plate_uprights(&k, b, 1.0);
+        let spec = FilletSpec {
+            size: FilletSize::Radius(r),
+            allow_overflow: false,
+            profile: FilletProfile::Circular,
+            propagate: true,
+        };
+        let said = k.fillet_with(b, &e, &spec).unwrap_err().to_string();
+        assert!(
+            said.contains("Allow edge overflow"),
+            "root {root:?}, r {r}: {said}"
+        );
+    }
 }
 
 /// The classic of the same family, whose face beyond is at no end vertex: a step's riser
@@ -2947,7 +2980,6 @@ fn rounds_wider_than_a_leaning_plates_side_measure_as_onshapes() {
 /// A root round that ends below the top leaves the side bounded by its end arc and then by the
 /// lower face's edge: the round runs over both.
 #[test]
-#[ignore = "#629: a round running over two faces that join smoothly is refused"]
 fn a_round_over_a_root_and_the_lower_face_measures_as_onshapes() {
     plate_as_onshape((65.0, 6.0, 5.0, 20.0, 3.0), [134145.2382991, 21652.3452220]);
 }

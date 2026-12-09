@@ -10,19 +10,27 @@ must keep the identities of `kept`. Seeds 20261208 (the default), 101 and 303; `
 
 ## Reported issues
 
-### ☐ #629: a round over two faces that join smoothly is refused
-A root round that ends below the top leaves the side bounded by its end arc and then by the lower
-face's edge; a round wider than that side says "too large for the face beside edge".
+### ◐ #629: the reporter's own model has not been tried
+A round beside a drafted face and its root's round builds on shapes made to match the report
+(`issue_reports::a_round_beside_a_drafted_face_and_its_roots_round`: drafts of 2° and 5°, root 30,
+r 1, 3 and 8, to 2e-5); the model itself, and whether "a rail that doesn't leave its face" was
+what it showed, are unchecked.
 
-- **Wanted:** one cylinder of radius r per edge, cut by each face beyond over its own stretch of
-  the side's far edge. Onshape, for lean 65°, plate 6, drop 5, root 20, r 3, both edges: volume
-  134145.2382991, area 21652.3452220.
-- **Done when:** `issue_reports::a_round_over_a_root_and_the_lower_face_measures_as_onshapes` and
-  `a_round_wider_than_a_side_bounded_by_a_root_and_the_lower_face` pass without `#[ignore]`.
-- **Known:** `blend::faces_beyond` gives None unless one surface bounds all the side holds of the
-  strip, and `blend::cut_beyond` cuts by a whole surface. The reporter's own model says "a rail
-  that doesn't leave its face is not supported by this kernel" (`fillet::free_end`): its side is
-  the end of an r30 fillet beside a drafted face, likely this family.
+### ☐ #629: a fill over several faces beyond needs them square to the side face
+`blend::swept_square` lets `cut_chain` cut only by a plane square to the side or a cylinder along
+its normal, in one open run; otherwise the sampled check decides and usually refuses.
+
+- **Wanted:** drafted or conical faces beyond, joined smoothly, each cutting over its own stretch.
+- **Open:** no test shape yet.
+
+### ☐ #629: an overhang is found by samples
+`blend::faces_beyond` samples the strip 33 × 16 and runs on only past vertices inside it; a far
+edge that clips the strip with no vertex inside may be missed, leaving a sliver of fill past the
+face. No case found.
+
+### ☐ #629: with Allow edge overflow off, a round hanging over a single face is not refused
+Only a round over a chain of faces is (`blend_once`): one face may be the edge's own end face.
+No case found.
 
 ### ☐ #629: overflow is built only where a round fills a straight edge between flat faces
 A convex edge (a rim or wall narrower than its round), a curved edge or face, and a chain of
@@ -43,10 +51,9 @@ The cut between the round's cylinder and the root's is a fitted curve.
 - **Done when:** `issue_reports::a_round_wider_than_the_face_beside_its_edge_runs_onto_the_next`
   holds its root cases at 1e-7 (2e-5 now).
 - **Known:** r ≤ 4.5 goes through the local fillet (1.4e-7); r ≥ 4.6 through the tool and the
-  curved cut (3.0e-6 to 3.9e-6 in volume, 2.3e-6 to 3.0e-6 in the strip's area).
-
-### ☐ #629: Allow edge overflow off is tested on the plain shape only
-`issue_reports::a_round_wider_than_the_face_beside_its_edge_is_refused_without_overflow`.
+  curved cut (3.0e-6 to 3.9e-6 in volume, 2.3e-6 to 3.0e-6 in the strip's area). Where the round
+  is larger than the root (root 5, r 8, leans of 75° and over) the same cut is 2.1e-5 to 4.1e-5
+  off: `upright_rounds(75.0, 6.0, 5.0, Some(5.0), 8.0, &[-1.0, 1.0])` fails at 2e-5.
 
 ### ☐ #628: leaning sides with a middle face not along their line, and faces that are not flat
 `blend::full_round` refuses both ("needs side faces parallel to one direction with the middle
