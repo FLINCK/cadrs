@@ -3674,7 +3674,10 @@ fn sweep_solid_at(k: &mut NativeKernel, body: BodyId, motion: &SolidMotion) -> R
         // polygons' sweeps.
         match super::sweep_moving::polyhedron(k, &b, &place) {
             Some(Ok(r)) => return Ok(r),
-            Some(Err(e)) => exact = exact.or(Some(e)),
+            Some(Err(e)) => {
+                declined(format!("a polyhedron's leading polygons' sweeps: {e}"));
+                exact = exact.or(Some(e));
+            }
             None => {}
         }
         // A torus: exactly, from the offsets of its core circle's sweep.

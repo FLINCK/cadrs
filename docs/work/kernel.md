@@ -191,6 +191,20 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
 - **Known:** `sweep_faces::by_faces` takes a slide, a turn or a screw only. A ball glided along
   a cubic is meshed as well: `ball_along`'s pipe united with its end balls fails the check
   ("degenerate edge 5: p-curve strays 1.500e-6 from its point").
+- **Known:** neither exact back end there is takes the benchy's motion even for a convex
+  polyhedron (an icosahedron stretched to 60 × 30 × 48 mm, tumbled as the boat is: 134 chunks,
+  2028 candidate faces). `sweep_moving::polyhedron` refuses with "no face covers" at five
+  places: a contact line's sheet is the tangent developable of its plane's motion, and where
+  its regression curve runs near a polygon's edge the faces are slivers (0.3 × 0.4 mm) that
+  meet their neighbours at 1e-3 to 1e-2 rad, so the judged change from outside to inside lies
+  2e-4 mm from any candidate's crossing and Newton from there runs off to the chunk's corner.
+  Uniting the chunks' pieces by the boolean fails at the first ("a face that doesn't close").
+- **Open:** the way to build it. Cutting candidate faces along traced crossings is what fails
+  above; the other is to take the topology from the meshed sweep and the geometry from the
+  body: each point of the swept boundary has what made it (a face's contact at an instant, an
+  edge's point at an instant, a face of the body at the start or the end), the regions of one
+  maker are the faces (its sheet fitted over the region), and the curves between two makers
+  are the edges, each point of them refined on both makers. Not started.
 
 ## Results that are valid but not exact
 
