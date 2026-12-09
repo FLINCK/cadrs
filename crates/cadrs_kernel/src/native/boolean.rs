@@ -4375,7 +4375,12 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
         let p = ed.curve.point(t);
         // (As far along the edge as it keeps to the surface: a G2 blend stays within the
         // tolerance of a wall for a tenth of a millimetre either side of where it touches.)
-        let reach = (ed.curve.point(lo) - ed.curve.point(hi)).norm();
+        // (A closed edge's ends meet: no bound but keeping to the surface.)
+        let reach = if ed.v[0] == ed.v[1] {
+            f64::INFINITY
+        } else {
+            (ed.curve.point(lo) - ed.curve.point(hi)).norm()
+        };
         let at = (0..pool.verts.len())
             .filter_map(|w| {
                 let q = pool.verts[w];
@@ -5033,6 +5038,25 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
         // between the curves.
         for p in &singular {
             if ob.grow(tf * 10.0).contains(p) {
+                // Where the surfaces are tangent they stay within the tolerance of each other a
+                // way either side of the exact point: a vertex on both there is the point, its
+                // tolerance grown to it (a profile's corner 2e-6 along a sphere's rim it touches).
+                let (sa, sb) = (&faces[fa].surf, &faces[fb].surf);
+                let near = cand
+                    .iter()
+                    .copied()
+                    .map(|w| ((pool.verts[w] - p).norm(), w))
+                    .filter(|&(d, w)| {
+                        d > 0.0
+                            && d <= 10.0 * tf
+                            && sa.distance(&pool.verts[w]) <= tf
+                            && sb.distance(&pool.verts[w]) <= tf
+                    })
+                    .min_by(|a, b| a.0.total_cmp(&b.0));
+                if let Some((d, w)) = near {
+                    pool.vtols[w] = pool.vtols[w].max(d + ft);
+                    continue;
+                }
                 let v = pool.vertex_tol(*p, ft);
                 if !cand.contains(&v) {
                     cand.push(v);

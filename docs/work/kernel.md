@@ -182,6 +182,18 @@ does not sweep the boat yet.
 
 ## Results that are valid but not exact
 
+### ☐ A corner at a tangent touch on a curve's own start leaves a splinter edge
+A rod whose circle touches a hemisphere's rim inside, its corner 2e-6 along from the touch, unites
+with an edge 1.7e-6 long where the touch is also where the rim's revolve starts (0° in
+`boolean_regressions::rod_into_a_hemisphere_touching_its_rim_leaves_no_splinter`'s shape; the
+test leaves 0° out).
+
+- **Wanted:** one vertex there, as at the other angles.
+- **Done when:** that test passes with 0° in its list.
+- **Known:** at the other angles the tangency's singular point snaps to the corner (`run`, the
+  `singular` loop); at 0° the rod's circle (a plane×cylinder curve) and the rim are also split at
+  their own starts there, a path that snap doesn't reach.
+
 ### ☐ Eleven histories return a body that fails an identity
 Seed 20261208 cases 93, 155; seed 101 cases 179, 222, 246, 315; seed 303 cases 63, 180, 260,
 264, 323 (at `a650f099`).
