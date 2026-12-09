@@ -46,10 +46,7 @@ pub(super) enum Side {
     Panel,
 }
 
-fn show_side(
-    market: Res<Market>,
-    mut q: Query<(&Side, &ComputedUiRenderTargetInfo, &mut Node)>,
-) {
+fn show_side(market: Res<Market>, mut q: Query<(&Side, &ComputedUiRenderTargetInfo, &mut Node)>) {
     for (side, target, mut node) in &mut q {
         // Not yet on a target: leave it as spawned.
         if target.physical_size().x == 0 {
