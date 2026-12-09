@@ -123,6 +123,10 @@ pub struct SketchPattern {
     /// The copies, instance by instance (not the seed's own).
     #[serde(default)]
     pub instances: Vec<Instance>,
+    /// The formulas its numbers were typed as (#643): one naming a variable is evaluated
+    /// again when the variable changes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expressions: Vec<(PatternField, String)>,
 }
 
 impl SketchPattern {
@@ -137,6 +141,14 @@ impl SketchPattern {
     }
 
     /// Every copy the pattern made.
+    /// The formula `field` was typed as, if it was typed as one.
+    pub fn expression(&self, field: PatternField) -> Option<&str> {
+        self.expressions
+            .iter()
+            .find(|(f, _)| *f == field)
+            .map(|(_, e)| e.as_str())
+    }
+
     pub fn copies(&self) -> impl Iterator<Item = CurveId> + '_ {
         self.instances.iter().flat_map(|i| i.curves.iter().copied())
     }
@@ -471,6 +483,7 @@ pub fn add(
         curves: seeds,
         points: lone,
         instances: Vec::new(),
+        expressions: Vec::new(),
     });
     build(s, id);
     Ok(id)
@@ -493,8 +506,25 @@ pub fn edit(s: &mut Sketch, id: PatternId, kind: PatternKind) -> Result<(), Stri
         p.kind = kind;
         p.curves = seeds;
         p.points = lone;
+        p.expressions.retain(|(f, _)| kind.value(*f).is_some());
     }
     build(s, id);
+    Ok(())
+}
+
+/// Keeps (or with `None` drops) the formula one of a pattern's numbers was typed as.
+pub fn set_expression(
+    s: &mut Sketch,
+    id: PatternId,
+    field: PatternField,
+    expr: Option<&str>,
+) -> Result<(), String> {
+    let p = s.patterns.get_mut(id).ok_or("the pattern is gone")?;
+    p.expressions.retain(|(f, _)| *f != field);
+    if let Some(e) = expr {
+        p.kind.value(field).ok_or("the pattern has no such value")?;
+        p.expressions.push((field, e.into()));
+    }
     Ok(())
 }
 
@@ -663,7 +693,8 @@ fn inst_order(seeds: &[CurveId], s: &Sketch, p: PointId) -> (usize, u64) {
 /// many instances a direction has (`4×`), the distance between them (drawn as a dimension from
 /// the seed to its first neighbour), and a circular pattern's angle (an arc round its centre).
 /// They are the pattern's own, not dimensions of the sketch: nothing solves or counts them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PatternField {
     /// A linear direction's count (`second`: the second direction's), or a circular pattern's.
     Count { second: bool },
@@ -704,6 +735,15 @@ impl PatternKind {
             PatternKind::Linear { first, .. } if !second => Some(first),
             PatternKind::Linear { second: d, .. } => d,
             PatternKind::Circular { .. } => None,
+        }
+    }
+
+    /// What a field measures.
+    pub fn quantity(field: PatternField) -> crate::units::Quantity {
+        match field {
+            PatternField::Count { .. } => crate::units::Quantity::Count,
+            PatternField::Spacing { .. } => crate::units::Quantity::Length,
+            PatternField::Angle => crate::units::Quantity::Angle,
         }
     }
 

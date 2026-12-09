@@ -150,6 +150,13 @@ pub enum SketchOp {
         id: crate::PatternId,
         kind: crate::pattern::PatternKind,
     },
+    /// Keeps (or with `None` drops) the formula one of a pattern's numbers was typed as
+    /// (#643), as [`SketchOp::SetDimensionExpr`] does a dimension's.
+    SetPatternExpr {
+        id: crate::PatternId,
+        field: crate::pattern::PatternField,
+        expr: Option<String>,
+    },
     /// Deletes a sketch pattern and its copies, keeping the seed ([`crate::pattern::delete`]).
     DeletePattern { id: crate::PatternId },
     /// Offsets a chain of curves (from [`crate::edit::chain_of`]) by `distance`, to the left of
@@ -347,7 +354,7 @@ impl SketchOp {
                 ..
             } => "Linear pattern".into(),
             SketchOp::AddPattern { .. } => "Circular pattern".into(),
-            SketchOp::EditPattern { .. } => "Edit pattern".into(),
+            SketchOp::EditPattern { .. } | SketchOp::SetPatternExpr { .. } => "Edit pattern".into(),
             SketchOp::DeletePattern { .. } => "Delete pattern".into(),
             SketchOp::Offset { .. } => "Offset".into(),
             SketchOp::Scale { .. } => "Scale sketch".into(),
@@ -1020,6 +1027,9 @@ impl SketchOp {
                 points,
             } => crate::pattern::add(s, *kind, curves, points).map(|_| ()),
             SketchOp::EditPattern { id, kind } => crate::pattern::edit(s, *id, *kind),
+            SketchOp::SetPatternExpr { id, field, expr } => {
+                crate::pattern::set_expression(s, *id, *field, expr.as_deref())
+            }
             SketchOp::DeletePattern { id } => crate::pattern::delete(s, *id),
             SketchOp::Offset {
                 chain,

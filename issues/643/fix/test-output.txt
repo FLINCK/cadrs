@@ -1,0 +1,19 @@
+## Before the fix (the failing test with only the storage it needs)
+$ cargo test -r -j2 -p cadrs_core --test core a_sketch_pattern_follows
+running 1 test
+test variables::a_sketch_pattern_follows_its_variables ... FAILED
+
+failures:
+
+---- variables::a_sketch_pattern_follows_its_variables stdout ----
+
+thread 'variables::a_sketch_pattern_follows_its_variables' (4774) panicked at crates/cadrs_core/tests/variables.rs:542:5:
+assertion `left == right` failed: the count follows #n
+  left: Some(3.0)
+ right: Some(5.0)
+
+
+failures:
+    variables::a_sketch_pattern_follows_its_variables
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1023 filtered out; finished in 0.07s
