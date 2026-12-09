@@ -312,8 +312,10 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
        where the path ends, a contact reaches the vertex or two edges' sweeps are tangent
        there; used where the three sheets don't cross in a point). Of the 78, 34 are three
        edges' sweeps with no common vertex: consecutive edges (2, 1, 9 through vertices 2
-       and 1) whose middle one sweeps a strip narrower than the sides. Four rounds leave 63
-       (24 such, 8 of a start face and two edges, 6 of an end, a contact and a start, …),
+       and 1) whose middle one sweeps a strip narrower than the sides; where two of the
+       three share a vertex and are one surface across its path, the junction is where that
+       path goes through the third (`Env::path_through`), which places 8. Four rounds leave 59
+       (23 of three edges, 8 of a start face and two edges, 6 of an end, a contact and a start, …),
        and the body then stops at "the sheet of Face { face: 10, … } won't fit".
        Corners no longer take makers at instants outside the motion (`Env::in_motion`), but
        `Env::foot` still follows a sheet past the motion's ends: refusing such feet breaks

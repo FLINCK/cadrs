@@ -284,6 +284,110 @@ impl<'a> Env<'a> {
         best.map(|b| (b.1, b.2))
     }
 
+    /// Where the path of a vertex two of three makers share (their sheets one surface across
+    /// it, or creased along it) goes through the third's sheet, within `reach` of x, with
+    /// each's maker there.
+    fn path_through(&self, ms: &[Maker], x: &P3, reach: f64) -> Option<(P3, Vec<Maker>)> {
+        let verts = |m: &Maker| -> Vec<usize> {
+            match *m {
+                Maker::Edge { edge, .. } => self.b.edges[edge].v.to_vec(),
+                Maker::Face { face, .. } => self.b.faces[face]
+                    .loops
+                    .iter()
+                    .flatten()
+                    .flat_map(|c| self.b.edges[c.edge].v)
+                    .collect(),
+                Maker::Start { .. } | Maker::End { .. } => Vec::new(),
+            }
+        };
+        let instant = |m: &Maker| match *m {
+            Maker::Face { t, .. } | Maker::Edge { t, .. } => t,
+            Maker::Start { .. } => 0.0,
+            Maker::End { .. } => 1.0,
+        };
+        let mut best: Option<(f64, P3, Vec<Maker>)> = None;
+        for k in 0..3 {
+            let (i, j) = ((k + 1) % 3, (k + 2) % 3);
+            let of = verts(&ms[j]);
+            for v in verts(&ms[i]).into_iter().filter(|v| of.contains(v)) {
+                let p = self.b.verts[v].p;
+                let at = |t: f64| {
+                    let pl = self.motion.place(t);
+                    P3::from(pl.0 * p.coords + pl.1)
+                };
+                // How far the vertex is off the third's sheet at t, along the sheet's normal.
+                let mut third = ms[k];
+                let mut off = |t: f64| -> Option<f64> {
+                    let w = at(t);
+                    let (m, foot) = self.foot(&third, &w)?;
+                    third = m;
+                    Some((w - foot).dot(&self.normal(&m)))
+                };
+                let dt = 1.0 / SAMPLES as f64;
+                let mean = 0.5 * (instant(&ms[i]) + instant(&ms[j]));
+                let (mut a, mut z) = ((mean - dt).max(0.0), (mean + dt).min(1.0));
+                let (Some(mut fa), Some(mut fz)) = (off(a), off(z)) else {
+                    continue;
+                };
+                let mut root = None;
+                for _ in 0..40 {
+                    if fz.abs() <= tol::REL_FINE * self.size {
+                        root = Some(z);
+                        break;
+                    }
+                    if (fz - fa).abs() <= f64::MIN_POSITIVE {
+                        break;
+                    }
+                    let next = (z - fz * (z - a) / (fz - fa)).clamp(0.0, 1.0);
+                    (a, fa) = (z, fz);
+                    z = next;
+                    let Some(f) = off(z) else {
+                        break;
+                    };
+                    fz = f;
+                }
+                let Some(t) = root else {
+                    continue;
+                };
+                let w = at(t);
+                let far = (w - x).norm();
+                if far > reach || best.as_ref().is_some_and(|b| b.0 <= far) {
+                    continue;
+                }
+                let Some((third, foot)) = self.foot(&third, &w) else {
+                    continue;
+                };
+                if (foot - w).norm() > tol::REL_POINT * self.size {
+                    continue;
+                }
+                let here = |m: &Maker| match *m {
+                    Maker::Face { face, .. } => {
+                        let (u, v) = self.b.faces[face].surf.project(&p, None);
+                        Maker::Face {
+                            face,
+                            uv: P2::new(u, v),
+                            t,
+                        }
+                    }
+                    Maker::Edge { edge, .. } => {
+                        let e = &self.b.edges[edge];
+                        Maker::Edge {
+                            edge,
+                            s: if e.v[0] == v { e.t[0] } else { e.t[1] },
+                            t,
+                        }
+                    }
+                    other => other,
+                };
+                let mut made = vec![third; 3];
+                made[i] = here(&ms[i]);
+                made[j] = here(&ms[j]);
+                best = Some((far, w, made));
+            }
+        }
+        best.map(|b| (b.1, b.2))
+    }
+
     /// No more than how far p is from an edge: from its box.
     fn edge_far(&self, edge: usize, p: &P3) -> f64 {
         let bb = &self.edge_boxes[edge];
@@ -2060,6 +2164,11 @@ fn junction(env: &Env, net: &Net, ti: usize, reach: f64) -> ((P3, Vec<(u32, Make
     let middle = P3::from(t.iter().map(|&i| net.pts[i as usize].coords).sum::<V3>() / 3.0);
     if ms.len() == 3
         && let Some((w, at)) = env.at_vertex(&ms, &middle, 8.0 * reach)
+    {
+        return ((w, t.iter().copied().zip(at).collect()), true);
+    }
+    if ms.len() == 3
+        && let Some((w, at)) = env.path_through(&ms, &middle, reach)
     {
         return ((w, t.iter().copied().zip(at).collect()), true);
     }
