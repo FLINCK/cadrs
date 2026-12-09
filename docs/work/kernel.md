@@ -210,7 +210,11 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
   (`CADRS_SWEEP_SURVEY=1` prints it before the sweep is meshed): a block of 10 × 6 × 4 turned
   about two skew axes, which `sweep_moving::polyhedron` refuses ("face 17's piece 0 is both"),
   has all 59772 corners made, in 50 regions (6 of the start's faces, 5 of the end's, 11
-  contacts' sheets, 28 edges' sweeps), 19 of them strips narrower than the grid. Next: the
+  contacts' sheets, 28 edges' sweeps), 19 of them strips narrower than the grid. The boat
+  tumbled: 31117 of 31650 corners made (533 have no maker within a grid step of 3.2 mm, and
+  the farthest a made one moved is 2.6 mm), 1979 regions (145, 169, 1351, 314), 1381 of them
+  under four corners, in 66 s (2048 distances a corner: the lattice's bounds that the meshed
+  sweep prunes instants by are not used here yet). Next: the
   triangles refined where makers change until every region has corners of its own; the curves
   between regions; the sheets fitted; the body.
 - **Known:** on the boat's meshed sweep (31322 vertices on a 3.2 mm grid) 239 of its 1454
