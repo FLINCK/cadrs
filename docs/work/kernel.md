@@ -1,84 +1,237 @@
 # Kernel work list
 
-Measured at `68228ad7` (2026-12-09) unless an entry says otherwise. "Histories" are the 400
-random feature histories of `procedural_measures::histories_of_features_keep_what_any_solid_keeps`
-(`--ignored`, seeds 20261208, 101 and 303).
+Measured at `68228ad7` (2026-12-09) unless an entry says otherwise.
+
+"Histories" are the 400 random feature histories of
+`procedural_measures::histories_of_features_keep_what_any_solid_keeps` (`--ignored`): a prism of
+4–10 mm takes two to five steps (round, chamfer, hole, boss, draft, grow, shell) of 0.15–0.6 mm and
+must keep the identities of `kept`. Seeds 20261208 (the default), 101 and 303; `CADRS_PROC_CASES`,
+`CADRS_PROC_SEED`, `CADRS_PROC_CASE` choose them.
 
 ## Reported issues
 
-- ☐ #629: a round running over two faces that join smoothly (a root round that ends below the
-  top) is refused. `issue_reports::a_round_over_a_root_and_the_lower_face_measures_as_onshapes`
-  and `a_round_wider_than_a_side_bounded_by_a_root_and_the_lower_face` (both ignored).
-- ☐ #629: overflow is built only for a round filling a straight edge between flat faces; a convex
-  edge (a rim narrower than its round), curved edges and chains are still refused.
-- ◐ #629: with the r30 root the result is good to 4e-6 mm³, not exact: the cut between the two
-  cylinders is a fitted curve. `issue_reports::a_round_wider_than_the_face_beside_its_edge_runs_onto_the_next`.
-- ☐ #629: Allow edge overflow off is tested on the plain shape only.
-- ☐ #628: sides that lean with a middle face not parallel to their line (the exact blend is a
-  cone) and faces that are not flat are refused.
-- ☐ #628, #629: nothing is pushed; the issues are not answered.
+### ☐ #629: a round over two faces that join smoothly is refused
+A root round that ends below the top leaves the side bounded by its end arc and then by the lower
+face's edge; a round wider than that side says "too large for the face beside edge".
+
+- **Wanted:** one cylinder of radius r per edge, cut by each face beyond over its own stretch of
+  the side's far edge. Onshape, for lean 65°, plate 6, drop 5, root 20, r 3, both edges: volume
+  134145.2382991, area 21652.3452220.
+- **Done when:** `issue_reports::a_round_over_a_root_and_the_lower_face_measures_as_onshapes` and
+  `a_round_wider_than_a_side_bounded_by_a_root_and_the_lower_face` pass without `#[ignore]`.
+- **Known:** `blend::faces_beyond` gives None unless one surface bounds all the side holds of the
+  strip, and `blend::cut_beyond` cuts by a whole surface. The reporter's own model says "a rail
+  that doesn't leave its face is not supported by this kernel" (`fillet::free_end`): its side is
+  the end of an r30 fillet beside a drafted face, likely this family.
+
+### ☐ #629: overflow is built only where a round fills a straight edge between flat faces
+A convex edge (a rim or wall narrower than its round), a curved edge or face, and a chain of
+edges are refused as before.
+
+- **Wanted:** the same rule for each: the round's surface runs on and the face beyond cuts it.
+- **Done when:** a generator for each holds its closed form, and the histories have no "too large
+  for the face beside edge" (16 of 400 on seed 20261208).
+- **Known:** `faces_beyond` asks for a fill, a `Curve::Line` edge and `Surface::Plane` sides; the
+  chain tool's `check_fits` is untouched;
+  `procedural_measures::a_round_wider_than_the_rim_it_rolls_on_says_which_face` expects the refusal.
+- **Open:** what Onshape builds for a rim narrower than its round has not been read.
+
+### ◐ #629: with the root's round the result is good to 4e-6 mm³, not exact
+The cut between the round's cylinder and the root's is a fitted curve.
+
+- **Wanted:** that cut exact, the root shapes held as the plain ones are (1e-7).
+- **Done when:** `issue_reports::a_round_wider_than_the_face_beside_its_edge_runs_onto_the_next`
+  holds its root cases at 1e-7 (2e-5 now).
+- **Known:** r ≤ 4.5 goes through the local fillet (1.4e-7); r ≥ 4.6 through the tool and the
+  curved cut (3.0e-6 to 3.9e-6 in volume, 2.3e-6 to 3.0e-6 in the strip's area).
+
+### ☐ #629: Allow edge overflow off is tested on the plain shape only
+`issue_reports::a_round_wider_than_the_face_beside_its_edge_is_refused_without_overflow`.
+
+### ☐ #628: leaning sides with a middle face not along their line, and faces that are not flat
+`blend::full_round` refuses both ("needs side faces parallel to one direction with the middle
+face", "needs flat side and middle faces").
+
+- **Wanted:** three planes through a point: the ball's centre runs on a line through the apex, its
+  radius growing with the distance, so the blend is a right circular cone touching all three.
+- **Known:** parallel sides under any flat middle face build the cylinder of half their distance
+  and match Onshape on six shapes (`full_rounds_over_leaning_tops_measure_as_onshapes`). The tool
+  is a prism; a cone needs a revolve or a loft of two circles.
+- **Open:** what Onshape builds for the cone case has not been read.
+
+### ☐ #628, #629: nothing is pushed and the issues are not answered
+- **Open:** push `claude/rolling-ball-surface` and reply on the issues when the owner says.
 
 ## Results that are valid but not exact
 
-- ☐ Histories whose result fails an identity: seed 20261208 cases 93, 155; seed 101 cases 179,
-  222, 246, 315; seed 303 cases 63, 180, 260, 264, 323 (at `a650f099`).
-- ☐ 35 features over the three seeds return a body over ten times looser than their input: shell
-  14, round 10, grow 9, chamfer 2 (at `a650f099`).
-- ☐ A fill's tool is kept inside the material by rays at five points of its edge
-  (`blend::room_behind`); a wall thinner between those points is not seen.
-- ☐ A strip narrower than the point tolerance is dropped (a round 6e-4 higher than its riser:
-  2e-9 of the volume); `a_round_higher_than_the_riser_it_rolls_on_is_cut_by_the_tread` skips it.
-- ☐ A wedge cut by a drilled hole is 3e-9 off; three-solid booleans, seed 8 cases 279 and 293,
-  are refused.
+### ☐ Eleven histories return a body that fails an identity
+Seed 20261208 cases 93, 155; seed 101 cases 179, 222, 246, 315; seed 303 cases 63, 180, 260,
+264, 323 (at `a650f099`).
+
+- **Wanted:** every history's result keeps the identities of `kept` to 1e-9.
+- **Done when:** the three seeds report no identity failure.
+- **Known:** what is left by mechanism: edges against fitted strips (1e-6 to 1e-5); vertex
+  tolerances from boolean merges and retries inside grow and shell (20261208/1, 14, 241; 101/240,
+  315; 303/45, 219, 323); chamfer p-curves (101/26, 159); a round on a torus boss (101/222); a
+  shell 3.9e-3 off (101/384). Newly failing at `a650f099`: 20261208/275 (a later shell refused),
+  101/28, 101/352 (a chamfer 5.1e-7 off, then the check's union refused), 303/257 (an open shell).
+
+### ☐ 35 features return a body over ten times looser than their input
+Shell 14, round 10, grow 9, chamfer 2 over the three seeds (at `a650f099`; 90 at `cfe671f8`).
+
+- **Wanted:** a feature's result no looser than its input, or the loosening reported.
+- **Known:** refusing every looser result breaks 25 suite tests: near-coincident booleans
+  (`cylinder_in_a_bore_*`, `rod_joined_on_a_hair…`, `cube_tilted_*`, `a_box_screwed…`), chamfers
+  and fillets over fillets or lofts, thickened or shelled trays, lofts and tapered blocks.
+
+### ☐ A fill's tool is kept inside the material at five points of its edge only
+`blend::room_behind` casts five rays; a wall thinner between them is not seen.
+
+- **Wanted:** the tool inside the material all along the edge, or the union held to the wedge
+  outside the body.
+- **Done when:** a generator whose wall has a pocket behind the edge keeps its closed form.
+- **Known:** `blend::finish` pushes the tool's back corner half the section's size into the
+  material. On a step 2.1 wide under a round of 8.9 it came out of the back: 1.7–3% too much
+  volume in a body that passed the full check, found by
+  `a_round_higher_than_the_riser_it_rolls_on_is_cut_by_the_tread`.
+
+### ☐ A strip narrower than the point tolerance is dropped
+A round 6e-4 higher than its riser leaves the tread a strip 1.4e-7 wide; the result is 2.3e-9 of
+its volume low, and the riser generator skips the case.
+
+- **Open:** take this as the kernel's resolution, or keep faces under the tolerance.
+
+### ☐ A wedge cut by a drilled hole is 3e-9 off; two three-solid booleans are refused
+`procedural_measures` at 400 cases, seed 8: `three_solids_keep_inclusion_and_exclusion` cases 279
+and 293. Not traced.
 
 ## Refusals
 
-- ☐ Histories failing: 117, 117 and 126 of 400 (at `a650f099`), nearly all refused steps.
-- ☐ By kind on seed 20261208: a round too large for the face beside its edge (16 left after #629),
-  a shell whose walls would intersect (12), a shell thicker than a round (7), moved faces that no
-  longer meet at a corner, tubes round tightly curved rims, a concave face that should vanish
-  under growth, 12 rounds and chamfers not traced (case 174 needs a rolling ball's strip on a
-  spine that is no ellipse).
+### ☐ 117, 117 and 126 of 400 histories fail, nearly all on a refused step
+(at `a650f099`)
+
+- **Wanted:** a step is refused only when it is impossible: the three messages of `DECLINED`
+  ("tangent: nothing to blend", "larger than the edge's curve", "A degenerate edge or a seam").
+- **Done when:** under 4 of 400 fail on each seed.
+- **Known:** by kind on seed 20261208:
+  - a round too large for the face beside its edge: 16 left after #629;
+  - a shell whose walls would intersect: 12;
+  - a shell thicker than a round it insets: 7;
+  - grow and draft: moved faces that no longer meet at a corner (`local::parted_corners`,
+    `UNMET_CORNER`);
+  - a tube round a rim curved tighter than the tube (`offset::round::fitted_tube`: the canal
+    surface passes through itself);
+  - a concave face that should vanish as the body grows;
+  - 12 rounds and chamfers not traced; case 174 needs `geom::rolling_strip` on a spine that is no
+    ellipse.
 
 ## Speed
 
-- ☐ The fast suite runs 2.72e12 instructions against 2.638e12 at `cfe671f8` (+3.2%):
-  `nurbs::Band::solve` doubled (interpolation in blends); where from is not found.
-- ☐ Slow histories, seed 20261208: case 359 20 s (a refused chamfer's tool booleans), 166 15 s
-  (a grow with 73 broken booleans, 61 never mended), 262 9 s, 1 8 s; most take 0.1–0.5 s.
-- ☐ The boolean's retries mend few of the booleans that break: of 931 over the three seeds, 800
-  are mended by no rung, and "wide merge 1" by none at all (at `cfe671f8`).
-- ☐ Shell and grow run one boolean per face.
+### ☐ The fast suite runs 3.2% more instructions than at `cfe671f8`
+2.72e12 against 2.638e12 (`perf stat -e instructions:u -x, <kernel test binary> --test-threads 1
+--skip procedural_measures`).
+
+- **Wanted:** at or under 2.638e12 for the same tests.
+- **Known:** by function, before and after `a650f099`: `nurbs::Band::solve` 1.21% → 2.57% and
+  `NurbsCurve::interpolate` twice its share; suspects are the stricter p-curve rule
+  (`fillet::pcurve_close_enough`, `quick_pcurve`'s eight spans) and `strip_cut` at four more
+  sites. `ssi::cylinder_loops` (1.2%) is already back, by an early return.
+
+### ☐ Some histories take 8–20 s where most take 0.1–0.5 s
+Seed 20261208: case 359 20 s, 166 15 s, 262 9 s, 1 8 s; seed 101: 300 6 s; seed 303: 42 7 s.
+
+- **Wanted:** no step over 5 s; a refusal returns as fast as a build.
+- **Done when:** the histories print no "took" line (`CADRS_PROC_SLOW`, 5 s).
+- **Known:** 359 is a refused chamfer's tool booleans; 166 a grow with 73 broken booleans, 61
+  never mended; case 1 fell from 31 s when touching cylinders got a closed form.
+
+### ☐ The boolean's retries mend few of the booleans that break
+Of 931 first runs that broke over the three seeds, 800 were mended by no rung (at `cfe671f8`).
+
+- **Wanted:** a boolean that will fail fails once; a rung stays only if it mends something.
+- **Known:** mended by rung, seeds 20261208 / 101 / 303 / the fast suite: fuzzy 4 / 0 / 0 / 2,
+  per solid 15 / 2 / 5 / 2, retry 1 26 / 8 / 12 / 19, retry 2 25 / 15 / 16 / 6, wide 2
+  2 / 0 / 0 / 0, glued caps 0 / 0 / 1 / 0, none 318 / 194 / 288 / 23. "Wide merge 1" mended
+  none. The glued-caps runs at wider tolerances are gone since `a650f099`; the slow set was not
+  run against that. Nothing found predicts which broken boolean a retry mends.
+- **Open:** drop "wide merge 1".
+
+### ☐ Shell and grow run one boolean per face
+From the review at `ee6876a7`; not measured.
 
 ## Exactness the user can see
 
-- ☐ Nothing in the app calls `Kernel::max_tolerance`; a face's fit error is not reported.
+### ☐ Nothing shows how exact a part is
+The app never calls `Kernel::max_tolerance`, and a fitted face does not report its fit error.
+
+- **Wanted:** the app shows a part's loosest tolerance and the feature that loosened it; a fitted
+  face carries the error of its fit.
+- **Known:** `max_tolerance(BodyId)` reads vertex and edge tolerances only
+  (`tests/fine_tolerances.rs`).
 
 ## Rolling ball's surface (rated 8.1 at `ee6876a7`)
 
-- ☐ Exact only between a plane and a cylinder along an ellipse; other contacts (cone, sphere,
-  torus, a second cylinder) and spines (circle, B-spline) are fitted.
-- ☐ The spline it falls back to does not report the tolerance it reached; `section_through` has
-  no sign of not converging.
-- ☐ A strip read from STEP is not recognised as one; the partial fallback has no test on a real
-  body; the cache keeps eight, first in first out; the writer has `unreachable!` arms.
+### ☐ Exact only between a plane and a cylinder along an ellipse
+Contacts with a cone, a sphere, a torus or a second cylinder, and spines that are circles or
+B-splines, get fitted strips.
+
+- **Wanted:** the exact surface for each contact and spine, the fitted strip only as the fallback.
+- **Known:** history 174 of seed 20261208 fails for want of it.
+
+### ☐ The fallback does not say how far it fell
+The spline taken when the exact surface fails does not report the tolerance it reached,
+`section_through` gives no sign of not converging, and a failing fillet may rebuild six times.
+
+### ☐ Interchange and upkeep
+A strip read from STEP is not recognised as one; the partial fallback has no test on a real
+body; the cache keeps eight surfaces, first in first out; the writer has `unreachable!` arms.
+
+## Coverage
+
+### ☐ No native offset surface, parabola or hyperbola
+From the review at `ee6876a7`; a plane's cut through a cone is measured exactly
+(`mass::cut_by_weight`) but its curve is a B-spline.
 
 ## Tests and measures
 
-- ☐ The histories have no full round, no base that is a union, a sweep or a revolve.
-- ☐ No list of the kernel's operations that no generator runs.
-- ☐ The slow set (`--ignored` without the histories): 12 of 25 fail (at `cfe671f8`).
-- ☐ Not rerun on this kernel: brep-bench (592 of 612 on 2026-12-08), the Fusion replay (8267 of
-  8625 on 2026-12-08), the independent ratings (kernel 6.3, rolling ball 8.1 at `ee6876a7`).
+### ☐ The histories have no full round and no base that is a union, a sweep or a revolve
+- **Wanted:** each as a step or a base, so features land on narrow, three-sided and cusped faces.
+- **Known:** the step is drawn by `r.below(7)` in `history`; another kind renumbers every case of
+  a seed, and with it the case numbers in this file. `DECLINED` then needs the full round's
+  impossible requests.
+
+### ☐ The histories are ignored, with no time limit per case
+From the review at `ee6876a7`.
+
+### ☐ No list of the kernel's operations that no generator runs
+#628 was missed because no generator called `Kernel::full_round`.
+
+### ☐ 12 of the slow set's 25 tests fail
+`<kernel test binary> --ignored --skip histories_of`, unchanged since 2026-12-08 (at `cfe671f8`).
+
+### ☐ brep-bench, the Fusion replay and the ratings are from an older kernel
+- **Known:** brep-bench 592 of 612 on 2026-12-08: `integration/nist-ctc-02` wrong in volume and
+  area; `drafted-cross-inside-corners-run-into-its-rounds` and
+  `pocket-floor-round-eased-through-tighter-corners` refused; `integration/benchy` refused as a
+  likeness, which locks `swept/tumbling-benchy`. Fusion replay 8267 of 8625 on 2026-12-08.
+  Independent ratings at `ee6876a7`: kernel 6.3, rolling ball 8.1.
 
 ## Structure (from the review at `ee6876a7`)
 
-- ☐ `boolean::run` is 3,078 lines and `fillet::trim` nearly as long.
-- ☐ A refusal does not always say where; boolean early returns, sweeps and surfacing operations
-  are not held to the full check that features are.
-- ☐ 1,084 tolerance literals remain in the kernel's source by the review's count.
+### ☐ `boolean::run` is 3,078 lines, and 48 functions are over 300
+
+### ☐ A refusal does not always say where, and some routes skip the full check
+- **Known:** features are held to it by `NativeKernel::whole_of` → `blend::made_problem` (in
+  `at_size`, `replace_faces`, `move_faces` and at the end of `Kernel::boolean`), for 3.5% more
+  instructions. A boolean's early returns, sweeps and surfacing operations are not, nor anything
+  under the Springrep rules.
+
+### ☐ 1,084 tolerance literals remain in the kernel's source
+By the review's count; `tests/tolerance_literals.rs` keeps the number from rising, the names are
+in `native::tol`.
 
 ## Housekeeping
 
-- ☐ `claude/rolling-ball-surface` is local only. In `~/work/brep-bench` two new cadrs cases and a
-  `Cargo.toml` path are uncommitted.
+### ☐ Work that exists only on this machine
+`claude/rolling-ball-surface` is not pushed. In `~/work/brep-bench` two new cadrs cases and a
+`Cargo.toml` path are uncommitted.
