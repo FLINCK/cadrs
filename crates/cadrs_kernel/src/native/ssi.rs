@@ -3260,9 +3260,22 @@ fn join_polylines<T: Clone>(polys: &mut Vec<(Vec<T>, bool)>, tol: f64, at: impl 
 fn fit_curve(
     a: &Surface,
     b: &Surface,
+    pts: Vec<super::ssi_numeric::Pt>,
+    closed: bool,
+    fixed: &[P3],
+) -> IntCurve {
+    fit_curve_led(a, b, pts, closed, fixed, [None, None])
+}
+
+/// [`fit_curve`] leaving its first point and arriving at its last along `lead`'s unit
+/// directions (both the way the points run), where given.
+pub(super) fn fit_curve_led(
+    a: &Surface,
+    b: &Surface,
     mut pts: Vec<super::ssi_numeric::Pt>,
     closed: bool,
     fixed: &[P3],
+    lead: [Option<V3>; 2],
 ) -> IntCurve {
     if closed {
         pts.push(pts[0]);
@@ -3289,19 +3302,27 @@ fn fit_curve(
     let fit = |pts: &[super::ssi_numeric::Pt], sharp: bool| {
         let xs: Vec<P3> = pts.iter().map(|q| q.p).collect();
         let t = if sharp { centripetal(&xs) } else { chord(&xs) };
-        (
-            NurbsCurve::interpolate(&xs, &t, 3.min(xs.len() - 1), None, None),
-            t,
-        )
+        let n = xs.len() - 1;
+        // (As fast as the parameters run at that end.)
+        let led = |d: Option<V3>, i: usize, j: usize| {
+            d.map(|d| d * ((xs[j] - xs[i]).norm() / (t[j] - t[i]).abs().max(tol::TINY)))
+        };
+        let (d0, d1) = (led(lead[0], 0, 1), led(lead[1], n, n - 1));
+        let degree = if d0.is_some() || d1.is_some() {
+            3
+        } else {
+            3.min(n)
+        };
+        (NurbsCurve::interpolate(&xs, &t, degree, d0, d1), t)
     };
     // How near the fit keeps to the intersection: 2e-10 of the curve's size, whatever that is
     // (1e-9 mm on a curve a quarter millimetre across left its faces' areas 3e-8 off), and no
-    // nearer than the refined points' own residual (`refine_at`'s).
+    // nearer than the refined points' own rounding that far from the origin.
     let tol = {
         let mut bb = Bbox::empty();
         pts.iter().for_each(|q| bb.add(&q.p));
         let far = bb.min.coords.amax().max(bb.max.coords.amax());
-        (2e-10 * bb.diagonal()).max(tol::REL_FINE * (1.0 + far))
+        (2e-10 * bb.diagonal()).max(tol::EXACT * (1.0 + far))
     };
     let is_fixed = |q: &super::ssi_numeric::Pt| fixed.contains(&q.p);
     let fixed_ends = [

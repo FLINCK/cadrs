@@ -3637,6 +3637,12 @@ impl Kernel for NativeKernel {
         Ok(self.get(body)?.solids.len())
     }
 
+    fn max_tolerance(&self, body: BodyId) -> Result<f64> {
+        let b = self.get(body)?;
+        let (verts, edges) = (b.verts.iter().map(|v| v.tol), b.edges.iter().map(|e| e.tol));
+        Ok(verts.chain(edges).fold(super::tol::CONFUSION, f64::max))
+    }
+
     fn size_hint(&self, body: BodyId) -> Result<f64> {
         // (The box of its vertices, edges and faces' control points: no search for extremes.)
         Ok(self.get(body)?.bbox().diagonal())

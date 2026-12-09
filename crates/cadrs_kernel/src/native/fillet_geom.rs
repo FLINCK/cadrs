@@ -787,6 +787,8 @@ pub fn exact_kind(f: [&Face; 2], spine: &Spine) -> Option<Exact> {
             let z = x.cross(y).normalize();
             let coaxial = |s: &Surface| match s {
                 Surface::Plane { f } => f.x.cross(&f.y).cross(&z).norm() < tol::ANGULAR,
+                // (Any line through a sphere's centre is its axis, however its frame is turned.)
+                Surface::Sphere { f, .. } => (f.o - c).cross(&z).norm() < tol::CONFUSION,
                 _ => s.axis().is_some_and(|(o, a)| {
                     a.cross(&z).norm() < tol::ANGULAR && (o - c).cross(&z).norm() < tol::CONFUSION
                 }),

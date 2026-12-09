@@ -9932,6 +9932,7 @@ fn cliff(
     b: &Body,
     nb: &mut Body,
     ef: &EdgeFillet,
+    strip: &Surface,
     (k, a, va): (usize, &Crossing, usize),
     (kz, z, vz): (usize, &Crossing, usize),
     fe: &mut Vec<usize>,
@@ -9954,7 +9955,8 @@ fn cliff(
         let last = xs.len() - 1;
         xs[0] = nb.verts[v0].p;
         xs[last] = nb.verts[v1].p;
-        let (c, t0, t1) = fit_cut(&xs, Some(g), [c0, c1]);
+        let (c, t0, t1) =
+            strip_cut(strip, g, &xs).unwrap_or_else(|| fit_cut(&xs, Some(g), [c0, c1]));
         add_edge(nb, c, t0, t1, v0, v1)
     };
     if a.into == z.into {
@@ -10858,7 +10860,16 @@ impl StripRails<'_> {
                 if a.w.is_none() {
                     self.rail(nb, k, at, xa, &mut fe, given, out);
                 }
-                cliff(b, nb, self.ef, (k, a, xa.0), (k, z, xz.0), &mut fe, out)?;
+                cliff(
+                    b,
+                    nb,
+                    self.ef,
+                    &self.st.surf,
+                    (k, a, xa.0),
+                    (k, z, xz.0),
+                    &mut fe,
+                    out,
+                )?;
                 at = xz;
                 tail = z.w.is_none();
             }
@@ -10923,6 +10934,7 @@ impl StripRails<'_> {
                 b,
                 nb,
                 self.ef,
+                &self.st.surf,
                 (0, c0, x[i][0].0),
                 (1, c1, x[i][1].0),
                 &mut fe,
@@ -11207,6 +11219,51 @@ fn common_edge(b: &Body, a: usize, c: usize) -> Option<usize> {
         .flatten()
         .map(|x| x.edge)
         .find(|&e| beyond(b, e, a) == Some(c))
+}
+
+/// The curve where strip surface `s` meets face `g`'s through the traced points `xs` (kept at
+/// both ends): their closed-form curve where they have one, else a fit through the points
+/// moved onto both surfaces, refined as a boolean's curves are. `None` where a point can't be
+/// put on both (the surfaces tangent there).
+fn strip_cut(s: &Surface, g: &Face, xs: &[P3]) -> Option<(Curve, f64, f64)> {
+    use super::ssi_numeric::{Pt, refine_at};
+    let last = xs.len().checked_sub(1).filter(|&l| l > 0)?;
+    let size = xs.iter().fold(0.0f64, |m, p| m.max(p.coords.abs().max()));
+    if let Some((c, c0, c1)) = exact_end_curve(s, &g.surf, &xs[0], &xs[last], &xs[last / 2]) {
+        let tol = tol::REL_POINT * (1.0 + size);
+        let on = |x: &P3| (c.point(c.closest(x, c0.min(c1), c0.max(c1))) - x).norm() <= tol;
+        if xs.iter().all(on) {
+            return Some((c, c0, c1));
+        }
+    }
+    let mut hint: [Option<(f64, f64)>; 2] = [None; 2];
+    let mut pts: Vec<Pt> = xs
+        .iter()
+        .map(|p| {
+            let (a, b) = (s.project(p, hint[0]), g.surf.project(p, hint[1]));
+            hint = [Some(a), Some(b)];
+            Pt { p: *p, a, b }
+        })
+        .collect();
+    for i in 1..last {
+        let q = pts[i];
+        pts[i] = refine_at(s, &g.surf, &q, &pts[i + 1], &q.p, 0.0)
+            .filter(|x| (x.p - q.p).norm() < 0.5 * (pts[i + 1].p - q.p).norm())?;
+    }
+    // The cut's direction at an end, square to both surfaces' normals, the way to the next point.
+    let lead = |i: usize, next: usize| -> Option<V3> {
+        let d = s
+            .normal(pts[i].a.0, pts[i].a.1)
+            .cross(&g.surf.normal(pts[i].b.0, pts[i].b.1));
+        let d = d.try_normalize(tol::ANGULAR_POINT)?;
+        Some(d * d.dot(&(pts[next].p - pts[i].p)).signum())
+    };
+    let leads = [lead(0, 1), lead(last, last - 1).map(|d| -d)];
+    let ic = super::ssi::fit_curve_led(s, &g.surf, pts, false, &[], leads);
+    let ends = (ic.c.point(ic.t0) - xs[0])
+        .norm()
+        .max((ic.c.point(ic.t1) - xs[last]).norm());
+    (ends <= tol::ROUNDOFF * (1.0 + size)).then_some((ic.c, ic.t0, ic.t1))
 }
 
 /// Fits a curve through points of the fillet's cut by face `g` (exact at both ends): (curve,
@@ -12183,7 +12240,7 @@ fn closed_strip(
                     if a.w.is_none() {
                         rail_to(nb, ta, va, at_v, at_t, &mut fe, out);
                     }
-                    cliff(b, nb, ef, (k, a, va), (k, z, vz), &mut fe, out)?;
+                    cliff(b, nb, ef, &st.surf, (k, a, va), (k, z, vz), &mut fe, out)?;
                     (at_v, at_t) = (vz, tz);
                 }
             }
@@ -13852,11 +13909,14 @@ fn trim(
                             let last = xs.len() - 1;
                             xs[0] = pa;
                             xs[last] = pb;
-                            let (c, c0, c1) = fit_cut(
-                                &xs,
-                                Some(&b.faces[g]),
-                                [Some(exits[0].ball.c), Some(exits[1].ball.c)],
-                            );
+                            let (c, c0, c1) =
+                                strip_cut(&st.surf, &b.faces[g], &xs).unwrap_or_else(|| {
+                                    fit_cut(
+                                        &xs,
+                                        Some(&b.faces[g]),
+                                        [Some(exits[0].ball.c), Some(exits[1].ball.c)],
+                                    )
+                                });
                             add_edge(&mut nb, c, c0, c1, rv[j][0], rv[j][1])
                         }
                     };

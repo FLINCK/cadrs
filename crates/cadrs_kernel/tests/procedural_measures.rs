@@ -2541,3 +2541,273 @@ fn a_curve_reaches_an_edge_past_its_polygon() {
         "{both:?} + {less:?} against {whole:?}"
     );
 }
+
+/// No vertex or edge of `x` is looser than what a boolean merges: the body is as exact as its
+/// check says.
+fn exact(k: &NativeKernel, x: BodyId) {
+    let loosest = k.max_tolerance(x).unwrap();
+    assert!(
+        loosest <= cadrs_kernel::native::tol::point(),
+        "tolerance {loosest:e}"
+    );
+}
+
+/// A prism drilled three times askew, two of the mouths' edges chamfered (case 58 of 400): a
+/// chamfer's end on a side is cut by its plane, and the cut's fit left its ends along the
+/// rolling ball's radius, which a chamfer's face isn't square to: it swung 4e-4 mm off the
+/// chamfer inside its first span.
+#[test]
+fn a_chamfer_s_end_leaves_its_rails_along_its_own_face() {
+    let mut k = NativeKernel::new();
+    let p = [
+        Point2::new(-4.355034703945561, -1.364563485285282),
+        Point2::new(2.7340372490151443, -4.525011093557023),
+        Point2::new(4.174567256519451, -2.0869627087191476),
+        Point2::new(2.0835439401992786, 5.054884245776161),
+    ];
+    let body = prism(&mut k, &p, 6.587921811526171);
+    let body = drilled(
+        &mut k,
+        body,
+        [-13.407917337185362, -14.07432963415751, -20.307798680108064],
+        [0.4576281637178669, 0.41429426182864976, 0.7867253195290383],
+        0.5751446867120549,
+    );
+    let body = drilled(
+        &mut k,
+        body,
+        [-22.059794901893074, -14.31422575295684, -11.507052725821737],
+        [0.7127987811611055, 0.49850454505379116, 0.49336712105282743],
+        1.084417347980951,
+    );
+    let body = drilled(
+        &mut k,
+        body,
+        [5.961748492841046, 4.316801347371035, -25.570664202510866],
+        [
+            -0.25266232780837367,
+            -0.10208379267711373,
+            0.9621541702757984,
+        ],
+        1.0966641612794743,
+    );
+    let chamfer = ChamferSpec::EqualDistance(0.4456020864095255);
+    let body = k
+        .chamfer(body, &[EdgeId(24), EdgeId(31)], chamfer)
+        .unwrap()
+        .bodies[0];
+    exact(&k, body);
+    sound_at(
+        &mut k,
+        body,
+        [0.45195955564664403, -0.8081458621717814, 3.469363628988356],
+        [-0.2041909977741601, 0.3183634623777887, 0.9257163400582379],
+    );
+}
+
+/// A prism shelled open at a side, its bottom edges rounded wider than the wall (case 224 of
+/// 400): the round's cylinder runs off the rim over the cavity's wall and floor, which cut it
+/// in an ellipse and a line, where a curve fitted through traced points kept 8e-4 mm off it.
+#[test]
+fn a_round_cut_by_the_walls_past_its_face_is_cut_in_their_exact_curves() {
+    let mut k = NativeKernel::new();
+    let p = [
+        Point2::new(-2.05975336098194, -5.739633807593959),
+        Point2::new(4.190417485199512, -3.0922440355523104),
+        Point2::new(4.363387345654428, 2.6389854587036057),
+        Point2::new(3.154953935763649, 4.787067160055846),
+        Point2::new(-2.7627316505690023, 5.19530608017491),
+        Point2::new(-4.723683579319764, 1.102648972191379),
+        Point2::new(-3.7924223505705803, -3.891046054134988),
+    ];
+    let body = prism(&mut k, &p, 5.969120604714356);
+    let body = k
+        .fillet(body, &[EdgeId(12), EdgeId(18)], 0.15940691632003517)
+        .unwrap()
+        .bodies[0];
+    let body = k
+        .shell(body, &[FaceId(3)], 0.3030505257993257)
+        .unwrap()
+        .bodies[0];
+    let body = k
+        .fillet(
+            body,
+            &[EdgeId(25), EdgeId(7), EdgeId(12)],
+            0.42782064547473064,
+        )
+        .unwrap()
+        .bodies[0];
+    exact(&k, body);
+    sound_at(
+        &mut k,
+        body,
+        [
+            -0.15581108832380108,
+            0.05961370450016745,
+            1.5650461364046029,
+        ],
+        [0.7063929224653801, -0.247807254466121, 0.6630238334515454],
+    );
+}
+
+/// A prism with a ball joined through its bottom, the circle they meet in rounded (case 310 of
+/// 400): any line through a ball's centre is its axis, so the round is a torus, where the
+/// ball's own turned frame had it fitted through sections, its rail 2.6e-6 mm off the bottom.
+#[test]
+fn a_round_between_a_ball_and_a_plane_is_a_torus_however_the_ball_is_turned() {
+    let mut k = NativeKernel::new();
+    let p = [
+        Point2::new(-0.42305781250049945, 7.868787010583846),
+        Point2::new(-6.254267876827938, 3.9775334957071125),
+        Point2::new(-4.274344584420357, -6.363959715749336),
+        Point2::new(0.4043366432923534, -7.869952175487181),
+        Point2::new(7.209805634598964, -0.7677915268988096),
+        Point2::new(6.9417426077263, 2.2540192673922146),
+        Point2::new(4.313607490907341, 6.332518411944214),
+    ];
+    let body = prism(&mut k, &p, 9.356056483951615);
+    let boss = placed_as(
+        &mut k,
+        Primitive::ball(Point3::origin(), 3.668004392490597),
+        [
+            [0.43727166678087415, 0.8888472982002792, -0.1369086188402335],
+            [-0.8231087851198123, 0.3342129769735126, -0.4591226566845609],
+            [-0.36233329586067986, 0.31345201627133706, 0.877759885279665],
+        ],
+        [0.1708191064606157, 0.6652520180618833, 0.05554952814555314],
+    );
+    let body = k.boolean(BoolOp::Union, body, &[boss]).unwrap().bodies[0];
+    let body = k
+        .fillet(body, &[EdgeId(4)], 0.18442011789495127)
+        .unwrap()
+        .bodies[0];
+    let body = k
+        .fillet(
+            body,
+            &[EdgeId(10), EdgeId(25), EdgeId(17)],
+            0.2477637628687328,
+        )
+        .unwrap()
+        .bodies[0];
+    exact(&k, body);
+    sound_at(
+        &mut k,
+        body,
+        [0.42545258119223983, 0.9463668292014826, 3.378788950389164],
+        [
+            -0.27312666477512515,
+            -0.8924691930071373,
+            0.3590272476038627,
+        ],
+    );
+}
+
+/// A rounded prism drilled askew, a top edge chamfered across the hole (case 37 of 400): the
+/// chamfer is made with a tool, whose rails lofted along the faces the boolean merged at
+/// 1e-4 mm, the body 1.9e-4 mm loose and its halves' volume 4e-7 off. It is exact or refused.
+#[test]
+fn a_chamfer_made_with_a_tool_is_exact_or_refused() {
+    let mut k = NativeKernel::new();
+    let p = [
+        Point2::new(4.253297692907815, -1.5121240572392043),
+        Point2::new(3.6110670984067803, 4.137499388497253),
+        Point2::new(0.28482642788276175, 7.427944818712977),
+        Point2::new(-3.4661860749790403, 4.486652643366698),
+        Point2::new(-4.329876163326587, 0.5968929341484569),
+        Point2::new(-2.63465672923885, -5.9184376906098715),
+        Point2::new(1.6276560750655784, -6.901635345401017),
+    ];
+    let body = k
+        .extrude(
+            &Profile::new(Plane::top(), vec![rounded(&p, 1.4790058943226625)]),
+            Extent::Blind(7.043344714396822),
+        )
+        .unwrap()
+        .bodies[0];
+    let body = drilled(
+        &mut k,
+        body,
+        [-22.58360009700535, -12.664797028973855, -12.806784458625089],
+        [0.7286805460280243, 0.4156704005045577, 0.5442818938607834],
+        1.2849643268434081,
+    );
+    let chamfer = ChamferSpec::EqualDistance(0.28860892925692566);
+    match k.chamfer(body, &[EdgeId(3)], chamfer) {
+        Ok(made) => {
+            exact(&k, made.bodies[0]);
+            sound(&mut k, made.bodies[0]);
+        }
+        Err(e) => assert!(
+            e.to_string().contains("keeps to the faces only within"),
+            "{e}"
+        ),
+    }
+}
+
+/// A cone less a ball that leaves a sliver of it, made again 94 times the size and 5 m away
+/// (seed 8's case 16 of 400): a point of their curve was left wherever Newton first came
+/// within 1e-12 of its distance from the origin, which put the far sliver's faces 4e-12 mm of
+/// its own size off and its volume 1.4e-9.
+#[test]
+fn a_sliver_far_from_the_origin_is_the_sliver_at_it() {
+    let mut k = NativeKernel::new();
+    let a = placed_as(
+        &mut k,
+        Primitive::cone(
+            Point3::new(0.0, 0.0, -2.1626349943224987),
+            Vector3::z(),
+            2.268582906489847,
+            1.192882785772546,
+            4.3252699886449975,
+        ),
+        [
+            [0.02983569560538439, 0.9366695797690913, -0.3489411549286453],
+            [
+                -0.930157893941692,
+                -0.10178969458589046,
+                -0.3527678420917462,
+            ],
+            [-0.36594551999675984, 0.33509544373402805, 0.868213637293838],
+        ],
+        [0.5917817447706795, 0.8184104939942571, 0.5889278765440791],
+    );
+    let b = placed_as(
+        &mut k,
+        Primitive::ball(Point3::origin(), 4.45451834730261),
+        [
+            [
+                -0.9793537003510894,
+                0.1985175103768541,
+                -0.03817234185119424,
+            ],
+            [
+                -0.06898148877636516,
+                -0.15068065789480983,
+                0.9861728517570248,
+            ],
+            [0.19002074574852357, 0.9684452165250043, 0.16126369329459106],
+        ],
+        [0.8403896633977559, -1.3321987195240286, 0.5716373301780626],
+    );
+    let scale = 94.12935368401907;
+    let shift = Vector3::new(-2148.14564476583, -4989.781987705067, -2379.164889287442);
+    let mut moved = |x: BodyId| {
+        k.transform_affine(x, Matrix3::identity() * scale, shift)
+            .unwrap()
+            .bodies[0]
+    };
+    let (a2, b2) = (moved(a), moved(b));
+    let here = op(&mut k, BoolOp::Subtract, a, b).unwrap().1;
+    let there = op(&mut k, BoolOp::Subtract, a2, b2).unwrap().1;
+    let (volume, area) = (here.0 * scale.powi(3), here.1 * scale * scale);
+    assert!(
+        !off(there.0, volume) && (there.0 - volume).abs() <= REL * volume,
+        "volume {} against {volume}",
+        there.0
+    );
+    assert!(
+        (there.1 - area).abs() <= REL * area,
+        "area {} against {area}",
+        there.1
+    );
+}

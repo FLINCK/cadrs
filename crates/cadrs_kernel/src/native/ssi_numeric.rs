@@ -1040,7 +1040,17 @@ type Extra<'a> = dyn Fn(&Pt, &P3) -> (f64, [f64; 4]) + 'a;
 /// gradient in (u_a, v_a, u_b, v_b)); the 4 × 4 system through its normal equations, since
 /// the first three rows turn dependent where the surfaces are nearly tangent.
 fn correct(ctx: &Ctx, s: Pt, extra: &Extra<'_>) -> Option<Pt> {
-    solve(ctx.a.s, ctx.b.s, ctx.tol, s, extra)
+    solve(ctx.a.s, ctx.b.s, ctx.tol, s, extra, None)
+}
+
+/// [`correct`] polished, for a point a curve is fitted through.
+fn kept(ctx: &Ctx, s: Pt, extra: &Extra<'_>) -> Option<Pt> {
+    kept_if(ctx, s, extra, &|_| true)
+}
+
+/// [`correct`], polished where the point first found within the tolerance passes `keep`.
+fn kept_if(ctx: &Ctx, s: Pt, extra: &Extra<'_>, keep: &dyn Fn(&Pt) -> bool) -> Option<Pt> {
+    solve(ctx.a.s, ctx.b.s, ctx.tol, s, extra, Some(keep))
 }
 
 /// The point of both surfaces on the plane through `q` square to the chord `p0`–`p1` (two
@@ -1064,14 +1074,23 @@ pub fn refine_at(a: &Surface, b: &Surface, p0: &Pt, p1: &Pt, q: &P3, f: f64) -> 
         let (_, su, sv) = a.d1(x.a.0, x.a.1);
         ((pa - q).dot(&d), [su.dot(&d), sv.dot(&d), 0.0, 0.0])
     };
-    solve(a, b, tol, start, &plane)
+    solve(a, b, tol, start, &plane, Some(&|_| true))
 }
 
 /// [`correct`] on two surfaces with a tolerance. Where the surfaces cross at less than
-/// [`TRANSVERSAL_SIN`], a point within the tolerance of both is known along them only to that
-/// over the sine of the angle, far more than the tolerance: there Newton goes on until its step
-/// no longer shortens (the point is then known to the rounding over that sine).
-fn solve(sa: &Surface, sb: &Surface, tol: f64, mut s: Pt, extra: &Extra<'_>) -> Option<Pt> {
+/// [`TRANSVERSAL_SIN`], or where `polish` takes the point (one a curve is fitted through),
+/// Newton goes on within the tolerance until its step no longer shortens, the point then known
+/// to the rounding over the sine of the surfaces' angle: the tolerance grows with the distance
+/// from the origin, and a point left anywhere within it put a sliver 60 mm out 4e-12 mm off,
+/// its volume 1.4e-9.
+fn solve(
+    sa: &Surface,
+    sb: &Surface,
+    tol: f64,
+    mut s: Pt,
+    extra: &Extra<'_>,
+    polish: Option<&dyn Fn(&Pt) -> bool>,
+) -> Option<Pt> {
     // (The last step's length, once within the tolerance.)
     let mut polished: Option<f64> = None;
     for _ in 0..20 {
@@ -1090,7 +1109,9 @@ fn solve(sa: &Surface, sb: &Surface, tol: f64, mut s: Pt, extra: &Extra<'_>) -> 
                 (Some(na), Some(nb)) => na.cross(&nb).norm(),
                 _ => 1.0,
             };
-            if !(TANGENT_SIN..TRANSVERSAL_SIN).contains(&sine) {
+            if sine < TANGENT_SIN
+                || (sine >= TRANSVERSAL_SIN && !polish.is_some_and(|keep| keep(&s)))
+            {
                 return Some(s);
             }
         }
@@ -1127,6 +1148,12 @@ fn solve(sa: &Surface, sb: &Surface, tol: f64, mut s: Pt, extra: &Extra<'_>) -> 
         }
         s.a = (s.a.0 + dx[0], s.a.1 + dx[1]);
         s.b = (s.b.0 + dx[2], s.b.1 + dx[3]);
+        // (One step from within the tolerance is at the rounding where the surfaces cross well:
+        // its error is the square of the residual over the sine.)
+        if within && sine >= TRANSVERSAL_SIN {
+            s.p = sa.eval(s.a.0, s.a.1);
+            return Some(s);
+        }
     }
     let (pa, pb) = (sa.eval(s.a.0, s.a.1), sb.eval(s.b.0, s.b.1));
     if (pa - pb).norm() < tol {
@@ -1216,7 +1243,7 @@ fn boundary_end(ctx: &Ctx, s: &Pt, out: &Pt) -> Option<Pt> {
         gr[coord] = 1.0;
         (cur - val, gr)
     };
-    let e = correct(ctx, g, &fixed);
+    let e = kept(ctx, g, &fixed);
     let reach = 2.0 * (out.p - s.p).norm();
     // (Where the side only touches the other surface, Newton along it finds a double root no
     // nearer than the root of its rounding.)
@@ -1242,8 +1269,7 @@ fn contact_on_side(ctx: &Ctx, near: Pt, coord: usize, val: f64) -> Option<Pt> {
     let (base, uv) = if coord < 2 { (2, near.b) } else { (0, near.a) };
     let off = other.locate(uv, tol::point())?;
     let (_, su, sv) = other.s.d1(uv.0, uv.1);
-    // (The other box's sides, nearest in space first.)
-    let mut sides: Vec<(f64, usize, f64)> = [
+    let sides = [
         (0, uv.0, other.bx.u, off.0, other.free_u, su.norm()),
         (1, uv.1, other.bx.v, off.1, other.free_v, sv.norm()),
     ]
@@ -1252,21 +1278,23 @@ fn contact_on_side(ctx: &Ctx, near: Pt, coord: usize, val: f64) -> Option<Pt> {
     .flat_map(|(axis, x, (lo, hi), o, _, len)| {
         [lo + o, hi + o].map(|side| ((x - side).abs() * len, base + axis, side))
     })
-    .filter(|s| s.0 <= by)
-    .collect();
-    sides.sort_by(|x, y| x.0.total_cmp(&y.0));
+    .filter(|s| s.0 <= by);
     let (sa, sb) = (ctx.a.s, ctx.b.s);
-    sides.into_iter().find_map(|(_, second, at)| {
+    // (The crossing, with the sine of the angle its two sides cross at.)
+    let crossing = |(_, second, at): (f64, usize, f64)| {
         let mut x = [near.a.0, near.a.1, near.b.0, near.b.1];
         x[coord] = val;
         x[second] = at;
         // (The unknowns: the parameter along each side.)
         let free = [coord ^ 1, second ^ 1];
+        let mut square = 0.0;
         for _ in 0..30 {
             let (pa, au, av) = sa.d1(x[0], x[1]);
             let (pb, bu, bv) = sb.d1(x[2], x[3]);
             let cols = [au, av, -bu, -bv];
-            let j = nalgebra::Matrix3x2::from_columns(&[cols[free[0]], cols[free[1]]]);
+            let (c0, c1) = (cols[free[0]], cols[free[1]]);
+            square = c0.cross(&c1).norm() / (c0.norm() * c1.norm()).max(tol::TINY);
+            let j = nalgebra::Matrix3x2::from_columns(&[c0, c1]);
             let jt = j.transpose();
             let dx = (jt * j).lu().solve(&(-(jt * (pa - pb))))?;
             if !dx.iter().all(|v| v.is_finite()) {
@@ -1284,12 +1312,25 @@ fn contact_on_side(ctx: &Ctx, near: Pt, coord: usize, val: f64) -> Option<Pt> {
             b: (x[2], x[3]),
         };
         let met = (q.p - sb.eval(x[2], x[3])).norm() < ctx.tol;
+        // (Along its side the other box ends at a corner other curves placed, itself known to
+        // no more than a vertex is.)
+        let (in_a, in_b) = if coord < 2 {
+            (tol::ROUNDOFF, tol::REL_CONFUSION)
+        } else {
+            (tol::REL_CONFUSION, tol::ROUNDOFF)
+        };
         (met && !transversal(ctx, &q)
             && (q.p - near.p).norm() <= by
-            && ctx.a.locate(q.a, tol::ROUNDOFF).is_some()
-            && ctx.b.locate(q.b, tol::ROUNDOFF).is_some())
-        .then_some(q)
-    })
+            && ctx.a.locate(q.a, in_a).is_some()
+            && ctx.b.locate(q.b, in_b).is_some())
+        .then_some((square, q))
+    };
+    // (Of the sides that cross this one, the one crossing it most squarely: two sides all but
+    // tangent cross at a point known along them to their gap over the sine of their angle.)
+    sides
+        .filter_map(crossing)
+        .max_by(|x, y| x.0.total_cmp(&y.0))
+        .map(|(_, q)| q)
 }
 
 /// The point of the side `coord` (0..4: u_a, v_a, u_b, v_b) of a box at the parameters of
@@ -1563,7 +1604,9 @@ fn seam_crossing(ctx: &Ctx, pts: &[Pt]) -> Option<(usize, Option<Pt>)> {
                     2 => g.b.0 = val,
                     _ => g.b.1 = val,
                 }
-                correct(ctx, g, &fixed).filter(within)
+                correct(ctx, g, &fixed)
+                    .filter(within)
+                    .map(|q| kept(ctx, q, &fixed).unwrap_or(q))
             });
             if let Some(q) = found.filter(|q| steep(q) > 0.25 * best) {
                 if (q.p - pts[k].p).norm() > ctx.tol && (q.p - pts[k + 1].p).norm() > ctx.tol {
@@ -1661,7 +1704,7 @@ fn march(ctx: &Ctx, seed: Pt, traced: &[(Traced, Bbox)]) -> Option<Traced> {
     // (The start as the other points are solved: on the plane through it square to the curve,
     // which fixes it along the surfaces where they cross at a small angle.)
     let p0 = start.p;
-    let start = correct(ctx, start, &|x: &Pt, q: &P3| {
+    let start = kept(ctx, start, &|x: &Pt, q: &P3| {
         let (_, qu, qv) = ctx.a.s.d1(x.a.0, x.a.1);
         ((q - p0).dot(&t0), [qu.dot(&t0), qv.dot(&t0), 0.0, 0.0])
     })
@@ -1760,7 +1803,8 @@ fn march(ctx: &Ctx, seed: Pt, traced: &[(Traced, Bbox)]) -> Option<Traced> {
                 a: move_on(sa, s.a),
                 b: move_on(sb, s.b),
             };
-            let next = correct(ctx, pred, &step).filter(|n| (n.p - target).norm() < 0.5 * h);
+            let near = |n: &Pt| (n.p - target).norm() < 0.5 * h;
+            let next = kept_if(ctx, pred, &step, &near).filter(near);
             let Some(next) = next else {
                 if h <= h_min {
                     break;

@@ -1646,6 +1646,60 @@ pub fn blend(
     edges: &[EdgeBlend],
     corners: bool,
 ) -> Result<OpResult> {
+    let allowed = tol::point().max(k.max_tolerance(body)?);
+    let loosest = |k: &NativeKernel, made: &OpResult| {
+        let tols = made.bodies.iter().filter_map(|&b| k.max_tolerance(b).ok());
+        tols.fold(0.0, f64::max)
+    };
+    super::blend_chain::take_overran();
+    let first = blend_once(k, body, edges, corners);
+    let exact = |k: &NativeKernel, made: &Result<OpResult>| {
+        made.as_ref().is_ok_and(|made| loosest(k, made) <= allowed)
+    };
+    if !super::blend_chain::take_overran() || exact(k, &first) {
+        return first;
+    }
+    // A chamfer wider than what it cuts (a shell's rim) leaves a tool running on past its
+    // contacts no room: again with the tool ending at them, its rails fits along the faces.
+    let second = super::blend_chain::to_contacts(|| blend_once(k, body, edges, corners));
+    if exact(k, &second) {
+        first
+            .iter()
+            .flat_map(|made| &made.bodies)
+            .for_each(|&b| k.release(b));
+        return second;
+    }
+    // Neither as exact as the body was: a result that only looks right is none.
+    let tries = [first, second];
+    let built: Vec<f64> = tries
+        .iter()
+        .flatten()
+        .map(|made| loosest(k, made))
+        .collect();
+    tries
+        .iter()
+        .flatten()
+        .flat_map(|made| &made.bodies)
+        .for_each(|&b| k.release(b));
+    let [_, second] = tries;
+    let Some(loose) = built.into_iter().reduce(f64::min) else {
+        return second;
+    };
+    Err(KernelError::InvalidResult {
+        op: "chamfer",
+        why: format!(
+            "the chamfer's tool keeps to the faces only within {loose:.1e} mm: a smaller distance, or the edges it runs on into chamfered with it, may work"
+        ),
+    })
+}
+
+/// [`blend`] with one way of making its tools.
+fn blend_once(
+    k: &mut NativeKernel,
+    body: BodyId,
+    edges: &[EdgeBlend],
+    corners: bool,
+) -> Result<OpResult> {
     // For measuring what local trimming covers: no tool at all.
     if local_only() {
         return Err(KernelError::Unsupported(
