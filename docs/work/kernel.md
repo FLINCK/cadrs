@@ -82,7 +82,22 @@ The runner's rebuild measures 47104967.906 mm³ and 2480886.579 mm² against the
   it is off. NIST's native models are in `target/corpus/nist/x` (not in git): the SolidWorks part
   is another build of the shape (46322868 mm³), so only the CATIA part's history is the
   reference's. The drawing gives no dimensions.
-- **Open:** where the 1848 mm³ lies; cadrs reads no CATPart.
+  Nearly all of it is the round on the rim of the foot recess's ceiling (faces grouped by their
+  surface, `kernels/cadrs/examples/surfcmp.rs` in the bench checkout): the reference has
+  cylinders of radius 8 along the straight sides and a small B-spline at each corner, a cone
+  6.43 across at the ceiling; the runner rounds it with a variable law falling to 6.43 at the
+  corners, as a constant 8 is refused (`fillet::TIGHT`). cad-kernel builds each corner as the
+  lemon of a spindle torus, the ball's centre running back round the cone's axis.
+- **Open:** cadrs reads no CATPart.
+
+### ☐ A round wider than a corner it turns is refused
+"the fillet is too large for the face it rolls on: the face curves tighter than the radius"
+(`fillet::tighter_face`): NIST CTC-02's recess, 8 round corners of 6.43.
+
+- **Wanted:** the corner eased as a spindle torus between its seam planes, the straight sides
+  plain cylinders, in the kernel's exact surfaces.
+- **Done when:** a pocket's floor rounded wider than its corners holds its closed form, and the
+  NIST runner rounds the recess with one constant Fillet.
 
 ### ☐ NIST CTC-02 as read from STEP less cadrs's rebuild fails, after 75 s
 "the boolean left an open shell", each way round; the reference in common with a box failed for
