@@ -205,6 +205,12 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
   edge's point at an instant, a face of the body at the start or the end), the regions of one
   maker are the faces (its sheet fitted over the region), and the curves between two makers
   are the edges, each point of them refined on both makers. Not started.
+- **Known:** on the boat's meshed sweep (31322 vertices on a 3.2 mm grid) 239 of its 1454
+  faces make the boundary. Vertices joined where the maker is the same and the instant within
+  0.02 fall into about 2500 regions (115 of the start's faces, 116 of the end's, 1465 of
+  faces' contacts, 835 of edges with an edge taken as within 0.07 mm), of which 641 have four
+  vertices or more: the rest are features under the grid, so the grid has to be refined where
+  makers change before the regions are the faces.
 
 ## Results that are valid but not exact
 
