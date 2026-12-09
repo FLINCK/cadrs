@@ -226,8 +226,8 @@ From the review at `ee6876a7`.
 ### ☐ 12 of the slow set's 25 tests fail
 `<kernel test binary> --ignored --skip histories_of`, unchanged since 2026-12-08 (at `cfe671f8`).
 
-### ☐ brep-bench, the Fusion replay and the ratings are from an older kernel
-- **Known:** brep-bench 592 of 612 on 2026-12-08: `integration/nist-ctc-02` wrong in volume and
+### ☐ The Fusion replay and the ratings are from an older kernel; brep-bench stands at 592 of 612
+- **Known:** brep-bench 592 of 612 at `bd87ecb0` (2026-12-09, 37.1 s, the same as 2026-12-08): `integration/nist-ctc-02` wrong in volume and
   area; `drafted-cross-inside-corners-run-into-its-rounds` and
   `pocket-floor-round-eased-through-tighter-corners` refused; `integration/benchy` refused as a
   likeness, which locks `swept/tumbling-benchy`. Fusion replay 8267 of 8625 on 2026-12-08.
