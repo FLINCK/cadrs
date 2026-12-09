@@ -124,6 +124,148 @@ impl<'a> Env<'a> {
         })
     }
 
+    /// Whether a maker's instant is one of the motion's: a sheet followed past its ends
+    /// ([`Env::foot`]) is no boundary there.
+    fn in_motion(m: &Maker) -> bool {
+        match *m {
+            Maker::Start { .. } | Maker::End { .. } => true,
+            Maker::Face { t, .. } | Maker::Edge { t, .. } => (0.0..=1.0).contains(&t),
+        }
+    }
+
+    /// Where three sheets that all hold one vertex's path meet, within `reach` of x, with
+    /// each's maker there. They are tangent or cross all along the path, so the point is
+    /// where the path starts or ends (one of them a face at an end), where a face's contact
+    /// reaches the vertex, or where two edges' sweeps are tangent (the vertex moving in their
+    /// plane): the instant of those nearest the makers' own. None for makers of no common
+    /// vertex.
+    fn at_vertex(&self, ms: &[Maker], x: &P3, reach: f64) -> Option<(P3, Vec<Maker>)> {
+        let verts = |m: &Maker| -> Vec<usize> {
+            match *m {
+                Maker::Edge { edge, .. } => self.b.edges[edge].v.to_vec(),
+                Maker::Start { face, .. } | Maker::End { face, .. } | Maker::Face { face, .. } => {
+                    self.b.faces[face]
+                        .loops
+                        .iter()
+                        .flatten()
+                        .flat_map(|c| self.b.edges[c.edge].v)
+                        .collect()
+                }
+            }
+        };
+        let mut common = verts(&ms[0]);
+        for m in &ms[1..] {
+            let of = verts(m);
+            common.retain(|v| of.contains(v));
+        }
+        common.sort_unstable();
+        common.dedup();
+        let mean = {
+            let ts: Vec<f64> = ms
+                .iter()
+                .filter_map(|m| match *m {
+                    Maker::Face { t, .. } | Maker::Edge { t, .. } => Some(t),
+                    _ => None,
+                })
+                .collect();
+            ts.iter().sum::<f64>() / ts.len().max(1) as f64
+        };
+        let mut best: Option<(f64, P3, Vec<Maker>)> = None;
+        for v in common {
+            let p = self.b.verts[v].p;
+            // Each maker's own parameters at the vertex.
+            let uv = |face: usize| {
+                let (u, v) = self.b.faces[face].surf.project(&p, None);
+                P2::new(u, v)
+            };
+            let s_of = |edge: usize| {
+                let e = &self.b.edges[edge];
+                if e.v[0] == v { e.t[0] } else { e.t[1] }
+            };
+            let dir = |edge: usize| self.b.edges[edge].curve.d1(s_of(edge)).1.normalize();
+            let starts = ms.iter().any(|m| matches!(m, Maker::Start { .. }));
+            let ends = ms.iter().any(|m| matches!(m, Maker::End { .. }));
+            let mut instants: Vec<f64> = Vec::new();
+            match (starts, ends) {
+                (true, true) => continue,
+                (true, false) => instants.push(0.0),
+                (false, true) => instants.push(1.0),
+                (false, false) => {
+                    // The conditions' roots by secant from the makers' mean instant.
+                    let mut conditions: Vec<Box<dyn Fn(f64) -> f64 + '_>> = Vec::new();
+                    for m in ms {
+                        if let Maker::Face { face, .. } = *m {
+                            let at = uv(face);
+                            conditions.push(Box::new(move |t| self.lead(face, at, t)));
+                        }
+                    }
+                    let edges: Vec<usize> = ms
+                        .iter()
+                        .filter_map(|m| match *m {
+                            Maker::Edge { edge, .. } => Some(edge),
+                            _ => None,
+                        })
+                        .collect();
+                    for (i, &a) in edges.iter().enumerate() {
+                        for &z in &edges[i + 1..] {
+                            let (da, dz) = (dir(a), dir(z));
+                            let across = da.cross(&dz);
+                            if across.norm() > tol::ANGULAR_POINT {
+                                let across = across.normalize();
+                                conditions.push(Box::new(move |t| self.speed(t, &p).dot(&across)));
+                            }
+                        }
+                    }
+                    let dt = 1.0 / SAMPLES as f64;
+                    for f in &conditions {
+                        let (mut a, mut z) = ((mean - dt).max(0.0), (mean + dt).min(1.0));
+                        let (mut fa, mut fz) = (f(a), f(z));
+                        for _ in 0..40 {
+                            if (fz - fa).abs() <= f64::MIN_POSITIVE {
+                                break;
+                            }
+                            let next = (z - fz * (z - a) / (fz - fa)).clamp(0.0, 1.0);
+                            (a, fa) = (z, fz);
+                            z = next;
+                            fz = f(z);
+                            if (z - a).abs() <= tol::REL_FINE {
+                                instants.push(z);
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            for t in instants {
+                let pl = self.motion.place(t);
+                let w = P3::from(pl.0 * p.coords + pl.1);
+                let off = (w - x).norm();
+                if off > reach || best.as_ref().is_some_and(|b| b.0 <= off) {
+                    continue;
+                }
+                let at = ms
+                    .iter()
+                    .map(|m| match *m {
+                        Maker::Start { face, .. } => Maker::Start { face, uv: uv(face) },
+                        Maker::End { face, .. } => Maker::End { face, uv: uv(face) },
+                        Maker::Face { face, .. } => Maker::Face {
+                            face,
+                            uv: uv(face),
+                            t,
+                        },
+                        Maker::Edge { edge, .. } => Maker::Edge {
+                            edge,
+                            s: s_of(edge),
+                            t,
+                        },
+                    })
+                    .collect();
+                best = Some((off, w, at));
+            }
+        }
+        best.map(|b| (b.1, b.2))
+    }
+
     /// No more than how far p is from an edge: from its box.
     fn edge_far(&self, edge: usize, p: &P3) -> f64 {
         let bb = &self.edge_boxes[edge];
@@ -1620,6 +1762,7 @@ impl Net {
                 let x = self.pts[i];
                 ms.iter()
                     .filter_map(|m| env.foot(m, &x))
+                    .filter(|(m, _)| Env::in_motion(m))
                     .filter(|(_, w)| (w - x).norm() <= reach && !env.buried(w))
                     .min_by(|p, q| (p.1 - x).norm().total_cmp(&(q.1 - x).norm()))
                     .map(|(m, w)| (i, m, w))
@@ -1663,7 +1806,7 @@ impl Net {
                         .or_else(|| {
                             ms.iter()
                                 .filter_map(|m| env.foot(m, &x))
-                                .filter(|f| (f.1 - x).norm() <= reach)
+                                .filter(|f| Env::in_motion(&f.0) && (f.1 - x).norm() <= reach)
                                 .min_by(|p, q| (p.1 - x).norm().total_cmp(&(q.1 - x).norm()))
                         })
                         .map(|(m, w)| (i, m, w))
@@ -1865,6 +2008,29 @@ impl Net {
 /// middle (else the middle), with each of its three corners' maker there, and whether it is
 /// on all three.
 fn junction(env: &Env, net: &Net, ti: usize, reach: f64) -> ((P3, Vec<(u32, Maker)>), bool) {
+    let found = junction_of_sheets(env, net, ti, reach);
+    if found.1 {
+        return found;
+    }
+    // Sheets that don't cross in a point: all of one vertex's path, perhaps.
+    let t = net.tris[ti];
+    let ms: Vec<Maker> = t.iter().filter_map(|&i| net.makers[i as usize]).collect();
+    let middle = P3::from(t.iter().map(|&i| net.pts[i as usize].coords).sum::<V3>() / 3.0);
+    if ms.len() == 3
+        && let Some((w, at)) = env.at_vertex(&ms, &middle, 8.0 * reach)
+    {
+        return ((w, t.iter().copied().zip(at).collect()), true);
+    }
+    found
+}
+
+/// [`junction`] where the three sheets cross in a point, or an edge's sweep pinches.
+fn junction_of_sheets(
+    env: &Env,
+    net: &Net,
+    ti: usize,
+    reach: f64,
+) -> ((P3, Vec<(u32, Maker)>), bool) {
     let t = net.tris[ti];
     let ms: Vec<Maker> = t.iter().filter_map(|&i| net.makers[i as usize]).collect();
     let mut x = P3::from(t.iter().map(|&i| net.pts[i as usize].coords).sum::<V3>() / 3.0);
