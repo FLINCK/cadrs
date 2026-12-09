@@ -83,6 +83,7 @@ impl Plugin for SketchDrawPlugin {
                 Update,
                 (
                     sync_gizmo_layers,
+                    sync_dot_widths,
                     draw_sketches,
                     sync_fills,
                     sync_hover_fill,
@@ -346,6 +347,9 @@ pub struct SketchAcceptedDotGizmos;
 #[derive(Default, Reflect, GizmoConfigGroup)]
 pub struct SketchHiddenGizmos;
 
+/// The dot lines' width in logical pixels under a mouse ([`sync_dot_widths`]).
+const DOT_WIDTH: f32 = 3.0;
+
 fn configure_gizmos(mut store: ResMut<GizmoConfigStore>) {
     let layers = RenderLayers::layer(OVERLAY_LAYER);
     let set = |width: f32, config: &mut GizmoConfig| {
@@ -361,7 +365,7 @@ fn configure_gizmos(mut store: ResMut<GizmoConfigStore>) {
     set(4.0, store.config_mut::<SketchHoverGizmos>().0);
     set(6.5, store.config_mut::<SketchWideGizmos>().0);
     set(1.5, store.config_mut::<SketchRingGizmos>().0);
-    set(3.0, store.config_mut::<SketchDotGizmos>().0);
+    set(DOT_WIDTH, store.config_mut::<SketchDotGizmos>().0);
     // A little heavier than a hairline (P3B.7 judge), lighter than the sketch being edited.
     set(1.6, store.config_mut::<SketchAcceptedGizmos>().0);
     // Sketches not being edited are hidden behind parts (a hair in front of a face they lie
@@ -369,7 +373,7 @@ fn configure_gizmos(mut store: ResMut<GizmoConfigStore>) {
     let accepted = store.config_mut::<SketchAcceptedGizmos>().0;
     accepted.depth_bias = -2e-4;
     accepted.render_layers = RenderLayers::layer(crate::viewport::OCCLUDED_LAYER);
-    set(3.0, store.config_mut::<SketchAcceptedDotGizmos>().0);
+    set(DOT_WIDTH, store.config_mut::<SketchAcceptedDotGizmos>().0);
     let accepted_dots = store.config_mut::<SketchAcceptedDotGizmos>().0;
     // The dots over everything, as Onshape's: a sketch behind a wall still shows its corners
     // (its edges show dashed, [`SketchHiddenGizmos`]).
@@ -404,6 +408,32 @@ fn sync_gizmo_layers(
     set::<SketchWideGizmos>(&mut store, &want);
     set::<SketchRingGizmos>(&mut store, &want);
     set::<SketchDotGizmos>(&mut store, &want);
+}
+
+/// The dot line's width in physical pixels for a window of scale `scale`.
+fn dot_width(scale: f32) -> f32 {
+    DOT_WIDTH * scale * crate::sketch_glyphs::mark_scale()
+}
+
+/// Keeps the dot lines as wide as the dots they fill, which are sized in logical pixels and
+/// grow under a finger: a gizmo's width is in physical pixels, so on a phone a point's square
+/// came apart into three ticks.
+fn sync_dot_widths(
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    mut store: ResMut<GizmoConfigStore>,
+) {
+    let Ok(window) = windows.single() else {
+        return;
+    };
+    let want = dot_width(window.scale_factor());
+    // (Through the `ResMut`, as [`sync_gizmo_layers`].)
+    fn set<C: GizmoConfigGroup>(store: &mut ResMut<GizmoConfigStore>, want: f32) {
+        if store.config::<C>().0.line.width != want {
+            store.config_mut::<C>().0.line.width = want;
+        }
+    }
+    set::<SketchDotGizmos>(&mut store, want);
+    set::<SketchAcceptedDotGizmos>(&mut store, want);
 }
 
 /// World position of a sketch point.
@@ -3960,6 +3990,16 @@ fn sync_box_select(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A point's square stays filled on a dense display: its rows (2 px apart at the widest, a
+    /// selected point's) are no further apart in physical pixels than the dot line is wide.
+    #[test]
+    fn a_squares_rows_touch_at_every_display_scale() {
+        for scale in [1.0, 1.5, 2.0, 3.0] {
+            let rows = 2.0 * crate::sketch_glyphs::mark_scale() * scale;
+            assert!(rows <= dot_width(scale), "scale {scale}");
+        }
+    }
 
     /// #346: a hovered or selected pattern's highlight asks sets, not lists: the 2500 curves
     /// of a 50 × 50 pattern are gathered once, each then found in one lookup.
