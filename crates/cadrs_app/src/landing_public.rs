@@ -8,9 +8,11 @@
 //! - A row a document: its picture, name, owner and when it was published. Clicking it opens it
 //!   read-only; ★ stars it (or takes the star back) and shows how many star it; Fork saves it as
 //!   a document of one's own.
-//! - Hidden on a narrow window (with the Marketplace panel).
+//! - **Everyone** | **Mine** beside the search: all of them, or only this user's own.
+//! - On a narrow window it takes the documents' place (with the Marketplace panel).
 //!
 //! Names: `public-card`, `public-heading`, `public-count`, `public-sort`, `public-search`,
+//! `public-whose`,
 //! `public-status`, `public-connect`, `public-turn-on`, `public-list`, and per row (by its
 //! place) `public-row-<i>`, `public-name-<i>`, `public-star-<i>`, `public-fork-<i>`.
 
@@ -51,6 +53,8 @@ pub struct PublicPanel {
     pub search: String,
     /// Newest first, instead of most starred.
     pub recent: bool,
+    /// Only this user's own.
+    pub mine: bool,
 }
 
 /// The pictures, decoded once each (by their hash).
@@ -128,15 +132,45 @@ pub(super) fn public_card(p: &mut ChildSpawnerCommands, t: &Theme, panel: &Publi
                     .build(t),
             );
         });
-        card.spawn(
-            TextInput::new("public-search")
-                .placeholder(tr("shell-public-search"))
-                .leading_icon("search")
-                .height(28.0)
-                .cleanable()
-                .value(panel.search.clone())
-                .build(t),
-        );
+        card.spawn(Node {
+            flex_shrink: 0.0,
+            align_items: AlignItems::Center,
+            column_gap: Val::Px(6.0),
+            ..default()
+        })
+        .with_children(|row| {
+            row.spawn(
+                TextInput::new("public-search")
+                    .placeholder(tr("shell-public-search"))
+                    .leading_icon("search")
+                    .height(28.0)
+                    .width(Val::Auto)
+                    .cleanable()
+                    .value(panel.search.clone())
+                    .build(t),
+            )
+            .entry::<Node>()
+            .and_modify(|mut n| {
+                n.flex_grow = 1.0;
+                n.min_width = Val::Px(0.0);
+            });
+            row.spawn(
+                Segmented::new("public-whose")
+                    .option(
+                        tr("shell-public-everyone"),
+                        None,
+                        tr("shell-public-everyone-tooltip"),
+                    )
+                    .option(
+                        tr("shell-public-mine"),
+                        None,
+                        tr("shell-public-mine-tooltip"),
+                    )
+                    .selected(usize::from(panel.mine))
+                    .size(22.0, 12.0)
+                    .build(t),
+            );
+        });
         card.spawn((
             Name::new("public-status"),
             PublicStatus,
@@ -196,8 +230,10 @@ fn sync_search(
 }
 
 fn on_sort(ev: On<SegmentedSelect>, q: Query<&Name>, mut panel: ResMut<PublicPanel>) {
-    if q.get(ev.entity).map(Name::as_str) == Ok("public-sort") {
-        panel.recent = ev.index == 1;
+    match q.get(ev.entity).map(Name::as_str) {
+        Ok("public-sort") => panel.recent = ev.index == 1,
+        Ok("public-whose") => panel.mine = ev.index == 1,
+        _ => {}
     }
 }
 
@@ -213,8 +249,12 @@ struct Shown {
     language: String,
 }
 
-/// The documents to list: matching the search, in the panel's order.
-fn listed(mut docs: Vec<PublicDoc>, panel: &PublicPanel) -> Vec<PublicDoc> {
+/// The documents to list: matching the search (and `me`'s own alone, if asked), in the
+/// panel's order.
+fn listed(mut docs: Vec<PublicDoc>, panel: &PublicPanel, me: Option<&str>) -> Vec<PublicDoc> {
+    if panel.mine {
+        docs.retain(|d| Some(d.listing.key().0.as_str()) == me);
+    }
     let needle = panel.search.trim().to_lowercase();
     if !needle.is_empty() {
         docs.retain(|d| {
@@ -257,7 +297,7 @@ fn rebuild(world: &mut World, mut last: Local<Option<Shown>>) {
     }
     let all = shared.lock().directory.docs(me.as_deref().unwrap_or(""));
     let total = all.len();
-    let docs = listed(all, &shown.panel);
+    let docs = listed(all, &shown.panel, me.as_deref());
     *last = Some(shown.clone());
 
     let theme = world.resource::<Theme>().clone();
@@ -370,7 +410,8 @@ fn rebuild(world: &mut World, mut last: Local<Option<Shown>>) {
     world.entity_mut(list).despawn_children();
     world.entity_mut(list).with_children(|l| {
         if docs.is_empty() {
-            empty(l, t, total > 0);
+            let searching = total > 0 && !shown.panel.search.trim().is_empty();
+            empty(l, t, searching, shown.panel.mine);
             return;
         }
         for (i, (d, thumb)) in docs.into_iter().zip(thumbs).enumerate() {
@@ -379,12 +420,17 @@ fn rebuild(world: &mut World, mut last: Local<Option<Shown>>) {
     });
 }
 
-/// Nothing to list: nothing heard of yet, or nothing matching the search.
-fn empty(l: &mut ChildSpawner, t: &Theme, searching: bool) {
+/// Nothing to list: nothing heard of yet, nothing matching the search, or none of one's own.
+fn empty(l: &mut ChildSpawner, t: &Theme, searching: bool, mine: bool) {
     let (title, text) = if searching {
         (
             "shell-public-empty-search",
             "shell-public-empty-search-text",
+        )
+    } else if mine {
+        (
+            "shell-landing-empty-public",
+            "shell-landing-empty-public-mine-text",
         )
     } else {
         ("shell-landing-empty-public", "shell-public-empty-text")

@@ -1,0 +1,35 @@
+// Public documents on a phone's width (an iPhone's 390 px, in the browser), offline, with made-up
+// documents (`public sample 8`). The page shows the documents or the panel, not both.
+// 01 the documents, under the switch Documents | Public documents.
+// 02 Public documents: the panel in the documents' place, everyone's.
+// 03 a search: "case" finds the Raspberry Pi 5 case.
+// 04 Mine: none of them is this user's.
+// 05 Everyone again, and its row tapped: it opens read-only, with the banner.
+Scenario(
+    start: Some("landing"),
+    seed_documents: 2,
+    window_size: Some((390, 844)),
+    steps: [
+        WaitFor("landing-side"),
+        Custom("public sample 8"),
+        Wait(5),
+        Screenshot("01-documents"),
+        Click(ui("landing-side-1")),
+        Wait(5),
+        Screenshot("02-public"),
+        Click(ui("public-search")),
+        Type("case"),
+        Wait(3),
+        ExpectText("public-name-0", "Raspberry Pi 5 case"),
+        Screenshot("03-search"),
+        Click(ui("public-whose-1")),
+        WaitFor("public-empty"),
+        Screenshot("04-mine"),
+        Click(ui("public-whose-0")),
+        Wait(3),
+        Click(ui("public-row-0")),
+        WaitFor("public-view-banner"),
+        Wait(10),
+        Screenshot("05-view"),
+    ],
+)

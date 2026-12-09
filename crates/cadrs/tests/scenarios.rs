@@ -3234,3 +3234,10 @@ fn scenario_p2p_compute_flags() {
 fn scenario_public_link() {
     run_scenario("public_link");
 }
+
+/// On a phone's width the Public documents panel takes the documents' place.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_public_documents_phone() {
+    run_scenario("public_documents_phone");
+}
