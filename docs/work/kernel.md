@@ -121,7 +121,7 @@ Part Studio (`cadrs_core::import::AddImport`) has parts of 47100785.505 mm³ and
 (2026-12-09) against 47106816.176 and 2480623.935; `import_step` alone reads 3.8e-6 high (above).
 
 ### ☐ Steps of the benchy's construction the kernel refuses
-`integration/benchy` passes (15550.877 mm³ against 15550.9999, 9432.427 mm² against 9432.404)
+`integration/benchy` passes (15550.876 mm³ against 15550.9999, 9432.403 mm² against 9432.404)
 by a runner that goes round these (`kernels/cadrs/src/shared/benchy` in the bench checkout, not
 committed there); none is a test of the kernel's yet.
 
@@ -135,10 +135,6 @@ committed there); none is a test of the kernel's yet.
   - The well's creases at 1, running over rounds of 1 (stage `open_round`): "the fillet is too
     large for the faces at the edge"; at 0.8 the fillet end's refusal; 0.5 is built. The runner
     leaves that corner sharp and rounds it in the same Fillet.
-  - A hawse bridge with its bore united with the well's tool, or cut from the hull: "edge 30 is
-    used by 3 faces" to port, an open shell to starboard; the bridge's floor strip, 1 wide, lies
-    on the foredeck's plane. The runner cuts the bore and the bridge one after the other,
-    without the strip.
   - The well's upright corners at 0.6 after its rims are rounded 0.2: the corner's crease runs
     on over the rim's round as an edge 0.013 long, convex at one end: "a fillet along an edge
     that is convex in part". The runner rounds the corners first.

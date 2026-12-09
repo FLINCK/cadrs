@@ -30,6 +30,8 @@ fn invalid(why: &str) -> KernelError {
 
 /// Samples of each curve of a projection.
 const PROJECT_SAMPLES: usize = 160;
+/// How far off a face, by its size, a split curve's point still counts as on it.
+const ON_FACE: f64 = 1e-4;
 /// Samples of a cut along its curve.
 const CUT_SAMPLES: usize = 200;
 
@@ -429,7 +431,7 @@ fn split_face_ring(b: &mut Body, fi: usize, c: &Curve, t0: f64, t1: f64) -> Opti
     let surf = f.surf.clone();
     let polys = face_polygons(b, &f);
     let size = b.face_bbox(fi).diagonal().max(tol::point());
-    let on = 1e-4 * size;
+    let on = ON_FACE * size;
     let m = 2 * CUT_SAMPLES;
     let ts: Vec<f64> = (0..=m)
         .map(|i| t0 + (t1 - t0) * i as f64 / m as f64)
@@ -563,7 +565,7 @@ fn split_in(
     let polys = face_polygons(b, &f);
     let size = b.face_bbox(fi).diagonal().max(tol::point());
     // (A curve fitted to points on the face, as a blend's rail, strays a little between them.)
-    let on = 1e-4 * size;
+    let on = ON_FACE * size;
     let at = |i: usize| t0 + (t1 - t0) * i as f64 / CUT_SAMPLES as f64;
     // A curve drawn near the face (through points picked on it, straight between them): its
     // feet on the surface are the cut.
