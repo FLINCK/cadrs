@@ -4528,6 +4528,34 @@ drawing-title-template-saved = Saved to My templates as { $name }
 # The part or assembly whose properties the sheet's title block shows.
 drawing-sheet-referenced-object = Referenced object
 drawing-sheet-reference-help = The title block and parametric notes read this part's or assembly's properties.
+drawing-title-custom = Custom properties
+drawing-title-custom-help = The document's custom properties, and the drawing's own. A value typed here is the drawing's; an empty one reads the referenced part's (in grey). A title block text shows one by its name in braces: {"{"}Project{"}"}.
+# The placeholder of a custom property's name.
+drawing-title-custom-name = Property name
+drawing-title-add-custom = Add property
+
+## crates/cadrs_app_drawing/src/title_edit.rs
+# The sheet's menu: edit the title block's lines and texts.
+drawing-edit-sheet = Edit sheet
+drawing-edit-sheet-finish = Finish editing sheet
+drawing-edit-sheet-locked = The drawing properties are locked: unlock them to edit the sheet.
+# What a new title block text says until it is edited.
+drawing-edit-sheet-new-text = Text
+drawing-edit-sheet-select = Select
+drawing-edit-sheet-line = Line
+drawing-edit-sheet-text = Text
+# Puts the built-in title block back.
+drawing-edit-sheet-reset = Reset
+drawing-edit-sheet-done = Done
+drawing-edit-sheet-text-title = Title block text
+drawing-edit-sheet-insert-property = Insert property…
+drawing-edit-sheet-height = Height (mm)
+drawing-edit-sheet-align = Alignment
+drawing-edit-sheet-align-left = Left
+drawing-edit-sheet-align-center = Center
+drawing-edit-sheet-align-top-left = Top left
+drawing-edit-sheet-align-bottom-right = Bottom right
+drawing-edit-sheet-bold = Bold
 
 ## crates/cadrs_app/src/drawing/sheet_items.rs
 # An error: the picked file isn't an image cadrs can read.

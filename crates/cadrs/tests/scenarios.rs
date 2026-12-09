@@ -1212,6 +1212,12 @@ fn scenario_drawing_title_block() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_drawing_edit_sheet() {
+    run_scenario("drawing_edit_sheet");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_drw_views() {
     run_scenario("course_drw_views");
 }

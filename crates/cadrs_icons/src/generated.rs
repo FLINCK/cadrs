@@ -320,6 +320,7 @@ icons! {
     MAP_PIN => ("map-pin", Line, "Find on a map"),
     QR_CODE => ("qr-code", Line, "QR code"),
     NOTE => ("note", Line, "Note"),
+    SHEET_EDIT => ("sheet-edit", Line, "Edit sheet"),
     BOLD => ("bold", Line, "Bold"),
     ITALIC => ("italic", Line, "Italic"),
     FLIP_HORIZONTAL => ("flip-horizontal", Line, "Flip left to right"),
