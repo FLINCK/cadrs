@@ -452,6 +452,7 @@ fn spawn_landing(
             ))
             .with_children(|page| {
                 actions(page, &t);
+                market::side_switch(page, &t, &market, shops.is_some());
                 page.spawn(Node {
                     flex_grow: 1.0,
                     min_height: Val::Px(0.0),
@@ -760,6 +761,7 @@ fn documents_card(p: &mut ChildSpawnerCommands, t: &Theme) {
         },
         cadrs_ui::glass::panel(t),
         cadrs_ui::spring::Appear::fly_up().delay(0.05),
+        market::Side::Documents,
     ))
     .with_children(|card| {
         // The caption, filled by `rebuild_main`.

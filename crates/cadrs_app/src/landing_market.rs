@@ -4,10 +4,14 @@
 //! - **Shops**: the organizations listed in the marketplace, a pane the social area fills
 //!   (`cadrs_app_social`, through [`crate::social_area::SocialCalls::shops_pane`]).
 //!
-//! Names: `market-card`, `market-kind`, `market-designs`, `market-shops`.
+//! On a narrow window (a phone's browser) the page shows the documents or this panel, not
+//! both: **Documents** | **Public documents** above them chooses ([`Side`]).
+//!
+//! Names: `market-card`, `market-kind`, `market-designs`, `market-shops`, `landing-side`.
 
 use bevy::prelude::*;
 use bevy::text::FontWeight;
+use bevy::ui::{ComputedUiRenderTargetInfo, UiSystems};
 use cadrs_ui::i18n::tr;
 use cadrs_ui::prelude::*;
 use cadrs_ui::{Segmented, SegmentedSelect};
@@ -19,7 +23,92 @@ use crate::social_area::ShopsPane;
 pub(super) fn plugin(app: &mut App) {
     app.init_resource::<Market>()
         .add_observer(on_kind)
-        .add_systems(Update, show_pane.run_if(in_state(AppState::Landing)));
+        .add_systems(Update, show_pane.run_if(in_state(AppState::Landing)))
+        .add_systems(
+            PostUpdate,
+            show_side
+                .after(UiSystems::Propagate)
+                .before(UiSystems::Layout),
+        );
+}
+
+/// The window width (logical px) below which the documents and the panel take turns.
+const NARROW: f32 = 800.0;
+/// The panel's width beside the documents.
+const WIDTH: f32 = 380.0;
+
+/// A part of the page that depends on the window's width.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Side {
+    /// The switch between the two: on a narrow window only.
+    Switch,
+    Documents,
+    Panel,
+}
+
+fn show_side(market: Res<Market>, mut q: Query<(&Side, &ComputedUiRenderTargetInfo, &mut Node)>) {
+    for (side, target, mut node) in &mut q {
+        // Not yet on a target: leave it as spawned.
+        if target.physical_size().x == 0 {
+            continue;
+        }
+        let narrow = target.logical_size().x < NARROW;
+        let shown = match side {
+            Side::Switch => narrow,
+            Side::Documents => !narrow || !market.panel,
+            Side::Panel => !narrow || market.panel,
+        };
+        let display = pane_display(shown);
+        if node.display != display {
+            node.display = display;
+        }
+        if *side == Side::Panel {
+            let (width, grow) = if narrow {
+                (Val::Auto, 1.0)
+            } else {
+                (Val::Px(WIDTH), 0.0)
+            };
+            if node.width != width {
+                node.width = width;
+                node.flex_grow = grow;
+            }
+        }
+    }
+}
+
+/// The switch above the documents and the panel, on a narrow window.
+pub(super) fn side_switch(p: &mut ChildSpawnerCommands, t: &Theme, market: &Market, social: bool) {
+    p.spawn((
+        Side::Switch,
+        Node {
+            flex_shrink: 0.0,
+            display: Display::None,
+            ..default()
+        },
+    ))
+    .with_children(|row| {
+        let panel = tr(if social {
+            "market-title"
+        } else {
+            "shell-public-title"
+        });
+        row.spawn(
+            Segmented::new("landing-side")
+                .option(
+                    tr("shell-landing-documents"),
+                    Some("file"),
+                    tr("shell-landing-documents"),
+                )
+                .option(
+                    panel.clone(),
+                    Some(if social { "marketplace" } else { "public" }),
+                    panel,
+                )
+                .selected(usize::from(market.panel))
+                .size(30.0, 14.0)
+                .build(t),
+        );
+    });
 }
 
 /// What the panel shows (kept while a document is open).
@@ -28,6 +117,8 @@ pub struct Market {
     /// Shops, instead of designs.
     pub shops: bool,
     pub search: String,
+    /// On a narrow window: the panel, instead of the documents.
+    pub panel: bool,
 }
 
 /// One of the panel's two bodies: the shops', or the designs'.
@@ -56,8 +147,9 @@ pub(super) fn market_card(
     p.spawn((
         Name::new("market-card"),
         Node {
-            width: Val::Px(380.0),
+            width: Val::Px(WIDTH),
             flex_shrink: 0.0,
+            min_width: Val::Px(0.0),
             min_height: Val::Px(0.0),
             flex_direction: FlexDirection::Column,
             row_gap: Val::Px(6.0),
@@ -66,7 +158,7 @@ pub(super) fn market_card(
         },
         cadrs_ui::glass::panel(t),
         cadrs_ui::spring::Appear::fly_up().delay(0.1),
-        cadrs_ui::responsive::HideBelow(800.0),
+        Side::Panel,
     ))
     .with_children(|card| {
         if !social {
@@ -142,8 +234,10 @@ pub(super) fn market_card(
 }
 
 fn on_kind(ev: On<SegmentedSelect>, q: Query<&Name>, mut market: ResMut<Market>) {
-    if q.get(ev.entity).map(Name::as_str) == Ok("market-kind") {
-        market.shops = ev.index == 1;
+    match q.get(ev.entity).map(Name::as_str) {
+        Ok("market-kind") => market.shops = ev.index == 1,
+        Ok("landing-side") => market.panel = ev.index == 1,
+        _ => {}
     }
 }
 
