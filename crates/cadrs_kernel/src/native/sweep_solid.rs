@@ -3703,7 +3703,7 @@ fn sweep_solid_at(k: &mut NativeKernel, body: BodyId, motion: &SolidMotion) -> R
                         super::mass::body_volume(&solid),
                         problems.len(),
                         t0.elapsed().as_secs_f64(),
-                        problems.iter().take(6).collect::<Vec<_>>()
+                        problems.iter().take(30).collect::<Vec<_>>()
                     );
                 }
                 Err(e) => eprintln!(
