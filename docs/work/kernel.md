@@ -144,8 +144,6 @@ committed there); none is a test of the kernel's yet.
     that is convex in part". The runner rounds the corners first.
   - A round's fill (the rounded body less the sharp one, a sliver lying on the hull's faces)
     united with the hull: "the boolean left an open shell". The runner rounds the hull itself.
-  - `split_faces` by a closed curve inside one face (a hawse pad's outline): "The split curve
-    doesn't run across the faces". The runner splits by the curve extruded to a tube.
   - `sew_solid` of the wheelhouse's 48 B-spline faces and 2 fills (stage `roof_lower`): "face 10
     loop 0 coedge 0 (edge 56): p-curve off the edge by 1.397e-6" in the full check.
 

@@ -247,6 +247,47 @@ fn a_curve_drawn_near_a_face_cuts_it_along_its_feet() {
 }
 
 #[test]
+fn a_closed_curve_inside_a_face_cuts_its_inside_out() {
+    // A circle of radius 2 (four rational quarter arcs) in the middle of the square.
+    let mut k = NativeKernel::new();
+    let sq = square(&mut k);
+    let w = std::f64::consts::FRAC_1_SQRT_2;
+    let at = |x: f64, y: f64| Point3::new(5.0 + 2.0 * x, 5.0 + 2.0 * y, 0.0);
+    let ring = [
+        (1.0, 0.0),
+        (1.0, 1.0),
+        (0.0, 1.0),
+        (-1.0, 1.0),
+        (-1.0, 0.0),
+        (-1.0, -1.0),
+        (0.0, -1.0),
+        (1.0, -1.0),
+        (1.0, 0.0),
+    ];
+    let arcs: Vec<PathCurve> = (0..4)
+        .map(|i| PathCurve::Bezier3 {
+            poles: (0..3)
+                .map(|j| at(ring[2 * i + j].0, ring[2 * i + j].1))
+                .collect(),
+            weights: vec![1.0, w, 1.0],
+        })
+        .collect();
+    let r = k
+        .split_faces(sq, &[FaceId(0)], &SplitTool::Curves(arcs))
+        .unwrap();
+    let b = r.bodies[0];
+    valid(&k, b);
+    let mut areas: Vec<f64> = k.faces(b).unwrap().iter().map(|f| f.area).collect();
+    areas.sort_by(f64::total_cmp);
+    let disc = 4.0 * std::f64::consts::PI;
+    assert_eq!(areas.len(), 2, "{areas:?}");
+    assert!(
+        (areas[0] - disc).abs() < 1e-4 && (areas[1] - (100.0 - disc)).abs() < 1e-4,
+        "{areas:?}"
+    );
+}
+
+#[test]
 fn lines_joined_end_to_end_cut_a_face_as_one() {
     // x = 4 drawn as two lines that meet in the middle of the square.
     let mut k = NativeKernel::new();
