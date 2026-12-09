@@ -1,0 +1,82 @@
+# One studio work list
+
+Checked against `8b5a9793` (2026-12-09). Part Studios and assemblies are one kind of tab (PR #543,
+merged 2026-12-08): a studio holds features, instances and mates; the node graph is the model, the
+list on the left its flat reading.
+
+## Modelling
+
+### ☐ Features that cut or drill a placed instance (#376)
+A feature acts on the studio's own parts only.
+
+- **Wanted:** a feature's scope names an instance; the cut is made in the instance's frame and
+  kept as that instance's override of its source part.
+- **Known:** #376 is open; its case is a hole drilled through two parts after they are welded.
+
+### ☐ Sketch and construction planes as mate references (#434)
+A mate dialog takes the three default planes only (`mate_dialog.rs`: `Pick::Plane(PlaneKind)` →
+`connector_tool::plane_connector`, a connector on the Origin).
+
+### ☐ A mixed studio's own parts are left out of Simulation bonds
+`cadrs_app_simulation`'s `bonds_of` reads `sim::assembly_bonds` whenever the studio has an
+assembly model, never `studio_bonds` of its own parts with it.
+
+### ☐ A board edited in context reads a mixed studio as an assembly only
+In a studio with parts and instances (`cadrs_app_eda/src/board_in_studio.rs`) (not verified).
+
+### ☐ A command that changes what a mate reads solves the mates before it returns
+`cadrs_core::command` calls `configuration::refresh_reading` inline (undo and redo too), which
+runs `assembly::resolve_after_update`, so the command waits for the parts' rebuilds.
+
+- **Wanted:** the solve in the background.
+
+### ☐ What a studio builds is remembered by its element alone, for the whole process
+`cadrs_core::assembly::structure::OWN_PARTS` is a static map by `ElementId`.
+
+- **Known:** two documents open on the same element ask for each other's rebuilds; an export, a
+  BOM or a drawing source made before a placed studio was first built has none of its own parts.
+
+## The list and the node view
+
+### ◐ One list for parts and instances, with folders across both
+The Parts list holds a studio's own parts and its placed parts in one tree (`711f09b3`), but a
+part folder takes own parts only: `part_folders.rs` acts on `PartRow`, a placed part is a
+`PlacedRow`. An instance's folders are the feature list's.
+
+### ☐ An opened Studio node's nodes are not edited in place
+The box is read-only (`node_view/studio_box.rs`); edits are made in the source studio's tab.
+
+### ☐ The node graph has no branches to pick
+The list follows the configuration shown.
+
+- **Wanted:** switching branches in the graph changes the list.
+
+### ☐ A wire whose name nothing defines is kept and does nothing
+`node_view/studio_nodes.rs`: `connect` writes any `#name`, `wires` draws only names that a
+Variable or an input defines.
+
+- **Wanted:** refused, or shown as an error on the node.
+
+### ☐ N, P and Delete on a feature work only while a mixed studio is worked as a Part Studio
+`viewport.rs` (N, P) and `sketch.rs` (Delete) ask for `ActiveKind::PartStudio`; `plane_display.rs`
+hides the default planes while it is worked as an assembly (`assembly::AssemblyMode`).
+
+## Names, files and sessions
+
+### ☐ New documents start with "Part Studio 1", not "CAD Studio 1"
+`Document::with_part_studio` (the documents page) and `Document::new` (which adds "Assembly 1");
+the menu's entry is Create CAD Studio, naming "CAD Studio N".
+
+### ☐ "Suppressed" and "Configuration" in a column's name are English in every language
+`cadrs_core/src/configuration.rs:844`.
+
+### ☐ `list_faces` and `list_edges` name a part "Part 1" after it is renamed
+`mcp.rs`'s `face_json` gives the build's `p.name`; a pick gives
+`cadrs_core::parts::display_name`.
+
+### ☐ A shared session has no version check
+An earlier cadrs in the session drops the studio content it doesn't know; `cadrs_net::transfer`'s
+`ALPN` is `cadrs/doc/2`, as before version 6 files (`store::STUDIO_VERSION`).
+
+- **Known:** a file with the new content is written as version 6, which an earlier cadrs refuses
+  to open.

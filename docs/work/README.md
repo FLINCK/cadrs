@@ -6,7 +6,10 @@ What is outstanding, one file per area, kept true by the commits that change it
 | Area | File |
 |---|---|
 | Kernel (`cadrs_kernel`) | [kernel.md](kernel.md) |
-| The social side (accounts, shops, quotes, credits) | [social.md](social.md), written 2026-11-23 in its own shape |
+| The social side (accounts, organizations, shops, quotes, orders, credits, the phone page) | [social.md](social.md) |
+| The public network (search, downloads, the seed) | [network.md](network.md) |
+| Drawings | [drawing.md](drawing.md) |
+| The one studio (parts, instances and mates in one tab; its node view) | [studio.md](studio.md) |
 
 ## Shape of an entry
 

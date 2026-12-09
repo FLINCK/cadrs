@@ -1,307 +1,352 @@
-# Work list (2026-11-23)
+# Social side work list
 
-What is left to do, in the order I would do it. Sources: the open state of branch `social`
-(PR #243), `docs/user-journeys.md` (the ten journeys and their gap table) and the deferred list
-in `crates/cadrs_org/README.md`. Sizes are relative: S a sitting, M a few, L a feature of its
-own, XL several features.
+Checked against `8b5a9793` (2026-12-09). The social side (PR #243, merged 2026-12-01) ships behind
+the `social` feature flag. "Journey N" is `docs/user-journeys.md`'s; "deferred N" is the list in
+`crates/cadrs_org/README.md`.
 
-Marks: ☐ to do, ◐ partly there, ✔ done.
+## Open decisions
 
-## Decisions needed from you
+- ☐ Prices in credits only, or a currency as well. Default in use: a rate card's currency field
+  stays, filled with `CRD` (`cadrs_org::quote::CREDITS`), and any other currency is paid in
+  credits one for one (`organization/pricing.rs`, `org-rates-currency`).
+- ☐ Who may spend an organization's credits. Default in use: owners and admins transfer and pay
+  out, members see the balance and the history, a payout needs no second approval
+  (`cadrs_app_social::credits::asker`).
+- ☐ Whether an organization uses the faucet. Default in use: no (`book.rs` answers
+  `why::FAUCET_PEOPLE`); people take credits and transfer them in.
+- ☐ Material names outside the library. Default in use: a name that isn't listed can be typed
+  (`organization::material_picker`'s `.typed(..)`).
 
-These change what gets built; each has my default, which I will use unless you say otherwise.
+## Credits
 
-1. **Who keeps the credit ledger.** Built: a bank that is a cadrs peer, kept by the seed
-   (`cadrs --public-seed`), signing a receipt for every movement, behind asks a peer-to-peer
-   ledger can replace later. (Not a Cloudflare Worker as first written: one implementation in
-   Rust, on the transport and keys cadrs already has.) **The seed on the Unraid server has to be
-   updated to this build for it to work for everyone** (`tools/seed/README.md`); until then
-   `CADRS_BANK=here` or a seed run locally.
-2. **Prices in credits only, or a currency as well.** Default: credits only for now. A rate
-   card's currency becomes "credits" and the three-letter currency field is hidden.
-3. **Who may spend an organization's credits.** Default: owners and admins transfer and pay
-   out; members see the balance and history; a payout needs no second approval.
-4. **Does an organization use the faucet.** Default: no. People take credits and transfer them
-   in; an organization earns the rest.
-5. **Library-only material names.** Today a name that isn't in the list can still be typed.
-   Default: keep that.
+### ☐ No ledger: a payment is a signed note that the payee believes
+`trusting::Trusting` is the only `Bank`; `cadrs_credits/tests/trusting.rs`'s
+`a_note_is_believed_when_it_gives_never_when_it_takes` takes in credits a thief never had.
 
-## 0. Finish this branch (PR #243)
+- **Wanted:** a `cadrs_credits::Bank` with a ledger, put in with
+  `cadrs_app_social::credits::use_bank`; the screens, the order flow and `credits` unchanged. For
+  Solana (the README's table): a wallet is the account's Ed25519 key as an address, the faucet a
+  devnet airdrop and later a token mint, a transfer or payout a token transfer, a held payment an
+  escrow program, a statement RPC queries, credits arriving an account subscription
+  (`Event::Credited`); `Event::Tell`, `Event::Keep`, `receive` and `restore` go unused.
+- **Done when:** that test's forged note is refused, and two devices of one account show one
+  balance.
+- **Known:** decided 2026-11-24 (`e5f7a4ce`): no bank node on the seed, each device keeps its own
+  books (`book::Book`), an organization's in its document (`Op::Credits`). Two devices of one
+  account each have a balance. Limits: 500 notes a day to a wallet, 4 KiB a note, 200 payments
+  held by a payer and 20 for one payee, a statement lists the 200 largest holds.
 
-- ☐ Commit the work on `social` (everything is uncommitted) and push. **S**
-- ◐ Golden screenshot tests: run, and they say nothing. The local baselines (`tests/golden/`,
-  git-ignored) are from a much older interface (another top bar and layout), so all of them
-  fail, in scenarios this branch never touches too. Re-blessing them (`CADRS_BLESS=1`) is
-  yours to decide; after that they are worth running again. **S**
-- ☐ Check PETG's library values against the Eastman Eastar 6763 data sheet (they are from
-  memory). Tried twice online: Eastman's page doesn't render the table to a fetch, MatWeb,
-  makeitfrom and Curbell refuse. Needs the PDF, or your eyes. **S**
-- ✔ Find a shop: the material filter is the shared dropdown (any material, the Part Studio's,
-  and what the shops say they work in).
-- ☐ The dialog shows a stray scrollbar while a dropdown's list is open over its footer. **S**
-- ☐ Marketplace panel is hidden under 800 px wide; give it a place on narrow windows. **S**
-- ☐ One more review round on the round 6 fixes and the material work (last rating 9.2). **S**
-- ☐ Release notes `tools/release/notes/v<version>.md`, version bump, tag. **S**
+### ◐ Who spends an organization's credits is the app's rule alone
+`Op::Credits` needs `Role::Member` (`cadrs_org::Op::needs`) and its reducer arm checks size only,
+so any member's device can write the wallet.
 
-Not blocking the release, from the README's deferred list: a cost to being listed or a way to
-vouch (flooding the marketplace with made-up shops), organization key backup, provable reviews,
-removing a request from the log, log compaction, encryption of an organization's document.
+- **Wanted:** a member, or an admin who was removed, cannot spend, enforced where the wallet is
+  kept.
+- **Known:** owners and admins only is `cadrs_app_social::credits::asker`'s check. A member's
+  device must still write what arrives (`credits::keep`, from `Event::Keep`).
 
-## 1. Credits
+### ☐ A note still waiting when cadrs closes is never sent
+Unsent notes are `Credits::untold`, in memory (`cadrs_app_social/src/credits.rs`); over
+`MAX_UNTOLD` (500) the oldest is dropped.
 
-Seven of the ten journeys stop at "and pays". This is the first thing to build.
+- **Wanted:** whoever was paid is told after a restart.
 
-### 1a. The bank (`cadrs_credits`, `cadrs_net::bank`, in the seed)
+### ☐ No wire tests for credits
+`crates/cadrs_credits/tests/` has `trusting.rs` only: no fixed bytes for a note (`write_note`) or
+a kept `Effect`, and no test that a later `Kind` still reads (`#[serde(other)]`, `lib.rs`).
 
-- ✔ Wallets by account (a person's or an organization's), whole credits, no overdraft, every
-  movement with both sides, an amount, a note and what it was for (`book::Book`).
-- ✔ The faucet: 1000 credits to the asking person, once an hour; the statement says when next.
-- ✔ Transfers, signed by the payer's device, asked twice and paid once (`MoveId`). An order's
-  hold and its settling have ids worked out from the order, so a lost answer or a second press
-  holds once (round 7, S1).
-- ✔ Statements: balance and history a page at a time, for the wallet's own devices and an
-  organization's members.
-- ✔ Held payments: hold, release (payer), return (payee), claim after thirty days.
-- ✔ A receipt for every movement, signed by the bank.
-- ✔ Live: the bank tells the devices that looked at either wallet (`Post::Credited`); a
-  payment shows on the other side in well under a second in the three-app test.
-- ✔ Organization wallets: the organization's key says who spends and who looks
-  (`Ask::Access`), again whenever roles change.
-- ✔ Limits (`crates/cadrs_credits/README.md`); faucet farming with free accounts is accepted
-  and written down.
-- ✔ Durable: an append-only journal, each record checksummed. A last record torn by a crash
-  is cut off and kept; any other damage, or something a later cadrs wrote, stops the bank from
-  starting and changes nothing (review round 7, B1).
-- ✔ Round 8: ids are each wallet's own at the bank (nobody uses up an id the other side will
-  ask with); a tail with a whole record in it is damage, not a torn write; a statement says of
-  the held payments it is asked after by name, so strangers' larger holds can't hide an
-  order's; the longest access list fits in an ask; strangers' holds raise no notice.
-- ✔ Nobody stops a shop being paid: what one payer holds for one payee has a ceiling, what is
-  held for a shop has none, a statement lists the largest holds first (round 7, B2).
-- ☐ **Deploy: update the seed on the Unraid server** (yours to do or to tell me to do).
-- ☐ A preference for the bank's ID (today `CADRS_BANK`). **S**
-- ☐ Device revocation at the bank; journal snapshots. **M**
+- **Wanted:** fixed-bytes and cross-version tests as `cadrs_org/tests/wire.rs` has.
 
-### 1b. The crate
+### ☐ The phone page has no credits
+`cadrs_mobile` does not depend on `cadrs_credits`: accepting a quote on the phone holds nothing,
+so journeys 2 and 6 run end to end on the desktop app only.
 
-- ✔ Types, what gets signed, `ask`/`read_answer`/`read_credited`.
-- ✔ One implementation for the seed, the app's own bank (scenarios, tests) and the tests.
-- ◐ Forward compatibility is tested (a later kind of movement still reads); fixed-bytes wire
-  tests as `cadrs_org/tests/wire.rs` are not written. **S**
+- **Wanted:** balance, faucet and pay on the phone; Accept and pay holds the credits; signing for
+  delivery on the phone releases them (journey 2 step 6).
 
-### 1c. A person's wallet
+### ☐ An organization's income by client and by order
+The Overview shows what is in the wallet, received this month and held
+(`wallet_ui::received_this_month`); nothing groups income.
 
-- ✔ The balance in the account menu ("Wallet · 1,000 credits").
-- ✔ **Get 1,000 test credits**, with the wait counting down.
-- ✔ The Wallet screen: balance, what is held, the faucet, transactions (when, what, with whom,
-  what for, amount), Show older.
-- ✔ **Transfer…** to a contact, an organization, a shop, a wallet address or a contact link;
-  amount, note, one confirm step.
-- ✔ A notification and a toast when credits arrive.
-- ✔ Copy as CSV; Copy address.
-- ✔ Held payments listed in the wallet, each with Release (payer), Return or Claim (payee).
-- ✔ Icons: wallet, faucet, send-credits, payout.
-- ☐ The phone page: balance, faucet, pay. **M**
+## Left from PR #243
 
-### 1d. An organization's wallet
+### ◐ Golden screenshot tests say nothing
+`tests/golden/` (git-ignored, 3,147 files) has none newer than 2026-11-18. On 2026-11-23 every
+comparison failed, the baselines being of an earlier interface (another top bar and layout); not
+rerun since.
 
-- ✔ A **Wallet** module: the same screen.
-- ✔ **Transfer…** and **Pay out…** (members first) for owners and admins.
-- ✔ Members see it and are told they can't spend.
-- ✔ What strangers hold for the shop that is for none of its orders goes back in one go.
-- ◐ A removed admin spends until the device that holds the organization's key is next online
-  (said in `crates/cadrs_credits/README.md`; needs the key in a second place). **L**
-- ✔ On the Overview: what is in it, received this month, held for it.
-- ☐ Income by client and by order. **M**
+- **Open:** re-bless them (`CADRS_BLESS=1`)? Default in use: not done; scenarios are checked by
+  their `Expect…` steps.
 
-### 1e. Paying for things
+### ☐ PETG's library values are unchecked
+`cadrs_core::material::LIBRARY`'s PETG (1270 kg/m³, ν 0.4, E 2.1 GPa, yield and ultimate 50 MPa)
+was written from memory; `material.rs` is unchanged since `2d2f1615`.
 
-- ✔ Prices in credits: `CRD` is the default currency; any other is paid one for one.
-- ✔ **Accept and pay N credits**: asked once, held, then the shop is told.
-- ✔ Signing for delivery releases the payment, tried again until the bank has done it, with
-  **Release payment** on the order meanwhile (round 7, S2); **Return payment** gives it back;
-  **Claim payment** after thirty days.
-- ✔ The shop sees a payment that is less than the quote, or not from the order's client, in
-  red (round 7, S4).
-- ✔ A device takes "you were paid" from the bank's own device only, once (round 7, S3).
-- ✔ Both sides see how each order's payment stands (held, paid, returned, none held).
-- ✔ Not enough credits is said before anything is asked.
-- ✔ Linked both ways by the order's id (`About::order`).
+- **Done when:** the figures match the Eastman Eastar 6763 data sheet.
+- **Known:** Eastman's page gives no table to a fetch; MatWeb, makeitfrom and Curbell refuse one.
+  It needs the PDF.
 
-### 1f. Proof
+### ☐ The marketplace panel is hidden under 800 px
+`cadrs_ui::responsive::HideBelow(800.0)` in `cadrs_app/src/landing_market.rs` (and the Public
+documents panel with it, `landing_public.rs`).
 
-- ✔ `cadrs_credits` tests (18: a damaged journal, strangers' holds, receipts only to a
-  movement's sides, an order's hold asked for thrice), `credits_flow` (three three-app tests:
-  a paid order with an answer lost and the bank away at signing; only the bank's word taken).
-- ✔ Scenarios: `wallet` (13 screenshots), `org_create` (a paid order, a returned payment).
-- ◐ Journeys 2 and 6 run end to end on the desktop app; the phone can't pay yet.
+- **Wanted:** a place for it on a narrow window.
 
-## 2. Designs for sale (journey 3)
+### ☐ The social side is rated 9.2, short of 9.5
+The last rating on record is review round 6's (2026-11-23, `docs/social-release-plan.md`, whose
+goal is 9.5); rounds 7 and 8 (credits) and the material work have none.
 
-- ☐ Publish a document as the organization, not as the device that lists it. **M**
-- ☐ A price on a public document; a free read-only preview. **M**
-- ☐ Buying: pay, then fork; the purchase is kept so a new device has it too. **M**
-- ☐ Delivery while the seller is offline (a seed or mailbox holds the purchase). **L**
-- ☐ Buyers are told of a new version. **S**
-- ☐ Sales dashboard: views, stars, sales and income by design. **M**
+### ☐ Documents still describe the bank node
+`docs/user-journeys.md` says a bank peer keeps the ledger (line 41) and marks paying ✗ in
+journeys 2, 4 and 6; `crates/cadrs_credits/README.md` names `-p cadrs_app --test credits_flow`
+(it is `cadrs_app_social`'s); `crates/cadrs/src/main.rs:347` names "the bank" as a peer.
 
-## 3. Bill of materials, then buying (journeys 4, 7; the base for 9 and 10)
+### ☐ Find a shop shows a stray scrollbar
+While a dropdown's list is open over the dialog's footer (not verified).
 
-- ☐ A BOM taken from an assembly into the organization's parts, with quantities. **L**
-- ☐ Requests for things other than cut parts: boards, bought-in parts, assemblies. **L**
-- ☐ Order from a BOM: several requests at once, one screen to follow them. **L**
-- ☐ Suppliers: an organization as a buyer; purchase orders sent as requests and confirmed
-  with a date. **L**
-- ☐ Stock per location and for everything, not only sheet; low-stock warnings; stock going
-  down by what a job used. **L**
-- ☐ Material needs by date against stock and what is on order: the shortage list. **L**
-- ☐ Receiving against a purchase order; batches; tracing a batch to the orders that used
-  it. **L**
-- ☐ Invoices and month-end summaries (income, material used). **M**
+## Organizations: deferred in the README
 
-## 4. From a CAM program to the shop floor (journeys 5, 9)
+`crates/cadrs_org` is unchanged since `e5f7a4ce` (2026-11-24), so each stands as its README says.
 
-- ☐ Link a CAM machine to the organization's machine, and a program's time to a job and its
-  quote. **M**
-- ☐ Tool library with feeds by material, setup sheets, remaining stock against the model:
-  check against what a programmer expects, build what is missing. **L**
-- ☐ Work orders with operations in sequence; scheduling against capacity. **XL**
-- ☐ Operator screen at the machine: queue, start and finish, good and scrapped, an issue with
-  a photo. **L**
-- ☐ Choosing a location for an order (machines, capacity, material on hand). **L**
-- ☐ Transfers of stock between locations. **M**
+### ☐ A listing costs nothing, and nothing judges one
+Someone who keeps saying thousands of validly signed made-up shops crowds the marketplace
+(deferred 1).
 
-## 5. Many shops at once (journey 10)
+- **Wanted:** a cost to being listed or a way to vouch; reporting and hiding a listing.
+- **Known:** the limits bound what strangers cost a device (60 new shops a minute,
+  `directory::Intake`); blocking a client is by account, which a nuisance replaces.
 
-- ☐ One request to several shops; answers side by side. **L**
-- ☐ Awarding parts across shops; purchase orders with milestones (credits held and released
-  by milestone). **L**
-- ☐ Subcontracting chains: the buyer sees who, not what it cost. **L**
-- ☐ A part's record: material certificate, batch, measurements, who made and checked it. **L**
-- ☐ Holds across organizations when a batch is bad. **L**
+### ☐ The organization's key lives on one device
+No backup, transfer or rotation (deferred 2): lose the founding device and nobody can list the
+organization, certify another device or sign its deliveries.
 
-## 6. Engineering at scale (journey 8)
+### ☐ A review cannot be checked by a stranger
+`Op::Review` is written by a member's device from the client's letter, without the client's
+signature (deferred 3); the marketplace shows no rating until it can be checked (journey 2).
 
-- ☐ Documents that belong to an organization. **L**
-- ☐ Teams, and permissions by team and document. **XL**
-- ☐ Change requests and approvals; a release as a controlled state. **XL**
-- ☐ BOM roll-up with mass and cost; where-used across the organization. **L**
-- ☐ A size test: hundreds of members and thousands of documents in one organization. **L**
+### ☐ Quotes by hand
+A quote comes from the rate card only (deferred 5).
 
-## 7. Shipments, carriers and dashboards (journeys 9, 10)
+- **Wanted:** a quote with lines a person writes, and one for a process the rate card doesn't
+  price.
 
-- ☐ Shipments with a carrier (an organization too), hand-overs signed at each step. **L**
-- ☐ Dashboards: late and at-risk orders, machine use, scrap, open issues, stock value, by
-  location and overall. **L**
+### ☐ A declined request stays in the log
+Its document is let go a day later; the request is never removed (deferred 9).
 
-## 8. First five minutes (journey 1), any time
+### ☐ The log only grows
+Every operation replays the whole log (`Session::write` clones and replays) and rewrites its file
+(deferred 11); about 17 MB a day at the request ceilings.
 
-- ☐ A guided first sketch; hints when a shape doesn't close or a dimension over-constrains. **M**
-- ☐ Export a sketch as DXF or SVG in one step; print at 1:1. **M**
+- **Wanted:** a signed snapshot to start from, appending instead of rewriting, applying an
+  operation without replaying the rest.
 
-## 9. A public network that grows (search and downloads, 2026-11-28)
+### ☐ An organization's document is kept in the clear
+Members' devices hold the log unencrypted; letters are sealed in transit only (deferred 12).
 
-The first public protocol (`cadrs/public/1`) has every peer hold the whole catalog, which stops
-working at tens of thousands of peers. A second protocol (`cadrs/public/2`,
-`cadrs_net::public::{search, blocks, wire}`) runs beside it; the first is unchanged and every
-peer still answers it.
+- **Wanted:** encryption at rest and group keys.
 
-- ✔ A search that spreads peer to peer: signed by the asker, with an id (time and nonce), the
-  chain of peers it passed and a hop limit (4, at most 6); each peer answers from what it
-  knows and passes it on to four others; answers come back along the open connections.
-- ✔ Peers on the way check and keep the listings they pass, and an answer names who holds the
-  document's bytes.
-- ✔ A download in 256 kB blocks from every peer that holds the revision at once, each block
-  checked against the listing's hash, kept on disk so it is resumed; the first protocol's
-  whole-revision fetch when no peer speaks the second.
-- ✔ `cadrs --public-list`, `--public-search <text>` and `--public-download <id or name>`.
-- ☐ **Deploy: the seed** has to run this build to answer searches (the same update as 1a's).
-- ☐ The Public documents panel searches the network; today it shows the catalog. **M**
-- ☐ Keeping enough copies: each peer chooses to keep records only or whole documents; records
-  reach a set share of the network and a document a set number of holders, and peers are
-  asked to take more when there are too few. **L**
-- ☐ The seed fetches what it keeps in blocks too (`fetch_for_seed`). **S**
-- ☐ A test with a live peer that sends a true manifest and false bytes (unit-tested only). **S**
-- ☐ Stars and holders in an answer are what the answering peer says; check them or weigh them
-  by who said so. **M**
+## Designs for sale (journey 3)
 
-## 10. Drawings (PR #496, 2026-12-04)
+Done when a seller earns credits from a design while offline and can see which design earned them.
 
-- ✔ Region edit (#489): grips on detail circles, crops, broken-out boundaries and break lines.
-- ✔ Scales (#330): views follow the sheet scale; the first view is fitted to an empty sheet.
-- ✔ Cosmetic threads (#493), drawn on line views with Show threads.
-- ✔ Configurations on drawings (#494): the view's configuration, the title block's, and
-  properties made of others; the Part Studio header shows the configuration and opens its panel.
-- ✔ Driving dimensions: a drawing dimension's Model value changes the sketch dimension or Blind
-  extrude depth behind it, one undo step with the drawing's update.
-- ◐ Assemblies on drawings (#267): exploded views and named positions, the editable title block.
-  Still to do: explode lines on exploded views. **M**
-- ◐ Cut list (#318): the table of one Part Studio's frames. Still to do: a cut list of several
-  Part Studios, and #318's notes on slow drawing creation. **M**
-- ☐ Drive more values from a drawing: hole and fillet/chamfer sizes, revolve angles, Symmetric
-  and second-end extrudes. **M**
-- ☐ A part number generator (#495). **M**
+### ☐ A document published as the organization
+A shop's page lists the public documents of the devices that signed `directory::Publishes` for
+it; each listing is still its device's (deferred 6).
 
-## 11. One studio, node-based (2026-12-05)
+### ☐ A price on a public document, and a free read-only preview
+`cadrs_net::public`'s `Listing` has no price.
 
-Part Studios and assemblies are one kind of tab; the node graph is the model, the list on the
-left its flat reading.
+- **Wanted:** each document with pictures, a description and a price in credits, or free; a
+  preview that opens read-only (journey 3 step 2).
 
-- ✔ One studio holds features, instances and mates (an Assembly tab of an earlier document opens
-  as a studio without features, and takes features when the first is added: every feature tool
-  starts in it). One left panel
-  (Nodes, Instances, Mate Features, Parts), one toolbar with an Assembly tab.
-- ✔ Configurations of assembly content (#490): an input suppresses an instance or a mate, drives
-  a mate's offset or angle, and picks an instance's configuration.
-  The Configuration panel opens in every studio, and an instance's or a mate's menu has
-  Configure ▸ for its columns.
-- ✔ Node view of a studio's instances and mates: an instance is one Studio node whose sockets are
-  its source's configuration inputs, opened into a box of the source's nodes; mates are nodes.
-- ✔ Mates to the parts a studio's own features build (they are ground), and default planes as
-  mate references (#434). The assembly tools open on any studio, before it places anything.
-- ✔ A parent's instance of a studio takes every part the studio builds with what it places.
-- ✔ Earlier documents open unchanged (a studio with no feature that places something is an
-  Assembly tab in the file, as before: one that takes a feature and loses it again is one
-  again; where its nodes are in the node view is kept either way). A document with the new content (a Part
-  Studio that places instances, or one placed whole) is written as version 6, which an earlier
-  cadrs refuses; one without it stays version 5 and opens everywhere.
-- ✔ While a feature is made (a sketch, any feature's dialog) in a studio that builds parts and
-  places instances, the pointer and the keys are the feature's: no instance is dragged or boxed.
-- ✔ Thumbnails, tab previews, exports, BOMs, drawings and MCP take a studio's own parts with its
-  instances.
-- ☐ Features that cut or drill a placed instance (#376). Today a feature acts on the studio's own
-  parts only. Design: a feature's scope names an instance, the cut is made in the instance's
-  frame and kept as that instance's override of its source part. **L**
-- ☐ Sketch and construction planes (not only the three default ones) as mate references. **S**
-- ✔ A Studio node opened is the source studio's network, small: its inputs on the left, its
-  features, instances and mates along their wires, and its parts as the last node.
-- ☐ Editing an opened Studio node's nodes in place (edits are made in the source studio's
-  tab). **M**
-- ☐ One list for parts and instances with folders across both (today the pane shows the parts,
-  then the instances with their folders, menus and drag). **M**
-- ✔ The Insert dialog's configuration panel and the MCP's `insert_instance` give a studio
-  placed whole its configuration. (The ghost shows the active one until it is placed.)
-- ☐ Switching branches in the node graph changes the list (the list follows the configuration
-  shown today; a graph has no branches to pick yet). **M**
-- ☐ In a studio with parts and instances, Simulation bonds and a board edited in context still
-  read it as an assembly only. **S**
-- ☐ A command that changes what a mate reads solves the studio's mates before it returns, so
-  it waits for the parts' rebuilds (undo and redo too). Solve in the background. **M**
-- ☐ N, P and Delete on a feature are the Part Studio's keys only while a studio is worked as
-  one; the default planes hide while it is worked as an assembly. **S**
-- ☐ What a studio builds is remembered by its element alone, for the whole process: two
-  documents open on the same element ask for each other's rebuilds, and an export, a BOM or a
-  drawing source made before a placed studio was first built has none of its own parts. **M**
-- ☐ "Suppressed" and "Configuration" in a column's name are English in every language. **S**
-- ☐ A wire whose name nothing defines is kept and does nothing; refuse it, or show it as an
-  error on the node. **S**
-- ☐ A shared session has no version check: an earlier cadrs in it drops the studio content it
-  doesn't know. **S**
-- ✔ One menu entry, **Create CAD Studio** (the "+" menu and a folder's New ▸), makes the studio,
-  named "CAD Studio N"; Create Part Studio and Create Assembly are gone. (A new document's first
-  tabs are still named "Part Studio 1" and "Assembly 1".)
-- ✔ The MCP's `add_mate` names a part the studio builds itself as a connector's instance: the
-  part becomes ground with the mate, in one undo step, and `get_assembly` names it.
-- ☐ New documents still start with a "Part Studio 1" and an "Assembly 1" tab; one "CAD Studio 1"
-  would match the menu. **S**
-- ☐ `list_faces` and `list_edges` name a part "Part 1" after it is renamed. **S**
+### ☐ Buying: pay, then fork
+- **Wanted:** the buyer pays, the seller's balance rises as it happens with a notification, and
+  the buyer may fork the document and edit the copy (step 4); the purchase is kept so a new
+  device of the buyer has it too.
+
+### ☐ Delivery while the seller is offline
+- **Wanted:** a seed or a mailbox holds the purchase.
+- **Known:** the seed is already everyone's default mailbox for sealed letters
+  (`tools/seed/README.md`).
+
+### ☐ Buyers are not told of a new version
+- **Wanted:** the seller releases a version; buyers are told and get it (journey 3 step 5).
+
+### ☐ No sales dashboard
+- **Wanted:** views, stars, sales and income by design (journey 3 step 6).
+
+## Bill of materials, then buying (journeys 4 and 7)
+
+### ☐ A BOM taken from an assembly into the organization's parts
+An organization's part has a BOM typed as text (`org_tabs::parse_bom`); nothing reads an
+assembly's (`cadrs_app::assembly::bom_panel`).
+
+- **Wanted:** the assembly's lines with quantities as the organization's parts: sheet, bar,
+  fasteners, bought-in parts (journey 4 step 3, journey 7 step 1).
+- **Known:** `cadrs_org::BomLine` is `Material { material, sheets }`, `Part { part, quantity }` or
+  `Bought { name, quantity }`.
+
+### ☐ Requests for boards, bought-in parts and assemblies
+Request a quote sends the open Part Studio's parts, measured for cutting (`request_quote.rs`,
+`capability::PartSummary`).
+
+### ☐ Ordering from a BOM
+A request goes to one shop (`request_quote.rs`).
+
+- **Wanted:** from the BOM in one go, the boards from a PCB shop, the enclosure from a machine
+  shop and the screws from a supplier; one screen to follow the requests, each paid on acceptance
+  and followed to delivery (journey 4 steps 4 and 5).
+
+### ☐ Suppliers and purchase orders
+An organization takes requests and cannot send one as a buyer; `cadrs_org::Op` has no supplier or
+purchase order.
+
+- **Wanted:** shortages become purchase orders grouped by supplier, each line priced; a supplier
+  is an organization on cadrs; the order goes to it as a request and comes back confirmed with a
+  date; paid on confirmation or on receipt, as agreed (journey 7 steps 3 and 4).
+
+### ☐ Stock per location, of every kind, that follows what was used
+Stock is sheets of a `Material` (name, thickness, sheet size) for the whole organization, and goes
+down by a reservation's sheets when it is released as used (`Op::Release { used }`).
+
+- **Wanted:** a location on each count (deferred 4); bar, fasteners and bought-in parts;
+  low-stock warnings; stock down by what a job used (journey 6 step 6).
+- **Known:** `Location` ids are what machines point at.
+
+### ☐ Material needs by date: the shortage list
+- **Wanted:** for the week's orders, what each needs from its parts and BOM, against stock per
+  location and what is on order, as shortages by date (journey 7 steps 1 and 2).
+
+### ☐ Receiving, batches and tracing
+- **Wanted:** goods received against a purchase order, by location, with the supplier's batch
+  number; stock goes up and a short delivery stays open; a faulty part traced to its batch, its
+  supplier and the other orders that used it (journey 7 steps 5 and 6).
+- **Done when:** a bad batch is traced in a minute (journey 7).
+
+### ☐ Invoices and month-end summaries
+No tax, no invoice numbers (deferred 7); the Overview's only figure over time is received this
+month.
+
+- **Wanted:** income, material used and what is low at month end (journey 6 step 7); invoices.
+
+## From a CAM program to the shop floor (journeys 5 and 9)
+
+### ☐ A CAM machine and program linked to the organization's machine and job
+`cadrs_app_cam` does not depend on `cadrs_org`; a `cadrs_org::Job` is a request, a machine, a
+start and minutes typed by hand.
+
+- **Wanted:** the CAM machine is the organization's machine record; a program's machine time goes
+  into the job on the schedule and into the quote (journey 5 step 7).
+- **Done when:** the time on the schedule is the time the program took.
+
+### ◐ Tool library, setup sheets and remaining stock, held against what a programmer expects
+They exist (`cadrs_cam::tool::ToolLibrary`, `cadrs_cam::feeds`, `cadrs_core::cam::sheet`,
+`cadrs_cam::dexel::TriDexel::compare`); no check of them against journey 5 is recorded, so what
+is missing is unknown (not verified).
+
+- **Wanted:** cutters, holders, stick-out, feeds and speeds by material; a setup sheet with
+  tools, offsets and a picture of the fixture; remaining stock compared with the model (journey 5
+  steps 2, 5 and 6).
+
+### ☐ Work orders with operations in sequence, scheduled against capacity
+A job is one machine and a time (`cadrs_org::Job`).
+
+- **Wanted:** work orders whose operations run in sequence (cut, machine, deburr, inspect, pack),
+  scheduled on machines against real capacity (journey 9 step 3).
+
+### ☐ An operator's screen at the machine
+- **Wanted:** the queue on a tablet at the machine, starting and finishing an operation,
+  quantities good and scrapped, an issue raised with a photo (journey 9 step 4).
+- **Known:** issues exist (`cadrs_org::quality`), opened from an order.
+
+### ☐ Choosing a location for an order
+- **Wanted:** which locations can make it (machines, capacity, material on hand), what each would
+  cost and when; an order split across two (journey 9 step 2).
+
+### ☐ No transfers of stock between locations
+- **Wanted:** material moves between locations as transfers (journey 9 step 5).
+
+## Many shops at once (journey 10)
+
+### ☐ One request to several shops, the answers side by side
+- **Wanted:** many parts to several shops at once, with drawings, material and inspection
+  requirements; answers compared by price, lead time and each shop's record with the buyer
+  (journey 10 steps 1 and 2).
+
+### ☐ Awards across shops, and purchase orders with milestones
+An order's payment is one hold, released when the delivery is signed for
+(`cadrs_credits::order_hold`).
+
+- **Wanted:** parts awarded across shops, each award a purchase order with milestones (30% of the
+  credits on acceptance, 70% on delivery with inspection passed), held and released as each is
+  met (journey 10 step 3).
+
+### ☐ Subcontracting chains
+- **Wanted:** a shop subcontracts (heat treatment, coating) through cadrs; the buyer sees who is
+  in the chain for their parts, not what it cost (journey 10 step 4).
+
+### ☐ A part's record
+Jobs don't record what was made (deferred 8).
+
+- **Wanted:** material certificate, batch, measured dimensions, who made and inspected it, any
+  issue and how it was closed (journey 10 step 5).
+
+### ☐ Holds across organizations when a batch is bad
+- **Wanted:** every part from a bad batch, wherever it is, on hold within the hour (journey 10
+  step 7).
+
+## Engineering at scale (journey 8)
+
+### ☐ Documents that belong to an organization
+An organization is a business record; engineering documents belong to people and are shared one
+by one.
+
+### ☐ Teams, and permissions by team and document
+`cadrs_org::Role` is Member, Admin or Owner for the whole organization (deferred 10).
+
+- **Wanted:** teams with roles, each owning its documents; a contractor sees one subsystem and
+  nothing else (journey 8 step 1); permissions by module and action.
+
+### ☐ Change requests, approvals and releases
+- **Wanted:** a change request says what, why and who must approve; approved, it becomes a
+  released version; an assembly shows which released versions it uses and what is out of date;
+  manufacturing sees what changed since the last release (journey 8 steps 3 to 5).
+
+### ☐ BOM roll-up with mass and cost; where-used across the organization
+- **Known:** an assembly's BOM totals mass (`assembly/bom_panel.rs`); Where used lists the tabs
+  of the document and the library's documents that use a part (`assembly/where_used.rs`).
+
+### ☐ No size test
+Nothing runs an organization of hundreds of members and thousands of documents.
+
+- **Known:** `shop_life::taking_a_request_costs_the_same_however_long_the_history` covers taking
+  a request; a log of any size syncs a page at a time (`session::SYNC_BUDGET`).
+
+## Shipments, carriers and dashboards (journeys 9 and 10)
+
+### ☐ Shipments with a carrier
+- **Wanted:** a carrier is an organization too, quotes and carries a shipment; each hand-over is
+  signed, so custody is known at every step, to the customer's dock, where the delivery is signed
+  for and the held payment released (journey 9 step 5, journey 10 step 6).
+
+### ☐ Dashboards
+The Overview has the listing checklist and the wallet's three figures.
+
+- **Wanted:** orders late and at risk, machine use, scrap, open issues and stock value, by
+  location and overall (journey 9 step 6).
+- **Done when:** "where is this order and will it be on time" is answered for any order in any
+  location from one screen.
+
+## Outside the social side (journey 1; no list of its own yet)
+
+### ◐ A guided first sketch, and hints offered unasked
+The Profile inspector lists loose ends and the Constraint manager marks errors
+(`sketch_diagnostics.rs`), both behind the sketch dialog's diagnostics icon; nothing guides a
+first sketch or says unasked that a shape doesn't close or a dimension over-constrains.
+
+- **Done when:** someone who has never used CAD has a dimensioned file in under ten minutes
+  without reading documentation (journey 1).
+
+### ◐ A sketch as SVG, and printed at 1:1
+A sketch's menu exports DXF and DWG (`viewport-export-sketch`, `export_dialog::Fmt::FLAT`); there
+is no SVG and no printing.
