@@ -9,6 +9,7 @@ What is outstanding, one file per area, kept true by the commits that change it
 | The social side (accounts, organizations, shops, quotes, orders, credits, the phone page) | [social.md](social.md) |
 | The public network (search, downloads, the seed) | [network.md](network.md) |
 | Sketches | [sketch.md](sketch.md) |
+| Import (other CAD programs' files) | [import.md](import.md) |
 | CAM | [cam.md](cam.md) |
 | Drawings | [drawing.md](drawing.md) |
 | The one studio (parts, instances and mates in one tab; its node view) | [studio.md](studio.md) |
