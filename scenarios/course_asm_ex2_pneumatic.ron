@@ -155,7 +155,9 @@ Scenario(
         // A15.9: hide the Barrel; Fastened 1 (flipped).
         Hover(ui("instance-row-1")),
         Wait(3),
-        Click(ui("instance-row-1-eye")),
+        RightClick(ui("instance-row-1")),
+        WaitFor("asm-hide"),
+        Click(ui("asm-hide")),
         Click(ui("mate-fastened")),
         WaitFor("mate-dialog"),
         Click(xyz(132.260, 36.192, 22.225)),

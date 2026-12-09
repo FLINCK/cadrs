@@ -41,6 +41,9 @@ HUMAN_ONLY = [
     "tools/ci/*",
 ]
 
+# Binary files Claude can't read but may allow: tests give them to the kernel's own reader as bodies.
+DATA_ONLY = ["crates/cadrs_kernel/tests/data/*.body"]
+
 SYSTEM = """\
 You are the gate in front of a public repository's CI. The repository is cadrs, a CAD program \
 in Rust. Its CI builds and tests a pull request on the maintainer's own machine (self-hosted \
@@ -109,7 +112,11 @@ def human_only(files):
             reasons.append(f"`{f['filename']}`: configures the build or CI")
         elif "patch" not in f and f["status"] != "removed" and f.get("changes", 0) > 0:
             reasons.append(f"`{f['filename']}`: its diff is too large for GitHub to give")
-        elif "patch" not in f and f["status"] == "added":
+        elif (
+            "patch" not in f
+            and f["status"] == "added"
+            and not any(fnmatch.fnmatchcase(f["filename"], p) for p in DATA_ONLY)
+        ):
             reasons.append(f"`{f['filename']}`: binary")
     return reasons
 

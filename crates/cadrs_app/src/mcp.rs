@@ -87,14 +87,15 @@ const SETTLE_LIMIT: u32 = 600;
 /// Starts or stops the server when the preference changes.
 fn sync_server(world: &mut World) {
     let mut mcp = world.resource::<LocalPreferences>().0.mcp;
-    // `CADRS_MCP_PORT=<port>`: this run on that port, whatever the preference (a second
-    // window beside one that has it, or an agent's client on another), not saved.
+    // `CADRS_MCP_PORT=<port>`: this run serves on that port, whatever the preferences (a
+    // second window beside one that has it, or an agent's client on another), not saved.
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(port) = std::env::var("CADRS_MCP_PORT")
         .ok()
         .and_then(|p| p.parse().ok())
     {
         mcp.port = port;
+        mcp.enabled = true;
     }
     if world.resource::<McpServer>().applied == Some(mcp) {
         return;
@@ -420,6 +421,8 @@ pub(crate) fn run(world: &mut World, call: &Call) -> Result<Value, String> {
         Call::SetInstanceConfiguration(p) => {
             crate::mcp_config::set_instance_configuration(world, p)
         }
+        Call::GetBom(p) => crate::mcp_config::get_bom(world, p),
+        Call::SetProperties(p) => crate::mcp_config::set_properties(world, p),
     }
 }
 
@@ -549,7 +552,7 @@ pub(crate) fn describe_assembly(d: &ActiveDocument, element: ElementId) -> Resul
                 v["rotation"] = json!(i.pose.rotation.map(|r| r.map(|x| (x * 1e6).round() / 1e6)));
             }
             if let Some(c) = &i.configuration {
-                v["configuration"] = crate::mcp_config::instance_label(d, c);
+                v["configuration"] = crate::mcp_config::instance_label(d, c, &i.configuration_exprs);
             }
             for (k, on) in [("fixed", i.fixed), ("hidden", i.hidden), ("suppressed", i.suppressed)] {
                 if on {

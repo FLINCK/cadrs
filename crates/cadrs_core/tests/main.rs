@@ -20,6 +20,7 @@ mod board_ops;
 mod bull_nose;
 mod cam_solid_truth;
 mod cnc_machines;
+mod cnc_router;
 mod composite;
 mod configuration;
 mod course_assemblies;

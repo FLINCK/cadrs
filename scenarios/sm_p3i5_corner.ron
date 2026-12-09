@@ -28,7 +28,9 @@ Scenario(
         // The Bend hid Sketch 2 (its line's sketch), as Onshape does: shown again for the next.
         Hover(ui("feature-sketch-2")),
         Wait(5),
-        Click(ui("feature-sketch-2-visibility")),
+        RightClick(ui("feature-sketch-2")),
+        WaitFor("feature-show"),
+        Click(ui("feature-show")),
         Click(ui("sheet-metal-model-caret")),
         Click(ui("sheet-metal-menu-bend")),
         WaitFor("sheet-metal-bend-dialog"),
@@ -39,7 +41,9 @@ Scenario(
         // The Bend hid Sketch 2 (its line's sketch), as Onshape does: shown again for the next.
         Hover(ui("feature-sketch-2")),
         Wait(5),
-        Click(ui("feature-sketch-2-visibility")),
+        RightClick(ui("feature-sketch-2")),
+        WaitFor("feature-show"),
+        Click(ui("feature-show")),
         Click(ui("sheet-metal-model-caret")),
         Click(ui("sheet-metal-menu-bend")),
         WaitFor("sheet-metal-bend-dialog"),
@@ -50,7 +54,9 @@ Scenario(
         // The Bend hid Sketch 2 (its line's sketch), as Onshape does: shown again for the next.
         Hover(ui("feature-sketch-2")),
         Wait(5),
-        Click(ui("feature-sketch-2-visibility")),
+        RightClick(ui("feature-sketch-2")),
+        WaitFor("feature-show"),
+        Click(ui("feature-show")),
         Click(ui("sheet-metal-model-caret")),
         Click(ui("sheet-metal-menu-bend")),
         WaitFor("sheet-metal-bend-dialog"),

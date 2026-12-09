@@ -92,7 +92,9 @@ Scenario(
         // (`form-10.png`–`form-12.png`); the centermarks stay.
         Hover(ui("feature-form-1")),
         Wait(10),
-        Click(ui("feature-form-1-visibility")),
+        RightClick(ui("feature-form-1")),
+        WaitFor("feature-hide"),
+        Click(ui("feature-hide")),
         Hover(flat(141.4, -67.4)),
         Wait(3),
         Screenshot("10-form-hidden-flat-without-outlines"),

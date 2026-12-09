@@ -240,9 +240,9 @@ Scenario(
         // Step 10 (PS27.10): the Feature Sketch shown, Extrude 3 of the rectangle, Blind 11.
         Hover(ui("feature-feature-sketch")),
         Wait(3),
-        Hover(ui("feature-feature-sketch-visibility")),
-        Wait(3),
-        Click(ui("feature-feature-sketch-visibility")),
+        RightClick(ui("feature-feature-sketch")),
+        WaitFor("feature-show"),
+        Click(ui("feature-show")),
         Key("Shift+E"),
         WaitFor("extrude-dialog"),
         Click(xyz(81.5, 0, 45)),

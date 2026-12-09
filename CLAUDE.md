@@ -79,6 +79,11 @@ Onshape-style CAD in Rust + Bevy (main, 0.21-dev). Notes in `docs/` (tracked): t
   `CADRS_TOOL_DEMO_AT=<0…1>` holds the tooltips' tool examples (`cadrs_app::tool_demo`) still at
   that point of their motion, to look at one or take its picture.
 - Cold builds take 4+ minutes. Never run two cargo builds at once.
+- Cloud sessions (4 cores, 15 GB): before the first build, `apt-get update && apt-get install -y
+  mold libwayland-dev libxkbcommon-dev libasound2-dev libudev-dev libx11-dev pkg-config` (the
+  linker `.cargo/config.toml` asks for, and Bevy's system libraries), and always build with
+  fewer parallel jobs, or rustc is killed for memory: `-j2` on every cargo command and
+  `CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C link-arg=-fuse-ld=mold -Zshare-generics=y -Zthreads=2"`.
 - Project site: https://cadrs.net is `site/` (see its README): a page about cadrs in the app's
   twelve languages (`python3 site/build.py target/site`), with the browser build at `/app/` and
   the documentation at `/docs/`, and the owner's page of issues, agents and CI at `/dashboard/`

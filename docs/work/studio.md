@@ -30,6 +30,9 @@ runs `assembly::resolve_after_update`, so the command waits for the parts' rebui
 
 - **Wanted:** the solve in the background.
 
+### ☐ A configured subassembly's property with no column is the studio's in every configuration
+A part's is kept for that configuration alone: one rule for both (#490).
+
 ### ☐ What a studio builds is remembered by its element alone, for the whole process
 `cadrs_core::assembly::structure::OWN_PARTS` is a static map by `ElementId`.
 

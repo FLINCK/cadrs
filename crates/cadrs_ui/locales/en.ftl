@@ -834,6 +834,11 @@ shell-public-by-stars = Stars
 shell-public-by-stars-tooltip = Most starred first
 shell-public-recent = Recent
 shell-public-recent-tooltip = Newest first
+# Whose public documents the panel lists: a two-way switch beside its search.
+shell-public-everyone = Everyone
+shell-public-everyone-tooltip = Everyone's public documents
+shell-public-mine = Mine
+shell-public-mine-tooltip = Only the documents you made public
 shell-public-search = Search public documents…
 # Where cadrs stands with other users, under the search box.
 shell-public-status-offline = Offline: connect to find public documents
@@ -879,6 +884,10 @@ shell-public-offline = Public documents need the network, and cadrs is offline
 shell-public-copy-link = Copy link
 shell-public-link-copied = Link copied: anyone can open it in a browser or in cadrs
 shell-public-link-finding = Looking for the linked document…
+# Under “Looking for the linked document…”, on its card; { $seconds } is how long it has been asked for.
+shell-public-link-connecting = Going online…
+shell-public-link-asking = Asking who has it… ({ $seconds } s)
+shell-public-link-waiting = Nobody has answered with it yet, asking again… ({ $seconds } s)
 shell-public-link-not-found = The linked document was not found: it may be private again, or nobody who has it is online
 
 ## crates/cadrs_app/src/identity.rs
@@ -8040,6 +8049,9 @@ config-yes = Yes
 config-no = No
 config-add-input = Add input
 config-add-input-tooltip = Add a List or Checkbox input
+# The Configuration panel's button for the assembly's own properties, and its tooltip.
+config-properties = Properties
+config-properties-tooltip = Give the assembly its own part number, description or other property in each configuration
 config-empty = No configuration inputs. A List makes a table of configurations; a Checkbox turns features on or off. Values typed in are Variables (fx), which a List can set.
 # { $name } is the input's name.
 config-input-tooltip = { $name }: right-click to rename, move or delete

@@ -88,15 +88,15 @@ const TABS: [(ElementId, NewElementKind, &str); 9] = [
     (CAM_5, NewElementKind::CamStudio, "CAM 5-axis"),
 ];
 
-fn v(x: f64, y: f64) -> Vec2 {
+pub(super) fn v(x: f64, y: f64) -> Vec2 {
     Vec2::new(x, y)
 }
 
-fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> SketchOp {
+pub(super) fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> SketchOp {
     poly(&[(x0, y0), (x1, y0), (x1, y1), (x0, y1)])
 }
 
-fn poly(points: &[(f64, f64)]) -> SketchOp {
+pub(super) fn poly(points: &[(f64, f64)]) -> SketchOp {
     SketchOp::AddPolyline {
         points: points.iter().map(|(x, y)| v(*x, *y)).collect(),
         closed: true,
@@ -105,7 +105,7 @@ fn poly(points: &[(f64, f64)]) -> SketchOp {
     }
 }
 
-fn circle(x: f64, y: f64, d: f64) -> SketchOp {
+pub(super) fn circle(x: f64, y: f64, d: f64) -> SketchOp {
     SketchOp::AddCircle {
         center: v(x, y),
         radius: d / 2.0,
@@ -131,7 +131,7 @@ fn polar(centre: (f64, f64), angle: f64, r: f64) -> Vec2 {
 /// Which plane a sketch is on: its 2D axes are (X, Y) on Top, (X, Z) on Front and (Y, Z) on
 /// Right; extrudes run along Z, Y and X.
 #[derive(Clone, Copy)]
-enum On {
+pub(super) enum On {
     Top,
     Front,
     Right,
@@ -151,7 +151,7 @@ fn mm(x: f64) -> String {
     format!("{} mm", (x * 1000.0).round() / 1000.0)
 }
 
-fn sketch(
+pub(super) fn sketch(
     s: &mut dyn Studio,
     el: ElementId,
     id: FeatureId,
@@ -180,7 +180,7 @@ fn sketch(
 /// over `range` along the plane's axis (Z on Top, Y on Front, X on Right; (low, high) in that
 /// axis).
 #[allow(clippy::too_many_arguments)]
-fn solid(
+pub(super) fn solid(
     s: &mut dyn Studio,
     el: ElementId,
     ids: (FeatureId, FeatureId),

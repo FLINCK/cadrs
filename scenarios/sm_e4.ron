@@ -42,7 +42,9 @@ Scenario(
         // sketch (Sketch 2, shown with its eye) is what Use takes: its two lines and two arcs.
         Hover(ui("feature-sketch-2")),
         Wait(3),
-        Click(ui("feature-sketch-2-visibility")),
+        RightClick(ui("feature-sketch-2")),
+        WaitFor("feature-show"),
+        Click(ui("feature-show")),
         Click(ui("sketch")),
         WaitFor("sketch-dialog"),
         Custom("view 65 20 35 -75 30 0.06"),
@@ -59,7 +61,9 @@ Scenario(
         Click(ui("sketch-dialog-accept")),
         Hover(ui("feature-sketch-2")),
         Wait(3),
-        Click(ui("feature-sketch-2-visibility")),
+        RightClick(ui("feature-sketch-2")),
+        WaitFor("feature-hide"),
+        Click(ui("feature-hide")),
         // Step 4: Plane 1, Plane point: a vertex of the sketch and the Front plane.
         Click(ui("plane")),
         WaitFor("plane-dialog"),
