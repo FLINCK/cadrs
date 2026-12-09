@@ -5237,3 +5237,72 @@ fn fillet_a_valley_whose_sides_both_change_face_in_one_place() {
     let filled = k.mass_properties(r).unwrap().volume - before;
     assert!((filled - 0.3523288244946343).abs() < 1e-6, "{filled}");
 }
+/// The edge whose middle is nearest `p`.
+fn edge_near(k: &NativeKernel, b: BodyId, p: [f64; 3]) -> EdgeId {
+    let p = nalgebra::Point3::from(p);
+    k.edges(b)
+        .unwrap()
+        .iter()
+        .min_by(|x, y| (x.mid - p).norm().total_cmp(&(y.mid - p).norm()))
+        .unwrap()
+        .id
+}
+
+/// A shelled ring cut through by a slot (walls 8 mm, inner corners rounded 5 and 7 mm), the
+/// slot's corners rounded 20 mm. On the inner wall each round's contact on the slot's short
+/// side runs past that side's end onto the 5 mm round, tangent to the wall: the end's cut
+/// crosses onto it there (the wall's signed distance never changes sign on it), and at the far
+/// end the rail leaves over the 7 mm round's arc, tangent to the wall's edge, not on that edge's
+/// extension. No folded slivers: 48 faces, none under 5 mm².
+#[test]
+fn rounds_ending_past_a_wall_onto_its_rounds() {
+    let mut k = NativeKernel::new();
+    let b = k
+        .insert(bodyio::read(include_bytes!("data/rounds_over_shell_corner_rounds.body")).unwrap());
+    let edges = [89, 88, 46, 43, 41, 36, 87, 86].map(EdgeId);
+    let out = k.fillet(b, &edges, 20.0).unwrap().bodies[0];
+    assert!(k.get(out).unwrap().check().is_empty());
+    let faces = k.faces(out).unwrap();
+    assert_eq!(faces.len(), 48);
+    assert!(
+        faces.iter().all(|f| f.area > 5.0),
+        "{:?}",
+        faces.iter().map(|f| f.area).fold(f64::MAX, f64::min)
+    );
+}
+
+/// The same part's slot rims rounded 1 mm by tangent propagation from one edge each: inside,
+/// each rim runs closed round the slot's end, over the 20 mm rounds' ends and the 5 and 7 mm
+/// rounds; outside, round both slots. About the chains' length (986 mm) times (1 − π/4) mm².
+#[test]
+fn rims_rounded_over_the_rounds_ends() {
+    let mut k = NativeKernel::new();
+    let b = k
+        .insert(bodyio::read(include_bytes!("data/rounds_over_shell_corner_rounds.body")).unwrap());
+    let edges = [89, 88, 46, 43, 41, 36, 87, 86].map(EdgeId);
+    let r20 = k.fillet(b, &edges, 20.0).unwrap().bodies[0];
+    let v0 = k.mass_properties(r20).unwrap().volume;
+    let inner =
+        [[29.2673, 74.9767, 7.3151], [-29.2673, 74.9767, 7.3151]].map(|p| edge_near(&k, r20, p));
+    let outer =
+        [[-7.6763, 34.8165, 20.6491], [7.0, 16.4550, 23.0565]].map(|p| edge_near(&k, r20, p));
+    for (picks, lo, hi) in [
+        (&inner[..], 64.5, 66.0),
+        (&[inner, outer].concat()[..], 211.5, 213.5),
+    ] {
+        let out = k.fillet(r20, picks, 1.0).unwrap().bodies[0];
+        assert!(k.get(out).unwrap().check().is_empty());
+        let removed = v0 - k.mass_properties(out).unwrap().volume;
+        assert!((lo..hi).contains(&removed), "{removed}");
+    }
+    // One face per rim stretch across each junction, as Onshape's 104 (the ball rolling onto the
+    // next edge's faces before their vertex made a sliver there).
+    let out = k.fillet(r20, &[inner, outer].concat(), 1.0).unwrap().bodies[0];
+    let faces = k.faces(out).unwrap();
+    let slivers = faces.iter().filter(|f| f.area < 0.3).count();
+    assert!(
+        faces.len() <= 104 && slivers <= 2,
+        "{} faces, {slivers} slivers",
+        faces.len()
+    );
+}
