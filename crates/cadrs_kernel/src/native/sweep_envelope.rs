@@ -357,7 +357,8 @@ impl<'a> Env<'a> {
             }
         };
         // Where to look: each dip's nearest face of the mesh, and each seed's own.
-        let mut starts: Vec<(usize, f64, Option<(usize, f64)>)> = self
+        type Start = (usize, f64, Option<(usize, f64)>);
+        let mut starts: Vec<Start> = self
             .dips(x, reach)
             .into_iter()
             .map(|(_, t)| {
@@ -412,21 +413,19 @@ impl<'a> Env<'a> {
             if let Some((q, w)) = self.on_sheet(face, x, [u, v, t])
                 && q[2] > 0.0
                 && q[2] < 1.0
-            {
-                if super::uvdomain::FaceDomain::new(surf, &self.polys[face])
+                && super::uvdomain::FaceDomain::new(surf, &self.polys[face])
                     .contains(q[0], q[1], false)
-                    && self.touches_from_inside(face, &w, P2::new(q[0], q[1]), q[2])
-                {
-                    take(
-                        Maker::Face {
-                            face,
-                            uv: P2::new(q[0], q[1]),
-                            t: q[2],
-                        },
-                        w,
-                        &mut best,
-                    );
-                }
+                && self.touches_from_inside(face, &w, P2::new(q[0], q[1]), q[2])
+            {
+                take(
+                    Maker::Face {
+                        face,
+                        uv: P2::new(q[0], q[1]),
+                        t: q[2],
+                    },
+                    w,
+                    &mut best,
+                );
             }
             for (edge, s) in near_edges {
                 let e = &self.b.edges[edge];
@@ -1849,7 +1848,8 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
             if let Some([j, _]) = c.ends {
                 out.push(at_end(j, c.sides[0]));
             }
-            type Found = (P3, Option<(Maker, Maker, P3)>, Option<(Maker, Maker, P3)>);
+            type Met = (Maker, Maker, P3);
+            type Found = (P3, Option<Met>, Option<Met>);
             let mut both: Vec<Found> = Vec::with_capacity(c.sides.len());
             for &(a, z) in &c.sides {
                 let (Some(ma), Some(mz)) = (maker(a), maker(z)) else {
@@ -1869,7 +1869,7 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
             // contact's sheet and its face at an end; an edge's sweep and the edge's face):
             // the chain is the one its sides' middles lie nearer, taken at every side (a
             // side with no such point is passed over).
-            let score = |pick: &dyn Fn(&Found) -> Option<&(Maker, Maker, P3)>| {
+            let score = |pick: &dyn Fn(&Found) -> Option<&Met>| {
                 let (mut n, mut sum) = (0usize, 0.0);
                 for f in &both {
                     if let Some(r) = pick(f) {
