@@ -347,6 +347,35 @@ impl<'a> Env<'a> {
 
     /// [`Env::maker`], looking also where `seeds` (makers of points near x) say.
     pub(crate) fn maker_from(&self, x: &P3, reach: f64, seeds: &[Maker]) -> Option<(Maker, P3)> {
+        let best = self.candidates(x, reach, seeds);
+        // Of the sheets that pass here, the nearest whose point no instant covers.
+        let kept: Vec<&(f64, Maker, P3)> = best.iter().filter(|c| !self.buried(&c.2)).collect();
+        // (A sheet a seed is of before any other: a point between two sheets is of one of
+        // them unless a third covers both there.)
+        let seeded: Vec<&(f64, Maker, P3)> = kept
+            .iter()
+            .copied()
+            .filter(|c| seeds.iter().any(|m| self.one_sheet(m, &c.1)))
+            .collect();
+        let kept = if seeded.is_empty() { kept } else { seeded };
+        // (Sheets that lie on one another there: a face at an end before a contact's sheet
+        // before an edge's sweep, then the lower index.)
+        let nearest = kept.iter().map(|c| c.0).fold(f64::INFINITY, f64::min);
+        let rank = |m: &Maker| match *m {
+            Maker::Start { face, .. } => (0, face),
+            Maker::End { face, .. } => (1, face),
+            Maker::Face { face, .. } => (2, face),
+            Maker::Edge { edge, .. } => (3, edge),
+        };
+        kept.into_iter()
+            .filter(|c| c.0 <= nearest + tol::REL_CONFUSION * self.size)
+            .min_by_key(|c| rank(&c.1))
+            .map(|&(_, m, w)| (m, w))
+    }
+
+    /// The sheets that are the body's within `reach` of x, each with its distance, maker and
+    /// point there, whether or not an instant covers the point.
+    pub(crate) fn candidates(&self, x: &P3, reach: f64, seeds: &[Maker]) -> Vec<(f64, Maker, P3)> {
         let reach = reach + 2.0 * self.defl;
         let ends = tol::REL_POINT;
         let mut best: Vec<(f64, Maker, P3)> = Vec::new();
@@ -373,7 +402,13 @@ impl<'a> Env<'a> {
                 Maker::Edge { edge, s, t } => (self.edge_faces[edge][0], t, Some((edge, s))),
             });
         }
-        for (face, t, seeded) in starts {
+        // (The faces across the edges near the point are looked at too, once: across a smooth
+        // edge the contact is the next face's.)
+        let mut k = 0;
+        let first = starts.len();
+        while k < starts.len() {
+            let (face, t, seeded) = starts[k];
+            k += 1;
             let p = Self::seat(&self.motion.place(t), x);
             let surf = &self.b.faces[face].surf;
             let (u, v) = surf.project(&p, None);
@@ -392,6 +427,15 @@ impl<'a> Env<'a> {
                 })
                 .collect();
             near_edges.extend(seeded);
+            if k <= first {
+                for &(edge, _) in &near_edges {
+                    for &other in &self.edge_faces[edge] {
+                        if !starts.iter().any(|s| s.0 == other && s.1 == t) {
+                            starts.push((other, t, None));
+                        }
+                    }
+                }
+            }
             if t <= ends || t >= 1.0 - ends {
                 // A face as the body has it at an end: trailing at the start, leading at the end.
                 let t_end = if t <= ends { 0.0 } else { 1.0 };
@@ -458,29 +502,7 @@ impl<'a> Env<'a> {
                 }
             }
         }
-        // Of the sheets that pass here, the nearest whose point no instant covers.
-        let kept: Vec<&(f64, Maker, P3)> = best.iter().filter(|c| !self.buried(&c.2)).collect();
-        // (A sheet a seed is of before any other: a point between two sheets is of one of
-        // them unless a third covers both there.)
-        let seeded: Vec<&(f64, Maker, P3)> = kept
-            .iter()
-            .copied()
-            .filter(|c| seeds.iter().any(|m| self.one_sheet(m, &c.1)))
-            .collect();
-        let kept = if seeded.is_empty() { kept } else { seeded };
-        // (Sheets that lie on one another there: a face at an end before a contact's sheet
-        // before an edge's sweep, then the lower index.)
-        let nearest = kept.iter().map(|c| c.0).fold(f64::INFINITY, f64::min);
-        let rank = |m: &Maker| match *m {
-            Maker::Start { face, .. } => (0, face),
-            Maker::End { face, .. } => (1, face),
-            Maker::Face { face, .. } => (2, face),
-            Maker::Edge { edge, .. } => (3, edge),
-        };
-        kept.into_iter()
-            .filter(|c| c.0 <= nearest + tol::REL_CONFUSION * self.size)
-            .min_by_key(|c| rank(&c.1))
-            .map(|&(_, m, w)| (m, w))
+        best
     }
 
     /// How far w lies outside the body at t (negative inside): by its mesh's distance, or
@@ -1153,6 +1175,39 @@ impl Net {
     pub(crate) fn new(env: &Env, pts: Vec<P3>, tris: Vec<[u32; 3]>, h: f64) -> Net {
         use rayon::prelude::*;
         let found: Vec<Option<(Maker, P3)>> = pts.par_iter().map(|x| env.maker(x, h)).collect();
+        if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+            let mut why = [0usize; 3];
+            let mut shown = 0;
+            for (x, _) in pts.iter().zip(&found).filter(|f| f.1.is_none()) {
+                let dips = env.dips(x, h + 2.0 * env.defl);
+                let all = env.candidates(x, h, &[]);
+                let k = if dips.is_empty() {
+                    0
+                } else if all.is_empty() {
+                    1
+                } else {
+                    2
+                };
+                why[k] += 1;
+                if shown < 12 && k > 0 {
+                    shown += 1;
+                    eprintln!(
+                        "    no maker at {:?}: dips {:?}; sheets {:?}",
+                        x.coords.as_slice(),
+                        dips.iter()
+                            .map(|d| format!("{:.3}@{:.4}", d.0, d.1))
+                            .collect::<Vec<_>>(),
+                        all.iter()
+                            .map(|c| format!("{:?} {:.3}", c.1, c.0))
+                            .collect::<Vec<_>>()
+                    );
+                }
+            }
+            eprintln!(
+                "  corners without a maker: {} with no instant near, {} with no sheet, {} with sheets all covered",
+                why[0], why[1], why[2]
+            );
+        }
         Net {
             pts: pts
                 .iter()
