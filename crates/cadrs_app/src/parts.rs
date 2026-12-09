@@ -6475,7 +6475,7 @@ fn clear_parts(
 pub struct PickFilter {
     pub origin: bool,
     /// The origin's X, Y and Z axes, drawn and picked as an axis whatever the origin's style
-    /// (#316).
+    /// (#316), by their short lines at the origin or the grid's long ones.
     pub origin_axes: bool,
     /// Which default planes (Top, Front, Right) can be picked: the ones shown.
     pub planes: [bool; 3],
@@ -7277,6 +7277,12 @@ pub fn pick_scene_selected(
         (Some((f, tag, _)), _) => return Some(Pick::Face(f, tag)),
         (None, Some((s, i, _))) => return Some(Pick::Region(s, i as u32)),
         (None, None) => {}
+    }
+    // A grid axis's long line, where nothing of the model lies under the pointer.
+    if filter.origin_axes
+        && let Some(axis) = crate::viewport::pick_grid_axis(view, offset)
+    {
+        return Some(Pick::OriginAxis(axis));
     }
     let (o, d) = view.ray(offset);
     let defaults = PlaneKind::ALL

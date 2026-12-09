@@ -85,6 +85,7 @@ impl Plugin for ViewportPlugin {
             .gizmo_group::<HighlightGizmos>()
             .gizmo_group::<HoverGizmos>()
             .gizmo_group::<OriginGizmos>()
+            .gizmo_group::<GridAxisGizmos>()
             .gizmo_group::<EdgeOnGizmos>()
             .add_systems(
                 PostUpdate,
@@ -882,6 +883,8 @@ fn configure_gizmos(mut store: ResMut<GizmoConfigStore>) {
     let (config, _) = store.config_mut::<OriginGizmos>();
     config.line.width = 2.0;
     config.render_layers = RenderLayers::layer(OVERLAY_LAYER);
+    let (config, _) = store.config_mut::<GridAxisGizmos>();
+    config.line.width = 1.5;
 }
 
 /// The viewport cameras' orthographic projection at `scale` mm per logical pixel.
@@ -3033,6 +3036,15 @@ impl PlaneEdge for Theme {
     }
 }
 
+/// How far from the eye (mm) the ground grid is gone: it fades linearly, about 70 % at the focus.
+pub fn grid_fade(v: &ViewState) -> f32 {
+    if v.perspective {
+        v.eye_distance() * 4.0
+    } else {
+        crate::camera::camera_distance(v.scale) / 0.3
+    }
+}
+
 /// What the ground grid was last fitted to: its step, fade distance, scheme, focus and style.
 type GridKey = (f32, f32, bool, Vec3, GridStyle);
 
@@ -3054,12 +3066,7 @@ fn fit_grid(
     }
     let v = &view.view;
     let step = crate::ground_grid::step_for(v.scale);
-    // Fades linearly from the eye: about 70 % at the focus, gone a few view sizes beyond it.
-    let fade = if v.perspective {
-        v.eye_distance() * 4.0
-    } else {
-        crate::camera::camera_distance(v.scale) / 0.3
-    };
+    let fade = grid_fade(v);
     let dark = cadrs_ui::dark_in_force();
     let key = (step, fade, dark, v.focus, style);
     if *last == Some(key) {
@@ -3221,6 +3228,67 @@ pub fn pick_origin_axis(view: &ViewState, offset: Vec2) -> Option<OriginAxis> {
         .map(|(_, axis)| axis)
 }
 
+/// The grid's Z axis, and all three long axes while the grid is off and a field takes an axis:
+/// against the parts' depth, as the grid is.
+#[derive(Default, Reflect, GizmoConfigGroup)]
+pub struct GridAxisGizmos;
+
+/// How faint (of 1) a grid axis may be where it is still picked.
+const GRID_AXIS_PICK_ALPHA: f32 = 0.15;
+
+fn axis_dir(axis: OriginAxis) -> Vec3 {
+    let [x, y, z] = axis.dir();
+    Vec3::new(x as f32, y as f32, z as f32)
+}
+
+/// How much of a grid axis shows at `p`: the ground grid's fade with the distance from the eye.
+fn grid_axis_alpha(view: &ViewState, p: Vec3) -> f32 {
+    let depth = (view.camera_position() - p).dot(view.back());
+    (1.0 - depth / grid_fade(view)).clamp(0.0, 1.0)
+}
+
+/// A grid axis as drawn: the origin's axis as far as the grid is seen, fading as it does.
+fn grid_axis_strip(view: &ViewState, axis: OriginAxis, color: Color) -> Vec<(Vec3, Color)> {
+    const HALF: i32 = 24;
+    let dir = axis_dir(axis);
+    let (mid, reach) = (dir * view.focus.dot(dir), grid_fade(view));
+    (-HALF..=HALF)
+        .map(|i| {
+            let p = mid + dir * reach * (i as f32 / HALF as f32);
+            (
+                p,
+                color.with_alpha(color.alpha() * grid_axis_alpha(view, p)),
+            )
+        })
+        .collect()
+}
+
+/// The origin axis whose long grid line (the grid's X and Y, the Z line) is under a screen
+/// offset, where it still shows; an axis seen end-on isn't picked.
+pub fn pick_grid_axis(view: &ViewState, offset: Vec2) -> Option<OriginAxis> {
+    let (o, d) = view.ray(offset);
+    OriginAxis::ALL
+        .into_iter()
+        .filter_map(|axis| {
+            let u = axis_dir(axis);
+            let (b, dw, uw) = (d.dot(u), d.dot(o), u.dot(o));
+            let denom = 1.0 - b * b;
+            if denom < 0.01 {
+                return None;
+            }
+            // The points of the ray and of the axis nearest each other.
+            let (t, s) = ((b * uw - dw) / denom, (uw - b * dw) / denom);
+            let q = u * s;
+            let dist = view.project(q).distance(offset);
+            (t > 0.0
+                && dist <= ORIGIN_AXIS_PICK_PX
+                && grid_axis_alpha(view, q) >= GRID_AXIS_PICK_ALPHA)
+                .then_some((dist, axis))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, axis)| axis)
+}
+
 /// Whether the active field takes an axis (#316): then the origin's axes are drawn and picked
 /// whatever the origin's style. Kept up to date by [`update_hover`].
 #[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
@@ -3228,7 +3296,9 @@ pub struct OriginAxesWanted(pub bool);
 
 /// Origin › Axes: X, Y and Z from the origin in red, green and blue, a fixed length on screen.
 /// Also while a field takes an axis (#316), and an axis hovered or selected as one: in the
-/// highlight or selection colour.
+/// highlight or selection colour. The grid's Z line (the navigation gizmo's blue) stands on the
+/// grid's X and Y; the long lines are picked as axes too, so one hovered or selected is marked
+/// its whole length, and all three are drawn while the grid is off and a field takes an axis.
 #[allow(clippy::too_many_arguments)]
 fn draw_origin_axes(
     prefs: Res<LocalPreferences>,
@@ -3239,21 +3309,49 @@ fn draw_origin_axes(
     selection: Res<Selection>,
     theme: Res<Theme>,
     mut gizmos: Gizmos<OriginGizmos>,
+    mut long: Gizmos<GridAxisGizmos>,
 ) {
     if kind.is_flat() {
         return;
     }
     let all = prefs.0.origin == OriginStyle::Axes || wanted.0;
-    for (axis, color) in [
-        (OriginAxis::X, Color::srgb_u8(0xe5, 0x48, 0x4d)),
-        (OriginAxis::Y, Color::srgb_u8(0x30, 0xa4, 0x6c)),
-        (OriginAxis::Z, Color::srgb_u8(0x3e, 0x63, 0xdd)),
+    let grid = prefs.0.grid != GridStyle::Off;
+    for (axis, color, grid_color) in [
+        (
+            OriginAxis::X,
+            Color::srgb_u8(0xe5, 0x48, 0x4d),
+            theme.axis_x,
+        ),
+        (
+            OriginAxis::Y,
+            Color::srgb_u8(0x30, 0xa4, 0x6c),
+            theme.axis_y,
+        ),
+        (
+            OriginAxis::Z,
+            Color::srgb_u8(0x3e, 0x63, 0xdd),
+            theme.axis_z,
+        ),
     ] {
+        // The grid's shader draws its own X and Y.
+        if (grid && axis == OriginAxis::Z) || (!grid && wanted.0) {
+            long.linestrip_gradient(grid_axis_strip(&view.view, axis, grid_color));
+        }
         let pick = Pick::OriginAxis(axis);
-        let color = if highlight.is_hovered(pick) {
-            theme.highlight
+        let marked = if highlight.is_hovered(pick) {
+            Some(theme.highlight)
         } else if selection.contains(pick) {
-            theme.selection_3d
+            Some(theme.selection_3d)
+        } else {
+            None
+        };
+        if let Some(c) = marked
+            && (grid || wanted.0)
+        {
+            gizmos.linestrip_gradient(grid_axis_strip(&view.view, axis, c));
+        }
+        let color = if let Some(c) = marked {
+            c
         } else if all {
             color
         } else {
@@ -4282,6 +4380,37 @@ mod tests {
         assert_eq!(pick_origin_axis(&top, o.lerp(z, 0.5)), None);
         let x = top.project(origin_axis_end(&top, OriginAxis::X));
         assert_eq!(pick_origin_axis(&top, o.lerp(x, 0.6)), Some(OriginAxis::X));
+    }
+
+    /// A grid axis is picked anywhere along its line, far from the origin's short axes, on
+    /// either side of the origin; not off it, nor seen end-on.
+    #[test]
+    fn picks_the_long_grid_axes() {
+        for v in [
+            ViewState::default(),
+            ViewState {
+                perspective: true,
+                ..ViewState::default()
+            },
+        ] {
+            let reach = 300.0 * v.scale;
+            for axis in OriginAxis::ALL {
+                for sign in [-1.0, 1.0] {
+                    let at = v.project(axis_dir(axis) * reach * sign);
+                    assert!(at.distance(v.project(Vec3::ZERO)) > 2.0 * ORIGIN_AXIS_PX);
+                    assert_eq!(pick_origin_axis(&v, at), None);
+                    assert_eq!(pick_grid_axis(&v, at), Some(axis), "{axis:?} {sign}");
+                    let side = v.project_vector(axis_dir(axis)).perp().normalize();
+                    assert_eq!(pick_grid_axis(&v, at + side * 3.0), Some(axis));
+                    assert_eq!(pick_grid_axis(&v, at + side * 12.0), None);
+                }
+            }
+        }
+        let top = ViewState::standard(StandardView::Top);
+        let o = top.project(Vec3::ZERO);
+        assert_eq!(pick_grid_axis(&top, o + Vec2::new(40.0, 40.0)), None);
+        let x = top.project(Vec3::X * 300.0 * top.scale);
+        assert_eq!(pick_grid_axis(&top, x), Some(OriginAxis::X));
     }
 
     #[test]
