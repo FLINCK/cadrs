@@ -1132,6 +1132,50 @@ impl Net {
         left
     }
 
+    /// The corners of regions of fewer than `few` corners given a neighbouring region's sheet
+    /// where one passes within `reach` of them on the boundary (a corner of the first mesh on
+    /// the curve between two regions, which took a third sheet that only touches there): how
+    /// many were.
+    pub(crate) fn absorb(&mut self, env: &Env, few: usize, reach: f64) -> usize {
+        use rayon::prelude::*;
+        let (of, n) = self.regions(env);
+        let mut sizes = vec![0usize; n];
+        for r in of.iter().flatten() {
+            sizes[*r as usize] += 1;
+        }
+        let small = |i: usize| of[i].is_some_and(|r| sizes[r as usize] < few);
+        let mut around: std::collections::HashMap<usize, Vec<Maker>> = Default::default();
+        for t in &self.tris {
+            for k in 0..3 {
+                let (a, z) = (t[k] as usize, t[(k + 1) % 3] as usize);
+                for (i, j) in [(a, z), (z, a)] {
+                    if small(i)
+                        && !small(j)
+                        && let Some(m) = self.makers[j]
+                    {
+                        around.entry(i).or_default().push(m);
+                    }
+                }
+            }
+        }
+        let moved: Vec<(usize, Maker, P3)> = around
+            .par_iter()
+            .filter_map(|(&i, ms)| {
+                let x = self.pts[i];
+                ms.iter()
+                    .filter_map(|m| env.foot(m, &x))
+                    .filter(|(_, w)| (w - x).norm() <= reach && !env.buried(w))
+                    .min_by(|p, q| (p.1 - x).norm().total_cmp(&(q.1 - x).norm()))
+                    .map(|(m, w)| (i, m, w))
+            })
+            .collect();
+        for &(i, m, w) in &moved {
+            self.makers[i] = Some(m);
+            self.pts[i] = w;
+        }
+        moved.len()
+    }
+
     /// The regions of one sheet: each corner's (None for a corner without a maker), and how
     /// many there are.
     pub(crate) fn regions(&self, env: &Env) -> (Vec<Option<u32>>, usize) {
@@ -1354,6 +1398,15 @@ pub(crate) fn survey(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Option<
         pairs.sort_by_key(|p| std::cmp::Reverse(p.1.0));
         for (k, (n, eg)) in pairs.iter().take(8) {
             eprintln!("  mixed {n}: {k}: {eg}");
+        }
+    }
+    for _ in 0..3 {
+        let absorbed = net.absorb(&env, 4, 0.5 * fine * h);
+        if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+            eprintln!("  absorbed {absorbed} corners of small regions");
+        }
+        if absorbed == 0 {
+            break;
         }
     }
     let (of, n) = net.regions(&env);

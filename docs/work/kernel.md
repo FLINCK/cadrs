@@ -252,8 +252,12 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
      runs along less steeply) and the other found where g = 0 then: over (u, v) with t found,
      a region's box holds points no instant touches. All of the block's regions of more than a
      corner fit to 1e-7 of the size (4 contacts' sheets, 22 edges' sweeps) in under 0.1 s.
-     Open: a sheet whose box holds its regression curve or a contact curve turning back in w,
-     and the regions of one corner (step 2's).
+     Open: a sheet whose box holds its regression curve or a contact curve turning back in w.
+     `Net::absorb` gives a small region's corner a neighbouring region's sheet where one
+     passes it on the boundary: the block at a quarter of the step is then 33 regions (5, 5, 7
+     contacts' sheets, 16 edges' sweeps), 93 chains, 62 junctions, vertices less edges plus
+     faces 2, with 3 contacts' regions of one corner left (face 4 between edge 10's sweep and
+     the end's face 4; face 5 by the start's face 5), not looked at.
   5. *The body.* Junctions are vertices, chains edges (a B-spline through their points, with
      a p-curve on each side from the makers' own parameters), regions faces; tolerances
      fitted; checked; volume against the meshed sweep's.
