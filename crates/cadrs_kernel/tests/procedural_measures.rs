@@ -2811,3 +2811,223 @@ fn a_sliver_far_from_the_origin_is_the_sliver_at_it() {
         there.1
     );
 }
+
+/// A prism with rounded corners, a ring joined through it, grown with round edges, a second
+/// ring joined, then shelled a little thicker than the growth (case 331 of 400): the wall
+/// takes every round's face away, and where the kernel can't build that it says so, not
+/// which of its steps gave up ("slabs of this kind of face").
+#[test]
+fn a_shell_thicker_than_its_rounds_is_exact_or_says_so() {
+    let mut k = NativeKernel::new();
+    let p = [
+        Point2::new(3.2439381537883296, 3.092076288746779),
+        Point2::new(-2.9612173222700893, 3.1676154283857323),
+        Point2::new(-5.256218922734903, 2.225000409124931),
+        Point2::new(-6.339649511813325, -1.2507509502679846),
+        Point2::new(-3.1051145982350867, -3.130256066547268),
+        Point2::new(3.539012987871537, -3.0035758988563432),
+        Point2::new(6.641016733874344, -0.714123821693683),
+        Point2::new(6.223597283399097, 1.3990559042135156),
+    ];
+    let body = k
+        .extrude(
+            &Profile::new(Plane::top(), vec![rounded(&p, 0.5303748313558398)]),
+            Extent::Blind(5.884219595303234),
+        )
+        .unwrap()
+        .bodies[0];
+    let ring = placed_as(
+        &mut k,
+        Primitive::torus(
+            Point3::origin(),
+            Vector3::z(),
+            3.8972778982776344,
+            1.2855675362513208,
+        ),
+        [
+            [0.7928220983017986, 0.5326626347339433, 0.29614800016651693],
+            [-0.6063271952901766, 0.7385257338069007, 0.2948678903450277],
+            [-0.06164781176880113, -0.41334036587692846, 0.90848736328077],
+        ],
+        [
+            -0.4377302228053992,
+            0.031125139823223957,
+            1.2273413260422585,
+        ],
+    );
+    let body = k.boolean(BoolOp::Union, body, &[ring]).unwrap().bodies[0];
+    let body = grown_by(&mut k, body, 0.21108203299014422, false);
+    let ring = placed_as(
+        &mut k,
+        Primitive::torus(
+            Point3::origin(),
+            Vector3::z(),
+            3.6483887407153124,
+            1.768794830264401,
+        ),
+        [
+            [
+                0.5540529027551158,
+                -0.045142596667240686,
+                0.8312565951105405,
+            ],
+            [-0.7885469350748577, 0.29164017042557433, 0.5414238101323122],
+            [
+                -0.26686909175226436,
+                -0.9554622739597208,
+                0.12598702674101306,
+            ],
+        ],
+        [
+            1.4547056312951665,
+            -0.9117361293632743,
+            -0.18362750230468983,
+        ],
+    );
+    let body = k.boolean(BoolOp::Union, body, &[ring]).unwrap().bodies[0];
+    match k.shell(body, &[FaceId(3)], 0.23932750904539854) {
+        Ok(made) => {
+            exact(&k, made.bodies[0]);
+            sound(&mut k, made.bodies[0]);
+        }
+        Err(e) => assert!(
+            e.to_string().contains("thicker than a round's radius"),
+            "{e}"
+        ),
+    }
+}
+
+/// A rod's rounded rim moved in a quarter more than its round's radius: the slab of its torus
+/// is the tube's quarter to its middle circle with the quarter opposite, as wide as the move
+/// overshoots, both turned once (Pappus gives their volume).
+#[test]
+fn a_torus_moved_past_its_tubes_middle_sweeps_its_sector_and_the_one_opposite() {
+    use cadrs_kernel::native::surface::Surface;
+    use std::f64::consts::{PI, TAU};
+    let mut k = NativeKernel::new();
+    let (radius, round, past) = (3.0, 0.4, 0.1);
+    let rod = k
+        .primitive(&Primitive::cylinder(
+            Point3::origin(),
+            Vector3::z(),
+            radius,
+            5.0,
+        ))
+        .unwrap()
+        .bodies[0];
+    let rim = k
+        .edges(rod)
+        .unwrap()
+        .iter()
+        .find(|e| e.faces.iter().flatten().count() == 2 && e.mid.z > 4.0)
+        .unwrap()
+        .id;
+    let body = k.fillet(rod, &[rim], round).unwrap().bodies[0];
+    let b = k.get(body).unwrap();
+    let torus = b
+        .faces
+        .iter()
+        .position(|f| matches!(f.surf, Surface::Torus { .. }))
+        .unwrap();
+    let slab = cadrs_kernel::native::offset::slab::face_slab(b, torus, -(round + past)).unwrap();
+    // A quarter disc of radius r about a point `middle` from the axis, turned once: its
+    // centroid lies 4r/3π along each of its two sides, out from the axis or in to it.
+    let middle = radius - round;
+    let quarter =
+        |r: f64, out: f64| TAU * (PI * r * r / 4.0) * (middle + out * 4.0 * r / (3.0 * PI));
+    let want = quarter(round, 1.0) + quarter(past, -1.0);
+    let got = cadrs_kernel::native::mass::body_volume(&slab);
+    assert!(
+        (got - want).abs() <= REL * want,
+        "volume {got} against {want}"
+    );
+}
+
+/// A block's rounded edge cut off aslant, moved in past the round's axis: the round's slab
+/// is its wedge to the axis with the wedge opposite, each half its face's area times its
+/// radius. The axis's stretch beside each side was one edge though the cut's two corners end
+/// at different heights of it, and the cut's side was ruled to a curve through sampled feet.
+#[test]
+fn a_round_cut_aslant_moved_past_its_axis_sweeps_its_wedge_and_the_one_opposite() {
+    use cadrs_kernel::native::surface::Surface;
+    let mut k = NativeKernel::new();
+    let p = [
+        Point2::new(-4.0, -3.0),
+        Point2::new(4.0, -3.0),
+        Point2::new(4.0, 3.0),
+        Point2::new(-4.0, 3.0),
+    ];
+    let (round, past) = (0.3, 0.05);
+    let body = prism(&mut k, &p, 6.0);
+    let body = k.fillet(body, &[EdgeId(1)], round).unwrap().bodies[0];
+    let above = k
+        .primitive(&Primitive::block(
+            Point3::new(-30.0, -30.0, 0.0),
+            Point3::new(30.0, 30.0, 30.0),
+        ))
+        .unwrap()
+        .bodies[0];
+    let n = Vector3::new(0.3, 0.2, 1.0).normalize();
+    let turn = Rotation3::rotation_between(&Vector3::z(), &n).unwrap();
+    let above = k
+        .transform_affine(above, *turn.matrix(), Vector3::new(4.0, -3.0, 4.0))
+        .unwrap()
+        .bodies[0];
+    let body = k.boolean(BoolOp::Subtract, body, &[above]).unwrap().bodies[0];
+    let b = k.get(body).unwrap();
+    let cut = (0..b.faces.len())
+        .find(
+            |&f| matches!(b.faces[f].surf, Surface::Cylinder { r, .. } if (r - round).abs() < REL),
+        )
+        .unwrap();
+    let slab = cadrs_kernel::native::offset::slab::face_slab(b, cut, -(round + past)).unwrap();
+    let area = cadrs_kernel::native::mass::face_area(b, cut).0.abs();
+    let want = area * (round * round + past * past) / (2.0 * round);
+    let got = cadrs_kernel::native::mass::body_volume(&slab);
+    assert!(
+        (got - want).abs() <= REL * want,
+        "volume {got} against {want}"
+    );
+}
+
+/// A drafted prism with rounded corners, three top edges chamfered, each chamfer ending in a
+/// wall where its edge runs on smoothly, grown sharp by nearly the chamfer (case 44 of 400):
+/// a corner's chamfer is narrower on the top than the growth, so its two end walls close over
+/// its rim there, which goes, and meet in a new edge down to what is left of the chamfer.
+#[test]
+fn a_chamfers_rim_closed_over_by_its_end_walls_grown_sharp_leaves_them_an_edge() {
+    let mut k = NativeKernel::new();
+    let p = [
+        Point2::new(7.612879638856857, 0.39511783785207133),
+        Point2::new(1.9184657377976684, 5.237289123955251),
+        Point2::new(-6.436682118566594, 2.90858428355535),
+        Point2::new(-6.519931664136757, -2.8138685560217858),
+        Point2::new(3.100797200008646, -4.94440899008985),
+    ];
+    let body = k
+        .extrude(
+            &Profile::new(Plane::top(), vec![rounded(&p, 0.7901879311838812)]),
+            Extent::Blind(4.9738416351152495),
+        )
+        .unwrap()
+        .bodies[0];
+    let spec = DraftSpec {
+        faces: faces_facing(&k, body, 0.0),
+        angle: 0.07085061205338486,
+        pull: Vector3::z_axis(),
+        neutral: Point3::origin(),
+        neutral_normal: None,
+        tangent_propagation: true,
+    };
+    let body = k.draft(body, &spec).unwrap().bodies[0];
+    let chamfer = ChamferSpec::EqualDistance(0.2884856292501042);
+    let body = k
+        .chamfer(body, &[EdgeId(16), EdgeId(12), EdgeId(21)], chamfer)
+        .unwrap()
+        .bodies[0];
+    let before = measured(&k, &[body]);
+    let body = grown_by(&mut k, body, 0.26397630373142267, true);
+    assert!(measured(&k, &[body]).0 > before.0);
+    exact(&k, body);
+    sound(&mut k, body);
+}

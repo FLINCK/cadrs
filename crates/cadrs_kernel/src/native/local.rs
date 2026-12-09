@@ -1447,9 +1447,12 @@ pub(crate) fn replace_surfaces_checked(
                 }
                 None
             })
-            .ok_or_else(|| KernelError::InvalidGeometry {
-                op: "local operation",
-                why: "the moved faces no longer meet at a corner".into(),
+            .ok_or_else(|| {
+                UNMET_CORNER.set(Some(v));
+                KernelError::InvalidGeometry {
+                    op: "local operation",
+                    why: "the moved faces no longer meet at a corner".into(),
+                }
             })?;
         out.verts[v].p = p;
     }
@@ -2121,11 +2124,24 @@ pub(crate) fn replace_with_events(b: &Body, surfs: &[Surface]) -> Option<(Body, 
                     None => break,
                 }
             }
-            if let Some(out) = read.and_then(|s| replace_surfaces(&s, &now).ok()) {
+            if let Some(out) = read.as_ref().and_then(|s| replace_surfaces(s, &now).ok()) {
                 return Some((out, from));
             }
-            // Or a corner of four faces that no longer meet at one point comes apart, into
-            // two corners with an edge between them.
+            // Or corners of four faces that no longer meet at one point come apart, each into
+            // two corners with an edge between them, and edges between lost corners go.
+            let keep = |(out, kept): (Body, Vec<usize>)| {
+                (
+                    out,
+                    kept.into_iter().map(|f| from[f]).collect::<Vec<usize>>(),
+                )
+            };
+            if let Some(done) = read
+                .as_ref()
+                .and_then(|s| parted_corners(s, &now))
+                .or_else(|| parted_corners(&cur, &now))
+            {
+                return Some(keep(done));
+            }
             return parted_corner(&cur, &now).map(|out| (out, from));
         };
         let (next, gone) = contract_edge(&cur, e)?;
@@ -2347,6 +2363,13 @@ fn slid_step(b: &Body, surfs: &[Surface]) -> Option<Body> {
             if speed < tol::DEGENERATE || hair / speed >= 0.5 * (pk.t[1] - pk.t[0]) {
                 continue;
             }
+            // T faces Q's side of the line, away from where P's edge with K sets out: one
+            // facing P's side (the end wall of a hollow corner's chamfer) moves off the line
+            // over P and crosses nothing.
+            let into_p = pk.curve.tangent(pk.t[ku]) * if ku == 0 { 1.0 } else { -1.0 };
+            if outward(t, &far).dot(&into_p) >= 0.0 {
+                continue;
+            }
             let tx = pk.t[ku] + (hair / speed) * if ku == 0 { 1.0 } else { -1.0 };
             let xp = pk.curve.point(tx);
             let x = nb.add_vertex(xp);
@@ -2454,13 +2477,96 @@ fn parted_corner(b: &Body, surfs: &[Surface]) -> Option<Body> {
     None
 }
 
-/// `b` with vertex `v`, where four faces meet in turn (A, B, C, D), made two: one where A, B
-/// and C meet (way 0; B, C and D for way 1) and one where the other three do, with a new edge
-/// between them on the two faces at both. The new vertex stands a hair from the old one,
-/// towards where its three faces' new surfaces `surfs` meet, so the body is as it was but for
-/// an edge of no length to speak of; the faces' move works the rest out.
-fn split_vertex(b: &Body, v: usize, way: usize, surfs: &[Surface]) -> Option<Body> {
-    // Each face's coedges into and out of the vertex: (face, loop, place of the one coming in).
+/// `b` moved to `surfs` through the events its corners tell of, one after another until the
+/// faces close: a corner of four faces that the move finds no point for comes apart
+/// ([`split_vertex`]) the one way its two faces' loops stay simple ([`parts_simply`]), and of
+/// two corners of three faces lost alike the edge between them goes ([`contract_edge`]: a
+/// chamfer's rim swallowed between its two end walls). With the face of `b` each face is.
+/// `None` where a corner says neither or the faces still don't close.
+fn parted_corners(b: &Body, surfs: &[Surface]) -> Option<(Body, Vec<usize>)> {
+    let mut cur = b.clone();
+    let mut now: Vec<Surface> = surfs.to_vec();
+    let mut from: Vec<usize> = (0..b.faces.len()).collect();
+    let debug = crate::native::env_flag!("CADRS_OFFSET_DEBUG");
+    for events in 0..2 * b.verts.len() {
+        UNMET_CORNER.set(None);
+        let v = match replace_surfaces(&cur, &now) {
+            // (Events are read off one corner at a time: the whole body is checked.)
+            Ok(out) => {
+                let sound = events > 0 && out.check_with(super::topo::CheckLevel::Full).is_empty();
+                return sound.then_some((out, from));
+            }
+            Err(e) => {
+                let lost = UNMET_CORNER.take();
+                if debug && lost.is_none() {
+                    eprintln!("corners: after {events} events: {e}");
+                }
+                lost?
+            }
+        };
+        let vf = vertex_faces(&cur);
+        let unmet = |u: usize| {
+            let fs: Vec<&Surface> = vf[u].iter().map(|&f| &now[f]).collect();
+            !meet(&fs, cur.verts[u].p)
+                .is_some_and(|p| fs.iter().all(|s| s.distance(&p) < tol::CONFUSION))
+        };
+        match vf[v].len() {
+            4 => {
+                let ways: Vec<usize> = (0..2)
+                    .filter(|&way| parts_simply(&cur, v, way, &now) == Some(true))
+                    .collect();
+                if debug {
+                    eprintln!("corners: vertex {v} of {:?} parts the ways {ways:?}", vf[v]);
+                }
+                let [way] = ways[..] else { return None };
+                cur = split_vertex(&cur, v, way, &now)?;
+            }
+            3 => {
+                // An edge from it to a corner as lost has shrunk to nothing on the way.
+                let lost: Vec<usize> = cur.vertex_edges()[v]
+                    .iter()
+                    .copied()
+                    .filter(|&e| {
+                        let ed = &cur.edges[e];
+                        let u = ed.v[usize::from(ed.v[0] == v)];
+                        !ed.degenerate && u != v && vf[u].len() == 3 && unmet(u)
+                    })
+                    .collect();
+                if debug {
+                    eprintln!(
+                        "corners: vertex {v} of {:?} lost with edges {lost:?}",
+                        vf[v]
+                    );
+                }
+                let [e] = lost[..] else { return None };
+                let (next, gone) = contract_edge(&cur, e)?;
+                for &f in gone.iter().rev() {
+                    now.remove(f);
+                    from.remove(f);
+                }
+                cur = next;
+            }
+            n => {
+                if debug {
+                    eprintln!("corners: vertex {v} of {n} faces {:?} lost", vf[v]);
+                }
+                return None;
+            }
+        }
+    }
+    None
+}
+
+thread_local! {
+    /// The vertex whose faces' new surfaces [`replace_surfaces_checked`] last found no common
+    /// point of, for [`parted_corners`].
+    static UNMET_CORNER: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// Each face's coedges into and out of vertex `v` of `b`, as (face, loop, place of the one
+/// coming in), in turn round the vertex: each face shares an edge there with the next. `None`
+/// unless four faces meet there so.
+fn ring_at(b: &Body, v: usize) -> Option<Vec<(usize, usize, usize)>> {
     let mut around: Vec<(usize, usize, usize)> = Vec::new();
     for (fi, f) in b.faces.iter().enumerate() {
         for (li, l) in f.loops.iter().enumerate() {
@@ -2478,7 +2584,6 @@ fn split_vertex(b: &Body, v: usize, way: usize, surfs: &[Surface]) -> Option<Bod
         let l = &b.faces[a.0].loops[a.1];
         [l[a.2].edge, l[(a.2 + 1) % l.len()].edge]
     };
-    // In turn round the vertex: each face shares an edge there with the next.
     let mut ring = vec![around[0]];
     while ring.len() < 4 {
         let last = edges_of(ring.last()?);
@@ -2487,6 +2592,68 @@ fn split_vertex(b: &Body, v: usize, way: usize, surfs: &[Surface]) -> Option<Bod
         })?;
         ring.push(*next);
     }
+    Some(ring)
+}
+
+/// Whether vertex `v` of `b` parted `way` ([`split_vertex`]) leaves the loops of the two faces
+/// that get the new edge simple under `surfs`: on each, the edge coming in stops short of
+/// where it met the one going out, or that one starts past there; where the first runs on
+/// past the corner and the second starts before it, the two cross. `None` where the new edge
+/// has no ends: its faces' new surfaces don't meet the others' near the vertex.
+fn parts_simply(b: &Body, v: usize, way: usize, surfs: &[Surface]) -> Option<bool> {
+    let ring = ring_at(b, v)?;
+    let ring: Vec<(usize, usize, usize)> = (0..4).map(|i| ring[(i + way) % 4]).collect();
+    let p = b.verts[v].p;
+    let s = |i: usize| &surfs[ring[i].0];
+    // Where the old vertex goes (A, B, C) and the new one (C, D, A).
+    let stays = meet(&[s(0), s(1), s(2)], p)?;
+    let goes = meet(&[s(2), s(3), s(0)], p)?;
+    let ends = |i: usize| {
+        let l = &b.faces[ring[i].0].loops[ring[i].1];
+        (&l[ring[i].2], &l[(ring[i].2 + 1) % l.len()])
+    };
+    // A coedge's direction along its loop at the vertex, which it ends at or starts from.
+    let along = |c: &Coedge, ends_here: bool| -> Option<V3> {
+        let e = &b.edges[c.edge];
+        let t = e.curve.tangent(e.t[usize::from(c.fwd == ends_here)]);
+        (t * if c.fwd { 1.0 } else { -1.0 }).try_normalize(tol::DEGENERATE)
+    };
+    let size = tol::REL * (1.0 + p.coords.norm());
+    for (i, next, last) in [(0, 1, 3), (2, 3, 1)] {
+        let (cin, cout) = ends(i);
+        // The corner the face had, between its two neighbours at the vertex (none where
+        // those stay tangent: the new edge then crosses nothing).
+        let Some(corner) = meet(&[s(i), s(next), s(last)], p) else {
+            continue;
+        };
+        // (A's edge with B stays at the old vertex, C's with D goes to the new one.)
+        let (nin, nout) = ends(next);
+        let with_next = cin.edge == nin.edge || cin.edge == nout.edge;
+        let (at_in, at_out) = if (i == 0) == with_next {
+            (stays, goes)
+        } else {
+            (goes, stays)
+        };
+        let short = (corner - at_in).dot(&along(cin, true)?);
+        let past = (at_out - corner).dot(&along(cout, false)?);
+        if short <= size && past <= size {
+            return Some(false);
+        }
+    }
+    Some(true)
+}
+
+/// `b` with vertex `v`, where four faces meet in turn (A, B, C, D), made two: one where A, B
+/// and C meet (way 0; B, C and D for way 1) and one where the other three do, with a new edge
+/// between them on the two faces at both. The new vertex stands a hair from the old one,
+/// towards where its three faces' new surfaces `surfs` meet, so the body is as it was but for
+/// an edge of no length to speak of; the faces' move works the rest out.
+fn split_vertex(b: &Body, v: usize, way: usize, surfs: &[Surface]) -> Option<Body> {
+    let ring = ring_at(b, v)?;
+    let edges_of = |a: &(usize, usize, usize)| {
+        let l = &b.faces[a.0].loops[a.1];
+        [l[a.2].edge, l[(a.2 + 1) % l.len()].edge]
+    };
     let ring: Vec<(usize, usize, usize)> = (0..4).map(|i| ring[(i + way) % 4]).collect();
     let shared = |x: usize, y: usize| {
         let (ex, ey) = (edges_of(&ring[x]), edges_of(&ring[y]));
@@ -2498,7 +2665,12 @@ fn split_vertex(b: &Body, v: usize, way: usize, surfs: &[Surface]) -> Option<Bod
     let (a, c, d) = (ring[0].0, ring[2].0, ring[3].0);
     let p = b.verts[v].p;
     let to = meet(&[&surfs[a], &surfs[c], &surfs[d]], p)?;
-    let along = (to - p).try_normalize(tol::DEGENERATE)?;
+    // (Along the edge as the move leaves it, from where the old vertex goes: a curved edge
+    // is told which way round it runs by how it sets out.)
+    let stays = meet(&[&surfs[a], &surfs[ring[1].0], &surfs[c]], p);
+    let along = stays
+        .and_then(|q| (to - q).try_normalize(tol::CONFUSION))
+        .or_else(|| (to - p).try_normalize(tol::DEGENERATE))?;
     let hair = tol::REL_POINT * b.bbox().diagonal().max(tol::point()) * 10.0;
     let mut nb = b.clone();
     let v2 = nb.add_vertex(p + along * hair);
@@ -2515,7 +2687,17 @@ fn split_vertex(b: &Body, v: usize, way: usize, surfs: &[Surface]) -> Option<Bod
         let surf = nb.faces[r.0].surf.clone();
         let l = &nb.faces[r.0].loops[r.1];
         let from = nb.co_end(&l[r.2]);
-        let pc = super::pcurve::pcurve(&surf, &Curve::Line { o: p, d: along }, 0.0, hair, None);
+        // (In the chart the coedge before it ends in: a closed face's parameters repeat.)
+        let before = &l[r.2];
+        let end = nb.edges[before.edge].t[usize::from(before.fwd)];
+        let near = before.pc.point(end);
+        let pc = super::pcurve::pcurve(
+            &surf,
+            &Curve::Line { o: p, d: along },
+            0.0,
+            hair,
+            Some(P2::new(near.x, near.y)),
+        );
         let co = Coedge {
             edge: ne,
             fwd: from == v,

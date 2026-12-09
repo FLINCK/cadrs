@@ -512,7 +512,19 @@ fn offset_kept(b: &Body, dist: &[f64]) -> Result<Body> {
             }
         })
         .collect::<Option<Vec<_>>>()
-        .ok_or(KernelError::Unsupported("offsetting this kind of face"))?;
+        .ok_or_else(|| {
+            if crate::native::env_flag!("CADRS_OFFSET_DEBUG") {
+                for (i, (f, d)) in b.faces.iter().zip(dist).enumerate() {
+                    if *d != 0.0 && offset_surface(&f.surf, f.sense, *d).is_none() {
+                        eprintln!(
+                            "offset: face {i} ({:?}) has no offset by {d}",
+                            f.surf.kind()
+                        );
+                    }
+                }
+            }
+            KernelError::Unsupported("offsetting this kind of face")
+        })?;
     if let Some(r) = prism_offset(b, dist) {
         return r;
     }

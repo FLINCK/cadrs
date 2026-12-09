@@ -1993,6 +1993,20 @@ pub fn shell(k: &mut NativeKernel, body: BodyId, spec: &ShellSpec) -> Result<OpR
         match (done, first) {
             (Some(o), _) => o,
             (None, Some(_)) if crossing => return Err(too_thick()),
+            // A wall thicker than a round bulging out takes the round's whole face away,
+            // which the ways above build for some rounds only: the reason a person can act on.
+            (None, Some(_))
+                if b.faces.iter().any(|f| {
+                    matches!(
+                        f.surf,
+                        Surface::Cylinder { .. } | Surface::Sphere { .. } | Surface::Torus { .. }
+                    ) && super::sharp::offset_surface(&f.surf, f.sense, -t).is_none()
+                }) =>
+            {
+                return Err(KernelError::Unsupported(
+                    "a shell thicker than a round's radius",
+                ));
+            }
             (None, Some(e)) => return Err(e),
             (None, None) => {
                 return Err(KernelError::TooLarge {
@@ -3106,9 +3120,16 @@ fn face_band(b: &Body, fi: usize, t: f64) -> Result<Body> {
         Surface::Cylinder { r, .. } | Surface::Sphere { r, .. }
             if convex && t >= r * (1.0 - tol::REL) =>
         {
-            return collapsed_round(b, fi, t)?.ok_or(KernelError::Unsupported(
-                "a shell thicker than a round's radius",
-            ));
+            // (A round of another outline: its wedge to its centre and on past it.)
+            return match collapsed_round(b, fi, t)? {
+                Some(block) => Ok(block),
+                None => super::slab::face_slab(b, fi, -t).map_err(|e| {
+                    if crate::native::env_flag!("CADRS_SHELL_DEBUG") {
+                        eprintln!("shell: the round {fi}'s slab past its centre: {e}");
+                    }
+                    KernelError::Unsupported("a shell thicker than a round's radius")
+                }),
+            };
         }
         _ => {}
     }
