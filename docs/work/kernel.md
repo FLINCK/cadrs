@@ -206,8 +206,13 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
   maker are the faces (its sheet fitted over the region), and the curves between two makers
   are the edges, each point of them refined on both makers. Begun: `sweep_envelope::Env::maker`
   names a boundary point's maker and moves the point onto its sheet (tested on a turned
-  block); nothing calls it yet. Next: the meshed sweep's triangles with their vertices' makers,
-  refined where makers change; the regions; their sheets fitted; the body.
+  block), and `sweep_envelope::survey` gives every corner of the meshed sweep its maker
+  (`CADRS_SWEEP_SURVEY=1` prints it before the sweep is meshed): a block of 10 × 6 × 4 turned
+  about two skew axes, which `sweep_moving::polyhedron` refuses ("face 17's piece 0 is both"),
+  has all 59772 corners made, in 50 regions (6 of the start's faces, 5 of the end's, 11
+  contacts' sheets, 28 edges' sweeps), 19 of them strips narrower than the grid. Next: the
+  triangles refined where makers change until every region has corners of its own; the curves
+  between regions; the sheets fitted; the body.
 - **Known:** on the boat's meshed sweep (31322 vertices on a 3.2 mm grid) 239 of its 1454
   faces make the boundary. Vertices joined where the maker is the same and the instant within
   0.02 fall into about 2500 regions (115 of the start's faces, 116 of the end's, 1465 of

@@ -3688,6 +3688,14 @@ fn sweep_solid_at(k: &mut NativeKernel, body: BodyId, motion: &SolidMotion) -> R
             Some(Err(e)) => exact = exact.or(Some(e)),
             None => {}
         }
+        if crate::native::env_flag!("CADRS_SWEEP_SURVEY") {
+            let t0 = web_time::Instant::now();
+            eprintln!(
+                "sweep: {:?} in {:.1} s",
+                super::sweep_envelope::survey(&b, steps),
+                t0.elapsed().as_secs_f64()
+            );
+        }
         return match revolved(&b) {
             Some(rev) => meshed(k, &b, &|p| rev.distance(p), &place),
             None => meshed_body(k, &b, &place).map_err(|e| exact.unwrap_or(e)),
@@ -4273,6 +4281,45 @@ fn contour(
     depth: &(dyn Fn(&P3) -> f64 + Sync),
     t0: web_time::Instant,
 ) -> Result<OpResult> {
+    let prof = crate::native::env_flag!("CADRS_PROFILE");
+    let (pts, mesh) = contour_mesh(lo, n, h, depth, t0);
+    let out: Vec<[P3; 3]> = mesh.iter().map(|t| t.map(|i| pts[i as usize])).collect();
+    if out.is_empty() {
+        return Err(KernelError::InvalidResult {
+            op: "solid sweep",
+            why: "the motion fills nothing".into(),
+        });
+    }
+    if prof {
+        eprintln!(
+            "rigid sweep: {} triangles kept in {:.0} ms",
+            out.len(),
+            t0.elapsed().as_secs_f64() * 1e3
+        );
+    }
+    // (Corners within a ten-thousandth of a step welded: a sliver they make would round to
+    // nothing in a single-precision mesh of the solid, or tessellate open.)
+    let id = k.mesh_solid(&out, 1e-4 * h)?;
+    if prof {
+        eprintln!(
+            "rigid sweep: solid in {:.0} ms",
+            t0.elapsed().as_secs_f64() * 1e3
+        );
+    }
+    Ok(OpResult {
+        bodies: vec![id],
+        history: History::default(),
+    })
+}
+
+/// [`contour`]'s triangles: their corners, and each's three.
+fn contour_mesh(
+    lo: P3,
+    n: [usize; 3],
+    h: f64,
+    depth: &(dyn Fn(&P3) -> f64 + Sync),
+    t0: web_time::Instant,
+) -> (Vec<P3>, Vec<[u32; 3]>) {
     use rayon::prelude::*;
     let prof = crate::native::env_flag!("CADRS_PROFILE");
     let at = |i: usize, j: usize, l: usize| lo + V3::new(i as f64 * h, j as f64 * h, l as f64 * h);
@@ -4462,33 +4509,7 @@ fn contour(
     // side split at the corner instead.)
     let mut mesh = mesh;
     unsliver(&pts, &mut mesh, 1e-4 * h);
-    let out: Vec<[P3; 3]> = mesh.iter().map(|t| t.map(|i| pts[i as usize])).collect();
-    if out.is_empty() {
-        return Err(KernelError::InvalidResult {
-            op: "solid sweep",
-            why: "the motion fills nothing".into(),
-        });
-    }
-    if prof {
-        eprintln!(
-            "rigid sweep: {} triangles kept in {:.0} ms",
-            out.len(),
-            t0.elapsed().as_secs_f64() * 1e3
-        );
-    }
-    // (Corners within a ten-thousandth of a step welded: a sliver they make would round to
-    // nothing in a single-precision mesh of the solid, or tessellate open.)
-    let id = k.mesh_solid(&out, 1e-4 * h)?;
-    if prof {
-        eprintln!(
-            "rigid sweep: solid in {:.0} ms",
-            t0.elapsed().as_secs_f64() * 1e3
-        );
-    }
-    Ok(OpResult {
-        bodies: vec![id],
-        history: History::default(),
-    })
+    (pts, mesh)
 }
 
 /// [`crate::Kernel::offset_meshed`].
@@ -6952,6 +6973,26 @@ fn meshed_core(
     if within.is_none() {
         meshing("a sweep of a solid")?;
     }
+    meshed_with(
+        b,
+        dist,
+        place,
+        within,
+        true_distance,
+        |lo, n, h, depth, t0| contour(k, lo, n, h, depth, t0),
+    )
+}
+
+/// What `finish` makes of the grid [`meshed_core`] contours (its least corner, its nodes each
+/// way, its step) and the depth over it.
+pub(super) fn meshed_with<T>(
+    b: &Body,
+    dist: &(dyn Fn(&P3) -> f64 + Sync),
+    place: &Place,
+    within: Within,
+    true_distance: bool,
+    finish: impl FnOnce(P3, [usize; 3], f64, &(dyn Fn(&P3) -> f64 + Sync), web_time::Instant) -> T,
+) -> T {
     let t0 = web_time::Instant::now();
     // The places sampled, and their inverses (world to body: x ↦ R x − e): 160, or more for a
     // motion that moves the body's box farther than a fiftieth of its reach between them.
@@ -7122,7 +7163,27 @@ fn meshed_core(
             None => fill(x),
         }
     };
-    contour(k, lo, n, h, &depth, t0)
+    finish(lo, n, h, &depth, t0)
+}
+
+/// The triangles of [`meshed_body`]'s boundary (their corners, each's three) and the grid's
+/// step; None for a body whose mesh doesn't close.
+pub(super) fn meshed_triangles(b: &Body, place: &Place) -> Option<(Vec<P3>, Vec<[u32; 3]>, f64)> {
+    let md = super::mesh_distance::MeshDistance::new(
+        b,
+        DEFLECTION * b.bbox().diagonal().max(tol::point()),
+    )?;
+    Some(meshed_with(
+        b,
+        &|p| md.distance(p),
+        place,
+        None,
+        true,
+        |lo, n, h, depth, t0| {
+            let (pts, mesh) = contour_mesh(lo, n, h, depth, t0);
+            (pts, mesh, h)
+        },
+    ))
 }
 
 /// A ball carried by the rigid motion `steps`: everything within its radius of the path its

@@ -45,6 +45,8 @@ pub(crate) struct Env<'a> {
     defl: f64,
     places: Vec<(M3, V3)>,
     edge_faces: super::topo::EdgeFaces,
+    /// Each face's loops in its (u, v).
+    polys: Vec<Vec<Vec<P2>>>,
 }
 
 impl<'a> Env<'a> {
@@ -62,6 +64,11 @@ impl<'a> Env<'a> {
                 .map(|i| motion.place(i as f64 / SAMPLES as f64))
                 .collect(),
             edge_faces: b.edge_faces(),
+            polys: b
+                .faces
+                .iter()
+                .map(|f| super::classify::face_polygons(b, f))
+                .collect(),
         })
     }
 
@@ -135,6 +142,36 @@ impl<'a> Env<'a> {
     fn lead(&self, face: usize, uv: P2, t: f64) -> f64 {
         let p = self.b.faces[face].surf.eval(uv.x, uv.y);
         self.out(face, uv).dot(&self.speed(t, &p))
+    }
+
+    /// The way a maker's sheet faces at its point, in the world: a face's outward normal, or
+    /// across an edge and its velocity (either way round).
+    pub(crate) fn normal(&self, m: &Maker) -> V3 {
+        match *m {
+            Maker::Start { face, uv } => self.motion.place(0.0).0 * self.out(face, uv),
+            Maker::End { face, uv } => self.motion.place(1.0).0 * self.out(face, uv),
+            Maker::Face { face, uv, t } => self.motion.place(t).0 * self.out(face, uv),
+            Maker::Edge { edge, s, t } => {
+                let (p, d) = self.b.edges[edge].curve.d1(s);
+                let j = self.motion.jet(t);
+                (j.r[0] * d)
+                    .cross(&(j.r[1] * p.coords + j.d[1]))
+                    .try_normalize(tol::TINY)
+                    .unwrap_or(V3::zeros())
+            }
+        }
+    }
+
+    /// Whether the face, touching x at t at its (u, v), has x outside it just before and just
+    /// after: else the instants beside t cover x, and the contact is inside the sweep.
+    fn touches_from_inside(&self, face: usize, x: &P3, uv: P2, t: f64) -> bool {
+        let surf = &self.b.faces[face].surf;
+        let dt = 1.0 / SAMPLES as f64;
+        [t - dt, t + dt].iter().all(|&tt| {
+            let p = Self::seat(&self.motion.place(tt), x);
+            let (u, v) = surf.project(&p, Some((uv.x, uv.y)));
+            (p - surf.eval(u, v)).dot(&self.out(face, P2::new(u, v))) >= -tol::REL * self.size
+        })
     }
 
     /// The point of a face's envelope sheet nearest x, from (u, v, t): the face's point whose
@@ -300,11 +337,10 @@ impl<'a> Env<'a> {
                 && q[2] > 0.0
                 && q[2] < 1.0
             {
-                // (Still on the face: the mesh's nearest face there is this one, or an edge of it
-                // passes within the mesh's error.)
-                let pq = surf.eval(q[0], q[1]);
-                let (_, f2, rim) = self.md.nearest(&pq);
-                if f2 as usize == face || rim <= 4.0 * self.defl {
+                if super::uvdomain::FaceDomain::new(surf, &self.polys[face])
+                    .contains(q[0], q[1], false)
+                    && self.touches_from_inside(face, &w, P2::new(q[0], q[1]), q[2])
+                {
                     take(
                         Maker::Face {
                             face,
@@ -348,6 +384,111 @@ impl<'a> Env<'a> {
         }
         best.map(|(_, m, w)| (m, w))
     }
+}
+
+/// How a meshed sweep's boundary divides by its makers.
+#[derive(Debug)]
+pub(crate) struct Survey {
+    /// The mesh's corners, and those a maker was found for.
+    pub corners: usize,
+    pub made: usize,
+    /// The farthest a corner lay from its maker's point.
+    pub worst: f64,
+    /// The regions of one maker (corners joined along the triangles' sides where the maker is
+    /// the same and its sheet faces the same way within a third of a radian): the start's faces, the end's, the
+    /// contacts' sheets, the edges' sweeps; and those of fewer than four corners.
+    pub regions: [usize; 4],
+    pub small: usize,
+}
+
+/// The makers of the corners of the meshed sweep of `b` by `steps`.
+pub(crate) fn survey(b: &Body, steps: &[crate::RigidStep]) -> Option<Survey> {
+    use rayon::prelude::*;
+    let motion = Motion::Steps(steps);
+    let env = Env::new(b, &motion)?;
+    let place = |t: f64| super::sweep_solid::rigid_at(steps, t);
+    let (pts, tris, h) = super::sweep_solid::meshed_triangles(b, &place)?;
+    let makers: Vec<Option<(Maker, P3)>> = pts.par_iter().map(|x| env.maker(x, h)).collect();
+    let key = |m: &Maker| -> (u8, usize, f64) {
+        match *m {
+            Maker::Start { face, .. } => (0, face, 0.0),
+            Maker::End { face, .. } => (1, face, 1.0),
+            Maker::Face { face, t, .. } => (2, face, t),
+            Maker::Edge { edge, t, .. } => (3, edge, t),
+        }
+    };
+    let mut parent: Vec<usize> = (0..pts.len()).collect();
+    fn find(p: &mut [usize], mut i: usize) -> usize {
+        while p[i] != i {
+            p[i] = p[p[i]];
+            i = p[i];
+        }
+        i
+    }
+    for t in &tris {
+        for k in 0..3 {
+            let (a, z) = (t[k] as usize, t[(k + 1) % 3] as usize);
+            let (Some((ma, _)), Some((mz, _))) = (&makers[a], &makers[z]) else {
+                continue;
+            };
+            let (ka, kz) = (key(ma), key(mz));
+            // (One sheet: facing the same way within a third of a radian, an edge's either way.)
+            let turn = env.normal(ma).cross(&env.normal(mz)).norm();
+            if (ka.0, ka.1) == (kz.0, kz.1) && turn < 0.3 {
+                let (ra, rz) = (find(&mut parent, a), find(&mut parent, z));
+                parent[ra] = rz;
+            }
+        }
+    }
+    let mut sizes: std::collections::HashMap<usize, (usize, u8)> = Default::default();
+    let (mut made, mut worst) = (0, 0.0f64);
+    for i in 0..pts.len() {
+        let Some((m, w)) = &makers[i] else { continue };
+        made += 1;
+        worst = worst.max((w - pts[i]).norm());
+        let r = find(&mut parent, i);
+        sizes.entry(r).or_insert((0, key(m).0)).0 += 1;
+    }
+    if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+        let mut shown = 0;
+        for i in 0..pts.len() {
+            let r = find(&mut parent, i);
+            if sizes.get(&r).is_some_and(|s| s.0 < 4) && shown < 40 {
+                shown += 1;
+                let mut around: Vec<String> = Vec::new();
+                for t in tris.iter().filter(|t| t.contains(&(i as u32))) {
+                    for &j in t {
+                        if j as usize != i {
+                            around.push(format!("{:?}", makers[j as usize].map(|m| key(&m.0))));
+                        }
+                    }
+                }
+                around.sort();
+                around.dedup();
+                eprintln!(
+                    "  small: corner {i} at {:?}: {:?} moved {:.1e}; around {around:?}",
+                    pts[i],
+                    makers[i].map(|m| m.0),
+                    makers[i].map_or(0.0, |m| (m.1 - pts[i]).norm())
+                );
+            }
+        }
+    }
+    let mut regions = [0; 4];
+    let mut small = 0;
+    for (n, kind) in sizes.values() {
+        regions[*kind as usize] += 1;
+        if *n < 4 {
+            small += 1;
+        }
+    }
+    Some(Survey {
+        corners: pts.len(),
+        made,
+        worst,
+        regions,
+        small,
+    })
 }
 
 #[cfg(test)]
