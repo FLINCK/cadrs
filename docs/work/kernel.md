@@ -120,21 +120,18 @@ CASCADE reads 47106842.253).
 Part Studio (`cadrs_core::import::AddImport`) has parts of 47100785.505 mm³ and 2481839.185 mm²
 (2026-12-09) against 47106816.176 and 2480623.935; `import_step` alone reads 3.8e-6 high (above).
 
-### ☐ `integration/benchy` is refused: the rails' upper rims are not rounded
+### ☐ `integration/benchy` is wrong: two steps of its construction are refused
 The runner is next.BREP's construction ported (`kernels/cadrs/src/shared/benchy` in the bench
-checkout, not committed there): "the boolean's result is invalid: edge 4 is used by 3 faces
-(after the local fillet: the fillet's ball is lost along the edge)".
+checkout, not committed there); a step the kernel refuses is left out and said on stderr.
 
 - **Wanted:** the case passing: 15550.9999 mm³ and 9432.4036 mm² within 2e-5.
 - **Done when:** `python3 harness/run.py --kernel cadrs --case integration/benchy` passes.
-- **Known:** with the refused steps left out (`BENCHY_SKIP=1`, which still ends in a refusal)
-  the boat is valid at 15551.186 mm³ (1.2e-5 high) and 9454.625 mm² (2.4e-3 high); the skipped
-  rounds are about half of the area's gap. Each step below is reached with
-  `BENCHY_STAGE=<stage> BENCHY_SKIP=1 BENCHY_DEBUG=1 brep-bench-cadrs integration/benchy out.stl`
-  (stages in `shared/benchy/mod.rs`); none is a test of the kernel's yet.
-  - Rails' upper rims (stage `rail`): 19 edges at 0.2 on the band of 2728.98 mm³. Aft of x = 6,
-    the 11 edges of both sides fail and either side's 6 pass, as do both at 0.15; cut at x = 0
-    to 5 instead of −10, "the blend changed the volume by −0.696, more than its tools hold".
+- **Known:** the boat is valid at 15549.792 mm³ (7.8e-5 low) and 9440.632 mm² (8.7e-4 high);
+  its mesh is within 0.15 of the reference's everywhere but the stern's corners (x −25.5,
+  y ±7.5 to ±10.5, z 10.5), where the two steps left out are: the shell's upright corners and
+  the shoulder's fill. `BENCHY_STAGE=<stage> BENCHY_DEBUG=1 brep-bench-cadrs integration/benchy
+  out.stl` builds one part (stages in `shared/benchy/mod.rs`); the steps below the first two
+  are worked round in the runner and none is a test of the kernel's yet.
   - Fore rail: single edges at 0.2 between the top plane and the cylinders of radius 41.01 and
     79.2 or the bow's loft: "a fillet end that doesn't cross an edge round its vertex".
   - The band's section prism in common with the bow's loft: "the boolean left an open shell",

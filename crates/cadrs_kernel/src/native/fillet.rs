@@ -480,6 +480,8 @@ struct EdgeFillet {
     /// otherwise the ball rolls on from one face onto a smoothly joined one there and the next
     /// strip of the edge carries on.
     at_vertex: [bool; 2],
+    /// The stretch of the spine it rounds: to the edge's ends, or to the rolls it ends at.
+    span: [f64; 2],
     /// The fillet's work budget (shared by all its strips).
     budget: Budget,
     /// How far a contact may lie from the spine (farther is a far branch of a curved face):
@@ -1126,6 +1128,7 @@ fn edge_fillet(
         tm,
         closed: ed.closed(),
         at_vertex: [true, true],
+        span: ed.t,
         budget: budget.clone(),
         reach: 4.0 * rr + tol::ROUNDOFF,
         welded: false,
@@ -2600,7 +2603,21 @@ fn weld_law(b: &Body, ef: &EdgeFillet, wall: usize) -> Result<Option<WeldLaw>> {
     let [t0, t1] = ef.spine.t;
     // Past the edge's ends as far as a rail may run on to its exit.
     let speed = |t: f64| ef.spine.at_d(t).2.norm().max(tol::TINY);
-    let (lo, hi) = (t0 - 2.0 * r / speed(t0), t1 + 2.0 * r / speed(t1));
+    // A strip between rolls only as far as them: past a roll its faces' surfaces run on
+    // without the body, and may meet the wall where no face is.
+    let lo = if ef.at_vertex[0] {
+        t0 - 2.0 * r / speed(t0)
+    } else {
+        ef.span[0]
+    };
+    let hi = if ef.at_vertex[1] {
+        t1 + 2.0 * r / speed(t1)
+    } else {
+        ef.span[1]
+    };
+    if !(hi > lo) {
+        return Ok(None);
+    }
     let n = 32;
     let ts: Vec<f64> = (0..=n)
         .map(|i| lo + (hi - lo) * i as f64 / n as f64)
@@ -6796,6 +6813,8 @@ fn pieces_of(
                 &b.faces[into],
                 geom::foot(&b.faces[into], &ball.q[k].p, None),
             );
+            next.span[1 - j] = t;
+            cur.span[j] = t;
             rolls.push(ball);
             let id = rolls.len() - 1;
             next.exact = if next.law.is_some() {
@@ -6839,7 +6858,9 @@ fn pieces_of(
     } else {
         Some(high[0].1)
     };
-    out.push((clone_fillet(&high[0].0), [down, up]));
+    let mut middle = clone_fillet(&high[0].0);
+    middle.span[0] = low[0].0.span[0];
+    out.push((middle, [down, up]));
     for i in 1..high.len() {
         let down = Some(high[i - 1].1);
         let up = if high[i].1 == usize::MAX {
@@ -6907,6 +6928,7 @@ fn clone_fillet(f: &EdgeFillet) -> EdgeFillet {
         tm: f.tm,
         closed: f.closed,
         at_vertex: f.at_vertex,
+        span: f.span,
         budget: f.budget.clone(),
         reach: f.reach,
         welded: f.welded,
@@ -7636,6 +7658,7 @@ fn drop_hair_pieces(b: &Body, each: &mut [(EdgePieces, Vec<Ball>)]) {
             let k = if end == 0 { 0 } else { pieces.len() - 1 };
             pieces[k].1[j] = None;
             pieces[k].0.at_vertex[j] = true;
+            pieces[k].0.span[j] = ed.t[j];
             own.remove(id);
             for (_, rs) in pieces.iter_mut() {
                 for r in rs.iter_mut().flatten() {

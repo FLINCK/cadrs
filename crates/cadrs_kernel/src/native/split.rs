@@ -603,8 +603,20 @@ pub fn split_face(surf: &Surface, flip: bool, boundary: &[Vec<Arc>], cuts: &[Arc
     // Directions closer than this (radians) are told apart further along (the arcs tangent,
     // their first steps within the p-curves' own error of each other).
     const TANGENT: f64 = 1e-4;
+    // At a node whose shortest arc is under a millimetre the first step is so short that the
+    // p-curves' own error turns it by more than that: a tie there is as wide as that error.
+    const WIDEST_TIE: f64 = 0.1;
+    let tie_at = |n: usize| -> f64 {
+        let step = scale[n] * FIRST_STEP;
+        if step.is_finite() && step > ntol {
+            (tol::CONFUSION / step).clamp(TANGENT, WIDEST_TIE)
+        } else {
+            TANGENT
+        }
+    };
     let next = |k: usize| -> Option<usize> {
         let n = ends[k][1];
+        let tie = tie_at(n);
         let din = arr[k];
         let mut best: Option<(f64, f64, usize)> = None;
         for &c in &out_at[n] {
@@ -632,9 +644,9 @@ pub fn split_face(surf: &Surface, flip: bool, boundary: &[Vec<Arc>], cuts: &[Arc
                     at.x, at.y, arcs[k].edge, din, arcs[c].edge, d
                 );
             }
-            if best.is_none_or(|(a, b, _)| {
-                key.0 > a + TANGENT || ((key.0 - a).abs() <= TANGENT && key.1 > b)
-            }) {
+            if best
+                .is_none_or(|(a, b, _)| key.0 > a + tie || ((key.0 - a).abs() <= tie && key.1 > b))
+            {
                 best = Some((key.0, key.1, c));
             }
         }
