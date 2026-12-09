@@ -3031,3 +3031,192 @@ fn a_chamfers_rim_closed_over_by_its_end_walls_grown_sharp_leaves_them_an_edge()
     exact(&k, body);
     sound(&mut k, body);
 }
+
+/// A prism with a bottom edge rounded, then the round's end on the next side rounded larger
+/// (case 291 of 400): no ball of the second radius touches the first round's cylinder from
+/// inside, which bends tighter than it, so there is no round to build and the kernel says why.
+/// The ball it found before lay through the cylinder, its end section a ball's width from the
+/// next edge's.
+#[test]
+fn a_round_larger_than_the_round_it_runs_along_says_so() {
+    let mut k = NativeKernel::new();
+    let p = [
+        Point2::new(-3.2194954453433215, 0.628712549575002),
+        Point2::new(-3.197448898467187, -0.7346032258522536),
+        Point2::new(-1.1371768315138988, -3.1068705932467724),
+        Point2::new(0.935897688245625, -3.174655631449709),
+        Point2::new(3.278115961845459, 0.0812563183616609),
+        Point2::new(0.9546310553205885, 3.1689586120846602),
+        Point2::new(-1.4384036209847413, 2.9767359491917844),
+    ];
+    let body = prism(&mut k, &p, 4.7258823182733405);
+    let body = k
+        .fillet(body, &[EdgeId(13), EdgeId(1)], 0.4320573676359998)
+        .unwrap()
+        .bodies[0];
+    let said = k
+        .fillet(body, &[EdgeId(18)], 0.5868929628485974)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        said.contains("too large for the face it rolls on"),
+        "{said}"
+    );
+    // Under the first round's radius the ball fits, its centre on a small ellipse.
+    let under = k.fillet(body, &[EdgeId(18)], 0.3).unwrap().bodies[0];
+    exact(&k, under);
+    sound(&mut k, under);
+}
+
+/// A prism drilled, chamfered and with a top edge rounded, then the next top edge rounded
+/// with four fifths of the radius (case 87 of 400): the second round runs on down the first
+/// one's end, where its ball's centre goes a quarter way round an ellipse a fifth the edge's
+/// size while the edge turns half as far. One step along the edge landed on the section
+/// plane's other ball, on the cylinder's far side, and the strips' ends didn't meet.
+#[test]
+fn a_round_just_under_the_round_it_runs_along_keeps_to_its_own_ball() {
+    let mut k = NativeKernel::new();
+    let p = [
+        Point2::new(-3.5320969281430896, 5.71375092859039),
+        Point2::new(-5.229795779855721, -3.2761393287973055),
+        Point2::new(-0.0013735369043362277, -7.143255687033645),
+        Point2::new(5.3342363430428685, -3.0178954152542725),
+        Point2::new(4.860114226629623, 4.028422294540024),
+        Point2::new(2.338422520271075, 6.555177265796807),
+    ];
+    let body = prism(&mut k, &p, 7.697969692683907);
+    let body = drilled(
+        &mut k,
+        body,
+        [19.47947104539265, -22.887448671857282, -3.664736056245639],
+        [-0.645454109282327, 0.7215678082616124, 0.2504573634195864],
+        1.0959770987685882,
+    );
+    let body = k
+        .chamfer(
+            body,
+            &[EdgeId(5)],
+            ChamferSpec::EqualDistance(0.3907628915107687),
+        )
+        .unwrap()
+        .bodies[0];
+    let body = k
+        .fillet(
+            body,
+            &[EdgeId(10), EdgeId(3), EdgeId(7)],
+            0.27872775437727076,
+        )
+        .unwrap()
+        .bodies[0];
+    let before = measured(&k, &[body]);
+    let body = k
+        .fillet(body, &[EdgeId(20)], 0.21708411802240052)
+        .unwrap()
+        .bodies[0];
+    assert!(measured(&k, &[body]).0 < before.0);
+    exact(&k, body);
+    sound(&mut k, body);
+}
+
+/// A prism with rounded corners, the arc of a corner on the bottom chamfered wider than the
+/// corner's round (case 359 of 400), and one with a top edge rounded, the round's end on the
+/// next side chamfered wider than that ellipse's tightest curve (case 379): the chamfer's edge
+/// on the flat face is the arc or ellipse moved in by the distance, which folds back on itself
+/// past the curve's radius, so there is no chamfer to build and the kernel says why. A narrower
+/// one is built.
+#[test]
+fn a_chamfer_wider_than_its_edges_curve_in_a_flat_face_says_so() {
+    let mut k = NativeKernel::new();
+    let p = [
+        Point2::new(5.176878699503082, 0.44726109232657874),
+        Point2::new(-0.26825408487975677, 4.18570320727043),
+        Point2::new(-3.76817666065743, 2.892327065998893),
+        Point2::new(-3.9872446602560756, -2.6952941900492124),
+        Point2::new(-0.8808315355074126, -4.130856443436513),
+    ];
+    let body = prism(&mut k, &p, 7.404996883097779);
+    let arc = k
+        .fillet(
+            body,
+            &[EdgeId(10), EdgeId(3), EdgeId(6)],
+            0.2839809398785952,
+        )
+        .unwrap()
+        .bodies[0];
+    let p = [
+        Point2::new(1.797120536153119, 6.244042942522936),
+        Point2::new(-2.3016875581869027, 5.891886050906582),
+        Point2::new(-4.578811620323483, 1.5287616087588474),
+        Point2::new(-3.6739534599811345, -4.215302617704089),
+        Point2::new(-0.9163186334821145, -6.627743370860717),
+        Point2::new(1.805968993664487, -6.23876501884784),
+        Point2::new(3.62279312245453, -4.305833743385913),
+        Point2::new(4.139053733593015, 3.2030467365196165),
+    ];
+    let body = prism(&mut k, &p, 5.710291420511735);
+    let ellipse = k
+        .fillet(
+            body,
+            &[EdgeId(1), EdgeId(15), EdgeId(12)],
+            0.42173676938823235,
+        )
+        .unwrap()
+        .bodies[0];
+    for (body, edge, wide, narrow) in [
+        (arc, EdgeId(16), 0.389536829634602, 0.2),
+        (ellipse, EdgeId(21), 0.4001213476822134, 0.2),
+    ] {
+        let said = k
+            .chamfer(body, &[edge], ChamferSpec::EqualDistance(wide))
+            .unwrap_err()
+            .to_string();
+        assert!(said.contains("larger than the edge's curve"), "{said}");
+        let made = k
+            .chamfer(body, &[edge], ChamferSpec::EqualDistance(narrow))
+            .unwrap()
+            .bodies[0];
+        exact(&k, made);
+        sound(&mut k, made);
+    }
+}
+
+/// A prism shelled open at its top, an outer edge of the rim rounded wider than the wall is
+/// thick (as case 308 of 400): the ball's contact on the rim lies past its inner edge, over
+/// the cavity, so no ball rolls on the rim there and the kernel says which face is too narrow.
+/// It said that its trimming leaked, then that the tool's section degenerated. A round the
+/// rim has room for is built.
+#[test]
+fn a_round_wider_than_the_rim_it_rolls_on_says_which_face() {
+    let mut k = NativeKernel::new();
+    let p = [
+        Point2::new(-3.2194954453433215, 0.628712549575002),
+        Point2::new(-3.197448898467187, -0.7346032258522536),
+        Point2::new(-1.1371768315138988, -3.1068705932467724),
+        Point2::new(0.935897688245625, -3.174655631449709),
+        Point2::new(3.278115961845459, 0.0812563183616609),
+        Point2::new(0.9546310553205885, 3.1689586120846602),
+        Point2::new(-1.4384036209847413, 2.9767359491917844),
+    ];
+    let h = 4.7258823182733405;
+    let body = prism(&mut k, &p, h);
+    let top = faces_facing(&k, body, 1.0)[0];
+    let body = k.shell(body, &[top], 0.33).unwrap().bodies[0];
+    // The rim's outer edge above the prism's first side.
+    let b = k.get(body).unwrap();
+    let mid = nalgebra::center(&p[0], &p[1]);
+    let rim = (0..b.edges.len())
+        .find(|&e| {
+            let m = b.edges[e].point(b.edges[e].mid_t());
+            (m - Point3::new(mid.x, mid.y, h)).norm() < REL
+        })
+        .unwrap();
+    let rim = EdgeId(rim as u64);
+    let said = k.fillet(body, &[rim], 0.53).unwrap_err().to_string();
+    assert!(
+        said.contains("is too large for the face beside edge"),
+        "{said}"
+    );
+    let made = k.fillet(body, &[rim], 0.2).unwrap().bodies[0];
+    exact(&k, made);
+    sound(&mut k, made);
+}

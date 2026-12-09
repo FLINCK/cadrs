@@ -307,6 +307,16 @@ pub(crate) const NO_BALL: &str = "the fillet is too large for the faces at the e
 /// Why a fillet fails whose ball's centre runs back along its edge ([`folded_centres`]): the
 /// rolling ball's surface folds through itself, and the blend tool, built from the same
 /// sections, would too (minutes of intersecting the fold), so it isn't tried either.
+/// How far a contact's normal may turn in one step of a ball's march (radians) before the
+/// step is halved ([`EdgeFillet::ball_from`]): steps follow the spine, which turns a quarter
+/// radian a step at most where it is tighter than the ball and under one where it isn't.
+const MARCH_TURN: f64 = 1.0;
+
+/// Why a fillet fails that runs along a face bending towards its ball tighter than the ball
+/// ([`tighter_face`]): no ball of that radius touches the face without passing through it.
+pub(crate) const TIGHT: &str = "the fillet is too large for the face it rolls on: the face \
+     curves tighter than the radius where the edge (or one it runs on into smoothly) bounds it";
+
 pub(crate) const FOLDED: &str = "the fillet's radius is larger than the edge's curve where it \
      bends toward the ball: its surface would fold through itself";
 
@@ -672,9 +682,23 @@ impl EdgeFillet {
         let by_turn = if tight { (turn / 0.25).ceil() } else { 0.0 };
         let n = ((len / self.r()).ceil().max(by_turn) as usize).clamp(1, 400);
         let mut cur = *start;
-        for i in 1..=n {
-            let ti = t0 + (t - t0) * i as f64 / n as f64;
-            cur = self.ball(b, ti, Some([cur.q[0].uv, cur.q[1].uv]))?;
+        let (mut at, mut step, mut left) = (t0, (t - t0) / n as f64, n);
+        // A section plane can hold two balls where the centres' path is much tighter than the
+        // spine (a round just under an earlier one it runs along): a contact turning this far
+        // in one step may be the other ball's, so the step is halved.
+        let mut halvings = 0;
+        while left > 0 {
+            let ti = if left == 1 { t } else { at + step };
+            let next = self.ball(b, ti, Some([cur.q[0].uv, cur.q[1].uv]))?;
+            if halvings < 4
+                && !self.flat
+                && (0..2).any(|k| cur.q[k].n.dot(&next.q[k].n) < MARCH_TURN.cos())
+            {
+                halvings += 1;
+                (step, left) = (step * 0.5, left * 2);
+                continue;
+            }
+            (cur, at, left) = (next, ti, left - 1);
         }
         Some(cur)
     }
@@ -1154,11 +1178,43 @@ fn edge_fillet(
         folded_centres(b, &ef)
     };
     ef.budget = shared;
-    if let Some(at) = folded {
-        debug(|| format!("edge {e}: the ball's centre runs back along the edge at {at:?}"));
-        return Err(too_large(FOLDED));
+    match folded {
+        Some(Folded::Back(at)) => {
+            debug(|| format!("edge {e}: the ball's centre runs back along the edge at {at:?}"));
+            return Err(too_large(FOLDED));
+        }
+        Some(Folded::Tight(face)) => {
+            debug(|| format!("edge {e}: face {face} bends towards the ball tighter than it"));
+            return Err(too_large(TIGHT));
+        }
+        None => {}
     }
     Ok(ef)
+}
+
+/// Why no ball rolls along an edge ([`folded_centres`]).
+enum Folded {
+    /// The centre runs back along the edge at this point of it.
+    Back(P3),
+    /// This face bends towards the ball tighter than the ball does.
+    Tight(usize),
+}
+
+/// The face of `ef` that bends towards `ball` tighter than the ball's own surface where it
+/// touches it, if any: the ball would pass through that face round its contact (a round
+/// larger than an earlier one it runs along).
+fn tighter_face(b: &Body, ef: &EdgeFillet, ball: &Ball) -> Option<usize> {
+    (0..2).find_map(|k| {
+        let surf = &b.faces[ef.faces[k]].surf;
+        if matches!(surf, Surface::Plane { .. }) {
+            return None;
+        }
+        let q = &ball.q[k];
+        let [k1, k2] = super::measure::principal_curvatures(surf, q.uv.x, q.uv.y)?;
+        // Curvature towards the centre times the radius: over 1, the face is inside the ball.
+        let side = surf.normal(q.uv.x, q.uv.y).dot(&(ball.c - q.p));
+        ((k1 * side).max(k2 * side) > 1.0 + tol::REL_POINT).then_some(ef.faces[k])
+    })
 }
 
 /// Where the ball's centre runs back against the edge's direction as it rolls (a point of it),
@@ -1166,7 +1222,7 @@ fn edge_fillet(
 /// bends towards the ball tighter than the radius the offset turns back on itself (a
 /// swallowtail), so the rolling ball's surface folds through itself and no fillet is there to
 /// build. (The balls rolled from the middle each way, each from the last one's contacts.)
-fn folded_centres(b: &Body, ef: &EdgeFillet) -> Option<P3> {
+fn folded_centres(b: &Body, ef: &EdgeFillet) -> Option<Folded> {
     let ed = &b.edges[ef.e];
     let (t0, t1) = (ed.t[0], ed.t[1]);
     let n = 64usize;
@@ -1184,6 +1240,9 @@ fn folded_centres(b: &Body, ef: &EdgeFillet) -> Option<P3> {
             let Some(ball) = ef.ball(b, t, Some([last.q[0].uv, last.q[1].uv])) else {
                 break;
             };
+            if let Some(face) = tighter_face(b, ef, &ball) {
+                return Some(Folded::Tight(face));
+            }
             centres[i as usize] = Some((t, ball.c));
             last = ball;
             i += dir;
@@ -1238,7 +1297,7 @@ fn folded_centres(b: &Body, ef: &EdgeFillet) -> Option<P3> {
             if (1..=m).any(|k| {
                 bend(ta + (tb - ta) * k as f64 / m as f64).is_some_and(|kn| kn.dot(&off) > 1.0)
             }) {
-                return Some(ca);
+                return Some(Folded::Back(ca));
             }
         }
     }
@@ -1270,7 +1329,7 @@ fn folded_centres(b: &Body, ef: &EdgeFillet) -> Option<P3> {
             kn.dot(&off) > 1.0
         });
         if tight {
-            return Some(ca + step * 0.5);
+            return Some(Folded::Back(ca + step * 0.5));
         }
     }
     None
@@ -12499,6 +12558,89 @@ pub fn fillet_edges(
 
 /// An edge and its radius law: (fraction along the edge, radius) points, linear between.
 pub type RadiusLaw = (usize, Vec<(f64, f64)>);
+
+/// The first of `edges` (with its face) at whose middle a round of radius `r` reaches past the
+/// far side of a face: the ball's contact there lies off the face across an edge the face
+/// doesn't run on over smoothly (a shell's wall or rim narrower than the round, a hole in the
+/// face), so no ball rolls on that face at the edge's middle.
+pub(crate) fn round_leaves_face(b: &Body, edges: &[usize], r: f64) -> Option<(usize, usize)> {
+    let budget = Budget::new(4096, &Rounds::fitted());
+    edges.iter().find_map(|&e| {
+        let law = [(0.0, r), (1.0, r)];
+        let ef = edge_fillet(b, e, &law, None, false, &(1.0, None), &budget).ok()?;
+        let from = ef.spine.at(ef.tm).0;
+        (0..2).find_map(|k| {
+            let fi = ef.faces[k];
+            let test = FaceTest::of(b, fi);
+            let to = ef.mid.q[k].p;
+            let at = |s: f64| {
+                let x = from + (to - from) * s;
+                let uv = geom::foot(&b.faces[fi], &x, Some(ef.mid.q[k].uv));
+                b.faces[fi].surf.eval(uv.x, uv.y)
+            };
+            // (A hundredth of the way: the edge itself is the face's boundary.)
+            let (mut inside, mut out) = (0.01, 1.0);
+            if test.holds(b, &to) || !test.holds(b, &at(inside)) {
+                return None;
+            }
+            for _ in 0..32 {
+                let m = 0.5 * (inside + out);
+                if test.holds(b, &at(m)) {
+                    inside = m;
+                } else {
+                    out = m;
+                }
+            }
+            let x = at(out);
+            let across = b.faces[fi]
+                .loops
+                .iter()
+                .flatten()
+                .filter(|c| c.edge != e && !b.edges[c.edge].degenerate)
+                .map(|c| (c.edge, edge_distance(b, c.edge, &x)))
+                .min_by(|a, c| a.1.total_cmp(&c.1))?
+                .0;
+            let on = beyond(b, across, fi)
+                .is_some_and(|g| g != fi && same_surface(&b.faces[fi].surf, &b.faces[g].surf));
+            (!on && smooth_neighbour(b, fi, across).is_none()).then_some((e, fi))
+        })
+    })
+}
+
+/// Why a chamfer fails whose edge bends in a flat face tighter than its distance
+/// ([`chamfer_folds`]).
+pub(crate) const CHAMFER_FOLDS: &str = "the chamfer's distance is larger than the edge's curve \
+     where it bends into a flat face: the chamfer's edge on that face would fold back on itself";
+
+/// Whether a chamfer `d` along a flat face of edge `e` folds: its edge on that face is the
+/// edge's curve offset by `d` in the face, which turns back where the curve bends into the
+/// face with a radius under `d` (the arc of a corner round on a plate, chamfered wider than
+/// the round).
+pub(crate) fn chamfer_folds(b: &Body, e: usize, d: f64) -> bool {
+    let ed = &b.edges[e];
+    if ed.degenerate || matches!(ed.curve, Curve::Line { .. }) {
+        return false;
+    }
+    let Ok(s) = sides(b, e) else { return false };
+    s.iter().any(|&(fi, fwd)| {
+        let f = &b.faces[fi];
+        let Surface::Plane { f: fr } = &f.surf else {
+            return false;
+        };
+        // Into the face from the edge: its loop runs with the face on its left.
+        let n = fr.x.cross(&fr.y) * if f.sense == fwd { 1.0 } else { -1.0 };
+        (0..=32).any(|i| {
+            let (_, d1, d2) = ed.curve.d2(ed.t[0] + (ed.t[1] - ed.t[0]) * i as f64 / 32.0);
+            let speed = d1.norm();
+            if speed <= tol::TINY {
+                return false;
+            }
+            let t = d1 / speed;
+            let bend = (d2 - t * d2.dot(&t)) / (speed * speed);
+            bend.dot(&n.cross(&t)) * d > 1.0 + tol::REL_POINT
+        })
+    })
+}
 
 /// The radius of the ball whose contacts lie `d` from edge e along both its faces, if the
 /// faces meet at the same angle all along it (a chamfer through those contacts is then the

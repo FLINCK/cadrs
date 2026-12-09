@@ -3658,8 +3658,11 @@ fn fillet_together(
                 // sliver, 2.5° between its faces. The tool built from such sections crosses
                 // itself and cut six like slivers four ways; OCCT refuses them.)
                 // (Nor where the ball's centre runs back along the edge: the tool folds too.)
+                // (Nor where a face bends tighter than the ball: the tool would cut through it.)
                 let no_ball = matches!(&e, KernelError::TooLarge { why, .. }
-                    if why == super::fillet::NO_BALL || why == super::fillet::FOLDED);
+                    if why == super::fillet::NO_BALL
+                        || why == super::fillet::FOLDED
+                        || why == super::fillet::TIGHT);
                 if no_ball || local_only() {
                     return Err(e);
                 }
@@ -3696,6 +3699,18 @@ fn fillet_together(
             let FilletSize::Radius(radius) = spec.size else {
                 return Err(named(e));
             };
+            // Neither builds a round wider than a face beside its edge: say which.
+            let picked: Vec<usize> = all.iter().map(|e| e.0 as usize).collect();
+            if let Some((edge, face)) = super::fillet::round_leaves_face(&b, &picked, radius) {
+                return Err(KernelError::TooLarge {
+                    op: "fillet",
+                    why: format!(
+                        "the R{radius} fillet is too large for the face beside edge {edge}: at the \
+                         edge's middle the round reaches past the far side of face {face} (a wall, \
+                         rim or strip narrower than the round)"
+                    ),
+                });
+            }
             return Err(consumed_face(&b, &all, radius).map_or_else(|| named(e), |width| KernelError::TooLarge {
                 op: "fillet",
                 why: format!(
@@ -3781,6 +3796,16 @@ pub fn chamfer(
     let mut local_error: Option<KernelError> = None;
     // (Local trimming passes over edges whose faces join smoothly.)
     let sharp = sharp_edges(&b, edges)?;
+    if let ChamferSpec::EqualDistance(d) = spec
+        && sharp
+            .iter()
+            .any(|e| super::fillet::chamfer_folds(&b, e.0 as usize, d))
+    {
+        return Err(KernelError::TooLarge {
+            op: "chamfer",
+            why: super::fillet::CHAMFER_FOLDS.into(),
+        });
+    }
     // Equal distances: by local trimming, their contacts that far along the faces
     // ([`super::fillet::chamfer_equal_edges`]), cut straight across.
     if let (ChamferSpec::EqualDistance(d), ChamferMeasure::Offset) = (spec, opts.measurement)
