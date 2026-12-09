@@ -78,7 +78,21 @@ impl<'a> Native<'a> for Fusion<'a> {
                 (n.starts_with("f3d:") && n.contains(":design-parameter-scope#"))
                     .then(|| cx.f3d(f, name, n))
             }
-            _ => None,
+            ("extract", _) => Some(cx.insert_bodies(f, name)),
+            ("sketch", _) => None,
+            // A pattern cadmpeg types names its seeds; its scope's reader has to guess them.
+            ("pattern", _) => {
+                let n = scope.filter(|n| cx.reads(n))?;
+                Some(
+                    cx.b.feature(f, name, kind, op)
+                        .or_else(|_| cx.f3d(f, name, n)),
+                )
+            }
+            // Any other feature cadmpeg types is read from its scope: its picks are Fusion's own.
+            _ => {
+                let n = scope?;
+                cx.reads(n).then(|| cx.f3d(f, name, n))
+            }
         }
     }
 }

@@ -265,7 +265,33 @@ impl Cx<'_, '_> {
 }
 
 impl Cx<'_, '_> {
-    /// A Fusion feature cadmpeg didn't type, from its parameter scope `scope`.
+    /// Whether [`Self::f3d`] builds the kind of feature `scope` records.
+    pub(crate) fn reads(&self, scope: &str) -> bool {
+        let kind = self.f3d.by_id.get(scope).and_then(|sc| st(sc, &["kind"]));
+        matches!(
+            kind,
+            Some(
+                "Extrude"
+                    | "Combine"
+                    | "WorkPlane"
+                    | "WorkAxis"
+                    | "Fillet"
+                    | "Chamfer"
+                    | "Component Insert"
+                    | "Shell"
+                    | "R-Pattern"
+                    | "C-Pattern"
+                    | "Mirror"
+                    | "RemoveBody"
+                    | "Revolve"
+                    | "Loft"
+                    | "MeshTessellate"
+                    | "Convert Mesh"
+            )
+        )
+    }
+
+    /// A Fusion feature from its parameter scope `scope`.
     pub(crate) fn f3d(&mut self, f: &Value, name: &str, scope: &str) -> Result<Outcome, String> {
         let sc = *self
             .f3d

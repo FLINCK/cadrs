@@ -71,15 +71,23 @@ mm² (+146.7 %, −18.5 %); the saved body reads as 2 faces of 273.5 mm².
 
 ## Fusion
 
-### ☐ No Fusion file's history builds: an extrude's profile is a `sketch_region` pick
-`cargo test -r -p cadrs_fusion --test corpus`: 0 of 137 files, 1 of 280 extrudes built ("a
-profile pick of kind sketch_region is not imported yet"), at cadmpeg `5df93db8` (2026-12-09).
+### ☐ 45 of the corpus's Fusion files do not build: thin extrudes, starts off the plane, joints
+`cargo test -r -p cadrs_fusion --test corpus`: 91 of 137 files build at cadmpeg `5df93db8`
+(2026-12-09); the test's `NOT_YET` names the rest by cause.
 
-- **Wanted:** the files that built before cadmpeg moved to upstream's main (`e7fc5239`) build
-  again.
-- **Known:** the f3d codec now states a profile as picks of `sketch_region`: the sketch, and
-  the region's `outer` and `holes` loops as sketch entities with a `fragment` (`index` of
-  `count`) where an entity is cut by others. `Builder::profile_sketches`
-  (`crates/cadrs_cadir/src/lib.rs`) reads `sketch` picks only; `ExtrudeFeature::regions` takes
-  cadrs's own `RegionRef`s. The same pick stops 236 features of cadmpeg's corpus read by
-  `cadrs-cadir` alone.
+- **Wanted:** each file's history builds its saved body, and its name leaves `NOT_YET`.
+- **Known:** all 45 are new to the corpus since cadmpeg `947b64ff`, whose 78 building files
+  still build. 29 are thin extrudes (16 open profiles: "The selected sketch regions no longer
+  exist"; 10 build another body from "the parameters it owns"), 9 start off the sketch's plane
+  or from a face and build another body, 2 are joins (one a mirror whose plane is not read),
+  and 5 need primitives, joints, holes, threads or a stored shape among other features.
+
+### ☐ `cadrs-cadir` alone reads no `sketch_region` profile
+"a profile pick of kind sketch_region is not imported yet": 236 features of cadmpeg's corpus
+at `5df93db8` (2026-12-09), in the formats with no reader of their own.
+
+- **Wanted:** `Builder::profile_sketches` (`crates/cadrs_cadir/src/lib.rs`) turns the pick into
+  the extrude's `RegionRef`s.
+- **Known:** the pick is the sketch and the region's `outer` and `holes` loops as sketch
+  entities, with a `fragment` (`index` of `count`) where an entity is cut by others. Fusion
+  files do not need it: `cadrs_fusion` builds a typed feature from its Fusion record.
