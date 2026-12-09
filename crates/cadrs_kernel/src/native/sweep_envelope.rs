@@ -1556,6 +1556,17 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
     let maker = |i: u32| net.makers[i as usize];
     type At = (P3, Vec<(u32, Maker)>);
     // Each chain's points: on both its sheets at each side, between its junctions' points.
+    // A maker found at x that is the pass of its sheet `reference` is on (a sheet passes a
+    // point as often as it crosses itself): itself, or the one sought from `reference`.
+    let same_pass = |reference: &Maker, got: Maker, x: &P3, within: f64| -> Option<Maker> {
+        if env.one_sheet(reference, &got) {
+            return Some(got);
+        }
+        env.foot(reference, x)
+            .filter(|f| (f.1 - x).norm() <= within && env.one_sheet(reference, &f.0))
+            .map(|f| f.0)
+    };
+    let tiny = tol::REL_POINT * env.size;
     let chain_points: Vec<Vec<At>> = chains
         .par_iter()
         .map(|c| {
@@ -1578,7 +1589,10 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
                     .filter(near)
                     .or_else(|| env.crossing(&ma, &mz, &mid).filter(near));
                 // (A side with neither is passed over: the curve runs through the others'.)
-                if let Some((fa, fz, x)) = found {
+                if let Some((fa, fz, x)) = found
+                    && let Some(fa) = same_pass(&ma, fa, &x, tiny)
+                    && let Some(fz) = same_pass(&mz, fz, &x, tiny)
+                {
                     out.push((x, vec![(region(a), fa), (region(z), fz)]));
                 }
             }
@@ -1590,8 +1604,61 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
                     }
                 }
             }
+            // An end's makers, each the pass its neighbour along the curve is on.
+            let n = out.len();
+            if c.ends.is_some() && n > 2 {
+                for (end, by) in [(0, 1), (n - 1, n - 2)] {
+                    let by = out[by].1.clone();
+                    let x = out[end].0;
+                    for m in out[end].1.iter_mut() {
+                        if let Some(q) = by.iter().find(|q| q.0 == m.0) {
+                            let within = (env.point(&m.1) - x).norm().max(tiny);
+                            if let Some(f) = same_pass(&q.1, m.1, &x, 2.0 * within) {
+                                m.1 = f;
+                            }
+                        }
+                    }
+                }
+            }
+            // A stretch with no points (sides whose sheets' crossing was not found) halved,
+            // each new point sought from the stretch's start's makers.
+            for _ in 0..6 {
+                let mut filled: Vec<At> = Vec::with_capacity(out.len());
+                let mut added = false;
+                for k in 0..out.len() {
+                    filled.push(out[k].clone());
+                    let Some(next) = out.get(k + 1) else {
+                        continue;
+                    };
+                    let gap = (next.0 - out[k].0).norm();
+                    if gap <= 2.0 * fine * h {
+                        continue;
+                    }
+                    let seed = |r: u32| out[k].1.iter().find(|q| q.0 == r).map(|q| q.1);
+                    let (Some(ma), Some(mz)) = (seed(c.regions.0), seed(c.regions.1)) else {
+                        continue;
+                    };
+                    let mid = nalgebra::center(&out[k].0, &next.0);
+                    let near = |r: &(Maker, Maker, P3)| (r.2 - mid).norm() <= 0.5 * gap;
+                    let found = (next.0 - out[k].0)
+                        .try_normalize(tol::TINY)
+                        .and_then(|dir| env.border(&ma, &mz, &mid, &dir))
+                        .filter(near)
+                        .or_else(|| env.crossing(&ma, &mz, &mid).filter(near));
+                    if let Some((fa, fz, x)) = found
+                        && let Some(fa) = same_pass(&ma, fa, &x, tiny)
+                        && let Some(fz) = same_pass(&mz, fz, &x, tiny)
+                    {
+                        filled.push((x, vec![(c.regions.0, fa), (c.regions.1, fz)]));
+                        added = true;
+                    }
+                }
+                out = filled;
+                if !added {
+                    break;
+                }
+            }
             // (Points that repeat dropped, but for the last.)
-            let tiny = tol::REL_POINT * env.size;
             let mut kept: Vec<At> = Vec::with_capacity(out.len());
             let last = out.len().saturating_sub(1);
             for (i, p) in out.into_iter().enumerate() {
@@ -1755,6 +1822,7 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
         }
     }
     let fit = tol::REL_CONFUSION * env.size;
+    let out_edges: Vec<Curve> = out.edges.iter().map(|e| e.curve.clone()).collect();
     let faces: Vec<Result<Face, String>> = (0..n)
         .into_par_iter()
         .map(|r| {
@@ -1908,6 +1976,52 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
                         .ok_or_else(|| format!("a curve of {first:?} has a point not on it"))?;
                     let pc =
                         NurbsCurve::interpolate(&uvs, &params, 3.min(uvs.len() - 1), None, None);
+                    if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+                        let node = ps
+                            .iter()
+                            .zip(&uvs)
+                            .map(|(p, q)| (face.surf.eval(q.x, q.y) - p.0).norm())
+                            .fold(0.0, f64::max);
+                        let jump = uvs
+                            .windows(2)
+                            .zip(ps.windows(2))
+                            .map(|(q, p)| (q[1] - q[0]).norm() / (p[1].0 - p[0].0).norm().max(tol::TINY))
+                            .fold(0.0, f64::max);
+                        let curve3 = edges[ci].map(|e| &out_edges[e]);
+                        let mut worst = (0.0, 0usize);
+                        for k in 0..ps.len() - 1 {
+                            let tm = 0.5 * (params[k] + params[k + 1]);
+                            let q = pc.point(tm);
+                            let d = curve3.map_or(0.0, |c| (face.surf.eval(q.x, q.y) - c.point(tm)).norm());
+                            if d > worst.0 {
+                                worst = (d, k);
+                            }
+                        }
+                        if worst.0 > 0.001 {
+                            let k = worst.1;
+                            eprintln!(
+                                "    region {r} chain {ci} (edge {:?}, {} points): between points {k} and {} off by {:.2e}: {:?} {:?} then {:?} {:?}; before {:?}, after {:?}",
+                                edges[ci],
+                                ps.len(),
+                                k + 1,
+                                worst.0,
+                                ps[k].0.coords.as_slice(),
+                                ps[k].1.iter().find(|q| q.0 == r as u32).map(|q| q.1),
+                                ps[k + 1].0.coords.as_slice(),
+                                ps[k + 1].1.iter().find(|q| q.0 == r as u32).map(|q| q.1),
+                                k.checked_sub(1).and_then(|k| ps[k].1.iter().find(|q| q.0 == r as u32).map(|q| q.1)),
+                                ps.get(k + 2).and_then(|p| p.1.iter().find(|q| q.0 == r as u32).map(|q| q.1)),
+                            );
+                        }
+                        if node > tol::REL_POINT * env.size {
+                            eprintln!(
+                                "    region {r} ({first:?}) chain {ci} (edge {:?}, {} points, ends {:?}): nodes off the sheet by {node:.2e}, parameters at most {jump:.1} to a point's 1",
+                                edges[ci],
+                                ps.len(),
+                                chains[ci].ends
+                            );
+                        }
+                    }
                     coedges.push(Coedge {
                         edge: edges[ci].ok_or("a chain without an edge")?,
                         fwd,
