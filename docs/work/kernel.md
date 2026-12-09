@@ -298,21 +298,27 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
        the body (which faces' contacts and edges' sweeps reach the boundary near a point)
        rather than by halving the mesh until they show.
      - *Too slow* for the bench's 60 s. The boat: makers 17 s, refining 34 s, the first
-       round done by 59 s, the second by 187 s. The thread: makers 63 s, refining 92 s,
-       the first round by 163 s; it turns in place, so a boundary point has the body near
-       it at 650 of the 2048 instants and the cover test (`Env::buried`) is half
-       of the time. Wanted: the cover test from the instants' intervals a neighbour already
-       found, and the exact inside test (`Env::outside`) without a search of the face's
-       outline each time.
-     - *Junctions of many kinds off their sheets.* The thread's 189 are spread over
-       eighteen combinations of makers (`CADRS_SWEEP_DEBUG=1` lists them: 40 of three
-       edges' sweeps, 27 of two contacts and an edge, 19 of an end face and two contacts,
-       … 2 of three start faces, which is a vertex of the body itself). Some of their makers
-       are contacts at instants outside the motion (t = −0.046, 1.015): `Env::foot` follows a
-       sheet past the motion's ends. Refusing such feet breaks the block turned about two
-       axes ("p-curve off the edge by 6.2e-2"), whose curves' ends lean on them, so the
-       sheets have to end at t = 0 and 1 in their own right (a curve along the start's
-       silhouette) before feet can be bounded.
+       round done by 59 s, the second by 187 s. The thread (187000 corners for a body of 39
+       faces): makers 53 s, refining 80 s, the first round by 136 s, the second by 382 s
+       (halving the sides within four steps of its 78 junctions off their sheets makes
+       506000 corners), four rounds by 425 s. It turns in place, so a boundary point has
+       the body near it at 650 of the 2048 instants and the cover test (`Env::buried`) is
+       half of the time. Wanted: a starting mesh no finer than the body's features need
+       (`meshed_triangles` takes the meshed sweep's grid), the cover test from the
+       instants' intervals a neighbour already found, and the exact inside test
+       (`Env::outside`) without a search of the face's outline each time.
+     - *Junctions off their sheets.* The thread's first round has 189 without
+       `Env::at_vertex` and 78 with it (three sheets that all hold one vertex's path meet
+       where the path ends, a contact reaches the vertex or two edges' sweeps are tangent
+       there; used where the three sheets don't cross in a point). Of the 78, 34 are three
+       edges' sweeps with no common vertex: consecutive edges (2, 1, 9 through vertices 2
+       and 1) whose middle one sweeps a strip narrower than the sides. Four rounds leave 63
+       (24 such, 8 of a start face and two edges, 6 of an end, a contact and a start, …),
+       and the body then stops at "the sheet of Face { face: 10, … } won't fit".
+       Corners no longer take makers at instants outside the motion (`Env::in_motion`), but
+       `Env::foot` still follows a sheet past the motion's ends: refusing such feet breaks
+       the block turned about two axes ("p-curve off the edge by 6.2e-2"), whose curves'
+       ends lean on them.
      What the boat needed so far: a contact sought on the faces across the edges near a
      point; a point by an edge judged by the face whose foot is within it and square under
      it (a spline surface's projection stops at its rim), else outside by its distance
