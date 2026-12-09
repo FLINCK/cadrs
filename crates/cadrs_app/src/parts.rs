@@ -1002,6 +1002,9 @@ pub struct PartCache {
     /// rebuild.
     pub derived: HashMap<FeatureId, cadrs_core::derived::DerivedOutput>,
     pub derived_sketches: Vec<Feature>,
+    /// The sketch being edited when the sketches were last worked out: it is kept as drawn
+    /// where a Transform moves it (#616).
+    pub edited_sketch: Option<FeatureId>,
     /// The Publish geometry packages of the last rebuild (issue #598: the Parts list shows one
     /// with no part too).
     pub published: Vec<cadrs_core::publish::Published>,
@@ -2782,6 +2785,14 @@ fn update_part_cache(
         && cadrs_core::rebuild::builds_the_same(f, &features)
     {
         *f = features.to_vec();
+    }
+    // A sketch a Transform moves, opened or closed: its curves and regions are elsewhere.
+    if cache.edited_sketch != editing_sketch {
+        let cache = cache.bypass_change_detection();
+        cache.edited_sketch = editing_sketch;
+        if !cache.derived_sketches.is_empty() {
+            cache.key = None;
+        }
     }
     if let Some((id, f, o, a)) = &cache.key
         && *id == el.id
