@@ -450,3 +450,24 @@ fn a_grid_of_curves_is_one_surface_through_them_all() {
         area(&k, body)
     );
 }
+
+/// brep-bench's benchy, its wheelhouse of 48 B-spline faces and 2 fills sewn at 1e-6: an eave's
+/// side lies 1.397e-6 from the edge it shares between the points sewing compares, a gap the
+/// edge's tolerance takes.
+#[test]
+fn faces_sewn_keep_the_gaps_between_the_points_compared() {
+    let path = format!(
+        "{}/tests/data/benchy_wheelhouse_sewn.body",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let mut body = cadrs_kernel::native::bodyio::read(&std::fs::read(path).unwrap()).unwrap();
+    // (As its faces came to be sewn: no gap recorded yet.)
+    body.edges.iter_mut().for_each(|e| e.tol = 0.0);
+    body.verts.iter_mut().for_each(|v| v.tol = 0.0);
+    let mut k = NativeKernel::new();
+    let b = k.insert(body);
+    let sewn = k.sew_solid(&[b], 1e-6).unwrap().bodies[0];
+    valid(&k, sewn);
+    let v = k.mass_properties(sewn).unwrap().volume;
+    assert!((v - 9798.285250132774).abs() < 1e-6 * v, "volume {v}");
+}

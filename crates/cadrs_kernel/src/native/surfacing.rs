@@ -1939,7 +1939,8 @@ pub fn sew_faces(mut b: Body, tol: f64) -> Result<Body> {
     // each edge rather than sampled.
     b.fit_tolerances(tol);
     super::heal::refit_pcurves(&mut b, 0.0);
-    b.fit_tolerances_searched(tol);
+    // (Edges matched within `tol` at the points compared stray farther between them.)
+    b.fit_tolerances_searched(2.0 * tol);
     Ok(b)
 }
 

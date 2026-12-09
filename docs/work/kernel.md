@@ -142,8 +142,6 @@ none is a test of the kernel's yet.
     united with the hull: "the boolean left an open shell". The fill has a lens of the round's
     strip between its rail and the imprint of the hull's edge, 4.4e-4 apart, inside the band
     where the strip and the hull's cylinder are tangent. The runner rounds the hull itself.
-  - `sew_solid` of the wheelhouse's 48 B-spline faces and 2 fills (stage `roof_lower`): "face 10
-    loop 0 coedge 0 (edge 56): p-curve off the edge by 1.397e-6" in the full check.
 
 ### ☐ A fillet has no mitred corner
 Where fills along two edges meet at a sharp corner the Fillet rolls round it as a torus; the
