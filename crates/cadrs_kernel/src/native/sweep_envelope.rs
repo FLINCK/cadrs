@@ -45,6 +45,9 @@ pub(crate) struct Env<'a> {
     defl: f64,
     places: Vec<(M3, V3)>,
     edge_faces: super::topo::EdgeFaces,
+    /// How far a point of the body's frame moves from one sample to the next, at most: its
+    /// turn's part (times the point's distance from the origin) and its shift's.
+    stride: (f64, f64),
     /// Each face's loops in its (u, v).
     polys: Vec<Vec<Vec<P2>>>,
 }
@@ -54,15 +57,25 @@ impl<'a> Env<'a> {
     pub(crate) fn new(b: &'a Body, motion: &'a Motion<'a>) -> Option<Self> {
         let size = b.bbox().diagonal().max(tol::point());
         let defl = tol::REL_POINT.sqrt() * size;
+        let places: Vec<(M3, V3)> = (0..=SAMPLES)
+            .map(|i| motion.place(i as f64 / SAMPLES as f64))
+            .collect();
+        let mut stride = (0.0f64, 0.0f64);
+        for w in places.windows(2) {
+            // (x ↦ Rᵀ(x − d): the turn's part by the matrices' difference, the shift's apart.)
+            stride.0 = stride.0.max((w[1].0 - w[0].0).norm());
+            stride.1 = stride
+                .1
+                .max((w[1].0.tr_mul(&w[1].1) - w[0].0.tr_mul(&w[0].1)).norm());
+        }
         Some(Env {
             b,
             motion,
             md: MeshDistance::new(b, defl)?,
             size,
             defl,
-            places: (0..=SAMPLES)
-                .map(|i| motion.place(i as f64 / SAMPLES as f64))
-                .collect(),
+            stride,
+            places,
             edge_faces: b.edge_faces(),
             polys: b
                 .faces
@@ -86,11 +99,15 @@ impl<'a> Env<'a> {
     /// The instants at which the body's mesh comes nearest x, each a dip of its distance over
     /// the motion no farther than `reach`: (distance, t), the nearest first.
     pub(crate) fn dips(&self, x: &P3, reach: f64) -> Vec<(f64, f64)> {
-        let vals: Vec<f64> = self
-            .places
-            .iter()
-            .map(|pl| self.md.distance(&Self::seat(pl, x)))
-            .collect();
+        // (A sample farther than `reach` by more than the point can move in k samples is
+        // followed by k such: they are passed over, as infinitely far.)
+        let step = (self.stride.0 * x.coords.norm() + self.stride.1).max(tol::TINY);
+        let mut vals = vec![f64::INFINITY; self.places.len()];
+        let mut i = 0;
+        while i < vals.len() {
+            vals[i] = self.md.distance(&Self::seat(&self.places[i], x));
+            i += 1 + ((vals[i] - reach).max(0.0) / step) as usize;
+        }
         let n = vals.len();
         let f = |t: f64| self.md.distance(&Self::seat(&self.motion.place(t), x));
         let g = 0.5 * (5f64.sqrt() - 1.0);
@@ -99,7 +116,7 @@ impl<'a> Env<'a> {
             if (i > 0 && vals[i] > vals[i - 1]) || (i + 1 < n && vals[i] >= vals[i + 1]) {
                 continue;
             }
-            if vals[i] > reach + self.size {
+            if !vals[i].is_finite() || vals[i] > reach + 2.0 * step {
                 continue;
             }
             let dt = 1.0 / SAMPLES as f64;
@@ -289,25 +306,44 @@ impl<'a> Env<'a> {
     /// What makes the boundary at x (a point within `reach` of it), and the maker's own point
     /// nearest x; None when nothing of the body's comes that near as the boundary's maker would.
     pub(crate) fn maker(&self, x: &P3, reach: f64) -> Option<(Maker, P3)> {
+        self.maker_from(x, reach, &[])
+    }
+
+    /// [`Env::maker`], looking also where `seeds` (makers of points near x) say.
+    pub(crate) fn maker_from(&self, x: &P3, reach: f64, seeds: &[Maker]) -> Option<(Maker, P3)> {
         let reach = reach + 2.0 * self.defl;
         let ends = tol::REL_POINT;
-        let mut best: Option<(f64, Maker, P3)> = None;
-        let take = |m: Maker, w: P3, best: &mut Option<(f64, Maker, P3)>| {
+        let mut best: Vec<(f64, Maker, P3)> = Vec::new();
+        let take = |m: Maker, w: P3, best: &mut Vec<(f64, Maker, P3)>| {
             let d = (w - x).norm();
-            if d <= reach && best.as_ref().is_none_or(|b| d < b.0) {
-                *best = Some((d, m, w));
+            if d <= reach {
+                best.push((d, m, w));
             }
         };
-        for (_, t) in self.dips(x, reach) {
-            let pl = self.motion.place(t);
-            let p = Self::seat(&pl, x);
-            let (_, face, _) = self.md.nearest(&p);
-            let face = face as usize;
+        // Where to look: each dip's nearest face of the mesh, and each seed's own.
+        let mut starts: Vec<(usize, f64, Option<(usize, f64)>)> = self
+            .dips(x, reach)
+            .into_iter()
+            .map(|(_, t)| {
+                let p = Self::seat(&self.motion.place(t), x);
+                (self.md.nearest(&p).1 as usize, t, None)
+            })
+            .collect();
+        for m in seeds {
+            starts.push(match *m {
+                Maker::Start { face, .. } => (face, 0.0, None),
+                Maker::End { face, .. } => (face, 1.0, None),
+                Maker::Face { face, t, .. } => (face, t, None),
+                Maker::Edge { edge, s, t } => (self.edge_faces[edge][0], t, Some((edge, s))),
+            });
+        }
+        for (face, t, seeded) in starts {
+            let p = Self::seat(&self.motion.place(t), x);
             let surf = &self.b.faces[face].surf;
             let (u, v) = surf.project(&p, None);
             let uv = P2::new(u, v);
-            // The edges of the face that pass near the point.
-            let near_edges: Vec<(usize, f64)> = self.b.faces[face]
+            // The edges of the face that pass near the point, and the seed's.
+            let mut near_edges: Vec<(usize, f64)> = self.b.faces[face]
                 .loops
                 .iter()
                 .flatten()
@@ -319,6 +355,7 @@ impl<'a> Env<'a> {
                         .then_some((c.edge, s))
                 })
                 .collect();
+            near_edges.extend(seeded);
             if t <= ends || t >= 1.0 - ends {
                 // A face as the body has it at an end: trailing at the start, leading at the end.
                 let t_end = if t <= ends { 0.0 } else { 1.0 };
@@ -327,7 +364,10 @@ impl<'a> Env<'a> {
                     self.motion.place(t_end).0 * surf.eval(u, v).coords
                         + self.motion.place(t_end).1,
                 );
-                if t_end == 0.0 && g <= 0.0 {
+                let on =
+                    super::uvdomain::FaceDomain::new(surf, &self.polys[face]).contains(u, v, false);
+                if !on {
+                } else if t_end == 0.0 && g <= 0.0 {
                     take(Maker::Start { face, uv }, w, &mut best);
                 } else if t_end == 1.0 && g >= 0.0 {
                     take(Maker::End { face, uv }, w, &mut best);
@@ -382,7 +422,208 @@ impl<'a> Env<'a> {
                 }
             }
         }
-        best.map(|(_, m, w)| (m, w))
+        // Of the sheets that pass here, the nearest that no other's instant covers.
+        let kept: Vec<&(f64, Maker, P3)> = best
+            .iter()
+            .filter(|c| !best.iter().any(|o| self.covers(&o.1, &c.2)))
+            .collect();
+        // (Sheets that lie on one another there: a face at an end before a contact's sheet
+        // before an edge's sweep, then the lower index.)
+        let nearest = kept.iter().map(|c| c.0).fold(f64::INFINITY, f64::min);
+        let rank = |m: &Maker| match *m {
+            Maker::Start { face, .. } => (0, face),
+            Maker::End { face, .. } => (1, face),
+            Maker::Face { face, .. } => (2, face),
+            Maker::Edge { edge, .. } => (3, edge),
+        };
+        kept.into_iter()
+            .filter(|c| c.0 <= nearest + tol::REL_CONFUSION * self.size)
+            .min_by_key(|c| rank(&c.1))
+            .map(|&(_, m, w)| (m, w))
+    }
+
+    /// Whether the body, at a maker's instant, covers w: by its mesh's distance, or within the
+    /// mesh's error of its boundary by the nearest face's own surface.
+    fn covers(&self, m: &Maker, w: &P3) -> bool {
+        let t = match *m {
+            Maker::Start { .. } => 0.0,
+            Maker::End { .. } => 1.0,
+            Maker::Face { t, .. } | Maker::Edge { t, .. } => t,
+        };
+        let p = Self::seat(&self.motion.place(t), w);
+        let (d, face, _) = self.md.nearest(&p);
+        let depth = if d.abs() > 4.0 * self.defl {
+            d
+        } else {
+            let face = face as usize;
+            let surf = &self.b.faces[face].surf;
+            let (u, v) = surf.project(&p, None);
+            (p - surf.eval(u, v)).dot(&self.out(face, P2::new(u, v)))
+        };
+        depth < -tol::REL_CONFUSION * self.size
+    }
+}
+
+impl Env<'_> {
+    /// Whether two makers are of one sheet: the same face or edge, facing the same way within
+    /// a third of a radian (an edge's sweep either way round).
+    pub(crate) fn one_sheet(&self, a: &Maker, z: &Maker) -> bool {
+        let key = |m: &Maker| match *m {
+            Maker::Start { face, .. } => (0, face),
+            Maker::End { face, .. } => (1, face),
+            Maker::Face { face, .. } => (2, face),
+            Maker::Edge { edge, .. } => (3, edge),
+        };
+        key(a) == key(z) && self.normal(a).cross(&self.normal(z)).norm() < 0.3
+    }
+}
+
+/// A sweep's boundary in triangles, each corner on its maker's sheet (None where no maker was
+/// found: the corner is where the mesh put it).
+pub(crate) struct Net {
+    pub pts: Vec<P3>,
+    pub makers: Vec<Option<Maker>>,
+    pub tris: Vec<[u32; 3]>,
+}
+
+impl Net {
+    /// The meshed sweep's triangles, each corner given its maker and moved onto it; `h`, the
+    /// mesh's step, is how far a corner may lie from its maker's sheet.
+    pub(crate) fn new(env: &Env, pts: Vec<P3>, tris: Vec<[u32; 3]>, h: f64) -> Net {
+        use rayon::prelude::*;
+        let found: Vec<Option<(Maker, P3)>> = pts.par_iter().map(|x| env.maker(x, h)).collect();
+        Net {
+            pts: pts
+                .iter()
+                .zip(&found)
+                .map(|(x, f)| f.map_or(*x, |f| f.1))
+                .collect(),
+            makers: found.iter().map(|f| f.map(|f| f.0)).collect(),
+            tris,
+        }
+    }
+
+    /// Every side whose ends lie on different sheets halved (its middle given its maker and
+    /// moved onto it, the triangles on it divided), over and again until such sides are no
+    /// longer than `fine` or `rounds` are done: how many sides longer than that are left.
+    pub(crate) fn refine(&mut self, env: &Env, fine: f64, rounds: usize) -> usize {
+        use rayon::prelude::*;
+        use std::collections::{HashMap, HashSet};
+        // (Sides whose middle has no maker: left as they are.)
+        let mut dead: HashSet<(u32, u32)> = HashSet::new();
+        let mut left = 0;
+        for _ in 0..=rounds {
+            let mut sides: Vec<(u32, u32)> = self
+                .tris
+                .iter()
+                .flat_map(|t| {
+                    (0..3).map(move |k| (t[k].min(t[(k + 1) % 3]), t[k].max(t[(k + 1) % 3])))
+                })
+                .filter(|&(a, z)| {
+                    let (a, z) = (a as usize, z as usize);
+                    (self.pts[a] - self.pts[z]).norm() > fine
+                        && match (&self.makers[a], &self.makers[z]) {
+                            (Some(ma), Some(mz)) => !env.one_sheet(ma, mz),
+                            _ => true,
+                        }
+                })
+                .filter(|e| !dead.contains(e))
+                .collect();
+            sides.sort_unstable();
+            sides.dedup();
+            left = sides.len();
+            if sides.is_empty() {
+                break;
+            }
+            let mids: Vec<Option<(Maker, P3)>> = sides
+                .par_iter()
+                .map(|&(a, z)| {
+                    let (pa, pz) = (self.pts[a as usize], self.pts[z as usize]);
+                    let seeds: Vec<Maker> = [a, z]
+                        .iter()
+                        .filter_map(|&i| self.makers[i as usize])
+                        .collect();
+                    env.maker_from(&nalgebra::center(&pa, &pz), 0.5 * (pa - pz).norm(), &seeds)
+                })
+                .collect();
+            let mut at: HashMap<(u32, u32), u32> = HashMap::new();
+            for (e, m) in sides.iter().zip(mids) {
+                match m {
+                    Some((maker, w)) => {
+                        at.insert(*e, self.pts.len() as u32);
+                        self.pts.push(w);
+                        self.makers.push(Some(maker));
+                    }
+                    None => {
+                        dead.insert(*e);
+                    }
+                }
+            }
+            if at.is_empty() {
+                break;
+            }
+            let mut next: Vec<[u32; 3]> = Vec::with_capacity(self.tris.len() + 2 * at.len());
+            for t in &self.tris {
+                let mid: [Option<u32>; 3] = std::array::from_fn(|k| {
+                    let (a, z) = (t[k], t[(k + 1) % 3]);
+                    at.get(&(a.min(z), a.max(z))).copied()
+                });
+                match mid {
+                    [None, None, None] => next.push(*t),
+                    [Some(a), Some(b), Some(c)] => {
+                        next.extend([[t[0], a, c], [a, t[1], b], [c, b, t[2]], [a, b, c]]);
+                    }
+                    _ => {
+                        // (Turned so that side 0 is halved, and side 2 is not unless all are.)
+                        let k = (0..3)
+                            .find(|&k| mid[k].is_some() && mid[(k + 2) % 3].is_none())
+                            .unwrap_or(0);
+                        let (p, q, r) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
+                        let (a, b) = (mid[k].unwrap_or(p), mid[(k + 1) % 3]);
+                        match b {
+                            None => next.extend([[p, a, r], [a, q, r]]),
+                            Some(b) => next.extend([[p, a, r], [a, b, r], [a, q, b]]),
+                        }
+                    }
+                }
+            }
+            self.tris = next;
+        }
+        left
+    }
+
+    /// The regions of one sheet: each corner's (None for a corner without a maker), and how
+    /// many there are.
+    pub(crate) fn regions(&self, env: &Env) -> (Vec<Option<u32>>, usize) {
+        let mut parent: Vec<usize> = (0..self.pts.len()).collect();
+        fn find(p: &mut [usize], mut i: usize) -> usize {
+            while p[i] != i {
+                p[i] = p[p[i]];
+                i = p[i];
+            }
+            i
+        }
+        for t in &self.tris {
+            for k in 0..3 {
+                let (a, z) = (t[k] as usize, t[(k + 1) % 3] as usize);
+                if let (Some(ma), Some(mz)) = (&self.makers[a], &self.makers[z])
+                    && env.one_sheet(ma, mz)
+                {
+                    let (ra, rz) = (find(&mut parent, a), find(&mut parent, z));
+                    parent[ra] = rz;
+                }
+            }
+        }
+        let mut ids: std::collections::HashMap<usize, u32> = Default::default();
+        let of: Vec<Option<u32>> = (0..self.pts.len())
+            .map(|i| {
+                self.makers[i]?;
+                let r = find(&mut parent, i);
+                let n = ids.len() as u32;
+                Some(*ids.entry(r).or_insert(n))
+            })
+            .collect();
+        (of, ids.len())
     }
 }
 
@@ -394,100 +635,94 @@ pub(crate) struct Survey {
     pub made: usize,
     /// The farthest a corner lay from its maker's point.
     pub worst: f64,
-    /// The regions of one maker (corners joined along the triangles' sides where the maker is
-    /// the same and its sheet faces the same way within a third of a radian): the start's faces, the end's, the
-    /// contacts' sheets, the edges' sweeps; and those of fewer than four corners.
+    /// The regions of one sheet ([`Net::regions`]): the start's faces, the end's, the contacts'
+    /// sheets, the edges' sweeps; and those of fewer than four corners.
     pub regions: [usize; 4],
     pub small: usize,
+    /// The sides between sheets left longer than asked.
+    pub coarse: usize,
 }
 
-/// The makers of the corners of the meshed sweep of `b` by `steps`.
-pub(crate) fn survey(b: &Body, steps: &[crate::RigidStep]) -> Option<Survey> {
-    use rayon::prelude::*;
+/// The makers of the corners of the meshed sweep of `b` by `steps`, its sides between sheets
+/// halved down to `fine` of the mesh's step.
+pub(crate) fn survey(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Option<Survey> {
     let motion = Motion::Steps(steps);
     let env = Env::new(b, &motion)?;
     let place = |t: f64| super::sweep_solid::rigid_at(steps, t);
     let (pts, tris, h) = super::sweep_solid::meshed_triangles(b, &place)?;
-    let makers: Vec<Option<(Maker, P3)>> = pts.par_iter().map(|x| env.maker(x, h)).collect();
-    let key = |m: &Maker| -> (u8, usize, f64) {
-        match *m {
-            Maker::Start { face, .. } => (0, face, 0.0),
-            Maker::End { face, .. } => (1, face, 1.0),
-            Maker::Face { face, t, .. } => (2, face, t),
-            Maker::Edge { edge, t, .. } => (3, edge, t),
-        }
-    };
-    let mut parent: Vec<usize> = (0..pts.len()).collect();
-    fn find(p: &mut [usize], mut i: usize) -> usize {
-        while p[i] != i {
-            p[i] = p[p[i]];
-            i = p[i];
-        }
-        i
-    }
-    for t in &tris {
-        for k in 0..3 {
-            let (a, z) = (t[k] as usize, t[(k + 1) % 3] as usize);
-            let (Some((ma, _)), Some((mz, _))) = (&makers[a], &makers[z]) else {
-                continue;
-            };
-            let (ka, kz) = (key(ma), key(mz));
-            // (One sheet: facing the same way within a third of a radian, an edge's either way.)
-            let turn = env.normal(ma).cross(&env.normal(mz)).norm();
-            if (ka.0, ka.1) == (kz.0, kz.1) && turn < 0.3 {
-                let (ra, rz) = (find(&mut parent, a), find(&mut parent, z));
-                parent[ra] = rz;
-            }
-        }
-    }
-    let mut sizes: std::collections::HashMap<usize, (usize, u8)> = Default::default();
-    let (mut made, mut worst) = (0, 0.0f64);
-    for i in 0..pts.len() {
-        let Some((m, w)) = &makers[i] else { continue };
-        made += 1;
-        worst = worst.max((w - pts[i]).norm());
-        let r = find(&mut parent, i);
-        sizes.entry(r).or_insert((0, key(m).0)).0 += 1;
-    }
+    let first = pts.clone();
+    let mut net = Net::new(&env, pts, tris, h);
+    let worst = first
+        .iter()
+        .zip(&net.pts)
+        .map(|(a, z)| (a - z).norm())
+        .fold(0.0, f64::max);
+    let coarse = net.refine(&env, fine * h, 10);
     if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
-        let mut shown = 0;
-        for i in 0..pts.len() {
-            let r = find(&mut parent, i);
-            if sizes.get(&r).is_some_and(|s| s.0 < 4) && shown < 40 {
-                shown += 1;
-                let mut around: Vec<String> = Vec::new();
-                for t in tris.iter().filter(|t| t.contains(&(i as u32))) {
-                    for &j in t {
-                        if j as usize != i {
-                            around.push(format!("{:?}", makers[j as usize].map(|m| key(&m.0))));
-                        }
+        let mut pairs: std::collections::HashMap<String, (usize, String)> = Default::default();
+        for t in &net.tris {
+            for k in 0..3 {
+                let (a, z) = (t[k] as usize, t[(k + 1) % 3] as usize);
+                if let (Some(ma), Some(mz)) = (&net.makers[a], &net.makers[z])
+                    && !env.one_sheet(ma, mz)
+                    && a < z
+                {
+                    let name = |m: &Maker| match *m {
+                        Maker::Start { face, .. } => format!("start {face}"),
+                        Maker::End { face, .. } => format!("end {face}"),
+                        Maker::Face { face, .. } => format!("face {face}"),
+                        Maker::Edge { edge, .. } => format!("edge {edge}"),
+                    };
+                    if (net.pts[a] - net.pts[z]).norm() <= fine * h {
+                        continue;
                     }
+                    let e = pairs
+                        .entry(format!("{} | {}", name(ma), name(mz)))
+                        .or_insert((
+                            0,
+                            format!(
+                                "{ma:?} at {:?} | {mz:?} at {:?}; turn {:.3}",
+                                net.pts[a],
+                                net.pts[z],
+                                env.normal(ma).cross(&env.normal(mz)).norm()
+                            ),
+                        ));
+                    e.0 += 1;
                 }
-                around.sort();
-                around.dedup();
-                eprintln!(
-                    "  small: corner {i} at {:?}: {:?} moved {:.1e}; around {around:?}",
-                    pts[i],
-                    makers[i].map(|m| m.0),
-                    makers[i].map_or(0.0, |m| (m.1 - pts[i]).norm())
-                );
             }
         }
+        let mut pairs: Vec<_> = pairs.into_iter().collect();
+        pairs.sort_by_key(|p| std::cmp::Reverse(p.1.0));
+        for (k, (n, eg)) in pairs.iter().take(8) {
+            eprintln!("  mixed {n}: {k}: {eg}");
+        }
+    }
+    let (of, n) = net.regions(&env);
+    let mut sizes = vec![0usize; n];
+    let mut kinds = vec![0usize; n];
+    for (i, r) in of.iter().enumerate() {
+        let (Some(r), Some(m)) = (r, &net.makers[i]) else {
+            continue;
+        };
+        sizes[*r as usize] += 1;
+        kinds[*r as usize] = match m {
+            Maker::Start { .. } => 0,
+            Maker::End { .. } => 1,
+            Maker::Face { .. } => 2,
+            Maker::Edge { .. } => 3,
+        };
     }
     let mut regions = [0; 4];
-    let mut small = 0;
-    for (n, kind) in sizes.values() {
-        regions[*kind as usize] += 1;
-        if *n < 4 {
-            small += 1;
-        }
+    for &k in &kinds {
+        regions[k] += 1;
     }
     Some(Survey {
-        corners: pts.len(),
-        made,
+        corners: net.pts.len(),
+        made: net.makers.iter().flatten().count(),
         worst,
         regions,
-        small,
+        small: sizes.iter().filter(|&&n| n < 4).count(),
+        coarse,
     })
 }
 

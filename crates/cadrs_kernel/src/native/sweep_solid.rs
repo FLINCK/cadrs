@@ -3692,7 +3692,14 @@ fn sweep_solid_at(k: &mut NativeKernel, body: BodyId, motion: &SolidMotion) -> R
             let t0 = web_time::Instant::now();
             eprintln!(
                 "sweep: {:?} in {:.1} s",
-                super::sweep_envelope::survey(&b, steps),
+                super::sweep_envelope::survey(
+                    &b,
+                    steps,
+                    std::env::var("CADRS_SWEEP_FINE")
+                        .ok()
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(1.0)
+                ),
                 t0.elapsed().as_secs_f64()
             );
         }

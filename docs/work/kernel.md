@@ -216,12 +216,15 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
   under four corners, in 66 s (2048 distances a corner: the lattice's bounds that the meshed
   sweep prunes instants by are not used here yet).
 - **Needed**, in order (`sweep_envelope`):
-  1. *Judging.* Where two makers' sheets cross, both pass a corner and the nearer is taken:
-     take the one the other's instant does not cover (its point outside the other maker's
-     face there, or outside both faces of the other's edge).
-  2. *Refining.* A triangle's side whose ends lie on different sheets is halved (the middle
-     given its maker and moved onto it) until it is shorter than the tolerance wanted of a
-     strip, so every region has corners.
+  1. *Judging* (done): of the sheets passing a point, the nearest that no other's instant
+     covers (`Env::covers`: the body's mesh distance, and within the mesh's error the nearest
+     face's own surface); sheets lying on one another are taken in a fixed order.
+  2. *Refining* (`Net::refine`, not converging yet): a triangle's side whose ends lie on
+     different sheets is halved, its middle given its maker from the ends' own. The skew-turned
+     block at a quarter of the grid's step: 59 regions, 31 under four corners, 3 sides left
+     long; at 0.06 of it 87 regions, 53 small, 628 left long, so regions keep appearing as the
+     sides shorten. What they are is not looked at yet (`CADRS_SWEEP_FINE=<part of the step>`
+     with `CADRS_SWEEP_SURVEY=1 CADRS_SWEEP_DEBUG=1` prints the pairs left long).
   3. *Curves.* A side between two regions gives a point of their curve (halving on between
      the two corners' exact points); a triangle of two regions links two such points, one of
      three is a junction; chains between junctions are the edges, each between two regions.
