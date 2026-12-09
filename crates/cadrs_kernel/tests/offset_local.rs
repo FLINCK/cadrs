@@ -918,10 +918,11 @@ fn draft_carries_a_sphere_seam_off() {
 }
 
 /// OCCT's draft angle J9: a drafted pipe on a cone carries the corner on the cone's seam off
-/// it; the seam's other end slides round the cone's rim to the iso line through it. (Checked
-/// at the fast level: the corner is where the pipe's wall and its round meet tangentially,
-/// at the most u their joined boundary reaches, so the seam through it touches the boundary
-/// there, which the full check's (u, v) crossing test reports.)
+/// it; the seam's other end slides round the cone's rim to the iso line through it. The corner
+/// is where the pipe's wall and its round meet tangentially, and the round's boundary beside
+/// it reaches 9e-6 rad more u than the seam through the corner has: 1.3e-4 mm of the cone's
+/// face past its own seam, which the full check's (u, v) crossing test reports, so the draft
+/// is refused (it was returned, and checked at the fast level).
 #[test]
 fn draft_slides_a_cone_seam_round_its_rim() {
     let mut k = NativeKernel::new();
@@ -937,19 +938,15 @@ fn draft_slides_a_cone_seam_round_its_rim() {
     let p2 = k.pipe(&pl, &pf).unwrap();
     let f = k.bfuse(&p, &p2).unwrap();
     let ff = k.nexplode_faces(&f).unwrap();
-    let r = k
+    let said = k
         .depouille(
             &f,
             [0.0, 0.0, 1.0],
             &[(&ff[4], 5.0, [0.0, 0.0, 29.0], [0.0, 0.0, 1.0])],
         )
-        .unwrap();
-    drafted_at(
-        &mut k,
-        &r,
-        3814.99,
-        cadrs_kernel::native::topo::CheckLevel::Fast,
-    );
+        .unwrap_err()
+        .to_string();
+    assert!(said.contains("crosses itself in (u, v)"), "{said}");
 }
 
 /// OCCT's draft angle L5: a cylinder of radius 1200 drafted by 1° meets a plane along its axis

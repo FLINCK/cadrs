@@ -339,6 +339,9 @@ fn offset_curve_along(c: &Curve, n: &dyn Fn(f64) -> V3, d: f64) -> Option<Curve>
 /// the distance).
 const OFFSET_FIT: f64 = 1e-9;
 
+/// How [`offset_sharp`]'s refusal of moved faces that cross one another starts.
+pub(super) const MOVED_CROSS: &str = "the moved faces cross";
+
 /// Sharp offset: every face moved by its distance, the edges where the moved faces meet.
 pub fn offset_sharp(b: &Body, dist: &[f64]) -> Result<Body> {
     // A drilled hole whose mouth the move takes off an edge or onto one keeps no topology:
@@ -575,12 +578,21 @@ fn offset_kept(b: &Body, dist: &[f64]) -> Result<Body> {
     // A face its moved neighbours cross over vanishes, as a prism's side does in
     // `prism_offset`: they meet instead, and the offset is made again without it (when that
     // fails, the faces as they moved).
+    // (The faces as they moved bound a body only where none of them, moved, crosses one it
+    // didn't meet before: a hole's wall grown through the wall beside it.)
+    let as_moved = |out: Body| match out.full_problem() {
+        None => Ok(out),
+        Some(why) => Err(KernelError::TooLarge {
+            op: "offset",
+            why: format!("{MOVED_CROSS}: {why}"),
+        }),
+    };
     match crossed_face(b, &out) {
         Some((f, k)) if b.faces.len() > 4 => {
             let (nb, nd) = collapse_face(b, dist, f, k);
             match offset_sharp(&nb, &nd) {
                 Ok(r) => Ok(r),
-                Err(_) if !turned => Ok(out),
+                Err(_) if !turned => as_moved(out),
                 Err(e) => Err(e),
             }
         }
@@ -589,7 +601,7 @@ fn offset_kept(b: &Body, dist: &[f64]) -> Result<Body> {
             op: "offset",
             why: "the faces pass through one another".into(),
         }),
-        _ => Ok(out),
+        _ => as_moved(out),
     }
 }
 

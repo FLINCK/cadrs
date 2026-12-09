@@ -129,17 +129,32 @@ fn off(got: f64, want: f64) -> bool {
     (got - want).abs() > REL * want.abs().max(1.0)
 }
 
+/// The seconds a generated case may take before [`run`] names it (`CADRS_PROC_SLOW` for another).
+fn slow_case() -> f64 {
+    std::env::var("CADRS_PROC_SLOW")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(5.0)
+}
+
 /// Runs `case` for each generated case and fails with every one that returned a complaint.
 fn run(what: &str, case: impl Fn(&mut Rng) -> Option<String>) {
     let seed = seed();
     let only: Option<usize> = std::env::var("CADRS_PROC_CASE")
         .ok()
         .and_then(|c| c.parse().ok());
+    let slow = slow_case();
     let failed: Vec<String> = (0..cases())
         .filter(|i| only.is_none_or(|c| c == *i))
         .filter_map(|i| {
             let mut r = Rng::new(seed ^ (i as u64).wrapping_mul(0x9e37_79b9));
-            case(&mut r).map(|why| format!("case {i}: {why}"))
+            let began = std::time::Instant::now();
+            let why = case(&mut r);
+            let took = began.elapsed().as_secs_f64();
+            if took > slow {
+                eprintln!("{what}, seed {seed}: case {i} took {took:.1} s");
+            }
+            why.map(|why| format!("case {i}: {why}"))
         })
         .collect();
     assert!(
@@ -1818,14 +1833,10 @@ fn small_cylinder_cut_by_a_plane_nearly_along_it() {
 
 /// What a refusal says when the step asked for what its body has no room for, not for what
 /// the kernel failed to build.
-const DECLINED: [&str; 7] = [
+const DECLINED: [&str; 3] = [
     "tangent: nothing to blend",
-    "is too large for the face",
     "larger than the edge's curve",
-    "would intersect themselves",
     "A degenerate edge or a seam",
-    "blends of two edges overlap",
-    "thicker than a round's radius",
 ];
 
 /// One step of a generated history, as it is said in a failure.
@@ -3219,4 +3230,173 @@ fn a_round_wider_than_the_rim_it_rolls_on_says_which_face() {
     let made = k.fillet(body, &[rim], 0.2).unwrap().bodies[0];
     exact(&k, made);
     sound(&mut k, made);
+}
+
+/// A prism with two edges rounded and a hole drilled askew out through a side and its
+/// neighbour, the mouth's arc on the side chamfered up to the edge between them, wider than
+/// the side is high beside a round (case 193 of 400, seed 101): the chamfer's contact moves
+/// onto the round before the arc's end, and the tool's run on past the end, back on the side's
+/// own plane, was lofted with it in one piece, whose face folded over the jump and left a
+/// p-curve 4.5e-3 mm off its edge.
+#[test]
+fn a_chamfer_s_tool_runs_on_past_a_contact_that_left_its_face() {
+    let mut k = NativeKernel::new();
+    let p = [
+        Point2::new(1.6620207500270536, -4.852620787568696),
+        Point2::new(4.94951813494877, -1.683532179360279),
+        Point2::new(-2.1380030138698127, 4.6716391725932205),
+        Point2::new(-4.040295044051252, 3.2594145867153292),
+        Point2::new(-4.846413715857513, -1.9485391417812867),
+    ];
+    let body = prism(&mut k, &p, 9.40279308343312);
+    let body = k
+        .fillet(body, &[EdgeId(4), EdgeId(11)], 0.2898658222248177)
+        .unwrap()
+        .bodies[0];
+    let body = drilled(
+        &mut k,
+        body,
+        [-17.479195031372814, 17.61371942033173, -10.869020807286637],
+        [0.6022590354300166, -0.6065547079809552, 0.5190139116334399],
+        0.8303517169842758,
+    );
+    let before = measured(&k, &[body]);
+    let body = k
+        .chamfer(
+            body,
+            &[EdgeId(3), EdgeId(16)],
+            ChamferSpec::EqualDistance(0.5075529902217241),
+        )
+        .unwrap()
+        .bodies[0];
+    assert!(measured(&k, &[body]).0 < before.0);
+    exact(&k, body);
+    sound(&mut k, body);
+}
+
+/// A prism drilled askew within two walls' thickness of a side, three edges chamfered, shelled
+/// open at a side (case 56 of 400, seed 101): the hole's wall moved out and the side moved in
+/// pass through each other, which the faces moved as they are joined can't show, and the cavity
+/// so made had the hole's mouth across its top's outline. The cavity is the prism's, drilled
+/// again at the hole's moved radius.
+#[test]
+fn a_shell_s_hole_grown_through_the_wall_beside_it_is_drilled_again() {
+    let mut k = NativeKernel::new();
+    let p = [
+        Point2::new(4.974981278220965, 1.4179545642531775),
+        Point2::new(2.5166412973813337, 6.601251112481395),
+        Point2::new(-2.8895388171682823, 6.24713054478876),
+        Point2::new(-5.050975666294344, -0.5394415090752541),
+        Point2::new(-2.689517583551501, -6.445558468833767),
+        Point2::new(2.9318171985069057, -6.202513051399111),
+    ];
+    let body = prism(&mut k, &p, 5.467945151777308);
+    let body = drilled(
+        &mut k,
+        body,
+        [-4.687124276112632, 21.711298318617324, -17.63106182514602],
+        [0.20239505603199387, -0.7058470018425459, 0.6788344800344891],
+        1.1637719406547606,
+    );
+    let body = k
+        .chamfer(
+            body,
+            &[EdgeId(5), EdgeId(0), EdgeId(3)],
+            ChamferSpec::EqualDistance(0.38530563539411455),
+        )
+        .unwrap()
+        .bodies[0];
+    let before = measured(&k, &[body]);
+    let body = k
+        .shell(body, &[FaceId(3)], 0.27013950235279655)
+        .unwrap()
+        .bodies[0];
+    assert!(measured(&k, &[body]).0 < before.0);
+    exact(&k, body);
+    sound(&mut k, body);
+}
+
+/// A prism of a rounded outline with three edges rounded, grown round, drilled askew, shelled
+/// and grown round again (case 209 of 400, seed 101): a union of the second growth met an edge
+/// whose parameter span is narrower than round-off at its parameters, and the search for its
+/// p-curve's furthest point, which ends when its bracket is a billionth of the span, never
+/// ended.
+#[test]
+fn a_boolean_s_face_boxes_end_on_an_edge_narrower_than_round_off() {
+    let mut k = NativeKernel::new();
+    let p = [
+        Point2::new(6.148617620445062, 3.31335348834698),
+        Point2::new(-2.340545138707583, 7.198735320275513),
+        Point2::new(-5.737319022458694, -4.141838177683858),
+        Point2::new(0.32469351426216925, -7.6557087234957955),
+        Point2::new(4.564987684084013, -5.6933492183807015),
+    ];
+    let body = k
+        .extrude(
+            &Profile::new(Plane::top(), vec![rounded(&p, 0.9798687624006255)]),
+            Extent::Blind(5.508671989882721),
+        )
+        .unwrap()
+        .bodies[0];
+    let body = k
+        .fillet(
+            body,
+            &[EdgeId(22), EdgeId(24), EdgeId(13)],
+            0.3374413418486495,
+        )
+        .unwrap()
+        .bodies[0];
+    let body = grown_by(&mut k, body, 0.37040773482295797, false);
+    let body = drilled(
+        &mut k,
+        body,
+        [-5.942223589179035, -2.9165217440685938, -26.375094592932534],
+        [0.2194875154020824, 0.09497941970410127, 0.9709810195957965],
+        0.5011168889538731,
+    );
+    let body = k
+        .shell(body, &[FaceId(4)], 0.1847295909743413)
+        .unwrap()
+        .bodies[0];
+    let before = measured(&k, &[body]);
+    let body = grown_by(&mut k, body, 0.274272552866032, false);
+    assert!(measured(&k, &[body]).0 > before.0);
+    assert_eq!(meta_common::invalid(&k, &[body]), None);
+}
+
+/// A shelled prism with a top edge and the upright edge at its end rounded, the prism's corner
+/// there a hair over a right angle (case 250 of 400, seed 101): the rounds' mitre ends on the
+/// upright round's far rail 1.2e-6 mm under the top, and the top round runs on 1e-3 mm to its
+/// own rail's end. That near the third edge, the mitre was taken to end on it with both
+/// rails, and the vertex there was given a tolerance of 1e-3 mm to cover them.
+#[test]
+fn a_mitre_ending_a_hair_short_of_the_third_edge_ends_on_its_rail() {
+    let mut k = NativeKernel::new();
+    let p = [
+        Point2::new(-0.73745223005322, 3.925383634734374),
+        Point2::new(-3.6160495891209345, 0.09139057276674878),
+        Point2::new(0.15586704361903542, -4.0058819216753605),
+        Point2::new(3.558620531315214, 0.7174209347972802),
+    ];
+    let body = prism(&mut k, &p, 6.01618899096198);
+    let body = k
+        .shell(body, &[FaceId(5)], 0.27031387895772546)
+        .unwrap()
+        .bodies[0];
+    let body = k
+        .fillet(body, &[EdgeId(17)], 0.3179129438225424)
+        .unwrap()
+        .bodies[0];
+    let before = measured(&k, &[body]);
+    let body = k
+        .fillet(
+            body,
+            &[EdgeId(11), EdgeId(18), EdgeId(0)],
+            0.3622808957997547,
+        )
+        .unwrap()
+        .bodies[0];
+    assert!(measured(&k, &[body]).0 < before.0);
+    exact(&k, body);
+    sound(&mut k, body);
 }

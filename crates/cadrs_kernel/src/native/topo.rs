@@ -1090,6 +1090,58 @@ impl Body {
         self.check_parts(level, true, None, None)
     }
 
+    /// A hash of the body's every vertex, edge range and coedge, bit for bit: two bodies of one
+    /// stamp are taken as the same body by [`super::blend::local_problem`].
+    pub(crate) fn stamp(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = rustc_hash::FxHasher::default();
+        (self.verts.len(), self.edges.len(), self.faces.len()).hash(&mut h);
+        for v in &self.verts {
+            v.p.coords.iter().for_each(|x| x.to_bits().hash(&mut h));
+            v.tol.to_bits().hash(&mut h);
+        }
+        for e in &self.edges {
+            (e.t[0].to_bits(), e.t[1].to_bits(), e.v, e.tol.to_bits()).hash(&mut h);
+            let m = e.point(e.mid_t());
+            m.coords.iter().for_each(|x| x.to_bits().hash(&mut h));
+        }
+        for f in &self.faces {
+            f.sense.hash(&mut h);
+            f.surf
+                .eval(0.31, 0.67)
+                .coords
+                .iter()
+                .for_each(|x| x.to_bits().hash(&mut h));
+            for l in &f.loops {
+                l.len().hash(&mut h);
+                for c in l {
+                    (c.edge, c.fwd).hash(&mut h);
+                    let q = c.pc.point(self.edges[c.edge].mid_t());
+                    (q.x.to_bits(), q.y.to_bits()).hash(&mut h);
+                }
+            }
+        }
+        h.finish()
+    }
+
+    /// The first problem [`CheckLevel::Full`] finds, the body's stamp kept where it finds none
+    /// ([`Body::fully_passed`]).
+    pub(crate) fn full_problem(&self) -> Option<String> {
+        if self.fully_passed() {
+            return None;
+        }
+        let why = self.check_with(CheckLevel::Full).into_iter().next();
+        if why.is_none() {
+            FULLY_PASSED.set(Some(self.stamp()));
+        }
+        why
+    }
+
+    /// Whether this body is the one [`Body::full_problem`] last passed on this thread.
+    pub(crate) fn fully_passed(&self) -> bool {
+        FULLY_PASSED.get().is_some_and(|s| s == self.stamp())
+    }
+
     /// [`Body::check`] without its last test, the solids' volumes: for a caller that has them
     /// already (a boolean, which computes them to drop empty solids).
     pub fn check_structure(&self) -> Vec<String> {
@@ -1142,14 +1194,14 @@ impl Body {
         // are now ([`passed_faces`]): those tests aren't made of them again. (A body cut pass
         // after pass is checked after each, nearly all its faces as the pass before left
         // them. The full check measures more of a face: it tests them all.)
-        let keys: Vec<u128> = if full {
+        let keys: Vec<u128> = if full && only.is_none() {
             Vec::new()
         } else {
             self.faces.iter().map(|f| face_check_key(self, f)).collect()
         };
         let passed = passed_faces(&keys);
         let again = check_compare();
-        let known = |fi: usize| !again && passed.get(fi).copied().unwrap_or(false);
+        let known = |fi: usize| !again && !fully(fi) && passed.get(fi).copied().unwrap_or(false);
         // The faces' polygons, as the crossings' test makes them: the orientation's again.
         let mut polys: Vec<Option<Vec<Vec<P2>>>> = vec![None; self.faces.len()];
         for (fi, f) in self.faces.iter().enumerate() {
@@ -1431,6 +1483,11 @@ impl Body {
         }
         errs
     }
+}
+
+thread_local! {
+    /// The stamp of the body [`Body::full_problem`] last passed on this thread.
+    static FULLY_PASSED: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
 }
 
 impl Body {

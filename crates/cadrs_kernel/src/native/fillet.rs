@@ -4274,6 +4274,7 @@ fn mitre_marching(
     // Ending on the third edge, where both far rails cross it: found again as where strip 1's far
     // rail crosses it, which it does at an angle (the section's fraction, which reaches 1 square
     // to the far face, places it only to the root of its resolution: 2e-6 off for 1e-12).
+    let mut apart = false;
     let (qp, t1q, bl1, t2q, bl2) = 'edge: {
         let keep = (qp, t1q, bl1, t2q, bl2);
         if !near_edge(&qp) {
@@ -4312,6 +4313,13 @@ fn mitre_marching(
             };
             (t, bl) = (t + dt, nb1);
         }
+        // (Strip 1's far rail crossing the edge elsewhere, its section at the mitre's end
+        // short of that rail: the mitre ends on strip 2's rail a hair short of the edge, and
+        // strip 1 runs on to its own crossing.)
+        apart = done
+            && !on_s1
+            && 1.0 - u1 > RAIL_SHORT
+            && (bl.q[k1o].p - qp).norm() > tol::LOOP_GAP * scale;
         if !done || (bl.q[k1o].p - qp).norm() > tol::REL_POINT * scale {
             break 'edge keep;
         }
@@ -4444,7 +4452,7 @@ fn mitre_marching(
         }
     }
     let pts: Vec<P3> = pts.into_iter().map(|x| x.p).collect();
-    let q_on_edge = near_edge(&qp);
+    let q_on_edge = near_edge(&qp) && !apart;
     debug(|| {
         format!(
             "vertex {v}: mitre of edges {} and {} from {:?} to {:?} ({} points, {})",

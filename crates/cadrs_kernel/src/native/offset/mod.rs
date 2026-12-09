@@ -268,16 +268,27 @@ pub fn offset(k: &mut NativeKernel, body: BodyId, spec: &OffsetSpec) -> Result<O
     }
     let first = (|| -> Result<crate::native::topo::Body> {
         Ok(if spec.sharp || dist.iter().all(|d| *d == 0.0) {
-            let out = sharp::offset_sharp(&b, &dist)?;
+            let out = match sharp::offset_sharp(&b, &dist) {
+                Ok(out) => out,
+                // (Faces run into each other: a side moved into a hole.)
+                Err(KernelError::TooLarge { why, .. })
+                    if moving && why.starts_with(sharp::MOVED_CROSS) =>
+                {
+                    if passes_a_step(&b, &dist) {
+                        return Err(too_far("a face beside them would turn inside out"));
+                    }
+                    return moved_by_slabs(&b, &spec.faces)
+                        .ok_or_else(|| too_far("a face would run into another face"));
+                }
+                Err(e) => return Err(e),
+            };
             if moving && passes_a_step(&b, &dist) {
                 return Err(too_far("a face beside them would turn inside out"));
             }
             if moving
                 && (lands_on_opposite(&b, &dist)
                     || collapses_a_face(&out)
-                    || !out
-                        .check_with(crate::native::topo::CheckLevel::Full)
-                        .is_empty())
+                    || out.full_problem().is_some())
             {
                 // (Faces run into each other: two holes widened until they merge.)
                 moved_by_slabs(&b, &spec.faces)

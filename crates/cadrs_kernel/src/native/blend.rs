@@ -2586,28 +2586,53 @@ fn merge_edges(b: &mut Body) {
 /// The first defect of a local blend's result `out` of `input`: by the full check
 /// ([`CheckLevel::Full`](super::topo::CheckLevel::Full)), or by the fast one where the input
 /// itself doesn't pass the full one (its own defects carry over into the result).
-fn local_problem(input: &Body, out: &Body) -> Option<String> {
+pub(crate) fn local_problem(input: &Body, out: &Body) -> Option<String> {
+    made_problem(&[input], out)
+}
+
+/// [`local_problem`] of a result made of several bodies: a face any of them has is unchanged.
+pub(crate) fn made_problem(inputs: &[&Body], out: &Body) -> Option<String> {
     use super::topo::CheckLevel;
     // The full check on the faces the blend changed (the others are the input's, as they were),
     // the fast one everywhere; the input checked only when the result fails (its check computes
     // its volumes too). (None again for a result the local blend passed by the full check on
     // all its faces.)
-    if super::fillet::fully_checked(out) {
+    if super::fillet::fully_checked(out) || out.fully_passed() {
         return None;
     }
-    let full = out
-        .check_changed(&changed_faces(input, out))
+    let from = inputs
+        .iter()
+        .fold(0u64, |h, b| h.rotate_left(1) ^ b.stamp());
+    let stamp = (from, out.stamp());
+    if PASSED.get() == Some(stamp) {
+        return None;
+    }
+    let Some(full) = out
+        .check_changed(&changed_faces(inputs, out))
         .into_iter()
-        .next()?;
-    if input.check_with(CheckLevel::Full).is_empty() {
+        .next()
+    else {
+        PASSED.set(Some(stamp));
+        return None;
+    };
+    if inputs
+        .iter()
+        .all(|b| b.check_with(CheckLevel::Full).is_empty())
+    {
         return Some(full);
     }
     out.check_with(CheckLevel::Fast).into_iter().next()
 }
 
-/// Which faces of `out` aren't faces of `input` as they were: same surface, sense, loops,
+thread_local! {
+    /// The stamps of the inputs and result [`made_problem`] last passed on this thread, which the
+    /// feature's own check of its result ([`NativeKernel::whole`]) asks about again.
+    static PASSED: std::cell::Cell<Option<(u64, u64)>> = const { std::cell::Cell::new(None) };
+}
+
+/// Which faces of `out` aren't faces of one of `inputs` as they were: same surface, sense, loops,
 /// vertices, edge ends and p-curves (bit for bit: a local operation copies the faces it leaves).
-fn changed_faces(input: &Body, out: &Body) -> Vec<bool> {
+fn changed_faces(inputs: &[&Body], out: &Body) -> Vec<bool> {
     use std::hash::{Hash, Hasher};
     let print = |b: &Body, fi: usize| -> u64 {
         let f = &b.faces[fi];
@@ -2635,8 +2660,10 @@ fn changed_faces(input: &Body, out: &Body) -> Vec<bool> {
         }
         h.finish() ^ h2.finish().rotate_left(17)
     };
-    let before: std::collections::HashSet<u64> =
-        (0..input.faces.len()).map(|fi| print(input, fi)).collect();
+    let before: std::collections::HashSet<u64> = inputs
+        .iter()
+        .flat_map(|b| (0..b.faces.len()).map(|fi| print(b, fi)))
+        .collect();
     (0..out.faces.len())
         .map(|fi| !before.contains(&print(out, fi)))
         .collect()

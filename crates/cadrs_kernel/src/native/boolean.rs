@@ -4422,6 +4422,9 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
     const EXTREME_LOOKS: usize = 32;
     /// The golden section.
     const PHI: f64 = 0.618_033_988_749_894_9;
+    /// The most times a p-curve's furthest point's bracket is narrowed (38 bring it to
+    /// [`tol::REL`] of the span).
+    const EXTREME_NARROWS: usize = 48;
     let uvbox_of = |f: &WFace| {
         let mut ub = (f64::INFINITY, f64::NEG_INFINITY);
         let mut vb = (f64::INFINITY, f64::NEG_INFINITY);
@@ -4447,7 +4450,12 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                     (at(top.saturating_sub(1)), at((top + 1).min(EXTREME_LOOKS)));
                 let (mut x1, mut x2) = (hi - PHI * (hi - lo), lo + PHI * (hi - lo));
                 let (mut f1, mut f2) = (h(x1), h(x2));
-                while (hi - lo).abs() > tol::REL * (t1 - t0).abs() {
+                // (A span no wider than round-off at its parameters never narrows to REL of
+                // itself: the looks it would take at most, a sixteenth of the span at 0.618 a look.)
+                for _ in 0..EXTREME_NARROWS {
+                    if (hi - lo).abs() <= tol::REL * (t1 - t0).abs() {
+                        break;
+                    }
                     if f1 > f2 {
                         (hi, x2, f2) = (x2, x1, f1);
                         x1 = hi - PHI * (hi - lo);
@@ -4465,6 +4473,12 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
         }
         (ub, vb)
     };
+    // (Each curved p-curve's four searches are bounded, and counted.)
+    let curved = |f: &WFace| {
+        let bent = |c: &&(usize, bool, Curve)| !matches!(c.2, Curve::Line { .. });
+        f.loops.iter().flatten().filter(bent).count() as u64
+    };
+    work.spend(faces.iter().map(curved).sum(), "face boxes")?;
     let uvboxes: Vec<((f64, f64), (f64, f64))> = faces.iter().map(uvbox_of).collect();
     let uvbox = |f: usize| uvboxes[f];
     let overlap = |fa: usize, fb: usize| {

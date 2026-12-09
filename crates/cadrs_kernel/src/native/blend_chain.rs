@@ -599,6 +599,31 @@ pub fn chain_tool(
     for st in stations {
         let last = groups.last().unwrap().last().map(|x: &Station| x.faces);
         match last {
+            // Past an end the contacts are back on the end edge's own faces, a jump from where
+            // they had moved to: a loft through it folds, so the extension is a piece of its own.
+            Some(f)
+                if f != st.faces
+                    && within(st.s) != within(groups.last().unwrap().last().unwrap().s) =>
+            {
+                let end = if within(st.s) { 0.0 } else { len };
+                let own = sides[ch.edge_at(end)];
+                let at_end = |faces: [usize; 2]| -> Result<Station> {
+                    let (pieces, plane, _) =
+                        ch.section(end, [(faces[0], own[0].1), (faces[1], own[1].1)])?;
+                    Ok(Station {
+                        s: end,
+                        pieces,
+                        plane,
+                        faces,
+                    })
+                };
+                if within(st.s) {
+                    groups.last_mut().unwrap().push(at_end(f)?);
+                    groups.push(vec![st]);
+                } else {
+                    groups.push(vec![at_end(st.faces)?, st]);
+                }
+            }
             Some(f) if f != st.faces && within(st.s) => {
                 let a = groups.last().unwrap().last().unwrap().s;
                 let (mut lo, mut hi) = (a, st.s);
