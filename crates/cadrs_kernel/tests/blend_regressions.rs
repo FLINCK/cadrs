@@ -5162,7 +5162,8 @@ fn fillet_a_pocket_floor_by_a_law_eased_to_its_corners() {
 
 /// A boat's rail (brep-bench's `integration/benchy`), the upper rims of both its sides rounded
 /// 0.2 in one fillet: 19 edges over planes, cylinders and a loft, with strips under 0.6 long
-/// between rolls.
+/// between rolls. 40 faces: a roll just before a vertex hands the next edge's strip its start
+/// (52, 13 of them slivers down to 0.0009 mm², when each roll was a piece of its own).
 #[test]
 fn fillet_a_rails_upper_rims_on_both_sides() {
     let mut k = NativeKernel::new();
@@ -5176,9 +5177,10 @@ fn fillet_a_rails_upper_rims_on_both_sides() {
     let r = k.fillet(b, &rims, 0.2).unwrap().bodies[0];
     assert!(k.get(r).unwrap().check_with(CheckLevel::Full).is_empty());
     let m = k.mass_properties(r).unwrap();
-    assert!((m.volume - 2727.586026981107).abs() < 1e-6, "{}", m.volume);
+    assert_eq!(k.faces(r).unwrap().len(), 40);
+    assert!((m.volume - 2727.58602589).abs() < 1e-6, "{}", m.volume);
     assert!(
-        (m.surface_area - 3468.107718187529).abs() < 1e-6,
+        (m.surface_area - 3468.107718092).abs() < 1e-6,
         "{}",
         m.surface_area
     );
