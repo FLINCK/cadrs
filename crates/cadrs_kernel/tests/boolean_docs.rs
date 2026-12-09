@@ -60,6 +60,18 @@ fn a_tool_whose_foot_ends_where_a_round_leaves_the_floor() {
     );
 }
 
+/// brep-bench's benchy, the band's section prism in common with the bow's loft: a loft side of
+/// 80 knot spans whose far border is nearer the prism's edges' far ends than the side is.
+#[test]
+fn a_prism_across_a_loft_whose_far_border_is_nearer_its_edges_ends() {
+    run(
+        "benchy_band_prism",
+        &["benchy_bow_loft"],
+        BoolOp::Intersect,
+        1208.015360566253,
+    );
+}
+
 /// Modeling Practice Drawings 93, Extrudes 5 and 6: a cylinder over the upright's round top,
 /// longer than it, merged with it on their common surface (its seam put where it doesn't run
 /// along the top's straight edge), then a slot cut through both.

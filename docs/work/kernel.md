@@ -122,16 +122,14 @@ Part Studio (`cadrs_core::import::AddImport`) has parts of 47100785.505 mm³ and
 
 ### ☐ Steps of the benchy's construction the kernel refuses
 `integration/benchy` passes (15550.876 mm³ against 15550.9999, 9432.403 mm² against 9432.404)
-by a runner that goes round these (`kernels/cadrs/src/shared/benchy` in the bench checkout, not
-committed there); none is a test of the kernel's yet.
+by a runner that goes round these (`kernels/cadrs/src/shared/benchy` in the bench checkout);
+none is a test of the kernel's yet.
 
 - **Wanted:** each built, or refused for a reason a person can act on.
 - **Known:** `BENCHY_STAGE=<stage> BENCHY_DEBUG=1 brep-bench-cadrs integration/benchy out.stl`
   builds one part (stages in `shared/benchy/mod.rs`).
   - Fore rail: single edges at 0.2 between the top plane and the cylinders of radius 41.01 and
     79.2 or the bow's loft: "a fillet end that doesn't cross an edge round its vertex".
-  - The band's section prism in common with the bow's loft: "the boolean left an open shell",
-    either way round.
   - The well's creases at 1, running over rounds of 1 (stage `open_round`): "the fillet is too
     large for the faces at the edge"; at 0.8 the fillet end's refusal; 0.5 is built. The runner
     leaves that corner sharp and rounds it in the same Fillet.
