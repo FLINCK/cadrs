@@ -2729,6 +2729,7 @@ fn update_part_cache(
         && cache.key.is_some()
         && cache.pending.is_none()
         && cache.superseded.is_none()
+        && cache.edited_sketch == editing_sketch
     {
         return;
     }
