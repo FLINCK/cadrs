@@ -4889,12 +4889,8 @@ pub fn full_round(
     let shallow = || {
         KernelError::InvalidParameter("The side faces are too shallow for the full round".into())
     };
-    let (plane, region, along) = if n1.dot(&n2) <= -1.0 + tol::ANGULAR {
-        if n1.dot(&nm).abs() > tol::ANGULAR {
-            return Err(KernelError::InvalidParameter(
-                "The middle face must be square to the parallel side faces".into(),
-            ));
-        }
+    let square = n1.dot(&n2) <= -1.0 + tol::ANGULAR && n1.dot(&nm).abs() <= tol::ANGULAR;
+    let (plane, region, along) = if square {
         let r = (o2 - o1).dot(&n1).abs() / 2.0;
         if depth(side1).min(depth(side2)) < r - tol::REL * (1.0 + r) {
             return Err(shallow());

@@ -20,6 +20,7 @@
 //!   walls.
 //! - #574: a disc swept up from a block's top along a path that bulges sideways and comes back,
 //!   cut by rings and discs about the disc's own circle, narrower, the same size and wider.
+//! - #628: a full round between parallel sides over a middle face that leans between them.
 //!
 //! A test that fails today is `#[ignore]`d with the gap it waits on, as the springrep suites'.
 
@@ -2387,6 +2388,122 @@ fn a_cut_about_a_bulging_sweeps_base_circle_takes_its_share() {
         close(all - left, removed, 1e-3, &what);
         for &b in &cut {
             sound(&k, b, &what);
+        }
+    }
+}
+
+/// A plate `t` thick and 20 long whose top leans by `tilt` across its thickness, the top
+/// replaced by a full round: the cylinder of radius t/2 touching both sides and the top takes
+/// the piece above its axis's height less the half disc.
+fn a_leaning_top_rounds(t: f64, tilt: f64) {
+    let (h, len) = (30.0, 20.0);
+    let mut k = NativeKernel::new();
+    let b = polygon(
+        &mut k,
+        &[(0.0, 0.0), (t, 0.0), (t, h + t * tilt.tan()), (0.0, h)],
+        len,
+    );
+    let (left, right) = (face(&k, b, -Vector3::x()), face(&k, b, Vector3::x()));
+    let top = face(&k, b, Vector3::new(-tilt.sin(), tilt.cos(), 0.0));
+    let out = k.full_round(b, left, top, right).unwrap().bodies[0];
+    let what = format!("thickness {t}, tilt {}°", tilt.to_degrees());
+    sound(&k, out, &what);
+    let r = t / 2.0;
+    let whole = t * (h + r * tilt.tan());
+    let taken = 2.0 * r * r / tilt.cos() - PI * r * r / 2.0;
+    close(volume(&k, out), len * (whole - taken), 1e-9, &what);
+    assert!(
+        k.faces(out)
+            .unwrap()
+            .iter()
+            .any(|f| f.kind == SurfaceKind::Cylinder
+                && f.radius.is_some_and(|x| (x - r).abs() < 1e-9)),
+        "{what}"
+    );
+}
+
+/// #628: a full round between parallel sides whose middle face is not square to them.
+#[test]
+fn a_full_round_over_a_top_that_leans_between_parallel_sides() {
+    for t in [6.0, 2.0] {
+        for deg in [30.0_f64, -30.0, 10.0, 45.0, 60.0, 1.0] {
+            a_leaning_top_rounds(t, deg.to_radians());
+        }
+    }
+}
+
+/// #629's wall with a plate leaning out of it at 50°, the root rounded by `root` if any.
+fn leaning_plate(k: &mut NativeKernel, root: Option<f64>) -> BodyId {
+    let low = Plane {
+        origin: Point3::new(0.0, 0.0, -30.0),
+        ..Plane::top()
+    };
+    let p = |x, y| Point2::new(x, y);
+    let c = [p(-50.0, 0.0), p(50.0, 0.0), p(50.0, 40.0), p(-50.0, 40.0)];
+    let block = prism(
+        k,
+        low,
+        (0..4).map(|i| line(c[i], c[(i + 1) % 4])).collect(),
+        30.0,
+    );
+    let side = Plane {
+        origin: Point3::new(-25.0, 0.0, 0.0),
+        x_dir: Vector3::y_axis(),
+        normal: Vector3::x_axis(),
+    };
+    let c = [
+        p(0.0, -5.0),
+        p(-32.139, 33.302),
+        p(-27.543, 37.159),
+        p(3.637, 0.0),
+        p(3.637, -5.0),
+    ];
+    let plate = prism(
+        k,
+        side,
+        (0..5).map(|i| line(c[i], c[(i + 1) % 5])).collect(),
+        50.0,
+    );
+    let b = k.boolean(BoolOp::Union, block, &[plate]).unwrap().bodies[0];
+    let Some(r) = root else { return b };
+    let e: Vec<EdgeId> = k
+        .edges(b)
+        .unwrap()
+        .iter()
+        .filter(|e| {
+            [e.start, e.end]
+                .iter()
+                .all(|q| q.y.abs() < 1e-9 && (q.z + 5.0).abs() < 1e-9)
+        })
+        .map(|e| e.id)
+        .collect();
+    assert_eq!(e.len(), 1);
+    k.fillet(b, &e, r).unwrap().bodies[0]
+}
+
+/// #629: the upright edges between the wall and the plate's sides, rounded wider than the
+/// plate's side is where it meets the top.
+#[test]
+#[ignore = "#629: a round does not yet run past the edge of the face beside it"]
+fn a_round_wider_than_the_face_beside_its_edge_runs_onto_the_next() {
+    for root in [None, Some(30.0)] {
+        for r in [4.0, 4.9, 5.0, 6.0] {
+            let mut k = NativeKernel::new();
+            let b = leaning_plate(&mut k, root);
+            let e: Vec<EdgeId> = k
+                .edges(b)
+                .unwrap()
+                .iter()
+                .filter(|e| {
+                    [e.start, e.end]
+                        .iter()
+                        .all(|q| q.y.abs() < 1e-9 && (q.x.abs() - 25.0).abs() < 1e-9)
+                })
+                .map(|e| e.id)
+                .collect();
+            let what = format!("root {root:?}, radius {r}, {} edges", e.len());
+            let o = k.fillet(b, &e, r).expect(&what).bodies[0];
+            sound(&k, o, &what);
         }
     }
 }
