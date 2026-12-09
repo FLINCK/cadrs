@@ -172,12 +172,7 @@ Scenario(
         Wait(3),
         Screenshot("10-north-wall"),
         Click(ui("sheet-metal-bend-dialog-accept")),
-        // Sketch 1 hidden again, so it doesn't cover the folded part.
-        Hover(ui("feature-sketch-1")),
-        Wait(5),
-        RightClick(ui("feature-sketch-1")),
-        WaitFor("feature-hide"),
-        Click(ui("feature-hide")),
+        // (The Bend hid Sketch 1 again, so it doesn't cover the folded part.)
         Key("Numpad0"),
         Key("F"),
         RightClick(ui("part-row-part-1")),
