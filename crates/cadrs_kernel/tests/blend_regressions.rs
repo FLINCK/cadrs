@@ -5183,3 +5183,57 @@ fn fillet_a_rails_upper_rims_on_both_sides() {
         m.surface_area
     );
 }
+
+/// A valley between two mirrored slopes, each a plane running smoothly into a cylinder along a
+/// line askew to the valley: the ball of a fillet along it crosses from plane to cylinder on
+/// both sides in the same place (brep-bench's `integration/benchy`, its stem inside).
+#[test]
+fn fillet_a_valley_whose_sides_both_change_face_in_one_place() {
+    use nalgebra::{Point3, Unit, Vector3};
+    let mut k = NativeKernel::new();
+    let (sn, cs) = 20f64.to_radians().sin_cos();
+    let mut slope = |side: f64| {
+        let up = Vector3::new(0.0, side * sn, cs);
+        let along = Vector3::new(0.75f64.sqrt(), side * 0.5 * cs, -0.5 * sn);
+        let across = up.cross(&along) * side;
+        let outline = Loop::from_point([-12.0, 0.0])
+            .line_to([0.0, 0.0])
+            .arc_about([0.0, -10.0], -std::f64::consts::FRAC_PI_2)
+            .line_to([10.0, -20.0])
+            .line_to([-12.0, -20.0])
+            .close();
+        let plane = Plane {
+            origin: Point3::origin() - along * (20.0 * side),
+            x_dir: Unit::new_normalize(across),
+            normal: Unit::new_normalize(along * side),
+        };
+        k.extrude(&Profile::of(plane, vec![outline]), Extent::Blind(40.0))
+            .unwrap()
+            .bodies[0]
+    };
+    let (a, b) = (slope(1.0), slope(-1.0));
+    let both = k.boolean(BoolOp::Union, a, &[b]).unwrap().bodies[0];
+    let mut base = Plane::top();
+    base.origin.z = -10.0;
+    let block = k
+        .extrude(
+            &Profile::of(base, vec![Loop::rectangle(-6.0, -8.0, 8.0, 8.0)]),
+            Extent::Blind(20.0),
+        )
+        .unwrap()
+        .bodies[0];
+    let body = k.boolean(BoolOp::Intersect, both, &[block]).unwrap().bodies[0];
+    let valley: Vec<EdgeId> = k
+        .edges(body)
+        .unwrap()
+        .into_iter()
+        .filter(|e| [e.start, e.mid, e.end].iter().all(|p| p.y.abs() < 1e-9) && e.mid.z > -9.0)
+        .map(|e| e.id)
+        .collect();
+    assert_eq!(valley.len(), 2);
+    let before = k.mass_properties(body).unwrap().volume;
+    let r = k.fillet(body, &valley, 1.0).unwrap().bodies[0];
+    assert!(k.get(r).unwrap().check_with(CheckLevel::Full).is_empty());
+    let filled = k.mass_properties(r).unwrap().volume - before;
+    assert!((filled - 0.3523288244946343).abs() < 1e-6, "{filled}");
+}

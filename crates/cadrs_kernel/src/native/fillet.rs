@@ -6229,6 +6229,32 @@ struct Cap {
     beside: usize,
 }
 
+/// The face smoothly beyond the edge of `ef`'s face `k` that its middle ball's contact there
+/// lies on, if it lies on one: a ball that has just rolled over an edge on its other side and
+/// crosses one on this side in the same place.
+fn twin_roll(b: &Body, ef: &EdgeFillet, k: usize) -> Option<usize> {
+    let fi = ef.faces[k];
+    let kept = kept_for(b);
+    let q = &ef.mid.q[k];
+    let near = tol::REL_POINT * (1.0 + ef.r());
+    b.faces[fi].loops.iter().flatten().find_map(|c| {
+        let x = &b.edges[c.edge];
+        if c.edge == ef.e || x.degenerate || is_seam(b, fi, c.edge) {
+            return None;
+        }
+        let into = beyond_kept(b, kept.as_deref(), c.edge, fi)?;
+        if ef.faces.contains(&into) || sharp_kept(b, kept.as_deref(), fi, into, c) {
+            return None;
+        }
+        let on = x.point(x.curve.closest(&q.p, x.t[0], x.t[1]));
+        if (on - q.p).norm() > near {
+            return None;
+        }
+        let n = geom::contact(&b.faces[into], geom::foot(&b.faces[into], &q.p, None)).n;
+        (n.dot(&q.n) >= 1.0 - tol::ANGULAR_POINT).then_some(into)
+    })
+}
+
 /// Where the ball of strip `ef`, run from `from` (spine parameter t0) towards t1, first rolls
 /// over a smooth edge of one of its faces onto the face beyond: (side, the face, the ball there,
 /// its spine parameter).
@@ -6813,6 +6839,21 @@ fn pieces_of(
                 &b.faces[into],
                 geom::foot(&b.faces[into], &ball.q[k].p, None),
             );
+            // (Where the faces mirror each other the other contact crosses its face's edge in
+            // the same ball.)
+            if let Some(twin) = twin_roll(b, &next, 1 - k) {
+                debug(|| {
+                    format!(
+                        "edge {e} side {j}: in the same ball it rolls from face {} onto face {twin}",
+                        next.faces[1 - k]
+                    )
+                });
+                next.mid.q[1 - k] = geom::contact(
+                    &b.faces[twin],
+                    geom::foot(&b.faces[twin], &ball.q[1 - k].p, None),
+                );
+                next.faces[1 - k] = twin;
+            }
             next.span[1 - j] = t;
             cur.span[j] = t;
             rolls.push(ball);
