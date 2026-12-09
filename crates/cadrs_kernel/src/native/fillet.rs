@@ -2779,6 +2779,14 @@ fn welds(b: &Body, efs: &mut [EdgeFillet], rim_verts: &[usize]) -> Result<Vec<We
             if ea.v.iter().any(|v| ec.v.contains(v)) {
                 continue;
             }
+            // Joined by a picked edge, they meet its strip at corners, not each other.
+            let joined = efs.iter().any(|f| {
+                let fv = b.edges[f.e].v;
+                ea.v.iter().any(|v| fv.contains(v)) && ec.v.iter().any(|v| fv.contains(v))
+            });
+            if joined {
+                continue;
+            }
             let Some(ka) = (0..2).find(|&k| c.faces.contains(&a.faces[k])) else {
                 continue;
             };
@@ -14219,8 +14227,20 @@ fn trim(
                     for k in 0..2 {
                         let x = &exits[k];
                         let q = x.ball.q[k].p;
+                        // A welded end's rail is the partner's too: their two fits of it leave
+                        // the face within the fit's error, at the vertex the first one made.
+                        let welded = p
+                            .welds
+                            .iter()
+                            .flat_map(|w| w.sides)
+                            .any(|s| s.i == i && s.end == Some(j) && s.k == k);
+                        let tol = if welded {
+                            tol::fit_cap_fitted(size)
+                        } else {
+                            vtol
+                        };
                         rv[j][k] = match x.ext {
-                            None => vertex_on_boundary(&mut nb, ef.faces[k], &q, vtol).ok_or_else(
+                            None => vertex_on_boundary(&mut nb, ef.faces[k], &q, tol).ok_or_else(
                                 || {
                                     failed(
                                         "end",

@@ -5309,3 +5309,34 @@ fn rims_rounded_over_the_rounds_ends() {
         faces.len()
     );
 }
+
+/// A plate's end face (face 21) whose rim runs round a sphere, a 2.8 mm arc on a cylinder and a
+/// longer one on another: the rounds of the sphere's rim and the longer arc's chain meet on the
+/// end face across the short arc, welded there, at one vertex where their shared rail leaves
+/// it; with the short arc picked too, its strip meets theirs at corners, unwelded.
+#[test]
+fn rim_rounds_either_side_of_a_short_arc() {
+    let mut k = NativeKernel::new();
+    let b = k.insert(bodyio::read(include_bytes!("data/rim_round_a_short_arc.body")).unwrap());
+    let all = [61, 56, 38, 2, 65, 63, 62, 55].map(EdgeId);
+    for (picks, r) in [
+        (&[EdgeId(2), EdgeId(62)][..], 1.0),
+        (&[EdgeId(2), EdgeId(62)], 2.0),
+        (&all, 1.25),
+        (&all, 3.0),
+    ] {
+        let out = k
+            .fillet(b, picks, r)
+            .unwrap_or_else(|e| panic!("{picks:?} r {r}: {e}"))
+            .bodies[0];
+        let issues = k.get(out).unwrap().check_with(topo::CheckLevel::Full);
+        assert!(issues.is_empty(), "{picks:?} r {r}: {issues:?}");
+        let small = k
+            .faces(out)
+            .unwrap()
+            .iter()
+            .filter(|f| f.area < 0.3)
+            .count();
+        assert_eq!(small, 0, "{picks:?} r {r}");
+    }
+}
