@@ -701,6 +701,110 @@ impl Net {
     }
 }
 
+/// A curve between two regions: the sides it crosses, in order (each by its two corners),
+/// the junctions it ends at (none: it closes on itself), and its two regions.
+pub(crate) struct Chain {
+    pub sides: Vec<(u32, u32)>,
+    pub ends: Option<[usize; 2]>,
+    pub regions: (u32, u32),
+}
+
+impl Net {
+    /// The curves between regions (`of`: each corner's region): the triangles of three
+    /// regions, which are the junctions, and the chains of sides between them.
+    pub(crate) fn chains(&self, of: &[Option<u32>]) -> (Vec<usize>, Vec<Chain>) {
+        use std::collections::HashMap;
+        let side = |a: u32, z: u32| (a.min(z), a.max(z));
+        let mixed = |a: u32, z: u32| of[a as usize] != of[z as usize];
+        // Each mixed side's triangles; each triangle's mixed sides.
+        let mut on: HashMap<(u32, u32), Vec<usize>> = HashMap::new();
+        let mut junctions: Vec<usize> = Vec::new();
+        let mut junction_of: HashMap<usize, usize> = HashMap::new();
+        for (ti, t) in self.tris.iter().enumerate() {
+            let m: Vec<(u32, u32)> = (0..3)
+                .filter(|&k| mixed(t[k], t[(k + 1) % 3]))
+                .map(|k| side(t[k], t[(k + 1) % 3]))
+                .collect();
+            for &e in &m {
+                on.entry(e).or_default().push(ti);
+            }
+            if m.len() == 3 {
+                junction_of.insert(ti, junctions.len());
+                junctions.push(ti);
+            }
+        }
+        let sides_of = |ti: usize| -> Vec<(u32, u32)> {
+            let t = &self.tris[ti];
+            (0..3)
+                .filter(|&k| mixed(t[k], t[(k + 1) % 3]))
+                .map(|k| side(t[k], t[(k + 1) % 3]))
+                .collect()
+        };
+        let regions = |e: (u32, u32)| {
+            let (a, z) = (
+                of[e.0 as usize].unwrap_or(u32::MAX),
+                of[e.1 as usize].unwrap_or(u32::MAX),
+            );
+            (a.min(z), a.max(z))
+        };
+        let mut seen: std::collections::HashSet<(u32, u32)> = Default::default();
+        let mut chains = Vec::new();
+        // From a side through the triangle `from`'s other: on to a junction or back to the start.
+        let walk =
+            |start: (u32, u32), first: usize, seen: &mut std::collections::HashSet<(u32, u32)>| {
+                let mut sides = vec![start];
+                let (mut e, mut ti) = (start, first);
+                loop {
+                    if let Some(&j) = junction_of.get(&ti) {
+                        return (sides, Some(j));
+                    }
+                    let Some(&next) = sides_of(ti).iter().find(|&&x| x != e) else {
+                        return (sides, None);
+                    };
+                    if next == start || !seen.insert(next) {
+                        return (sides, None);
+                    }
+                    sides.push(next);
+                    let Some(&tn) = on[&next].iter().find(|&&x| x != ti) else {
+                        return (sides, None);
+                    };
+                    (e, ti) = (next, tn);
+                }
+            };
+        // The chains from each junction's sides, then the closed ones.
+        for (j, &tj) in junctions.iter().enumerate() {
+            for e in sides_of(tj) {
+                if !seen.insert(e) {
+                    continue;
+                }
+                let Some(&tn) = on[&e].iter().find(|&&x| x != tj) else {
+                    continue;
+                };
+                let (sides, end) = walk(e, tn, &mut seen);
+                chains.push(Chain {
+                    regions: regions(e),
+                    sides,
+                    ends: end.map(|z| [j, z]),
+                });
+            }
+        }
+        let mut rest: Vec<(u32, u32)> = on.keys().copied().collect();
+        rest.sort_unstable();
+        for e in rest {
+            if !seen.insert(e) {
+                continue;
+            }
+            let (sides, _) = walk(e, on[&e][0], &mut seen);
+            chains.push(Chain {
+                regions: regions(e),
+                sides,
+                ends: None,
+            });
+        }
+        (junctions, chains)
+    }
+}
+
 /// How a meshed sweep's boundary divides by its makers.
 #[derive(Debug)]
 pub(crate) struct Survey {
@@ -715,6 +819,12 @@ pub(crate) struct Survey {
     pub small: usize,
     /// The sides between sheets left longer than asked.
     pub coarse: usize,
+    /// The triangles of three regions, the curves between regions, those of them that close
+    /// on themselves, and vertices less edges plus faces.
+    pub junctions: usize,
+    pub chains: usize,
+    pub closed: usize,
+    pub euler: i64,
 }
 
 /// The makers of the corners of the meshed sweep of `b` by `steps`, its sides between sheets
@@ -842,7 +952,15 @@ pub(crate) fn survey(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Option<
     for &k in &kinds {
         regions[k] += 1;
     }
+    let (junctions, chains) = net.chains(&of);
+    let closed = chains.iter().filter(|c| c.ends.is_none()).count();
     Some(Survey {
+        junctions: junctions.len(),
+        chains: chains.len(),
+        closed,
+        // (Vertices less edges plus faces, a closed chain an edge with a vertex of its own:
+        // 2 for one solid without a hole through it.)
+        euler: junctions.len() as i64 + closed as i64 - chains.len() as i64 + n as i64,
         corners: net.pts.len(),
         made: net.makers.iter().flatten().count(),
         worst,

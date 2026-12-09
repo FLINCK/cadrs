@@ -234,9 +234,12 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
      given a neighbour's sheet where one passes; and the time
      (`CADRS_SWEEP_FINE=<part of the step> CADRS_SWEEP_SURVEY=1 CADRS_SWEEP_DEBUG=1` prints
      the pairs left long and the small regions by what surrounds them).
-  3. *Curves.* A side between two regions gives a point of their curve (halving on between
-     the two corners' exact points); a triangle of two regions links two such points, one of
-     three is a junction; chains between junctions are the edges, each between two regions.
+  3. *Curves.* The combinatorics are done (`Net::chains`): a triangle of three regions is a
+     junction, the sides between two regions chain from junction to junction; the skew-turned
+     block gives 48 regions, 138 chains and 92 junctions, vertices less edges plus faces 2.
+     Open: each side's point of the curve itself (on both sheets: Newton on the two makers in
+     the plane across the side, halving where the sheets are tangent), and each junction's
+     point on its three.
   4. *Sheets.* A start's or end's face keeps the body's surface, placed. An edge's sweep is
      Place(t) · e(s), fitted over the region's (s, t) box. A contact's sheet is
      Place(t(u, v)) · S(u, v) with g(u, v, t) = 0 solved for t, fitted over the region's
