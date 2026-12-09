@@ -309,6 +309,42 @@ impl<'a> Env<'a> {
         self.maker_from(x, reach, &[])
     }
 
+    /// Whether a maker's sheet is the body's there: a face at an end within its bounds and
+    /// trailing at the start or leading at the end; a contact within its face and the motion,
+    /// touching from inside; an edge's sweep within the edge and the motion, one of its faces
+    /// leading and the other trailing.
+    pub(crate) fn valid(&self, m: &Maker) -> bool {
+        let within = |face: usize, uv: P2| {
+            super::uvdomain::FaceDomain::new(&self.b.faces[face].surf, &self.polys[face])
+                .contains(uv.x, uv.y, false)
+        };
+        match *m {
+            Maker::Start { face, uv } => within(face, uv) && self.lead(face, uv, 0.0) <= 0.0,
+            Maker::End { face, uv } => within(face, uv) && self.lead(face, uv, 1.0) >= 0.0,
+            Maker::Face { face, uv, t } => {
+                t > 0.0
+                    && t < 1.0
+                    && within(face, uv)
+                    && self.touches_from_inside(face, &self.point(m), uv, t)
+            }
+            Maker::Edge { edge, s, t } => {
+                let e = &self.b.edges[edge];
+                if s < e.t[0] || s > e.t[1] || !(0.0..=1.0).contains(&t) {
+                    return false;
+                }
+                let pe = e.curve.point(s);
+                let gs: Vec<f64> = self.edge_faces[edge]
+                    .iter()
+                    .map(|&fi| {
+                        let (u, v) = self.b.faces[fi].surf.project(&pe, None);
+                        self.lead(fi, P2::new(u, v), t)
+                    })
+                    .collect();
+                gs.len() == 2 && gs[0] * gs[1] <= 0.0
+            }
+        }
+    }
+
     /// [`Env::maker`], looking also where `seeds` (makers of points near x) say.
     pub(crate) fn maker_from(&self, x: &P3, reach: f64, seeds: &[Maker]) -> Option<(Maker, P3)> {
         let reach = reach + 2.0 * self.defl;
@@ -1701,12 +1737,29 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
             .map(|f| f.0)
     };
     let tiny = tol::REL_POINT * env.size;
-    // A chain's end: its junction's point, with the makers of its end side's two corners.
+    // Junctions within a tenth of a side of one another are one vertex: the first of them.
+    let mut same: Vec<usize> = Vec::with_capacity(corners.len());
+    for j in 0..corners.len() {
+        let near = |k: usize| (corners[k].0 - corners[j].0).norm() <= 0.1 * fine * h;
+        let first = (0..j)
+            .find(|&k| near(k) || near(same[k]))
+            .map_or(j, |k| same[k]);
+        same.push(first);
+    }
+    // A chain's end: its junction's vertex, with the makers of its end side's two corners
+    // there.
     let at_end = |j: usize, side: (u32, u32)| -> At {
         let c = &corners[j];
-        let pick = |i: u32| c.1.iter().find(|q| q.0 == i).map(|q| q.1).or(maker(i));
+        let x = corners[same[j]].0;
+        let pick = |i: u32| {
+            let m = c.1.iter().find(|q| q.0 == i).map(|q| q.1).or(maker(i))?;
+            if same[j] == j {
+                return Some(m);
+            }
+            Some(env.foot(&m, &x).map_or(m, |f| f.0))
+        };
         (
-            c.0,
+            x,
             [(0, pick(side.0)), (1, pick(side.1))]
                 .into_iter()
                 .filter_map(|(k, m)| Some((k, m?)))
@@ -1773,6 +1826,24 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
                     }
                 }
             }
+            // A point the curve would turn back at is not between its ends (two sheets cross
+            // on past the junction their curve ends at): dropped.
+            for _ in 0..out.len() {
+                let Some(k) = (1..out.len().saturating_sub(1))
+                    .find(|&k| (out[k].0 - out[k - 1].0).dot(&(out[k + 1].0 - out[k].0)) < 0.0)
+                else {
+                    break;
+                };
+                // (Of the two at the turn, the one farther from the chord of the others.)
+                let far =
+                    |k: usize| (out[k].0 - out[k - 1].0).norm() + (out[k + 1].0 - out[k].0).norm();
+                let drop = if k + 2 < out.len() && far(k + 1) > far(k) {
+                    k + 1
+                } else {
+                    k
+                };
+                out.remove(drop);
+            }
             // A stretch with no points halved, each new point sought from its start's makers.
             for _ in 0..6 {
                 let mut filled: Vec<At> = Vec::with_capacity(out.len());
@@ -1831,14 +1902,6 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
         params
     };
     let mut out = Body::default();
-    // Junctions at one point are one vertex: the first of them.
-    let same: Vec<usize> = (0..corners.len())
-        .map(|j| {
-            (0..j)
-                .find(|&k| (corners[k].0 - corners[j].0).norm() <= tiny)
-                .unwrap_or(j)
-        })
-        .collect();
     let mut verts: Vec<usize> = Vec::with_capacity(corners.len());
     for (j, c) in corners.iter().enumerate() {
         let v = if same[j] == j {
@@ -1851,7 +1914,14 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
     // Each chain's edge (none for one whose ends are at one point).
     let mut edges: Vec<Option<usize>> = Vec::with_capacity(chains.len());
     for (ci, (c, pts)) in chains.iter().zip(&chain_points).enumerate() {
-        if pts.len() < 2 || ends_only[ci] {
+        // (A chain out from a vertex and back within a few sides of it is no curve: about a
+        // junction of sheets two of which are tangent, which of the two bounds the sweep is
+        // within the tolerance either way, and the mesh's regions there are slivers.)
+        let lobe = c.ends.is_some_and(|e| same[e[0]] == same[e[1]])
+            && pts
+                .iter()
+                .all(|p| (p.0 - pts[0].0).norm() <= 4.0 * fine * h);
+        if pts.len() < 2 || ends_only[ci] || lobe {
             edges.push(None);
             continue;
         }
@@ -1910,9 +1980,13 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
             .map_or(corner, |k| of[k])
     };
     let fit = tol::REL_CONFUSION * env.size;
-    let faces: Vec<Result<Face, String>> = (0..n)
+    let faces: Vec<Result<Option<Face>, String>> = (0..n)
         .into_par_iter()
         .map(|r| {
+            // (A region with no curve about it is one of those slivers.)
+            if chains_of[r].iter().all(|&(ci, _)| edges[ci].is_none()) {
+                return Ok(None);
+            }
             let ms = &makers_of[r];
             let first = *ms.first().ok_or("a region without corners")?;
             let by_u = env.by_u(ms);
@@ -2079,6 +2153,19 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
                         .ok_or_else(|| format!("a curve of {first:?} has a point not on it"))?;
                     let pc =
                         NurbsCurve::interpolate(&uvs, &params, 3.min(uvs.len() - 1), None, None);
+                    if crate::native::env_flag!("CADRS_SWEEP_TRACE") {
+                        let mid = uvs[uvs.len() / 2];
+                        eprintln!(
+                            "    face of region {r} ({}) coedge {}: chain {ci} hand {hand} fwd {fwd}, {} points, regions {:?}, uv {:.4?} .. {:.4?} .. {:.4?}",
+                            match first { Maker::Start { face, .. } => format!("start {face}"), Maker::End { face, .. } => format!("end {face}"), Maker::Face { face, .. } => format!("face {face}"), Maker::Edge { edge, .. } => format!("edge {edge}") },
+                            coedges.len(),
+                            ps.len(),
+                            chains[ci].regions,
+                            (uvs[0].x, uvs[0].y),
+                            (mid.x, mid.y),
+                            (uvs[uvs.len() - 1].x, uvs[uvs.len() - 1].y)
+                        );
+                    }
                     coedges.push(Coedge {
                         edge: edges[ci].ok_or("a chain without an edge")?,
                         fwd,
@@ -2087,11 +2174,13 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
                 }
                 face.loops.push(coedges);
             }
-            Ok(face)
+            Ok(Some(face))
         })
         .collect();
     for f in faces {
-        out.faces.push(f?);
+        if let Some(f) = f? {
+            out.faces.push(f);
+        }
     }
     super::boolean::assemble_shells(&mut out).map_err(|e| e.to_string())?;
     out.fit_tolerances_searched(fine * h);
