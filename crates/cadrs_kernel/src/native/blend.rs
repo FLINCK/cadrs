@@ -547,6 +547,100 @@ fn finish(
     Ok((lp, c1, c2))
 }
 
+/// The loop a chamfer removes at a convex rim whose line, from `d[0]` along the first face, misses
+/// the second face's tangent (`d[1]` not positive, or infinite) and runs on to that face's ball
+/// (`centre`, `r`): the line to past the ball, and a box over the cap it cuts off. `on_axis` is
+/// the rim's radius, the loop's x being radial.
+fn open_chamfer_loop(
+    c: &Corner2,
+    d: [f64; 2],
+    centre: V2,
+    r: f64,
+    on_axis: f64,
+    src: Src,
+) -> Option<Vec<Piece>> {
+    if !(d[0] > 0.0) || d[1].is_nan() {
+        return None;
+    }
+    let c1 = c.u1 * d[0];
+    // Into the material, square to the first face.
+    let n1 = (c.u2 - c.u1 * c.u1.dot(&c.u2)).try_normalize(tol::DEGENERATE)?;
+    let v = if d[1].is_finite() {
+        (c.u2 * d[1] - c1).try_normalize(tol::DEGENERATE)?
+    } else {
+        c.u2
+    };
+    let v = if v.dot(&n1) < 0.0 { -v } else { v };
+    // Where the line leaves the ball.
+    let from = c1 - centre;
+    let (qb, qc) = (from.dot(&v), from.norm_squared() - r * r);
+    let disc = qb * qb - qc;
+    if disc <= 0.0 {
+        return None;
+    }
+    let s = -qb + disc.sqrt();
+    if s <= tol::point() {
+        return None;
+    }
+    // Square to the line, towards the edge.
+    let nq = V2::new(-v.y, v.x);
+    let nq = if nq.dot(&-c1) < 0.0 { -nq } else { nq };
+    let cap = (r + (centre - c1).dot(&nq)).max(-c1.dot(&nq));
+    let w = cap + TOOL_MARGIN + 0.1 * d[0];
+    // The box's back leans away from the first face, which leaves the line at `turn`.
+    let turn = v.dot(&-c.u1).clamp(-1.0, 1.0).acos();
+    let lean = (turn + PI) / 2.0;
+    if lean.sin() < 0.05 {
+        return None;
+    }
+    let back = c1 + (v * lean.cos() + nq * lean.sin()) * (w / lean.sin());
+    // Past the ball, short of the axis.
+    let rho = |p: V2| on_axis + p.x;
+    let mut ext = TOOL_MARGIN + 0.1 * s;
+    let (mut c2, mut c3) = (c1, c1);
+    for _ in 0..40 {
+        c2 = c1 + v * (s + ext);
+        c3 = c2 + nq * w;
+        if rho(c2) > 0.0 && rho(c3) > 0.0 {
+            break;
+        }
+        ext *= 0.5;
+    }
+    if [c1, c2, c3, back].iter().any(|p| rho(*p) <= 0.0) {
+        return None;
+    }
+    let pt = |q: V2| P3::new(q.x, q.y, 0.0);
+    let line = |a: V2, b: V2, src: Src| {
+        let d = b - a;
+        let l = d.norm();
+        Piece {
+            c: Curve::Line {
+                o: pt(a),
+                d: V3::new(d.x / l, d.y / l, 0.0),
+            },
+            t0: 0.0,
+            t1: l,
+            rev: false,
+            src,
+            more: vec![],
+        }
+    };
+    let side = Src::Curve {
+        region: u64::MAX,
+        curve: u64::MAX,
+    };
+    let mut lp = vec![
+        line(back, c1, side),
+        line(c1, c2, src),
+        line(c2, c3, side),
+        line(c3, back, side),
+    ];
+    if super::profile::loop_area(&lp) < 0.0 {
+        lp = super::profile::reverse_loop(&lp);
+    }
+    Some(lp)
+}
+
 /// Half the way from a concave edge into the material behind it, along the bisector of its
 /// faces, to where the body ends: a fill's tool reaching further comes out of a thin wall's back.
 fn room_behind(b: &Body, e: usize, s1: (usize, bool), s2: (usize, bool)) -> f64 {
@@ -692,13 +786,21 @@ pub fn edge_tool_range(
     let section = kind(phi);
     // (A chamfer by a distance and an angle: the angle and the faces' own leave a second
     // side to reach only where they come to less than a half turn.)
-    if let SectionKind::Chamfer { d1, d2 } = section
-        && !(d1 > 0.0 && d2 > 0.0 && d2.is_finite())
+    let too_wide = || KernelError::AngleTooWide {
+        op: "chamfer",
+        why: "The chamfer's angle is too wide for the angle its faces meet at".into(),
+    };
+    // The chamfer's line misses the second face's tangent: it may still reach a ball.
+    let open = match section {
+        SectionKind::Chamfer { d1, d2 } => !(d1 > 0.0 && d2 > 0.0 && d2.is_finite()),
+        _ => false,
+    };
+    if open
+        && !(convex
+            && matches!(ed.curve, Curve::Circle { .. })
+            && matches!(b.faces[s2.0].surf, Surface::Sphere { .. }))
     {
-        return Err(KernelError::AngleTooWide {
-            op: "chamfer",
-            why: "The chamfer's angle is too wide for the angle its faces meet at".into(),
-        });
+        return Err(too_wide());
     }
     let src = Src::Edge {
         body: input.0,
@@ -793,6 +895,14 @@ pub fn edge_tool_range(
             // solved on the exact surfaces, not on the faces' tangent lines at the edge.
             let curved = |s: &Surface| matches!(s, Surface::Sphere { .. } | Surface::Torus { .. });
             let lp = match section {
+                SectionKind::Chamfer { d1, d2 } if open => {
+                    let Surface::Sphere { f, r } = f2 else {
+                        return Err(too_wide());
+                    };
+                    let on_axis = (q - c).norm();
+                    open_chamfer_loop(&corner, [d1, d2], to2(&(f.o - q)), *r, on_axis, src)
+                        .ok_or_else(too_wide)?
+                }
                 // (A conic's, a curvature section's: between the same ball's contacts.)
                 SectionKind::Circle { r }
                 | SectionKind::Conic { r, .. }
@@ -2895,6 +3005,11 @@ fn fits(
         SectionKind::Chamfer { d1, d2 } => (d1, d2),
         SectionKind::Asymmetric { r1, r2 } => (r1 / (theta / 2.0).tan(), r2 / (theta / 2.0).tan()),
     };
+    // (A chamfer's line that misses the second face's tangent: the tool finds where it ends.)
+    if matches!(kind(phi), SectionKind::Chamfer { .. }) && a1 > 0.0 && !(a2 > 0.0 && a2.is_finite())
+    {
+        return Ok(());
+    }
     // The contact lines must reach the faces somewhere along the edge (a fillet running into a
     // hole beside the edge is the boolean's business, not a misfit).
     let narrow = narrow_wedge(theta);

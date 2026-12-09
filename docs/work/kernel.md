@@ -69,6 +69,60 @@ face", "needs flat side and middle faces").
 ### ☐ #628, #629: nothing is pushed and the issues are not answered
 - **Open:** push `claude/rolling-ball-surface` and reply on the issues when the owner says.
 
+## brep-bench (592 of 612 at `bd87ecb0`; `~/work/brep-bench`, `python3 harness/run.py --kernel cadrs`)
+
+### ☐ `integration/nist-ctc-02` is 3.9e-5 low in volume, 1.1e-4 high in area
+The runner's rebuild measures 47104967.906 mm³ and 2480886.579 mm² against the reference's
+47106816.176 and 2480623.935; the case allows 4e-6.
+
+- **Wanted:** the part as NIST's STEP has it, within 4e-6 in volume, area, centroid and inertia.
+- **Known:** the reference is NIST's `nist_ctc_02_asme1_ap242-e2.stp` (SHA-256 `99a0a207…`),
+  written by CATIA. cad-kernel, next.BREP and springrep pass it; cad-kernel's notes
+  (`kernels/cad-kernel/src/cases/integration/nist_ctc_02.rs`) say which blends it rolls and where
+  it is off. NIST's native models are in `target/corpus/nist/x` (not in git): the SolidWorks part
+  is another build of the shape (46322868 mm³), so only the CATIA part's history is the
+  reference's. The drawing gives no dimensions.
+- **Open:** where the 1848 mm³ lies; cadrs reads no CATPart.
+
+### ☐ A boolean with NIST CTC-02's solid as read from STEP fails or does not end
+The reference in common with a box failed for 25 of 48 boxes; the reference less cadrs's rebuild
+(two solids of 637 and 487 faces) had not ended after 580 s.
+
+- **Wanted:** both end, in seconds, with the pieces that differ.
+- **Known:** the file declares an uncertainty of 0.01 and some edges stand 0.0096 off their faces.
+  Scratch programs: `kernels/cadrs/examples/boxcmp.rs`, `stepdiff.rs` in the bench checkout.
+
+### ☐ NIST CTC-02 read from STEP measures 3.8e-6 high
+`import_step` then `mass_properties`: 47106994.945 mm³ against the harness's 47106816.176 (Open
+CASCADE reads 47106842.253).
+
+### ☐ A fillet has no mitred corner
+Where fills along two edges meet at a sharp corner the Fillet rolls round it as a torus; the
+part's fills meet in a mitre. NIST CTC-01, CTC-02 and CTC-05 carry the workaround for it (CTC-02's
+foot is six slabs in common, each wall's fill drawn in its section).
+
+- **Wanted:** a corner style on `FilletSpec`, as `ChamferCorners::Miter` is on a chamfer's: each
+  edge's round run on past the corner and cut by its neighbour's, the rounds rolling balls'
+  surfaces.
+- **Done when:** the three cases build their fills with one Fillet and lose the workaround.
+
+### ☐ `fillet/drafted-cross-inside-corners-run-into-its-rounds` is refused
+"the blend's section degenerates along the edge (after the local fillet: tangent fillets whose
+sections don't meet is not supported by this kernel)".
+
+### ☐ `fillet/pocket-floor-round-eased-through-tighter-corners` is refused
+"a fillet's rail doesn't split its face (then: variable fillets of curved edges is not supported
+by this kernel)".
+
+### ☐ Two probes of the parameterized cases are refused
+- `chamfer/sector-rim-distance-angle` at an angle of 7.2e-5°: "the blend left edge 2 as it was"
+  (the local chamfer: "the local fillet doesn't close: edge 0 used (0, 1) times").
+- `offset/blind-bored-block-grown` with a bore 2e-5 across: "the boolean left an open shell".
+
+### ☐ 15 cases are "built", not passed
+14 swept cases and `offset/elliptic-cylinder-shrunk-past-its-curvature`; `integration/benchy` is
+a likeness and keeps `swept/tumbling-benchy` locked.
+
 ## Results that are valid but not exact
 
 ### ☐ Eleven histories return a body that fails an identity

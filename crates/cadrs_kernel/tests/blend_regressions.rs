@@ -4857,3 +4857,91 @@ fn chain_tool_rail_stays_on_a_round_face() {
         assert!(off < tol::POINT, "{what}: the rail is {off:e} off the face");
     }
 }
+
+/// A spherical sector's rim chamfered by a distance down the cone and an angle past the one the
+/// cone and the ball meet at (a right angle): the chamfer's line misses the ball's tangent at
+/// the rim and ends on the ball itself (brep-bench's `chamfer/sector-rim-distance-angle`, its
+/// probes on and past square).
+#[test]
+fn chamfer_a_sectors_rim_at_an_angle_past_its_faces() {
+    use std::f64::consts::PI;
+    let (radius, alpha, distance) = (5.0f64, 60f64.to_radians(), 2.0f64);
+    for angle in [90f64, 90.00009, 93.0] {
+        let theta = angle.to_radians();
+        let mut k = NativeKernel::new();
+        let origin = nalgebra::Point3::origin();
+        let ball = k
+            .primitive(&Primitive::ball(origin, radius))
+            .unwrap()
+            .bodies[0];
+        let height = 1.6 * radius;
+        let cone = k
+            .primitive(&Primitive::cone(
+                origin,
+                nalgebra::Vector3::z(),
+                0.0,
+                height * alpha.tan(),
+                height,
+            ))
+            .unwrap()
+            .bodies[0];
+        let sector = k.boolean(BoolOp::Intersect, ball, &[cone]).unwrap().bodies[0];
+        let faces = k.faces(sector).unwrap();
+        let balls: Vec<FaceId> = faces
+            .iter()
+            .filter(|f| f.kind == SurfaceKind::Sphere)
+            .map(|f| f.id)
+            .collect();
+        let rim: Vec<EdgeId> = k
+            .edges(sector)
+            .unwrap()
+            .iter()
+            .filter(|e| {
+                e.faces
+                    .iter()
+                    .flatten()
+                    .filter(|f| balls.contains(f))
+                    .count()
+                    == 1
+            })
+            .map(|e| e.id)
+            .collect();
+        let mut opts = ChamferOpts::new(ChamferSpec::DistanceAngle {
+            distance,
+            angle: theta,
+        });
+        opts.first_on = faces
+            .iter()
+            .filter(|f| f.kind != SurfaceKind::Sphere)
+            .map(|f| f.id)
+            .collect();
+        let out = k
+            .chamfer_with(sector, &rim, &opts)
+            .unwrap_or_else(|e| panic!("{angle}: {e}"))
+            .bodies[0];
+        assert!(k.get(out).unwrap().check().is_empty(), "{angle}");
+        // The cone up to P, the chamfer's frustum from P to Q on the ball, the ball's cap above.
+        let b = radius - distance;
+        let (rho0, z0) = (b * alpha.sin(), b * alpha.cos());
+        let gamma = theta - (b * theta.sin() / radius).asin();
+        let s = radius * gamma.sin() / theta.sin();
+        let beta = alpha - gamma;
+        let rho1 = radius * beta.sin();
+        let h = 2.0 * radius * (beta / 2.0).sin().powi(2);
+        let volume = PI * rho0 * rho0 * z0 / 3.0
+            + PI * s * (alpha - theta).cos() * (rho0 * rho0 + rho0 * rho1 + rho1 * rho1) / 3.0
+            + PI * h * h * (3.0 * radius - h) / 3.0;
+        let area = PI * rho0 * b + PI * (rho0 + rho1) * s + 2.0 * PI * radius * h;
+        let m = k.mass_properties(out).unwrap();
+        assert!(
+            (m.volume - volume).abs() < 1e-9 * volume,
+            "{angle}: {} vs {volume}",
+            m.volume
+        );
+        assert!(
+            (m.surface_area - area).abs() < 1e-9 * area,
+            "{angle}: {} vs {area}",
+            m.surface_area
+        );
+    }
+}
