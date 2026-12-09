@@ -540,13 +540,16 @@ impl<'a> Env<'a> {
             return own.1;
         }
         let mut best = own.0.then_some(own.1);
+        let mut to_edge = f64::INFINITY;
         for c in self.b.faces[face].loops.iter().flatten() {
             let e = &self.b.edges[c.edge];
             if e.degenerate {
                 continue;
             }
             let s = e.curve.closest(&p, e.t[0], e.t[1]);
-            if (e.curve.point(s) - p).norm() > 8.0 * self.defl {
+            let apart = (e.curve.point(s) - p).norm();
+            to_edge = to_edge.min(apart);
+            if apart > 8.0 * self.defl {
                 continue;
             }
             for &other in self.edge_faces[c.edge].iter().filter(|&&f| f != face) {
@@ -556,7 +559,9 @@ impl<'a> Env<'a> {
                 }
             }
         }
-        best.unwrap_or(if own.1.abs() < d.abs() { own.1 } else { d })
+        // (A foot within none of them: the point is past an edge they turn away at, outside
+        // by its distance from the edge.)
+        best.unwrap_or(if to_edge.is_finite() { to_edge } else { d })
     }
 
     /// Whether the body covers w at some instant: w is inside the sweep, not on its boundary.
@@ -1232,6 +1237,25 @@ impl Net {
                 why[k] += 1;
                 if shown < 12 && k > 0 {
                     shown += 1;
+                    if let Some(c) = all.iter().min_by(|p, q| p.0.total_cmp(&q.0)) {
+                        let w = c.2;
+                        let dt = 1.0 / SAMPLES as f64;
+                        for (v, t) in env.dips(&w, 4.0 * env.defl) {
+                            let scan: Vec<String> = (-4..=4)
+                                .map(|i| {
+                                    let tt = (t + 0.5 * i as f64 * dt).clamp(0.0, 1.0);
+                                    let p = Env::seat(&env.motion.place(tt), &w);
+                                    let n = env.md.nearest(&p);
+                                    format!("{:.1e}/{:.1e}f{}", env.outside(tt, &w), n.0, n.1)
+                                })
+                                .collect();
+                            eprintln!(
+                                "    covered? {:?} at {:?}: dip {v:.2e}@{t:.5}: outside/mesh {scan:?}",
+                                c.1,
+                                w.coords.as_slice()
+                            );
+                        }
+                    }
                     eprintln!(
                         "    no maker at {:?}: dips {:?}; sheets {:?}",
                         x.coords.as_slice(),
