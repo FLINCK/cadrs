@@ -7,14 +7,16 @@
 //!   `design` arenas (the timeline container's features in order, their sketches, sketch
 //!   entities and parameters). It is cadmpeg's versioned exchange format, so cadmpeg's internal
 //!   types can change without this crate following.
-//! - **What it builds.** Planar sketches (lines, arcs, circles, points, cubic Béziers), datum
-//!   planes, extrudes and revolves; every other feature is listed in the [`Report`] as not
-//!   imported yet, with the kind cadmpeg gave it.
+//! - **What it builds.** Planar sketches (lines, arcs, circles, ellipses, points, cubic
+//!   Béziers), datum planes, extrudes, revolves and the holes that own their sketches
+//!   (CATIA's); every other feature is listed in the [`Report`] as not imported yet, with the
+//!   kind cadmpeg gave it.
 //! - **Checked against the saved body.** The file's geometry (cadmpeg's STEP) is imported into a
 //!   Part Studio of its own, and the history's result compared with it ([`Shape`]).
 //! - **Coordinates.** CADIR keeps the source's axes. SolidWorks, Fusion and Inventor model +Y
 //!   up, cadrs +Z up: their `(x, y, z)` is cadrs's `(x, −z, y)`, which puts their Front, Top
-//!   and Right planes on cadrs's (as the SolidWorks import does).
+//!   and Right planes on cadrs's (as the SolidWorks import does). CATIA and FreeCAD model +Z
+//!   up, as cadrs does.
 
 mod fcstd;
 
@@ -26,7 +28,8 @@ use cadrs_core::commands::{
     AddElement, AddFeature, AddSketch, EditSketch, NewElementKind, RenameFeature,
 };
 use cadrs_core::document::{
-    AxisRef, BooleanOp, Document, EndType, ExtrudeFeature, FeatureKind, RevolveFeature, RevolveType,
+    AxisRef, BooleanOp, Document, EndCondition, EndType, ExtrudeFeature, FeatureKind, Offset,
+    RevolveFeature, RevolveType,
 };
 use cadrs_core::ids::{ElementId, FeatureId};
 use cadrs_core::import::AddImport;
@@ -354,6 +357,11 @@ pub trait Native<'a> {
 /// Imports the file `bytes` (named `file_name`) with its design history, as CADIR types it.
 pub fn import(file_name: &str, bytes: &[u8]) -> Result<Imported, String> {
     import_with(file_name, bytes, |_| None)
+}
+
+/// The file's CADIR v11 document (JSON), as cadmpeg reads it.
+pub fn cadir(file_name: &str, bytes: &[u8]) -> Result<Vec<u8>, String> {
+    Ok(cadrs_cadmpeg::to_design(file_name, bytes)?.cadir)
 }
 
 /// [`import`], with `native` (made from the CADIR document) reading the format's own records.
@@ -822,6 +830,8 @@ impl Rigid {
 pub struct Drawn {
     pub feature: FeatureId,
     pub curves: HashMap<String, CurveId>,
+    /// Its cadrs plane faces against the file's (a default plane of cadrs's own).
+    pub mirrored: bool,
 }
 
 pub struct Builder<'a> {
@@ -1336,6 +1346,11 @@ impl<'a> Builder<'a> {
                 }
             };
             let kind = self.format.as_ref().and_then(|h| h.kind(f)).unwrap_or(kind);
+            // (CATIA's features come without their names: the record's number in its id)
+            let number = st(f, &["id"])
+                .filter(|id| name.is_empty() && id.starts_with("catia:"))
+                .and_then(|id| id.rsplit('-').next());
+            let name = number.map_or(name, |n| n.trim_start_matches('0').to_string());
             report.rows.push(Row {
                 name,
                 kind,
@@ -1368,6 +1383,7 @@ impl<'a> Builder<'a> {
             "datum" => self.datum(f, name, v),
             "extrude" => self.extrude(f, name, v),
             "revolve" => self.revolve(f, name, v),
+            "hole" => self.hole(f, name, v),
             "pattern" => self.pattern(f, name, v),
             "stored" => self.stored(f, name),
             "native" => Err(format!(
@@ -1583,6 +1599,51 @@ impl<'a> Builder<'a> {
                         }
                     }
                 }
+                Some("ellipse") => {
+                    let (Some(cu), Some(cv)) =
+                        (num(gv, &["center", "u"]), num(gv, &["center", "v"]))
+                    else {
+                        left += 1;
+                        continue;
+                    };
+                    let f = |a: &[Value], i: usize| a.get(i).and_then(|x| x.as_f64());
+                    let (major, radii) = (arr(gv, &["major"]), arr(gv, &["radii"]));
+                    let (Some(mx), Some(my), Some(r0), Some(r1)) =
+                        (f(major, 0), f(major, 1), f(radii, 0), f(radii, 1))
+                    else {
+                        left += 1;
+                        continue;
+                    };
+                    // (the point at parameter `t`: `r0 cos t` along `major`, `r1 sin t` a
+                    // quarter turn counter-clockwise from it)
+                    let at = |t: f64| {
+                        let (a, b) = (r0 * t.cos(), r1 * t.sin());
+                        to2(cu + a * mx - b * my, cv + a * my + b * mx)
+                    };
+                    let q = std::f64::consts::FRAC_PI_2;
+                    let (tip, minor) = if r0 >= r1 { (at(0.0), r1) } else { (at(q), r0) };
+                    let range = arr(gv, &["range"]);
+                    match (f(range, 0), f(range, 1)) {
+                        (Some(t0), Some(t1)) if (t1 - t0).abs() < std::f64::consts::TAU - 1e-9 => {
+                            let (p0, p1) = (at(t0), at(t1));
+                            let (start, end) = if mirrored { (p1, p0) } else { (p0, p1) };
+                            SketchOp::AddEllipseArc {
+                                center: to2(cu, cv),
+                                major: tip,
+                                minor: minor * k,
+                                start,
+                                end,
+                                construction,
+                            }
+                        }
+                        _ => SketchOp::AddEllipse {
+                            center: to2(cu, cv),
+                            major: tip,
+                            minor: minor * k,
+                            construction,
+                        },
+                    }
+                }
                 Some("point") => {
                     // (a curve's end is its curve's: only a point of its own is drawn)
                     if !arr(e, &["roles"]).is_empty() {
@@ -1592,6 +1653,13 @@ impl<'a> Builder<'a> {
                         left += 1;
                         continue;
                     };
+                    // (a second point where one is would be refused)
+                    if self
+                        .geometry(feature)
+                        .is_some_and(|g| g.points.values().any(|q| q.pos.distance(p) < 1e-9))
+                    {
+                        continue;
+                    }
                     SketchOp::AddPoint { pos: p }
                 }
                 Some("nurbs") => {
@@ -1654,7 +1722,14 @@ impl<'a> Builder<'a> {
                 Err(_) => left += 1,
             }
         }
-        self.drawn.insert(id.to_string(), Drawn { feature, curves });
+        self.drawn.insert(
+            id.to_string(),
+            Drawn {
+                feature,
+                curves,
+                mirrored,
+            },
+        );
         if let Some(owner) = st(sk, &["owner"]) {
             self.built.insert(owner.to_string(), feature);
         }
@@ -1768,7 +1843,7 @@ impl<'a> Builder<'a> {
 
     pub fn extrude(&mut self, f: &Value, name: &str, v: &Value) -> Result<Outcome, String> {
         let sketches = self.profile_sketches(v)?;
-        let span = s(v, &["span"]).ok_or("no span")?;
+        let span = s(v, &["span"]).ok_or("its limits are not read")?;
         let mut partial = None;
         let k = self.scale;
         let mut x = ExtrudeFeature {
@@ -1782,16 +1857,30 @@ impl<'a> Builder<'a> {
                 st(v, &["direction", "kind"]).unwrap_or("")
             ));
         }
-        if st(v, &["direction", "reversed"]).is_some()
+        // (cadrs extrudes along its own plane's normal)
+        x.flip = self
+            .drawn
+            .values()
+            .any(|d| d.mirrored && x.sketches.first() == Some(&d.feature));
+        let reversed = s(v, &["direction", "reversed"]);
+        if reversed.is_some_and(truth)
             || s(v, &["direction", "flip"]).and_then(|b| b.as_bool()) == Some(true)
         {
-            x.flip = true;
+            x.flip = !x.flip;
         }
         match st(span, &["kind"]) {
             Some("between") => {
-                if st(span, &["start", "kind"]) != Some("at_origin") {
-                    partial = Some("its start offset is not imported yet".into());
-                }
+                // (the material lies from `start` against the direction to `end` along it)
+                let start = s(span, &["start"]).ok_or("no start")?;
+                let back = match st(start, &["kind"]) {
+                    Some("at_origin") => Some(0.0),
+                    Some("amount") => Some(
+                        self.amount(s(start, &["value"]).ok_or("no start offset")?)
+                            .ok_or("its start offset is not read")?
+                            * k,
+                    ),
+                    _ => None,
+                };
                 let end = s(span, &["end"]).ok_or("no end")?;
                 match st(end, &["kind"]) {
                     Some("amount") => {
@@ -1799,12 +1888,42 @@ impl<'a> Builder<'a> {
                             .amount(s(end, &["value"]).ok_or("no depth")?)
                             .ok_or("its depth is not read")?
                             * k;
+                        let back = back.unwrap_or_else(|| {
+                            partial = Some("its start limit is not imported yet".into());
+                            0.0
+                        });
+                        let (mut lo, mut hi) = ((-back).min(d), (-back).max(d));
+                        if hi - lo < 1e-9 {
+                            return Err("its two limits are the same".into());
+                        }
+                        if hi <= 1e-9 {
+                            x.flip = !x.flip;
+                            (lo, hi) = (-hi, -lo);
+                        }
                         x.end = EndType::Blind;
-                        x.flip ^= d < 0.0;
-                        x.depth = d.abs();
-                        x.depth_expr = format!("{} mm", fmt_num(d.abs()));
+                        if lo > 1e-9 {
+                            x.start_offset = Some(Offset {
+                                value: lo,
+                                expr: format!("{} mm", fmt_num(lo)),
+                                flip: false,
+                            });
+                            hi -= lo;
+                        } else if lo < -1e-9 {
+                            x.second = Some(EndCondition {
+                                depth: -lo,
+                                depth_expr: format!("{} mm", fmt_num(-lo)),
+                                ..EndCondition::default()
+                            });
+                        }
+                        x.depth = hi;
+                        x.depth_expr = format!("{} mm", fmt_num(hi));
                     }
-                    Some("through_all") => x.end = EndType::ThroughAll,
+                    Some("through_all") => {
+                        if back != Some(0.0) {
+                            partial = Some("its start offset is not imported yet".into());
+                        }
+                        x.end = EndType::ThroughAll;
+                    }
                     Some(e) => return Err(format!("an end {e} is not imported yet")),
                     None => return Err("no end kind".into()),
                 }
@@ -1826,9 +1945,9 @@ impl<'a> Builder<'a> {
             None => return Err("no span kind".into()),
         }
         let id = self.add(f, name, "Extrude", FeatureKind::Extrude(x.clone()))?;
-        // A cut that removes nothing the way it points, or a boss that the saved direction
-        // doesn't say: the other way is tried when the first fails to rebuild.
-        if self.error(id).is_some() && !x.symmetric {
+        // A direction the file does not state is tried the other way when the first fails to
+        // rebuild.
+        if self.error(id).is_some() && !x.symmetric && reversed.is_none() {
             let mut y = x.clone();
             y.flip = !y.flip;
             self.set_kind(id, FeatureKind::Extrude(y));
@@ -1837,6 +1956,156 @@ impl<'a> Builder<'a> {
             }
         }
         Ok(self.outcome(id, partial))
+    }
+
+    /// A hole the file gives no position pick for, from the two sketches it owns (CATIA's): one
+    /// on the face it starts at, and its half section drawn from its start (`u` the depth along
+    /// its axis, `v` the radius).
+    pub fn hole(&mut self, f: &Value, name: &str, v: &Value) -> Result<Outcome, String> {
+        use cadrs_core::applied::HoleFeature;
+        use cadrs_core::hole::{HoleEnd, HoleSpec, HoleStart, HoleStyle, Length};
+        let fid = st(f, &["id"]).ok_or("no id")?;
+        let k = self.scale;
+        let frame_of = |b: &Self, sk: &Value| -> Option<Frame> {
+            let r = s(sk, &["plane", "resolved"])?;
+            Some(Frame {
+                origin: b.point(s(r, &["origin"])?)?,
+                x: b.dir(s(r, &["x_axis"])?)?,
+                y: b.dir(s(r, &["y_axis"])?)?,
+            })
+        };
+        let mut owned: Vec<(&str, &Value)> = self
+            .sketches
+            .iter()
+            .filter(|(_, sk)| st(sk, &["owner"]) == Some(fid))
+            .map(|(id, sk)| (*id, *sk))
+            .collect();
+        owned.sort_by_key(|(id, _)| *id);
+        let drawn = |b: &Self, id: &str| b.entities.get(id).is_some_and(|e| !e.is_empty());
+        let (Some(&(section_id, section)), Some(&(face_id, face))) = (
+            owned.iter().find(|(id, _)| drawn(self, id)),
+            owned.iter().find(|(id, _)| !drawn(self, id)),
+        ) else {
+            return Err(if owned.is_empty() {
+                "hole is not imported yet".into()
+            } else {
+                "where it is drilled is not read".into()
+            });
+        };
+        if owned.len() != 2 {
+            return Err("where it is drilled is not read".into());
+        }
+        let (section_frame, face_frame) = (
+            frame_of(self, section).ok_or("its section's plane is not resolved")?,
+            frame_of(self, face).ok_or("its face's plane is not resolved")?,
+        );
+        let (at, axis, n) = (section_frame.origin, section_frame.x, face_frame.normal());
+        if dot(axis, n) > -1.0 + 1e-9 || dot(sub(at, face_frame.origin), n).abs() > 1e-6 {
+            return Err("its section does not start on its face, along the face's normal".into());
+        }
+        // The section's corners, from the face down.
+        let mut lines: Vec<[[f64; 2]; 2]> = Vec::new();
+        for e in &self.entities[section_id] {
+            let g = s(e, &["definition", "value"]).unwrap_or(&Value::Null);
+            let p =
+                |end: &str| Some([num(g, &["value", end, "u"])?, num(g, &["value", end, "v"])?]);
+            match st(g, &["kind"]) {
+                Some("line") => lines.push([
+                    p("start").ok_or("its section is not read")?,
+                    p("end").ok_or("its section is not read")?,
+                ]),
+                Some("point") => {}
+                _ => return Err("its section is not of lines".into()),
+            }
+        }
+        let near = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-6;
+        let first = lines
+            .iter()
+            .flat_map(|l| l.iter())
+            .copied()
+            .find(|p| p[0].abs() < 1e-9 && p[1] > 0.0)
+            .ok_or("its section does not start at its face")?;
+        let mut path = vec![first];
+        while let Some(i) = lines
+            .iter()
+            .position(|l| l.iter().any(|p| near(*p, path[path.len() - 1])))
+        {
+            let l = lines.swap_remove(i);
+            let last = path[path.len() - 1];
+            path.push(if near(l[0], last) { l[1] } else { l[0] });
+        }
+        if !lines.is_empty() {
+            return Err("its section is not one run of lines".into());
+        }
+        // (the full diameter's wall, then the drill point: a cone, or flat)
+        let level = |a: [f64; 2], b: [f64; 2]| (a[1] - b[1]).abs() < 1e-9 && b[0] > a[0];
+        let step = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).abs() < 1e-9 && b[1] < a[1];
+        let mut spec = HoleSpec::new(String::new());
+        let (wall, tip) = match path.as_slice() {
+            [a, b, rest @ ..] if level(*a, *b) => match rest {
+                [c, d, rest @ ..] if step(*b, *c) && level(*c, *d) => {
+                    spec.style = HoleStyle::Counterbore;
+                    spec.cbore_diameter = Length::mm(2.0 * a[1] * k);
+                    spec.cbore_depth = Length::mm(b[0] * k);
+                    (*d, rest)
+                }
+                _ => (*b, rest),
+            },
+            _ => return Err("its section is not a hole's".into()),
+        };
+        let tip_angle = match tip {
+            [] => 180.0,
+            [t] if t[1].abs() < 1e-9 && (t[0] - wall[0]).abs() < 1e-9 => 180.0,
+            [t] if t[1].abs() < 1e-9 && t[0] > wall[0] => {
+                2.0 * (wall[1] / (t[0] - wall[0])).atan().to_degrees()
+            }
+            _ => return Err("its section is not a hole's".into()),
+        };
+        spec.diameter = Length::mm(2.0 * wall[1] * k);
+        spec.size = spec.diameter.expr.clone();
+        spec.depth = Length::mm(wall[0] * k);
+        spec.tip_angle = Length::deg(tip_angle);
+        spec.start = HoleStart::SketchPlane;
+        spec.end = HoleEnd::Blind;
+        if let Some(d) = s(v, &["shape", "diameter"]).and_then(|d| self.amount(d))
+            && (d * k - spec.diameter.value).abs() > 1e-6
+        {
+            return Err("its section is not of its diameter".into());
+        }
+        // Its point, on a sketch of its own on the face.
+        let label = if name.is_empty() { "Hole" } else { name };
+        self.sketch(face_id, &format!("{label} point"))?;
+        let sketch = self.drawn[face_id].feature;
+        let pf = self
+            .s
+            .doc
+            .element(self.el)
+            .and_then(|e| e.feature(sketch))
+            .and_then(|f| f.sketch())
+            .and_then(|sk| sk.plane)
+            .ok_or("its sketch has no plane")?
+            .frame();
+        let w = sub(at, pf.origin);
+        self.exec(&EditSketch {
+            element: self.el,
+            feature: sketch,
+            op: SketchOp::AddPoint {
+                pos: Vec2::new(dot(w, pf.u), dot(w, pf.v)),
+            },
+        })?;
+        let x = HoleFeature {
+            sketches: vec![sketch],
+            // (drilled against the sketch's normal: a plane of cadrs's own may face the other way)
+            flip: dot(pf.normal(), axis) > 0.0,
+            spec,
+            renamed: !name.is_empty(),
+            ..HoleFeature::default()
+        };
+        let id = self.add(f, name, "Hole", FeatureKind::Hole(x))?;
+        Ok(self.outcome(
+            id,
+            Some("placed by its own sketches (what it is drilled into, its limit and its thread are not read)".into()),
+        ))
     }
 
     /// A linear pattern of bodies: each direction (its resolved vector, as the default plane
@@ -2155,6 +2424,13 @@ impl<'a> Builder<'a> {
         }
         Ok(self.outcome(id, partial))
     }
+}
+
+/// A CADIR flag: a bare boolean, or a literal one.
+fn truth(v: &Value) -> bool {
+    v.as_bool()
+        .or_else(|| s(v, &["value"]).and_then(|b| b.as_bool()))
+        .unwrap_or(false)
 }
 
 fn s_or_null<'v>(v: &'v Value, k: &str) -> &'v Value {

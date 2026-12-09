@@ -115,6 +115,15 @@ NIST CTC-02's +x side pad before the local fillet took that edge.
 `import_step` then `mass_properties`: 47106994.945 mm³ against the harness's 47106816.176 (Open
 CASCADE reads 47106842.253).
 
+### ☐ NIST CTC-02's STEP as an Import feature measures 1.3e-4 low
+`cargo test -r -p cadrs_cadir --test nist -- --ignored --nocapture`: the twin imported into a
+Part Studio (`cadrs_core::import::AddImport`) has parts of 47100785.505 mm³ and 2481839.185 mm²
+(2026-12-09) against 47106816.176 and 2480623.935; `import_step` alone reads 3.8e-6 high (above).
+
+### ☐ `shell_opening_blends::a_chamfer_wider_than_the_rounds_fans` fails
+`cargo test -r -p cadrs_core --test core` at `5cd0a219`: "fillet 1, chamfer 2: Chamfer 1: … the
+chamfer's distance is larger than the edge's curve where it bends into a flat face".
+
 ### ☐ A fillet has no mitred corner
 Where fills along two edges meet at a sharp corner the Fillet rolls round it as a torus; the
 part's fills meet in a mitre. NIST CTC-01, CTC-02 and CTC-05 carry the workaround for it (CTC-02's
