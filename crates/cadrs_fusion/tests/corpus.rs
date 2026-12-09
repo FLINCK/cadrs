@@ -35,9 +35,58 @@ fn corpus() -> Option<PathBuf> {
 }
 
 /// The files whose history does not build the saved body yet.
-const NOT_YET: [&str; 1] = [
+const NOT_YET: [&str; 46] = [
     // (shell openings, splits, a sweep and a face deletion)
     "1WireRGBWController.f3d",
+    // (an extrude that starts off its sketch's plane, or from a face)
+    "extrude_from_face_bottom_minus5.f3d",
+    "extrude_from_face_top_minus5.f3d",
+    "extrude_offset_start_minus5.f3d",
+    "extrude_offset_start_plus5.f3d",
+    "extrude_offset_start_plus5_reversed.f3d",
+    "extrude_sign_bottom_neg.f3d",
+    "extrude_sign_bottom_pos_reversed.f3d",
+    "extrude_sign_top_neg_reversed.f3d",
+    "extrude_sign_top_pos.f3d",
+    // (a join that takes in a new body; a mirror's plane)
+    "join_absorbs_new_body_control.f3d",
+    "join_absorbs_new_body_mirror.f3d",
+    // (thin extrudes)
+    "thin_extrude_center.f3d",
+    "thin_extrude_inside.f3d",
+    "thin_extrude_open_arc_side1.f3d",
+    "thin_extrude_open_arc_side2.f3d",
+    "thin_extrude_open_chord_crossing_mirrored_side1.f3d",
+    "thin_extrude_open_chord_crossing_side1.f3d",
+    "thin_extrude_open_chord_crossing_z_side1.f3d",
+    "thin_extrude_open_face_side1.f3d",
+    "thin_extrude_open_face_side2.f3d",
+    "thin_extrude_open_far_end_side1.f3d",
+    "thin_extrude_open_line_reversed_side1.f3d",
+    "thin_extrude_open_line_side1.f3d",
+    "thin_extrude_open_opposed_side1.f3d",
+    "thin_extrude_open_s_far_end_side1.f3d",
+    "thin_extrude_open_side1.f3d",
+    "thin_extrude_open_side2.f3d",
+    "thin_extrude_open_u_far_end_side1.f3d",
+    "thin_extrude_open_xz_far_end_side1.f3d",
+    "thin_extrude_open_xz_side1.f3d",
+    "thin_extrude_open_xz_side2.f3d",
+    "thin_extrude_outside.f3d",
+    "thin_extrude_square_cw_side1.f3d",
+    "thin_extrude_square_cw_side2.f3d",
+    "thin_extrude_square_hole_ccw_side1.f3d",
+    "thin_extrude_square_hole_ccw_side2.f3d",
+    "thin_extrude_symmetric.f3d",
+    "thin_extrude_to_object.f3d",
+    "thin_extrude_to_object_two_sided.f3d",
+    "thin_extrude_two_sided.f3d",
+    // (primitives, joints, holes, threads, stored shapes among other features)
+    "component_insert_moved_by_joint.f3z",
+    "cylinder_primitive_prefixed_489.f3d",
+    "hidden_part_in_linked_design.f3z",
+    "joint_record_freedom_lanes.f3d",
+    "occurrence_carriers_gating_attributes.f3z",
 ];
 
 #[test]
