@@ -788,6 +788,88 @@ impl Env<'_> {
         None
     }
 
+    /// The instant at which a face's point at (u, v) is in contact, sought from `t`: where it
+    /// moves along the face (g = 0).
+    pub(crate) fn contact_instant(&self, face: usize, uv: P2, mut t: f64) -> Option<f64> {
+        let p = self.b.faces[face].surf.eval(uv.x, uv.y);
+        let h = tol::DIFF_STEP;
+        for _ in 0..40 {
+            let speed = self.speed(t, &p).norm().max(tol::TINY);
+            let g = self.lead(face, uv, t);
+            if g.abs() <= tol::REL * speed {
+                return Some(t);
+            }
+            let dg = (self.lead(face, uv, t + h) - g) / h;
+            let step = -g / dg;
+            if !step.is_finite() {
+                return None;
+            }
+            t += step.clamp(-0.05, 0.05);
+        }
+        None
+    }
+
+    /// A region's sheet as a surface over the box of its makers' parameters, within `fit`: an
+    /// edge's sweep over (s, t), a contact's sheet over its face's (u, v) (each point at the
+    /// instant its contact passes, sought from the nearest maker's); None for a face at an
+    /// end (the body's own surface, placed) and where the sheet won't fit (a point of the box
+    /// with no contact).
+    pub(crate) fn sheet(&self, makers: &[Maker], fit: f64) -> Option<super::nurbs::NurbsSurface> {
+        let mut lo = P2::new(f64::INFINITY, f64::INFINITY);
+        let mut hi = P2::new(f64::NEG_INFINITY, f64::NEG_INFINITY);
+        let at = |m: &Maker| match *m {
+            Maker::Edge { s, t, .. } => Some(P2::new(s, t)),
+            Maker::Face { uv, .. } => Some(uv),
+            _ => None,
+        };
+        for q in makers.iter().filter_map(at) {
+            lo = lo.inf(&q);
+            hi = hi.sup(&q);
+        }
+        if !(lo.x < hi.x && lo.y < hi.y) {
+            return None;
+        }
+        let failed = std::sync::atomic::AtomicBool::new(false);
+        let surface = match *makers.first()? {
+            Maker::Edge { edge, .. } => {
+                let e = &self.b.edges[edge];
+                let point = |s: f64, t: f64| {
+                    let pl = self.motion.place(t);
+                    P3::from(pl.0 * e.curve.point(s).coords + pl.1)
+                };
+                super::sweep_pipe::fit_patch(&point, ((lo.x, hi.x), (lo.y, hi.y)), (8, 8), fit)
+            }
+            Maker::Face { face, .. } => {
+                let surf = &self.b.faces[face].surf;
+                let seeds: Vec<(P2, f64)> = makers
+                    .iter()
+                    .filter_map(|m| match *m {
+                        Maker::Face { uv, t, .. } => Some((uv, t)),
+                        _ => None,
+                    })
+                    .collect();
+                let span = hi - lo;
+                let point = |u: f64, v: f64| {
+                    let uv = P2::new(u, v);
+                    let near = |q: &P2| ((q.x - u) / span.x).hypot((q.y - v) / span.y);
+                    let t0 = seeds
+                        .iter()
+                        .min_by(|p, q| near(&p.0).total_cmp(&near(&q.0)))
+                        .map_or(0.5, |s| s.1);
+                    let Some(t) = self.contact_instant(face, uv, t0) else {
+                        failed.store(true, std::sync::atomic::Ordering::Relaxed);
+                        return P3::origin();
+                    };
+                    let pl = self.motion.place(t);
+                    P3::from(pl.0 * surf.eval(u, v).coords + pl.1)
+                };
+                super::sweep_pipe::fit_patch(&point, ((lo.x, hi.x), (lo.y, hi.y)), (8, 8), fit)
+            }
+            _ => None,
+        };
+        surface.filter(|_| !failed.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
     /// A maker's point in the world.
     pub(crate) fn point(&self, m: &Maker) -> P3 {
         let (p, t) = match *m {
@@ -1249,6 +1331,42 @@ pub(crate) fn survey(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Option<
     let (junctions, chains) = net.chains(&of);
     if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
         use rayon::prelude::*;
+        let t0 = web_time::Instant::now();
+        let mut by_region: Vec<Vec<Maker>> = vec![Vec::new(); n];
+        for (i, r) in of.iter().enumerate() {
+            if let (Some(r), Some(m)) = (r, net.makers[i]) {
+                by_region[*r as usize].push(m);
+            }
+        }
+        let fitted: Vec<(u8, usize, bool, usize)> = by_region
+            .par_iter()
+            .filter(|ms| matches!(ms.first(), Some(Maker::Face { .. } | Maker::Edge { .. })))
+            .map(|ms| {
+                let s = env.sheet(ms, tol::REL_CONFUSION * env.size);
+                (
+                    matches!(ms[0], Maker::Edge { .. }) as u8,
+                    ms.len(),
+                    s.is_some(),
+                    s.map_or(0, |s| s.cps.len()),
+                )
+            })
+            .collect();
+        for kind in [0u8, 1] {
+            let of_kind: Vec<_> = fitted.iter().filter(|f| f.0 == kind).collect();
+            eprintln!(
+                "  sheets of {}: {} of {} fitted ({} poles in all); not fitted, by corners: {:?}",
+                if kind == 0 { "contacts" } else { "edges" },
+                of_kind.iter().filter(|f| f.2).count(),
+                of_kind.len(),
+                of_kind.iter().map(|f| f.3).sum::<usize>(),
+                of_kind
+                    .iter()
+                    .filter(|f| !f.2)
+                    .map(|f| f.1)
+                    .collect::<Vec<_>>()
+            );
+        }
+        eprintln!("  sheets in {:.1} s", t0.elapsed().as_secs_f64());
         let sides: Vec<(u32, u32)> = chains
             .iter()
             .flat_map(|c| c.sides.iter().copied())
