@@ -2029,6 +2029,37 @@ mod tests {
     use super::*;
     use crate::{Axis, Kernel, RigidStep};
 
+    /// A block turned about a skew axis: the body made of its makers' regions is sound, and
+    /// fills what the sweep by faces does.
+    #[test]
+    #[ignore = "slow"]
+    fn a_skew_turned_block_by_makers() {
+        let mut k = super::super::kernel::NativeKernel::default();
+        let id = k
+            .primitive(&crate::Primitive::Box {
+                min: P3::origin(),
+                max: P3::new(10.0, 6.0, 4.0),
+            })
+            .unwrap()
+            .bodies[0];
+        let b = k.get(id).unwrap().clone();
+        let axis = Axis::new(P3::new(3.0, -8.0, 1.0), V3::new(0.3, 0.2, 1.0));
+        let steps = [RigidStep::turn(axis, 0.0, 1.2)];
+        let by_faces = k
+            .sweep_solid(id, &crate::SolidMotion::rigid(steps.to_vec()))
+            .unwrap()
+            .bodies[0];
+        let exact = super::super::mass::body_volume(k.get(by_faces).unwrap());
+        let solid = swept_body(&b, &steps, 0.25).unwrap();
+        assert_eq!(solid.check(), Vec::<String>::new());
+        assert_eq!(solid.faces.len(), 17);
+        let volume = super::super::mass::body_volume(&solid);
+        assert!(
+            (volume - exact).abs() < tol::REL_POINT * exact,
+            "{volume} for {exact}"
+        );
+    }
+
     /// A block turned a radian about an upright axis beside it: its near side's contact is the
     /// line over the axis, its far upright edge sweeps, and its ends' faces close it.
     #[test]

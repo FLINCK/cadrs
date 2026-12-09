@@ -262,7 +262,10 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
      sweep is meshed and prints its check). Junctions are vertices (the point of their three
      sheets' tangent planes, else the triangle's middle), chains edges (a cubic through their
      points, with a p-curve on each side from the makers' own parameters), regions faces,
-     each curve turned by the mesh's winding; shells assembled, tolerances fitted. The
+     each curve turned by the mesh's winding; shells assembled, tolerances fitted. A block
+     turned 1.2 rad about one skew axis comes out sound: 17 faces, nothing in its check,
+     841.126801 mm³ for the sweep by faces' 841.126844 (5e-8 of it), in 4.6 s (test
+     `a_skew_turned_block_by_makers`). Turned about two skew axes it does not yet. The
      skew-turned block: 34 faces in closed shells, 850.2645 mm³ (the meshed sweep: 849.4001)
      in 7.2 s, and 17 problems in its check, all p-curves off their edges (0.1 to 1.6 mm on
      edges 55, 57 and 24; the rest 5e-6 to 9e-5). Every point of a chain is on both its
