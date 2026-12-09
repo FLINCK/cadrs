@@ -1698,9 +1698,17 @@ pub(crate) fn replace_surfaces_checked(
         let quarter = ed.point(ed.t[0] + (ed.t[1] - ed.t[0]) * 0.25);
         // The way the old edge left its start (its direction survives the move better than
         // any of its points).
+        // (A closed edge that stayed may have its start slid round it with a seam: the way it
+        // ran there.)
+        let from = Some(ed.curve.closest(&p0, ed.t[0], ed.t[1]))
+            .filter(|&t| {
+                ed.v[0] == ed.v[1]
+                    && (ed.point(t) - p0).norm() < tol::REL * (1.0 + p0.coords.norm())
+            })
+            .unwrap_or(ed.t[0]);
         let dir0 = ed
             .curve
-            .tangent(ed.t[0])
+            .tangent(from)
             .try_normalize(tol::DEGENERATE)
             .unwrap_or_else(V3::zeros);
         let (curve, (t0, t1)) = match closed_arc(&curve, &p0, &p1, ed.v[0] == ed.v[1], &dir0) {
@@ -3291,7 +3299,7 @@ pub fn replace_faces(
         let fi = r.face.0 as usize;
         let middle = |body: &Body| {
             // (A point well inside the face is all the normal is wanted at: a coarse mesh.)
-            super::tess::face_centroids_within(&super::kernel::subset(body, &[fi], false), 0.05)
+            super::tess::face_middles_within(&super::kernel::subset(body, &[fi], false), 0.05)
                 .first()
                 .copied()
         };
@@ -3423,7 +3431,7 @@ pub fn move_faces(
         let fi = f.0 as usize;
         let middle = |body: &Body| {
             // (A point well inside the face is all the normal is wanted at: a coarse mesh.)
-            super::tess::face_centroids_within(&super::kernel::subset(body, &[fi], false), 0.05)
+            super::tess::face_middles_within(&super::kernel::subset(body, &[fi], false), 0.05)
                 .first()
                 .copied()
         };

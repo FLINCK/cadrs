@@ -2852,6 +2852,16 @@ pub fn check_triangles(tris: impl IntoIterator<Item = [P3; 3]>) -> MeshCheck {
 /// the surfaces (exact integration of spline faces costs seconds each): a coarse one where only
 /// a point well inside each face is wanted.
 pub fn face_centroids_within(body: &Body, rel: f64) -> Vec<P3> {
+    face_points_within(body, rel, false)
+}
+
+/// A point within `rel` of the body's size of each face, on it: the middle of the largest
+/// triangle of such a tessellation (a face closed round an axis has its centroid on the axis).
+pub fn face_middles_within(body: &Body, rel: f64) -> Vec<P3> {
+    face_points_within(body, rel, true)
+}
+
+fn face_points_within(body: &Body, rel: f64, largest: bool) -> Vec<P3> {
     // The faces' boxes (surface-aware: a torus's vertices alone can be one point).
     let mut bb = body.bbox();
     for fi in 0..body.faces.len() {
@@ -2871,8 +2881,13 @@ pub fn face_centroids_within(body: &Body, rel: f64) -> Vec<P3> {
             for t in &m.indices {
                 let [p, q, r] = t.map(|i| m.positions[i as usize].coords);
                 let ta = (q - p).cross(&(r - p)).norm() / 2.0;
-                a += ta;
-                c += (p + q + r) * (ta / 3.0);
+                if !largest {
+                    a += ta;
+                    c += (p + q + r) * (ta / 3.0);
+                } else if ta > a {
+                    a = ta;
+                    c = (p + q + r) * (ta / 3.0);
+                }
             }
             if a > 0.0 {
                 return P3::from(c / a);

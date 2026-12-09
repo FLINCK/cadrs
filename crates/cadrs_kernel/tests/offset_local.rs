@@ -2352,3 +2352,62 @@ fn outward_shell_of_a_circle_to_rectangle_loft() {
         assert!((1.0..1.1).contains(&share), "{thickness}: {share}");
     }
 }
+
+/// A sleeve's bore replaced by the same cylinder as a rational spline turning the other way
+/// round (brep-bench's `nurbs/drum-in-a-nurbs-sleeve`).
+#[test]
+fn replace_a_bore_with_a_spline_turning_the_other_way() {
+    use cadrs_kernel::native::nurbs::NurbsSurface;
+    let mut k = NativeKernel::new();
+    let b = prism(
+        &mut k,
+        circle((0.0, 0.0), 7.0),
+        vec![circle((0.0, 0.0), 5.0)],
+        6.0,
+    );
+    let h = 2f64.sqrt() / 2.0;
+    let around = [
+        (0.0, 5.0),
+        (-5.0, 5.0),
+        (-5.0, 0.0),
+        (-5.0, -5.0),
+        (0.0, -5.0),
+        (5.0, -5.0),
+        (5.0, 0.0),
+        (5.0, 5.0),
+        (0.0, 5.0),
+    ];
+    for turn in [1.0, -1.0] {
+        let points: Vec<Vec<[f64; 3]>> = around
+            .iter()
+            .map(|&(x, y)| vec![[turn * x, y, 0.0], [turn * x, y, 6.0]])
+            .collect();
+        let weights: Vec<Vec<f64>> = (0..9)
+            .map(|i| vec![if i % 2 == 0 { 1.0 } else { h }; 2])
+            .collect();
+        let bore: Surface = NurbsSurface::from_points(
+            2,
+            1,
+            vec![
+                0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0,
+            ],
+            vec![0.0, 0.0, 1.0, 1.0],
+            &points,
+            Some(&weights),
+        )
+        .unwrap()
+        .into();
+        let face = k.face_at(b, Point3::new(5.0, 0.0, 3.0)).unwrap();
+        let out = one(k
+            .replace_faces(
+                b,
+                &[FaceReplacement {
+                    face,
+                    surface: bore,
+                    domain: Some(((0.0, 1.0), (0.0, 1.0))),
+                }],
+            )
+            .unwrap());
+        close(volume(&k, out), PI * 24.0 * 6.0, 1e-9);
+    }
+}
