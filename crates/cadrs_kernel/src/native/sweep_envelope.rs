@@ -494,6 +494,76 @@ impl<'a> Env<'a> {
 }
 
 impl Env<'_> {
+    /// The point of a maker's sheet nearest x, from the maker's own parameters (whether the
+    /// sheet bounds the sweep there is not asked).
+    pub(crate) fn foot(&self, m: &Maker, x: &P3) -> Option<(Maker, P3)> {
+        match *m {
+            Maker::Start { face, uv } | Maker::End { face, uv } => {
+                let t = if matches!(m, Maker::Start { .. }) {
+                    0.0
+                } else {
+                    1.0
+                };
+                let pl = self.motion.place(t);
+                let surf = &self.b.faces[face].surf;
+                let (u, v) = surf.project(&Self::seat(&pl, x), Some((uv.x, uv.y)));
+                let w = P3::from(pl.0 * surf.eval(u, v).coords + pl.1);
+                let uv = P2::new(u, v);
+                Some(if t == 0.0 {
+                    (Maker::Start { face, uv }, w)
+                } else {
+                    (Maker::End { face, uv }, w)
+                })
+            }
+            Maker::Face { face, uv, t } => {
+                let (q, w) = self.on_sheet(face, x, [uv.x, uv.y, t])?;
+                Some((
+                    Maker::Face {
+                        face,
+                        uv: P2::new(q[0], q[1]),
+                        t: q[2],
+                    },
+                    w,
+                ))
+            }
+            Maker::Edge { edge, s, t } => {
+                let (q, w) = self.on_edge_sweep(edge, x, [s, t])?;
+                Some((
+                    Maker::Edge {
+                        edge,
+                        s: q[0],
+                        t: q[1],
+                    },
+                    w,
+                ))
+            }
+        }
+    }
+
+    /// The point where two makers' sheets cross nearest x, with each's maker there: None where
+    /// they are tangent (their normals within a millionth of a radian) or nothing is found.
+    pub(crate) fn crossing(&self, a: &Maker, z: &Maker, x: &P3) -> Option<(Maker, Maker, P3)> {
+        let (mut a, mut z, mut x) = (*a, *z, *x);
+        for _ in 0..40 {
+            let (ma, wa) = self.foot(&a, &x)?;
+            let (mz, wz) = self.foot(&z, &x)?;
+            (a, z) = (ma, mz);
+            if (wa - wz).norm() <= tol::REL_FINE * self.size {
+                return Some((a, z, nalgebra::center(&wa, &wz)));
+            }
+            let (na, nz) = (self.normal(&a), self.normal(&z));
+            let c = na.dot(&nz);
+            let det = 1.0 - c * c;
+            if det < tol::ANGULAR_POINT * tol::ANGULAR_POINT {
+                return None;
+            }
+            // (The point of both tangent planes nearest x.)
+            let (ra, rz) = ((wa - x).dot(&na), (wz - x).dot(&nz));
+            x += na * ((ra - c * rz) / det) + nz * ((rz - c * ra) / det);
+        }
+        None
+    }
+
     /// A maker's point in the world.
     pub(crate) fn point(&self, m: &Maker) -> P3 {
         let (p, t) = match *m {
@@ -953,6 +1023,29 @@ pub(crate) fn survey(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Option<
         regions[k] += 1;
     }
     let (junctions, chains) = net.chains(&of);
+    if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+        use rayon::prelude::*;
+        let sides: Vec<(u32, u32)> = chains
+            .iter()
+            .flat_map(|c| c.sides.iter().copied())
+            .collect();
+        let found: Vec<Option<f64>> = sides
+            .par_iter()
+            .map(|&(a, z)| {
+                let (a, z) = (a as usize, z as usize);
+                let mid = nalgebra::center(&net.pts[a], &net.pts[z]);
+                let (_, _, x) = env.crossing(&net.makers[a]?, &net.makers[z]?, &mid)?;
+                Some((x - mid).norm() / (net.pts[a] - net.pts[z]).norm().max(tol::TINY))
+            })
+            .collect();
+        let far = found.iter().flatten().filter(|d| **d > 2.0).count();
+        eprintln!(
+            "  crossings: {} of {} sides found, {} of them farther than twice the side's length",
+            found.iter().flatten().count(),
+            sides.len(),
+            far
+        );
+    }
     let closed = chains.iter().filter(|c| c.ends.is_none()).count();
     Some(Survey {
         junctions: junctions.len(),

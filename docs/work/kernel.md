@@ -237,9 +237,13 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
   3. *Curves.* The combinatorics are done (`Net::chains`): a triangle of three regions is a
      junction, the sides between two regions chain from junction to junction; the skew-turned
      block gives 48 regions, 138 chains and 92 junctions, vertices less edges plus faces 2.
-     Open: each side's point of the curve itself (on both sheets: Newton on the two makers in
-     the plane across the side, halving where the sheets are tangent), and each junction's
-     point on its three.
+     `Env::crossing` moves a side's middle onto both its sheets (each sheet's nearest point,
+     then the point of both tangent planes, again until the two meet): of the block's 27130
+     sides between regions at a quarter of the step, 26536 converge and 8 of those land
+     farther off than twice the side. Open: the 594 others (sheets tangent along the curve: a
+     contact's sheet and the sweep of the edge it runs off, a sheet and the face at an end,
+     where the curve is the one sheet's own border), each junction's point on its three
+     sheets, and the points put in order as the edge's curve.
   4. *Sheets.* A start's or end's face keeps the body's surface, placed. An edge's sweep is
      Place(t) · e(s), fitted over the region's (s, t) box. A contact's sheet is
      Place(t(u, v)) · S(u, v) with g(u, v, t) = 0 solved for t, fitted over the region's
