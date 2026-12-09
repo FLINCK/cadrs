@@ -1,4 +1,4 @@
-# Terse comments
+# Terse comments, terse replies
 
 A comment carries **one fact the reader cannot get from the code, in one sentence.** This holds for
 every comment written or changed, in any language, config and build files included.
@@ -42,4 +42,14 @@ colon in place of a full stop keeps every word it was hiding.
 A sweep of existing comments changes comment lines only; the `terse-comments` skill
 (`.claude/skills/terse-comments/SKILL.md`) has the check that proves it.
 
-From https://github.com/fixed-width/skills (Apache-2.0).
+## Replies
+
+The same rule for what Claude writes to the person: say what they need to act on, once.
+
+- The answer or the outcome first, in a sentence or two; a one-line question gets a one-line reply.
+- Numbers, not adjectives.
+- A status is what changed, what was checked, what is open: a few lines.
+- Leave out the steps taken, what they already know, what an earlier reply said, and closing offers.
+- Detail (a table, a list of cases, the reasoning) only when asked for or when a decision hangs on it.
+
+The comment rules are from https://github.com/fixed-width/skills (Apache-2.0).
