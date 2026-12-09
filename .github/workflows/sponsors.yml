@@ -1,15 +1,17 @@
 name: Sponsors
 
 # Lists rvdende's GitHub Sponsors in README.md, between the two <!-- sponsors --> markers, and
-# commits the change to main. Needs a SPONSORS_TOKEN repository secret: a classic personal access
-# token from the sponsored account with the read:user and read:org scopes.
+# commits the change to main. Needs two repository secrets: SPONSORS_TOKEN, a classic personal
+# access token from the sponsored account with the read:user and read:org scopes, and
+# SPONSORS_DEPLOY_KEY, the private half of a deploy key with write access (main's ruleset lets
+# deploy keys push past the merge queue, which the workflow's own token can't).
 on:
   schedule:
     - cron: '30 15 * * *'
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: sponsors
@@ -22,17 +24,19 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+        with:
+          ssh-key: ${{ secrets.SPONSORS_DEPLOY_KEY }}
 
       - uses: JamesIves/github-sponsors-readme-action@v1
         with:
           token: ${{ secrets.SPONSORS_TOKEN }}
           file: README.md
 
-      # Pushed with the workflow's own token, so the commit doesn't start CI.
+      # A deploy key's push starts workflows, so the message asks for none.
       - name: Commit the README
         run: |
           git diff --quiet README.md && exit 0
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git commit -m 'README: update sponsors' README.md
+          git commit -m 'README: update sponsors [skip ci]' README.md
           git push

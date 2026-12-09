@@ -155,16 +155,31 @@ fn surface_with(n: &NurbsSurface, poles: bool) -> Option<Surface> {
     let mut pts = Vec::new();
     for i in 0..=m {
         for j in 0..=m {
-            let p = n.point(
-                u0 + (u1 - u0) * i as f64 / m as f64,
-                v0 + (v1 - v0) * j as f64 / m as f64,
-            );
+            let (s, t) = (i as f64 / m as f64, j as f64 / m as f64);
+            let p = n.point(u0 + (u1 - u0) * s, v0 + (v1 - v0) * t);
             bb.add(&p);
-            pts.push(p);
+            pts.push((p, s, t));
         }
     }
     let tol = bb.diagonal() * REL * 10.0;
-    pts.iter().all(|p| cand.distance(p) < tol).then_some(cand)
+    // An extrusion's samples are its curve's points moved along: no nearest-point search on
+    // the curve for each (a spline's is 129 points and Newton's steps, a file of extruded
+    // splines a tenth of its reading).
+    if let Surface::Extrusion { c, d } = &cand {
+        let along_u = pts
+            .iter()
+            .all(|(p, s, t)| (c.point(u0 + (u1 - u0) * s) + d * *t - p).norm() < tol);
+        let along_v = || {
+            pts.iter()
+                .all(|(p, s, t)| (c.point(v0 + (v1 - v0) * t) + d * *s - p).norm() < tol)
+        };
+        if along_u || along_v() {
+            return Some(cand);
+        }
+    }
+    pts.iter()
+        .all(|(p, ..)| cand.distance(p) < tol)
+        .then_some(cand)
 }
 
 /// A torus: the iso lines one way are circles about one axis (their normals along it, their

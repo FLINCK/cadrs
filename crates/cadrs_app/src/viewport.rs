@@ -1303,8 +1303,15 @@ fn track_viewport_rect(
     }
 }
 
+#[allow(clippy::type_complexity)]
 fn track_dialog_inset(
-    q: Query<(&ComputedNode, &UiGlobalTransform), With<cadrs_ui::FeatureDialogState>>,
+    q: Query<
+        (&ComputedNode, &UiGlobalTransform),
+        (
+            With<cadrs_ui::FeatureDialogState>,
+            Without<crate::variables_ui::UnderField>,
+        ),
+    >,
     rect: Res<ViewportRect>,
     session: Option<Res<crate::sketch::SketchSession>>,
     mut inset: ResMut<DialogInset>,
@@ -1894,6 +1901,17 @@ pub fn pick_filter(
         });
     }
     match sketch {
+        // The plane field's mate connector button (#616): a connector, explicit or implicit, or
+        // a plane as without it.
+        Some(s) if s.waiting_for_plane && s.connector_pick => Some(PickFilter {
+            origin: true,
+            planes: [true; 3],
+            plane_features: true,
+            faces: true,
+            edges: true,
+            connectors: true,
+            ..PickFilter::none()
+        }),
         Some(s) if s.waiting_for_plane => Some(PickFilter {
             planar_only: true,
             edges: false,

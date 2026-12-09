@@ -504,7 +504,10 @@ fn content_key_texts(
         FeatureKind::Transform(x) => match x.axis {
             Some(crate::document::AxisRef::SketchCurve { sketch, .. }) => vec![sketch],
             _ => Vec::new(),
-        },
+        }
+        .into_iter()
+        .chain(x.sketches.iter().copied())
+        .collect(),
         _ => Vec::new(),
     };
     ids.sort_unstable();
@@ -553,6 +556,7 @@ fn reuse_ok(f: &Feature) -> bool {
             x.problem().is_none()
                 && !x.copies()
                 && x.connectors.is_empty()
+                && x.sketches.is_empty()
                 && x.context.is_empty()
                 && x.sources.is_empty()
                 && match x.transform_type {
@@ -1983,7 +1987,8 @@ impl Rebuilder {
             if computed {
                 out.computed += 1;
                 // Only the last feature's stage is kept (the one a dialog edits).
-                self.stage_for = (Some(i) == last).then_some(f.id);
+                self.stage_for =
+                    (Some(i) == last && STAGES.load(Ordering::Relaxed)).then_some(f.id);
                 let t0 = Instant::now();
                 let mut time = None;
                 // (Computed: not failing uncomputed, as below its parent.)
@@ -4165,10 +4170,58 @@ mod kernel_ops {
                 scope_set: e.merge_scope_set,
                 surface: e.body == BodyType::Surface,
             };
-            self.combine(id, &merge, tool, state, geoms).map(|mut o| {
-                o.warning = o.warning.or(missing_error);
-                o.axis = along;
-                o
+            let mut o = self.combine(id, &merge, tool, state, geoms)?;
+            if e.merge_faces {
+                o = self.faces_merged(id, state, o)?;
+            }
+            o.warning = o.warning.or(missing_error);
+            o.axis = along;
+            Ok(o)
+        }
+
+        /// [`ExtrudeFeature::merge_faces`]: the parts feature `id` made or changed (`made`
+        /// against the parts `before` it) with their faces on one surface merged. A part the
+        /// kernel can't simplify stays as it is.
+        fn faces_merged(
+            &mut self,
+            id: FeatureId,
+            before: &State,
+            made: Output,
+        ) -> Result<Output, String> {
+            let groups: Vec<(PartId, BodyId)> = made
+                .state
+                .parts
+                .iter()
+                .filter(|p| p.part.kind == PartKind::Solid)
+                .filter_map(|p| Some((p.part.id, p.body?)))
+                .filter(|(pid, body)| before.part(*pid).and_then(|q| q.body) != Some(*body))
+                .collect();
+            if groups.is_empty() {
+                return Ok(made);
+            }
+            let state = made.state.clone();
+            let Ok(merged) = self.per_part(id, "Extrude", &state, groups, |k, _, body| {
+                k.simplify_as_fusion(body)
+            }) else {
+                return Ok(made);
+            };
+            // (The bodies it replaced are this feature's no longer.)
+            for b in &made.owned {
+                if !merged.state.parts.iter().any(|p| p.body == Some(*b)) {
+                    self.kernel.release(*b);
+                }
+            }
+            let mut owned = merged.owned.clone();
+            owned.extend(
+                made.owned
+                    .iter()
+                    .filter(|b| merged.state.parts.iter().any(|p| p.body == Some(**b))),
+            );
+            owned.dedup();
+            Ok(Output {
+                state: merged.state,
+                owned,
+                ..made
             })
         }
 
@@ -4444,20 +4497,23 @@ mod kernel_ops {
             use rayon::prelude::*;
             let t0 = web_time::Instant::now();
             let kernel = &self.kernel;
-            let results: Vec<Result<Prepared, (BodyId, String)>> = placed
-                .into_par_iter()
-                .map(|(pid, piece)| {
-                    let solid =
-                        crate::brep::solid_of(kernel, piece.body, &piece.names, &geoms, Some(op));
-                    let mass = kernel
-                        .mass_properties(piece.body)
-                        .map_err(|e| e.to_string());
-                    match (solid, mass) {
-                        (Ok(s), Ok(m)) => Ok((pid, piece, s, m)),
-                        (Err(err), _) | (_, Err(err)) => Err((piece.body, err)),
-                    }
-                })
-                .collect();
+            let one = |(pid, piece): (PartId, kernel_ops::Piece)| {
+                let solid =
+                    crate::brep::solid_of(kernel, piece.body, &piece.names, &geoms, Some(op));
+                let mass = kernel
+                    .mass_properties(piece.body)
+                    .map_err(|e| e.to_string());
+                match (solid, mass) {
+                    (Ok(s), Ok(m)) => Ok((pid, piece, s, m)),
+                    (Err(err), _) | (_, Err(err)) => Err((piece.body, err)),
+                }
+            };
+            // (One piece is the caller's own: handing it to the pool wakes every thread.)
+            let results: Vec<Result<Prepared, (BodyId, String)>> = if placed.len() < 2 {
+                placed.into_iter().map(one).collect()
+            } else {
+                placed.into_par_iter().map(one).collect()
+            };
             let mut built = Vec::with_capacity(results.len());
             let mut failed: Option<String> = None;
             for r in results {
@@ -5797,8 +5853,10 @@ pub fn sweep_groups_of(
             continue;
         };
         let i = group(&mut out, r.sketch, plane.frame());
-        let region = crate::brep::join_runs(&region, &curve_stops(&sk.geometry));
+        let stops = curve_stops(&sk.geometry);
+        let region = crate::brep::join_runs(&region, &stops);
         out[i].1.regions.push((r.key(), region));
+        out[i].1.spline_stops = Some(stops);
     }
     for &s in e.sketches {
         let Some(sk) = features.iter().find(|f| f.id == s).and_then(|f| f.sketch()) else {
@@ -5812,6 +5870,7 @@ pub fn sweep_groups_of(
         let i = group(&mut out, s, plane.frame());
         if e.body == BodyType::Solid {
             let stops = curve_stops(&sk.geometry);
+            out[i].1.spline_stops = Some(stops.clone());
             for r in whole_sketch_regions(&sk.geometry) {
                 let key = RegionRef::new(s, &r).key();
                 if !out[i].1.regions.iter().any(|(k, _)| *k == key) {
@@ -6922,6 +6981,16 @@ fn request_with(features: Arc<[Feature]>, persist: bool) -> Pending {
         pending.awaited.arrived();
     }
     pending
+}
+
+/// Whether a rebuild makes its last feature's [`Stage`] as it computes it.
+static STAGES: AtomicBool = AtomicBool::new(true);
+
+/// Whether rebuilds make the last feature's [`Stage`] for its dialog (they do unless told not
+/// to): a tool with no dialogs, replaying a history feature by feature, would pay a second
+/// boolean and a mesh for every cut. [`request_stage`] still makes one when asked.
+pub fn stages(on: bool) {
+    STAGES.store(on, Ordering::Relaxed);
 }
 
 /// Rebuilds `features` and waits for the result (fast when the features before the first

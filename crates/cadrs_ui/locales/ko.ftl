@@ -1341,6 +1341,8 @@ sketch-missing-face = 면 없음
 sketch-select-plane = 스케치 평면을 선택하세요
 sketch-plane = 스케치 평면
 sketch-implicit-mate-connector = 암시적 커넥터
+# A toast: the connector clicked for the sketch plane comes after the sketch.
+sketch-connector-below = 피처 목록에서 스케치보다 위에 있는 커넥터를 선택하세요.
 sketch-disable-imprinting = 임프린트 사용 안 함
 sketch-show-constraints = 구속조건 표시
 sketch-show-expressions = 수식 표시
@@ -1838,6 +1840,8 @@ model-pattern-scale-instances = 인스턴스 배율
 model-pattern-scale = 마지막 배율
 model-pattern-scale-runs = 단계 수
 model-reapply-features = 피처 다시 적용
+model-pattern-open-extend = 열린 끝 연장
+model-pattern-open-skip = 맞지 않는 복사본 건너뛰기
 model-mirror-plane = 대칭 평면
 
 ## crates/cadrs_app/src/transform_ui.rs
@@ -1985,6 +1989,7 @@ model-publish-parts = 바디
 model-publish-edges = 커브 및 모서리
 model-publish-sketches = 스케치
 model-publish-connectors = 커넥터
+model-publish-exclude-bom = BOM에서 제외
 
 ## crates/cadrs_app/src/revolve_dialog.rs
 model-revolve-full = 전체

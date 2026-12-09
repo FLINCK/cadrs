@@ -27,7 +27,7 @@ use nalgebra::{Point3, Unit, Vector3};
 use crate::applied::EdgeOrFace;
 use crate::document::{AxisRef, DirectionRef, EdgeRef, FaceRef, UpTo, VertexRef};
 use crate::pattern::{
-    InstanceDot, MirrorFeature, MirrorPlane, PatternFeature, PatternKind, PatternType,
+    InstanceDot, MirrorFeature, MirrorPlane, OpenEnds, PatternFeature, PatternKind, PatternType,
 };
 
 /// One copy: its grid index, its instance number (1, 2, …; the names use it) and its motion.
@@ -678,7 +678,7 @@ impl Rebuilder {
                     self.reapply(before, id, &x.features, &make, state)
                 }
                 PatternType::Feature => {
-                    self.copy_feature_effect(before, id, &x.features, &make, state)
+                    self.copy_feature_effect(before, id, &x.features, &make, x.open_ends, state)
                 }
                 PatternType::Face => self.copy_faces(id, &x.faces, &make, state),
             }
@@ -733,7 +733,9 @@ impl Rebuilder {
             PatternType::Feature if x.reapply => {
                 self.reapply(before, id, &x.features, &make, state)
             }
-            PatternType::Feature => self.copy_feature_effect(before, id, &x.features, &make, state),
+            PatternType::Feature => {
+                self.copy_feature_effect(before, id, &x.features, &make, OpenEnds::AsSeed, state)
+            }
             PatternType::Face => self.copy_faces(id, &x.faces, &make, state),
         }
     }
@@ -1544,6 +1546,118 @@ impl Rebuilder {
         None
     }
 
+    /// `tool` (a seed's cut, named `names`) with each flat face that lies on `on`'s boundary
+    /// moved out as far as the instances go, its neighbours running on to meet it. `None`
+    /// when no face lies there or one can't be moved.
+    fn open_ended(
+        &mut self,
+        id: FeatureId,
+        tool: BodyId,
+        names: &BodyNames,
+        on: BodyId,
+        make: &[Instance],
+    ) -> Option<(BodyId, BodyNames)> {
+        let centre = self.kernel.mass_properties(tool).ok()?.center_of_mass;
+        let reach = make
+            .iter()
+            .map(|i| (i.motion.point(&centre) - centre).norm())
+            .fold(0.0, f64::max);
+        if reach < 1e-9 {
+            return None;
+        }
+        let mut cur: Option<(BodyId, BodyNames)> = None;
+        for _ in 0..self.kernel.faces(tool).ok()?.len() {
+            let (b, n) = cur.as_ref().map_or((tool, names), |(b, n)| (*b, n));
+            let edges = self.kernel.edges_light(b).ok()?;
+            let open = self.kernel.faces(b).ok()?.into_iter().find_map(|f| {
+                let normal = f.plane?.normal.into_inner();
+                // (its centre, and halfway from it to each edge: part of it may lie there)
+                let halfway = edges
+                    .iter()
+                    .filter(|e| e.faces.contains(&Some(f.id)))
+                    .map(|e| nalgebra::center(&f.center, &nalgebra::center(&e.start, &e.end)));
+                std::iter::once(f.center)
+                    .chain(halfway)
+                    .any(|p| self.kernel.classify(on, p, 1e-6) == Ok(PointClass::OnBoundary))
+                    .then_some((f.id, f.center, normal))
+            });
+            let Some((face, at, normal)) = open else {
+                break;
+            };
+            let inward = self.kernel.classify(b, at + normal * 1e-4, 1e-6).ok()?;
+            let out = if inward == PointClass::Inside {
+                -normal
+            } else {
+                normal
+            };
+            let moved = self
+                .kernel
+                .move_faces(b, &[face], &Motion::translation(out * reach))
+                .ok()
+                .and_then(|r| {
+                    let body = r.bodies[0];
+                    match naming::name_body(&self.kernel, body, id.0, &r.history, &[(b, n)]) {
+                        Ok(names) => Some((body, names)),
+                        Err(_) => {
+                            self.kernel.release(body);
+                            None
+                        }
+                    }
+                });
+            if let Some((old, _)) = cur.take() {
+                self.kernel.release(old);
+            }
+            cur = Some(moved?);
+        }
+        cur
+    }
+
+    /// The instances whose copy of `plain` cuts from `target` what its copy of `open` (the
+    /// tool with its open ends run on) would.
+    fn fitting(
+        &mut self,
+        id: FeatureId,
+        target: Option<BodyId>,
+        plain: (BodyId, &BodyNames),
+        open: (BodyId, &BodyNames),
+        make: &[Instance],
+    ) -> Vec<Instance> {
+        let Some(target) = target else {
+            return make.to_vec();
+        };
+        let cut = |this: &mut Self, tool: (BodyId, &BodyNames), i: &Instance| -> Option<f64> {
+            let copies = this
+                .copies_of(id, tool.0, tool.1, std::slice::from_ref(i))
+                .ok()?;
+            let mut volume = Some(0.0);
+            for (c, _) in copies {
+                let v = match this.kernel.boolean(BoolOp::Intersect, target, &[c]) {
+                    Ok(r) => {
+                        let v = this.kernel.mass_properties(r.bodies[0]).map(|m| m.volume);
+                        for b in r.bodies {
+                            this.kernel.release(b);
+                        }
+                        v.ok()
+                    }
+                    Err(cadrs_kernel::KernelError::EmptyResult(_)) => Some(0.0),
+                    Err(_) => None,
+                };
+                this.kernel.release(c);
+                volume = volume.zip(v).map(|(a, b)| a + b);
+            }
+            volume
+        };
+        make.iter()
+            .filter(|i| {
+                let (Some(a), Some(b)) = (cut(self, plain, i), cut(self, open, i)) else {
+                    return true;
+                };
+                (a - b).abs() <= 1e-6 * a.max(b).max(1e-9)
+            })
+            .cloned()
+            .collect()
+    }
+
     /// Feature pattern without Reapply, or Feature mirror: the material the features removed
     /// and added, copied (their whole tools when they have them, [`Self::seed_tools`]).
     fn copy_feature_effect(
@@ -1552,6 +1666,7 @@ impl Rebuilder {
         id: FeatureId,
         features: &[FeatureId],
         make: &[Instance],
+        open_ends: OpenEnds,
         state: &Arc<State>,
     ) -> Result<Output, String> {
         let op = id.0;
@@ -1608,7 +1723,25 @@ impl Rebuilder {
                 let pid = after.part.id;
                 if let Some(tools) = &tools {
                     for (seed_op, body, names) in tools {
-                        let copies = self.copies_of(id, *body, names, make)?;
+                        let open = (open_ends != OpenEnds::AsSeed && *seed_op == BooleanOp::Remove)
+                            .then(|| self.open_ended(id, *body, names, prior_body, make))
+                            .flatten();
+                        let copies = match (&open, open_ends) {
+                            (Some((b, n)), OpenEnds::Extend) => self.copies_of(id, *b, n, make),
+                            (Some((b, n)), OpenEnds::Skip) => {
+                                let target = next.part(pid).and_then(|p| p.body);
+                                let fits = self.fitting(id, target, (*body, names), (*b, n), make);
+                                self.copies_of(id, *body, names, &fits)
+                            }
+                            _ => self.copies_of(id, *body, names, make),
+                        };
+                        if let Some((b, _)) = open {
+                            self.kernel.release(b);
+                        }
+                        let copies = copies?;
+                        if copies.is_empty() {
+                            continue;
+                        }
                         let joined = self.join(id, copies, &[])?;
                         let placed = if *seed_op == BooleanOp::Remove {
                             self.cut(id, pid, BoolOp::Subtract, &[&joined], &mut next)

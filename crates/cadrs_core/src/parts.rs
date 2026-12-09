@@ -1138,9 +1138,13 @@ fn regenerate_sketch(
             sk.plane = Some(new);
         }
     }
-    // A Plane feature: where it is now (a failed plane leaves the sketch where it was).
+    // A Plane feature or a Mate connector: where it is now (a failed one leaves the sketch
+    // where it was).
     if let Some(PlaneRef::Feature(fp)) = sk.plane
-        && let Some(frame) = build.planes.get(&FeatureId(fp.feature))
+        && let Some(frame) = build
+            .planes
+            .get(&FeatureId(fp.feature))
+            .or_else(|| build.connectors.get(&FeatureId(fp.feature)))
     {
         let new = PlaneRef::Feature(cadrs_sketch::FeaturePlane::new(fp.feature, *frame));
         if sk.plane != Some(new) {
@@ -1175,9 +1179,18 @@ fn regenerate_sketch(
     if links.is_empty() && sk.geometry.broken.is_empty() {
         return built;
     }
+    // Issue #598: the sketches the Derived features above brought in can be used too.
+    let with: Vec<Feature>;
+    let before: &[Feature] = if build.derived_sketches.is_empty() {
+        before
+    } else {
+        with = [&before[..], &build.derived_sketches[..]].concat();
+        &with
+    };
     let ctx = crate::links::LinkContext {
         solids: refs,
         features: before,
+        curves: Some(&build.curves),
     };
     let mut g = sk.geometry.clone();
     let mut broken = std::collections::BTreeSet::new();

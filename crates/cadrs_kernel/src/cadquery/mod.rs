@@ -126,6 +126,7 @@ pub fn rules_named(name: &str) -> Option<crate::native::tol::KernelRules> {
         "parasolid" | "parasolidrules" => Some(KernelRules::Parasolid),
         "springrep" => Some(KernelRules::Springrep),
         "onshape" => Some(KernelRules::Onshape),
+        "fusion" => Some(KernelRules::Fusion),
         "cadrs" | "default" | "" => Some(KernelRules::Cadrs),
         _ => None,
     }

@@ -4,16 +4,17 @@
 //! distances, and its profile the sketch (by the entity id the sketch's own scope has). Fusion's
 //! lengths there are in cm.
 
+use crate::semantics::{Extent, Extrude};
 use std::collections::HashMap;
 
-use cadrs_core::document::{BooleanOp, EndCondition, EndType, ExtrudeFeature, FeatureKind};
+use cadrs_core::document::{BooleanOp, ExtrudeFeature, FeatureKind};
 use serde_json::Value;
 
-use crate::{Builder, Outcome, arr, fmt_num, num, s, st};
+use cadrs_cadir::{Builder, Outcome, arr, fmt_num, num, s, st};
 
 /// Fusion's parameter scopes by id, each sketch scope's id by its entity id, and each sketch
 /// curve's CADIR entity by Fusion's curve id (its identity's primary id).
-pub(crate) struct Scopes<'a> {
+pub struct Scopes<'a> {
     pub by_id: HashMap<&'a str, &'a Value>,
     pub sketch_by_entity: HashMap<&'a str, &'a str>,
     pub entity_by_curve: HashMap<i64, Vec<&'a str>>,
@@ -22,7 +23,7 @@ pub(crate) struct Scopes<'a> {
     pub feature_by_record: HashMap<i64, &'a str>,
 }
 
-pub(crate) fn scopes(ir: &Value) -> Scopes<'_> {
+pub fn scopes(ir: &Value) -> Scopes<'_> {
     let mut by_id = HashMap::new();
     let mut sketch_by_entity = HashMap::new();
     for sc in arr(ir, &["native", "f3d", "design_parameter_scopes"]) {
@@ -74,7 +75,196 @@ pub(crate) fn scopes(ir: &Value) -> Scopes<'_> {
     }
 }
 
-impl Builder<'_> {
+/// The variables made of Fusion's user parameters: each parameter's CADIR id and its
+/// variable's name.
+#[derive(Default)]
+pub(crate) struct Vars {
+    by_param: HashMap<String, String>,
+}
+
+/// A parameter's expression in cadrs's grammar: its references as `#variable`s, Fusion's
+/// `3[mm]` as `3 mm`. `None` when it names a parameter that is no variable.
+fn expression(p: &Value, names: &HashMap<String, String>) -> Option<String> {
+    let name_of = |r: &Value| {
+        st(r, &["target", "value"])
+            .and_then(|id| names.get(id))
+            .map(|n| format!("#{n}"))
+    };
+    let d = s(p, &["definition", "value"])?;
+    let mut text = String::new();
+    match st(d, &["kind"])? {
+        "neutral" => {
+            text = st(d, &["value", "text"])?.to_string();
+            // (the highest first: `$1` is the start of `$10`)
+            for (i, r) in arr(d, &["value", "refs"]).iter().enumerate().rev() {
+                text = text.replace(&format!("${i}"), &name_of(r)?);
+            }
+        }
+        "source" => {
+            for tok in arr(d, &["value", "tokens"]) {
+                match st(tok, &["kind"])? {
+                    "reference" => text += &name_of(s(tok, &["value"])?)?,
+                    _ => text += st(tok, &["value"])?,
+                }
+            }
+        }
+        _ => return None,
+    }
+    Some(text.replace('[', " ").replace(']', ""))
+}
+
+/// Fusion's user parameters (those no feature owns) as Variable features, each after the ones
+/// it names; one whose expression cadrs reads to another value keeps its value alone.
+pub(crate) fn variables(b: &mut Builder<'_>, report: &mut cadrs_cadir::Report) -> Vars {
+    use cadrs_core::variables::{VariableFeature, VariableType};
+    let params: Vec<&Value> = arr(b.ir, &["design", "parameters"])
+        .iter()
+        .filter(|p| s(p, &["owner"]).is_none_or(Value::is_null))
+        .filter(|p| st(p, &["name"]).is_some_and(|n| !n.is_empty()))
+        .collect();
+    let mut vars = Vars::default();
+    let mut left = params;
+    while !left.is_empty() {
+        // (those whose references are all made; none such: the rest by their values)
+        let ready: Vec<bool> = left
+            .iter()
+            .map(|p| expression(p, &vars.by_param).is_some())
+            .collect();
+        let stuck = !ready.contains(&true);
+        let mut rest = Vec::new();
+        for (p, ready) in left.into_iter().zip(ready) {
+            if !ready && !stuck {
+                rest.push(p);
+                continue;
+            }
+            let (Some(id), Some(name), Some(v)) = (
+                st(p, &["id"]),
+                st(p, &["name"]),
+                num(p, &["value", "value"]),
+            ) else {
+                continue;
+            };
+            let quantity = |k: &str| num(p, &["kind", "value", k]) == Some(1.0);
+            let (ty, value, unit) = if quantity("length") {
+                (VariableType::Length, v * b.scale, " mm")
+            } else if quantity("angle") {
+                (VariableType::Angle, v.to_degrees(), " deg")
+            } else {
+                (VariableType::Number, v, "")
+            };
+            let literal = format!("{}{unit}", fmt_num(value));
+            let expr = expression(p, &vars.by_param).unwrap_or_else(|| literal.clone());
+            let kind = |expr: &str| {
+                let mut x = VariableFeature::typed(ty, name, expr);
+                x.description = "Fusion user parameter".into();
+                FeatureKind::Variable(x)
+            };
+            let Ok(f) = b.add(&Value::Null, name, "Variable", kind(&expr)) else {
+                report
+                    .notes
+                    .push(format!("the parameter {name} was not made a variable"));
+                continue;
+            };
+            let got =
+                b.s.doc
+                    .element(b.el)
+                    .and_then(|e| e.feature(f))
+                    .and_then(|x| match &x.kind {
+                        FeatureKind::Variable(x) => Some(x.value),
+                        _ => None,
+                    });
+            let same = got.is_some_and(|g| (g - value).abs() <= 1e-9 * value.abs().max(1.0));
+            let outcome = if b.error(f).is_some() || !same {
+                b.set_kind(f, kind(&literal));
+                Outcome::Partial(format!("its expression `{expr}` is not read: its value"))
+            } else {
+                Outcome::Built
+            };
+            report.rows.push(cadrs_cadir::Row {
+                name: name.to_string(),
+                kind: "User parameter".into(),
+                outcome,
+            });
+            vars.by_param.insert(id.to_string(), name.to_string());
+        }
+        left = rest;
+    }
+    vars
+}
+
+/// The builder with Fusion's scopes beside it: what every reading below works on.
+pub(crate) struct Cx<'b, 'a> {
+    pub b: &'b mut Builder<'a>,
+    pub f3d: &'b Scopes<'a>,
+    pub vars: &'b Vars,
+    pub axes: &'b mut Vec<WorkAxis>,
+}
+
+/// A work axis as drawn: a construction line (`curve` of `sketch`) from `origin` along `dir`.
+pub(crate) struct WorkAxis {
+    origin: [f64; 3],
+    dir: [f64; 3],
+    sketch: cadrs_core::ids::FeatureId,
+    curve: cadrs_sketch::CurveId,
+}
+
+impl<'a> std::ops::Deref for Cx<'_, 'a> {
+    type Target = Builder<'a>;
+    fn deref(&self) -> &Builder<'a> {
+        self.b
+    }
+}
+
+impl std::ops::DerefMut for Cx<'_, '_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.b
+    }
+}
+
+impl Cx<'_, '_> {
+    /// Fusion's copy of bodies into a component (Copy/Paste, a Base Feature): the bodies the
+    /// other components' features made, copied in place, now this feature's component's.
+    pub(crate) fn insert_bodies(&mut self, f: &Value, name: &str) -> Result<Outcome, String> {
+        use cadrs_core::transform::{TransformFeature, TransformType};
+        let here = st(f, &["component"]).ok_or("its component is not named")?;
+        // (the copies keep their bodies' place in the assembly: each source component's copied
+        // as one of its own features, so its placement moves them with it)
+        let mut by_source: Vec<(String, Vec<cadrs_core::ids::PartId>)> = Vec::new();
+        for p in self.s.parts(self.el) {
+            let Some(c) = self.component_of.get(&p.feature).filter(|c| *c != here) else {
+                continue;
+            };
+            match by_source.iter_mut().find(|(x, _)| x == c) {
+                Some((_, v)) => v.push(p.id),
+                None => by_source.push((c.clone(), vec![p.id])),
+            }
+        }
+        if by_source.is_empty() {
+            return Err("no bodies to copy".into());
+        }
+        let mut last = None;
+        for (c, parts) in by_source {
+            let x = TransformFeature {
+                transform_type: TransformType::TranslateXyz,
+                parts,
+                copy: true,
+                dx_expr: "0 mm".into(),
+                dy_expr: "0 mm".into(),
+                dz_expr: "0 mm".into(),
+                ..TransformFeature::default()
+            };
+            let id = self.add(f, name, "Transform", FeatureKind::Transform(x))?;
+            self.component_of.insert(id, c);
+            last = Some(id);
+        }
+        Ok(self.outcome(
+            last.expect("one copy at least"),
+            Some("the bodies of the other components taken as those it copies".into()),
+        ))
+    }
+}
+
+impl Cx<'_, '_> {
     /// A Fusion feature cadmpeg didn't type, from its parameter scope `scope`.
     pub(crate) fn f3d(&mut self, f: &Value, name: &str, scope: &str) -> Result<Outcome, String> {
         let sc = *self
@@ -86,7 +276,13 @@ impl Builder<'_> {
             Some("Extrude") => self.f3d_extrude(f, name, sc),
             Some("Combine") => self.f3d_combine(f, name, sc),
             Some("WorkPlane") => self.f3d_work_plane(f, name, sc),
+            Some("WorkAxis") => self.f3d_work_axis(name, sc),
             Some("Fillet") => self.f3d_fillet(f, name),
+            Some("Chamfer") => self.f3d_chamfer(f, name),
+            Some("Component Insert") => Ok(Outcome::Partial(
+                "a component inserted: its bodies placed by its occurrences".into(),
+            )),
+            Some("Shell") => self.f3d_shell(f, name, sc),
             Some("R-Pattern") => self.f3d_rect_pattern(f, name, sc),
             Some("C-Pattern") => self.f3d_circ_pattern(f, name, sc),
             Some("Mirror") => self.f3d_mirror(f, name, sc),
@@ -152,40 +348,15 @@ impl Builder<'_> {
                 .map(|v| v * 10.0)
         };
         let mut partial = None;
-        // (its taper as the extrude's draft, its sign which way the sides lean)
         let taper = num(fixed, &["taper_angle", "value"])
             .or_else(|| num(fixed, &["taper_angle", "scalar", "value"]))
-            .filter(|a| a.abs() > 1e-12);
-        if fixed.get("side_one_offset").is_some() {
-            partial = Some("its start offset is not imported yet".into());
-        }
+            .unwrap_or(0.0);
         let op = match st(p, &["operation"]) {
             Some("join") => BooleanOp::Add,
             Some("cut") => BooleanOp::Remove,
             Some("intersect") => BooleanOp::Intersect,
             _ => BooleanOp::New,
         };
-        let mut x = ExtrudeFeature {
-            sketches: vec![sketch],
-            body: if s(p, &["solid_operation"]).and_then(|b| b.as_bool()) == Some(false) {
-                cadrs_core::document::BodyType::Surface
-            } else {
-                cadrs_core::document::BodyType::Solid
-            },
-            op,
-            flip: s(p, &["direction_reversed"]).and_then(|b| b.as_bool()) == Some(true),
-            end: EndType::Blind,
-            ..ExtrudeFeature::default()
-        };
-        if let Some(a) = taper {
-            let deg = a.abs().to_degrees();
-            x.draft = Some(cadrs_core::draft::ExtrudeDraft {
-                angle: deg,
-                expr: format!("{} deg", fmt_num(deg)),
-                flip: a < 0.0,
-                ..cadrs_core::draft::ExtrudeDraft::default()
-            });
-        }
         // (no fixed distances: parameter-driven ones; the last two lengths the feature owns are
         // its along and against distances, as a fixed one's parameters come)
         let owned = st(f, &["id"])
@@ -200,51 +371,67 @@ impl Builder<'_> {
         if from_params {
             partial = Some("its distances taken from the parameters it owns".into());
         }
-        let d = along.ok_or("its distance is not read")?;
-        let base_flip = x.flip;
-        x.flip ^= d < 0.0;
-        x.depth = d.abs();
-        x.depth_expr = format!("{} mm", fmt_num(d.abs()));
-        match st(p, &["extent"]) {
-            Some("one_sided_distance") => {}
-            Some("symmetric_distance") => {
-                // (Fusion's symmetric distance is each side's: the whole is twice it)
-                x.symmetric = true;
-                x.depth = 2.0 * d.abs();
-                x.depth_expr = format!("{} mm", fmt_num(x.depth));
+        let distance = || along.ok_or("its distance is not read");
+        let extent = match st(p, &["extent"]) {
+            Some("one_sided_distance") => Extent::OneSide {
+                distance: distance()?,
+                taper,
+            },
+            // (Fusion's symmetric distance is each side's)
+            Some("symmetric_distance") => Extent::Symmetric {
+                distance: distance()?,
+                taper,
+            },
+            Some("two_sided_distance") => Extent::TwoSides {
+                one: distance()?,
+                two: against.ok_or("its second distance is not read")?,
+                taper_one: taper,
+                taper_two: num(fixed, &["side_two_taper_angle", "value"])
+                    .or_else(|| num(fixed, &["side_two_taper_angle", "scalar", "value"]))
+                    .unwrap_or(taper),
+            },
+            // (the face or body it runs to is not read)
+            Some("one_sided_to_face" | "one_sided_to_object") => {
+                partial = Some("the face it ends at is not read: up to the next one".into());
+                Extent::ToNext { taper }
             }
-            Some("two_sided_distance") => {
-                // (signed: it runs from −against to along on the normal; both on one side, a
-                // start offset and a depth, the far way flipped)
-                let d2 = against.ok_or("its second distance is not read")?;
-                let (a, b) = ((-d2).min(d), (-d2).max(d));
-                let mm = |v: f64| format!("{} mm", fmt_num(v));
-                x.flip = base_flip;
-                if a < 0.0 && b > 0.0 {
-                    x.depth = b;
-                    x.depth_expr = mm(b);
-                    x.second = Some(EndCondition {
-                        end: EndType::Blind,
-                        depth: -a,
-                        depth_expr: mm(-a),
-                        ..EndCondition::default()
-                    });
-                } else {
-                    let (start, far) = if a >= 0.0 { (a, b) } else { (-b, -a) };
-                    x.flip ^= a < 0.0;
-                    x.depth = far - start;
-                    x.depth_expr = mm(far - start);
-                    if start > 1e-9 {
-                        x.start_offset = Some(cadrs_core::document::Offset {
-                            value: start,
-                            expr: mm(start),
-                            flip: false,
-                        });
-                    }
-                }
-            }
+            Some("one_sided_through_all" | "one_sided_all") => Extent::All { taper },
             Some(e) => return Err(format!("an extent {e} is not imported yet")),
             None => return Err("its extent is not read".into()),
+        };
+        let fusion = Extrude {
+            op,
+            solid: s(p, &["solid_operation"]).and_then(|b| b.as_bool()) != Some(false),
+            reversed: s(p, &["direction_reversed"]).and_then(|b| b.as_bool()) == Some(true),
+            extent,
+            start_offset: cm("side_one_offset").unwrap_or(0.0),
+        };
+        // (two tapered sides on one side: the body, then the cut out of it)
+        let (mut x, cut) = match fusion.hollowed().filter(|_| op == BooleanOp::New) {
+            Some((body, cut)) => (body, Some(cut)),
+            None => (fusion.feature(), None),
+        };
+        x.sketches = vec![sketch];
+        x.merge_faces = true;
+        // (a one-sided distance that is a user parameter: the depth as that variable)
+        if let Extent::OneSide { distance, .. } = extent
+            && distance > 0.0
+            && let Some(v) = st(f, &["id"]).and_then(|fid| self.owned_variable(fid, 0, distance))
+        {
+            x.depth_expr = v;
+        }
+        // (a thin extrude: no fixed distances, and two wall thicknesses before them)
+        let thin = from_params && fixed.is_null() && owned.len() == 4;
+        if thin {
+            x.body = cadrs_core::document::BodyType::Thin;
+            x.thin = cadrs_core::document::ThinWall {
+                thickness1: owned[0],
+                thickness1_expr: format!("{} mm", fmt_num(owned[0])),
+                thickness2: owned[1],
+                thickness2_expr: format!("{} mm", fmt_num(owned[1])),
+                ..Default::default()
+            };
+            partial = Some("a thin extrude: its wall's sides taken as its two thicknesses".into());
         }
         // The regions it picks: each the cadrs region bounded by those curves.
         let picked = self.f3d_regions(sc, &sketch_id, sketch);
@@ -257,6 +444,42 @@ impl Builder<'_> {
         let regions_unfound =
             partial.as_deref() == Some("the regions it picks were not found: the whole sketch");
         let id = self.add(f, name, "Extrude", FeatureKind::Extrude(x.clone()))?;
+        // (a thin extrude names no curves: each chain of the sketch's, the wall on either side
+        // or both, the one whose part the saved body holds)
+        if thin && let Some(g) = self.geometry(sketch) {
+            let mut best: Option<(f64, ExtrudeFeature)> = None;
+            for chain in chains(&g) {
+                for (one, two, flip) in [
+                    (owned[0], 0.0, false),
+                    (owned[0], 0.0, true),
+                    (owned[0], owned[1], false),
+                ] {
+                    let mut y = x.clone();
+                    y.curves = chain.iter().map(|c| (sketch, *c)).collect();
+                    y.thin.thickness1 = one;
+                    y.thin.thickness2 = two;
+                    y.thin.thickness2_expr = format!("{} mm", fmt_num(two));
+                    y.thin.flip_wall = flip;
+                    self.set_kind(id, FeatureKind::Extrude(y.clone()));
+                    if self.error(id).is_none()
+                        && let Some(off) = self.off_saved(id)
+                        && best.as_ref().is_none_or(|(b, _)| off < *b)
+                    {
+                        best = Some((off, y));
+                    }
+                }
+            }
+            match best {
+                Some((off, y)) if off < 1e-3 => {
+                    self.set_kind(id, FeatureKind::Extrude(y));
+                    partial = Some(
+                        "a thin extrude: its curves and its wall's side chosen against the saved body"
+                            .into(),
+                    );
+                }
+                _ => self.set_kind(id, FeatureKind::Extrude(x.clone())),
+            }
+        }
         // (the regions it picks not found: each region alone, then all but one, the set that
         // builds the saved body)
         if regions_unfound
@@ -323,6 +546,27 @@ impl Builder<'_> {
                 self.set_kind(id, FeatureKind::Extrude(x.clone()));
             }
         }
+        if let Some(mut cut) = cut
+            && self.error(id).is_none()
+        {
+            cut.regions = x.regions.clone();
+            cut.sketches = x.sketches.clone();
+            cut.merge_faces = true;
+            cut.merge_scope = self
+                .s
+                .parts(self.el)
+                .iter()
+                .filter(|p| p.feature == id)
+                .map(|p| p.id)
+                .collect();
+            cut.merge_scope_set = true;
+            let side = format!("{name} (side two)");
+            let c = self.add(&Value::Null, &side, "Extrude", FeatureKind::Extrude(cut))?;
+            return Ok(match self.error(c) {
+                Some(e) => Outcome::Partial(format!("its second side's cut: {e}")),
+                None => self.outcome(id, partial),
+            });
+        }
         if self.error(id).is_some() && !x.symmetric {
             let mut y = x.clone();
             y.flip = !y.flip;
@@ -335,9 +579,10 @@ impl Builder<'_> {
     }
 }
 
-impl Builder<'_> {
+impl Cx<'_, '_> {
     /// The cadrs regions of `sketch` (CADIR sketch `sketch_id`) an extrude's region selection
-    /// names: each Fusion region's curves, the cadrs region bounded by exactly those.
+    /// names: each Fusion region's curves, the cadrs region bounded by exactly those, else the
+    /// regions within their outline.
     fn f3d_regions(
         &self,
         sc: &Value,
@@ -353,8 +598,8 @@ impl Builder<'_> {
         };
         let regs = cadrs_sketch::region::regions(&g);
         let mut out = Vec::new();
-        for r in arr(sc, &["extrude_profile", "region_selection", "regions"]) {
-            let want: BTreeSet<cadrs_sketch::CurveId> = arr(r, &["members"])
+        let curves_of = |r: &Value| -> BTreeSet<cadrs_sketch::CurveId> {
+            arr(r, &["members"])
                 .iter()
                 .filter_map(|m| s(m, &["curve_primary_id"]).and_then(|v| v.as_i64()))
                 .flat_map(|p| {
@@ -365,11 +610,30 @@ impl Builder<'_> {
                         .unwrap_or_default()
                 })
                 .filter_map(|e| drawn.curves.get(e).copied())
-                .collect();
+                .collect()
+        };
+        let picked = arr(sc, &["extrude_profile", "region_selection", "regions"]);
+        // (several loops may be one region's: its outline and its holes)
+        if picked.len() > 1 {
+            let all: BTreeSet<cadrs_sketch::CurveId> = picked.iter().flat_map(curves_of).collect();
+            let one = regs.iter().find(|reg| {
+                reg.outer_curves
+                    .iter()
+                    .chain(reg.hole_curves.iter().flatten())
+                    .copied()
+                    .collect::<BTreeSet<_>>()
+                    == all
+            });
+            if let Some(reg) = one {
+                return vec![cadrs_core::document::RegionRef::new(sketch, reg)];
+            }
+        }
+        for r in picked {
+            let want = curves_of(r);
             if want.is_empty() {
                 return Vec::new();
             }
-            let found = regs.iter().find(|reg| {
+            let bounded = |reg: &&cadrs_sketch::region::Region| {
                 let have: BTreeSet<cadrs_sketch::CurveId> = reg
                     .outer_curves
                     .iter()
@@ -377,17 +641,40 @@ impl Builder<'_> {
                     .copied()
                     .collect();
                 have == want
-            });
+            };
+            let found = regs.iter().find(bounded);
             match found {
                 Some(reg) => out.push(cadrs_core::document::RegionRef::new(sketch, reg)),
-                None => return Vec::new(),
+                None => {
+                    // (cut up by the sketch's other curves, as projected edges do: the
+                    // regions within the outline its own curves draw)
+                    let mut only = g.clone();
+                    let others: Vec<_> = g.curves.keys().filter(|c| !want.contains(c)).collect();
+                    for c in others {
+                        only.remove_curve(c);
+                    }
+                    let outlines = cadrs_sketch::region::regions(&only);
+                    let Some(outline) = outlines.iter().find(bounded) else {
+                        return Vec::new();
+                    };
+                    let n = out.len();
+                    out.extend(
+                        regs.iter()
+                            .map(|reg| cadrs_core::document::RegionRef::new(sketch, reg))
+                            .filter(|r| outline.contains(r.seed)),
+                    );
+                    if out.len() == n {
+                        return Vec::new();
+                    }
+                }
             }
         }
+        out.dedup();
         out
     }
 }
 
-impl Builder<'_> {
+impl Cx<'_, '_> {
     /// The part the Fusion feature recorded at `record` made (the first of its parts now).
     fn f3d_body(&self, record: i64) -> Option<cadrs_core::ids::PartId> {
         let f = self.f3d.feature_by_record.get(&record)?;
@@ -479,7 +766,7 @@ impl Builder<'_> {
     }
 }
 
-impl Builder<'_> {
+impl Cx<'_, '_> {
     /// A Fusion point or direction (cm, Fusion's axes) in cadrs's model space (mm).
     fn f3d_vec(&self, v: [f64; 3], point: bool) -> Option<[f64; 3]> {
         let k = if point { 10.0 / self.scale } else { 1.0 };
@@ -583,7 +870,7 @@ impl Builder<'_> {
             let n = plane.frame().normal();
             Some((
                 DirectionRef::PlaneNormal(plane),
-                crate::dot(n, r) < 0.0,
+                cadrs_cadir::dot(n, r) < 0.0,
                 len * 10.0,
             ))
         };
@@ -621,6 +908,7 @@ impl Builder<'_> {
             },
             parts: parts_seed,
             features: feature_seed,
+            open_ends: open_ends(c),
             first: LinearDirection {
                 direction: Some(d1),
                 distance: p1,
@@ -675,7 +963,8 @@ impl Builder<'_> {
                 y.skip_on = true;
                 y.skipped = set;
                 self.set_kind(id, FeatureKind::Pattern(y));
-                if crate::Shape::of(&self.s.parts(self.el)).is_some_and(|g| want.matches(&g)) {
+                if cadrs_cadir::Shape::of(&self.s.parts(self.el)).is_some_and(|g| want.matches(&g))
+                {
                     found = true;
                     break;
                 }
@@ -693,7 +982,7 @@ impl Builder<'_> {
     }
 }
 
-impl Builder<'_> {
+impl Cx<'_, '_> {
     /// A constant fillet: its radius the length parameter it owns; its edges those of the parts
     /// now that the saved body no longer has (Fusion names them by faces of the saved body).
     fn f3d_fillet(&mut self, f: &Value, name: &str) -> Result<Outcome, String> {
@@ -709,7 +998,7 @@ impl Builder<'_> {
         let x = FilletFeature {
             entities,
             size: r,
-            size_expr: format!("{} mm", fmt_num(r)),
+            size_expr: self.length_expr(fid, 0, r),
             tangent_propagation: true,
             ..FilletFeature::default()
         };
@@ -717,42 +1006,112 @@ impl Builder<'_> {
         Ok(self.outcome(id, Some(format!("its {n} edges found from the saved body"))))
     }
 
-    /// The edges of the bodies there now that lie off the saved body (a blend of `r` takes
-    /// them away): what a fillet or chamfer the file names by its own topology rounds.
-    pub(crate) fn edges_off_saved(
-        &self,
-        r: f64,
-    ) -> Result<Vec<cadrs_core::applied::EdgeOrFace>, String> {
-        use cadrs_core::applied::EdgeOrFace;
-        if self.saved_tris.is_empty() {
-            return Err("no saved body to find its edges on".into());
+    /// An equal-distance chamfer of the distance it owns; like a fillet's, its edges are the
+    /// ones off the saved body.
+    fn f3d_chamfer(&mut self, f: &Value, name: &str) -> Result<Outcome, String> {
+        use cadrs_core::applied::ChamferFeature;
+        let fid = st(f, &["id"]).ok_or("no id")?;
+        let lengths = self.owned_lengths(fid);
+        let d = *lengths.first().ok_or("its distance is not read")?;
+        if lengths.len() > 1 {
+            return Err("a chamfer of two distances is not imported yet".into());
         }
-        let away = (0.1 * r).max(1e-3);
-        let mut entities = Vec::new();
-        for part in self.s.parts(self.el) {
-            for e in &part.solid.edges {
-                if e.points.is_empty() {
-                    continue;
-                }
-                let m = e.midpoint();
-                let d = self
-                    .saved_tris
-                    .iter()
-                    .map(|t| crate::point_triangle_distance(m, t))
-                    .fold(f64::INFINITY, f64::min);
-                if d > away {
-                    entities.push(EdgeOrFace::Edge(cadrs_core::document::EdgeRef {
-                        part: part.id,
-                        edge: e.name,
-                        seed: m,
-                    }));
+        let entities = self.edges_off_saved(d)?;
+        let n = entities.len();
+        let x = ChamferFeature {
+            entities,
+            distance: d,
+            distance_expr: self.length_expr(fid, 0, d),
+            tangent_propagation: true,
+            ..ChamferFeature::default()
+        };
+        let id = self.add(f, name, "Chamfer", FeatureKind::Chamfer(x))?;
+        Ok(self.outcome(id, Some(format!("its {n} edges found from the saved body"))))
+    }
+
+    /// A shell of its thickness; the faces it opens are the ones off the saved body.
+    fn f3d_shell(&mut self, f: &Value, name: &str, sc: &Value) -> Result<Outcome, String> {
+        use cadrs_core::applied::ShellFeature;
+        let o = s(sc, &["direct_face_operation"]).ok_or("its shell data is not read")?;
+        let t = num(o, &["thickness"]).ok_or("its thickness is not read")? * self.scale;
+        let faces = self.faces_off_saved(t)?;
+        let n = faces.len();
+        let x = ShellFeature {
+            faces,
+            thickness: t,
+            thickness_expr: st(f, &["id"])
+                .map(|fid| self.length_expr(fid, 0, t))
+                .unwrap_or_else(|| format!("{} mm", fmt_num(t))),
+            outward: s(o, &["outward"]).and_then(|b| b.as_bool()) == Some(true),
+            ..ShellFeature::default()
+        };
+        let id = self.add(f, name, "Shell", FeatureKind::Shell(x.clone()))?;
+        let mut said = format!("the {n} faces it opens found from the saved body");
+        if self.error(id).is_some() {
+            // (the faces found may be more than it opens: the flat ones alone, then the largest)
+            let flat: Vec<_> = self.flat_faces(&x.faces);
+            let mut tries = vec![flat.clone()];
+            tries.extend(flat.first().map(|f| vec![*f]));
+            for faces in tries.into_iter().filter(|f| !f.is_empty()) {
+                let k = faces.len();
+                self.set_kind(id, FeatureKind::Shell(ShellFeature { faces, ..x.clone() }));
+                if self.error(id).is_none() {
+                    said = format!("{k} flat faces off the saved body taken as those it opens");
+                    break;
                 }
             }
+            if self.error(id).is_some() {
+                self.set_kind(id, FeatureKind::Shell(x));
+            }
         }
-        if entities.is_empty() {
-            return Err("none of its edges was found off the saved body".into());
-        }
-        Ok(entities)
+        Ok(self.outcome(id, Some(said)))
+    }
+
+    /// Those of `faces` that are planar, the largest first.
+    fn flat_faces(
+        &self,
+        faces: &[cadrs_core::document::FaceRef],
+    ) -> Vec<cadrs_core::document::FaceRef> {
+        let parts = self.s.parts(self.el);
+        let mut flat: Vec<(f64, cadrs_core::document::FaceRef)> = faces
+            .iter()
+            .filter_map(|r| {
+                let part = parts.iter().find(|p| p.id == r.part)?;
+                let f = part.solid.faces.iter().find(|f| f.name == r.face)?;
+                f.plane.is_some().then(|| (f.area.unwrap_or(0.0), *r))
+            })
+            .collect();
+        flat.sort_by(|a, b| b.0.total_cmp(&a.0));
+        flat.into_iter().map(|(_, r)| r).collect()
+    }
+
+    /// The variable that the `k`th length parameter feature `fid` owns is (`#name`): one of
+    /// `value` mm whose whole expression is a user parameter.
+    fn owned_variable(&self, fid: &str, k: usize, value: f64) -> Option<String> {
+        let p = arr(self.ir, &["design", "parameters"])
+            .iter()
+            .filter(|p| st(p, &["owner", "value"]) == Some(fid))
+            .filter(|p| num(p, &["kind", "value", "length"]) == Some(1.0))
+            .nth(k)
+            // (the parameter that holds this length, not another of the feature's)
+            .filter(|p| {
+                num(p, &["value", "value"])
+                    .is_some_and(|v| (v * self.scale - value).abs() <= 1e-9 * value.abs().max(1.0))
+            })?;
+        let d = s(p, &["definition", "value", "value"])?;
+        let refs = arr(d, &["refs"]);
+        (st(d, &["text"]) == Some("$0") && refs.len() == 1)
+            .then(|| st(&refs[0], &["target", "value"]))
+            .flatten()
+            .and_then(|id| self.vars.by_param.get(id))
+            .map(|n| format!("#{n}"))
+    }
+
+    /// A length as typed: the variable that the `k`th length parameter of `fid` is, else
+    /// `value` in mm.
+    fn length_expr(&self, fid: &str, k: usize, value: f64) -> String {
+        self.owned_variable(fid, k, value)
+            .unwrap_or_else(|| format!("{} mm", fmt_num(value)))
     }
 
     /// The length parameters (mm) feature `fid` owns, in order.
@@ -767,7 +1126,119 @@ impl Builder<'_> {
     }
 }
 
-impl Builder<'_> {
+/// A pattern's computing (of its record `c`): Optimized (0) runs each copy on to the part's
+/// boundary, Identical (1) leaves out the copies that would have to, Adjust (2) copies as is.
+fn open_ends(c: &Value) -> cadrs_core::pattern::OpenEnds {
+    use cadrs_core::pattern::OpenEnds;
+    match num(c, &["distribution", "compute_option", "value"]) {
+        Some(0.0) => OpenEnds::Extend,
+        Some(1.0) => OpenEnds::Skip,
+        _ => OpenEnds::AsSeed,
+    }
+}
+
+impl Cx<'_, '_> {
+    /// A sketch `name` on a plane through the axis, holding one construction line from `o`
+    /// along `d`.
+    fn axis_line(
+        &mut self,
+        name: &str,
+        o: [f64; 3],
+        d: [f64; 3],
+    ) -> Result<(cadrs_core::ids::FeatureId, cadrs_sketch::CurveId), String> {
+        use cadrs_sketch::{SketchOp, Vec2};
+        let t = if d[2].abs() < 0.9 {
+            [0.0, 0.0, 1.0]
+        } else {
+            [1.0, 0.0, 0.0]
+        };
+        let y = cadrs_cadir::cross(t, d);
+        let n = cadrs_cadir::dot(y, y).sqrt();
+        let y = [y[0] / n, y[1] / n, y[2] / n];
+        let frame = cadrs_cadir::Frame { origin: o, x: d, y };
+        let plane = self.plane_for(&frame, name)?;
+        let sketch = cadrs_core::ids::FeatureId::new();
+        let element = self.el;
+        self.exec(&cadrs_core::commands::AddSketch {
+            element,
+            feature: sketch,
+            plane: Some(plane),
+        })?;
+        self.rename(sketch, name);
+        let pf = plane.frame();
+        let to2 = |p: [f64; 3]| {
+            let w = cadrs_cadir::sub(p, pf.origin);
+            Vec2::new(cadrs_cadir::dot(w, pf.u), cadrs_cadir::dot(w, pf.v))
+        };
+        let b = [o[0] + d[0] * 10.0, o[1] + d[1] * 10.0, o[2] + d[2] * 10.0];
+        let curve = self
+            .add_curve(
+                sketch,
+                SketchOp::AddPolyline {
+                    points: vec![to2(o), to2(b)],
+                    closed: false,
+                    construction: true,
+                    label: "Add line",
+                },
+            )?
+            .ok_or("its axis line was not drawn")?;
+        Ok((sketch, curve))
+    }
+
+    /// The work axis drawn along the line through `o` with direction `d`, if any.
+    fn work_axis_along(
+        &self,
+        o: [f64; 3],
+        d: [f64; 3],
+    ) -> Option<(cadrs_core::ids::FeatureId, cadrs_sketch::CurveId)> {
+        self.axes
+            .iter()
+            .find(|a| {
+                let w = cadrs_cadir::sub(o, a.origin);
+                let off = cadrs_cadir::cross(w, a.dir);
+                cadrs_cadir::dot(a.dir, d) > 1.0 - 1e-9 && cadrs_cadir::norm3(off) < 1e-6
+            })
+            .map(|a| (a.sketch, a.curve))
+    }
+
+    /// A work axis: cadrs has no axis feature, so a sketch of its name with a construction line
+    /// along it, which a later pattern about that line takes as its axis.
+    fn f3d_work_axis(&mut self, name: &str, sc: &Value) -> Result<Outcome, String> {
+        let c = arr(sc, &["work_axis_construction", "candidates"])
+            .first()
+            .ok_or("its axis is not read")?;
+        let v3 = |k: &str| -> Option<[f64; 3]> {
+            let a: Vec<f64> = arr(c, &[k])
+                .iter()
+                .filter_map(|x| num(x, &["value"]))
+                .collect();
+            (a.len() == 3).then(|| [a[0], a[1], a[2]])
+        };
+        let (o, d) = (
+            v3("origin").ok_or("its axis is not read")?,
+            v3("displacement").ok_or("its axis is not read")?,
+        );
+        let n = cadrs_cadir::norm3(d);
+        if n < 1e-12 {
+            return Err("its axis has no direction".into());
+        }
+        let origin = self.f3d_vec(o, true).ok_or("bad axis")?;
+        let dir = self
+            .f3d_vec([d[0] / n, d[1] / n, d[2] / n], false)
+            .ok_or("bad axis")?;
+        let (sketch, curve) = self.axis_line(name, origin, dir)?;
+        self.axes.push(WorkAxis {
+            origin,
+            dir,
+            sketch,
+            curve,
+        });
+        Ok(self.outcome(
+            sketch,
+            Some("a construction line along it: cadrs has no axis feature".into()),
+        ))
+    }
+
     /// A circular pattern of features: its axis (inline in the record: an origin axis, else a
     /// construction line drawn along it), its count and angle (the instances spread evenly over
     /// a whole turn); the feature it patterns, and any suppressed instances, chosen against the
@@ -775,7 +1246,6 @@ impl Builder<'_> {
     fn f3d_circ_pattern(&mut self, f: &Value, name: &str, sc: &Value) -> Result<Outcome, String> {
         use cadrs_core::document::{AxisRef, OriginAxis};
         use cadrs_core::pattern::{LinearDirection, PatternFeature, PatternKind, PatternType};
-        use cadrs_sketch::{SketchOp, Vec2};
         let c = s(sc, &["circular_pattern_construction"]).ok_or("its pattern data is not read")?;
         let count = s(c, &["count"])
             .and_then(|v| v.as_u64())
@@ -805,45 +1275,10 @@ impl Builder<'_> {
             (true, Some(1)) if d[1] > 0.0 => AxisRef::Origin(OriginAxis::Y),
             (true, Some(2)) if d[2] > 0.0 => AxisRef::Origin(OriginAxis::Z),
             _ => {
-                // a plane through the axis, the axis its x
-                let t = if d[2].abs() < 0.9 {
-                    [0.0, 0.0, 1.0]
-                } else {
-                    [1.0, 0.0, 0.0]
+                let (sketch, curve) = match self.work_axis_along(o, d) {
+                    Some(a) => a,
+                    None => self.axis_line(&format!("{name} axis"), o, d)?,
                 };
-                let y = crate::cross(t, d);
-                let n = crate::dot(y, y).sqrt();
-                let y = [y[0] / n, y[1] / n, y[2] / n];
-                let frame = crate::Frame { origin: o, x: d, y };
-                let sk_name = format!("{name} axis");
-                let plane = self.plane_for(&frame, &sk_name)?;
-                let sketch = cadrs_core::ids::FeatureId::new();
-                crate::run(
-                    self.s,
-                    &cadrs_core::commands::AddSketch {
-                        element: self.el,
-                        feature: sketch,
-                        plane: Some(plane),
-                    },
-                )?;
-                self.rename(sketch, &sk_name);
-                let pf = plane.frame();
-                let to2 = |p: [f64; 3]| {
-                    let w = crate::sub(p, pf.origin);
-                    Vec2::new(crate::dot(w, pf.u), crate::dot(w, pf.v))
-                };
-                let b = [o[0] + d[0] * 10.0, o[1] + d[1] * 10.0, o[2] + d[2] * 10.0];
-                let curve = self
-                    .add_curve(
-                        sketch,
-                        SketchOp::AddPolyline {
-                            points: vec![to2(o), to2(b)],
-                            closed: false,
-                            construction: true,
-                            label: "Add line",
-                        },
-                    )?
-                    .ok_or("its axis line was not drawn")?;
                 AxisRef::SketchCurve { sketch, curve }
             }
         };
@@ -901,7 +1336,9 @@ impl Builder<'_> {
                     y.skip_on = !set.is_empty();
                     y.skipped = set.clone();
                     self.set_kind(id, FeatureKind::Pattern(y));
-                    if crate::Shape::of(&self.s.parts(self.el)).is_some_and(|g| want.matches(&g)) {
+                    if cadrs_cadir::Shape::of(&self.s.parts(self.el))
+                        .is_some_and(|g| want.matches(&g))
+                    {
                         found = true;
                         break 'seeds;
                     }
@@ -917,7 +1354,7 @@ impl Builder<'_> {
     }
 }
 
-impl Builder<'_> {
+impl Cx<'_, '_> {
     /// A mirror of bodies about its plane (origin and normal in the record; a plane through the
     /// origin along an axis as that default plane, else a fixed plane), each body there now
     /// mirrored as a new one (its seeds are named natively).
@@ -939,12 +1376,12 @@ impl Builder<'_> {
         } else {
             [1.0, 0.0, 0.0]
         };
-        let u = crate::cross(t, n);
-        let l = crate::dot(u, u).sqrt();
+        let u = cadrs_cadir::cross(t, n);
+        let l = cadrs_cadir::dot(u, u).sqrt();
         let u = [u[0] / l, u[1] / l, u[2] / l];
-        let v = crate::cross(n, u);
+        let v = cadrs_cadir::cross(n, u);
         let plane = self.plane_for(
-            &crate::Frame {
+            &cadrs_cadir::Frame {
                 origin: o,
                 x: u,
                 y: v,
@@ -991,7 +1428,7 @@ impl Builder<'_> {
                 id,
                 FeatureKind::DeletePart(DeletePartFeature { parts: vec![*p] }),
             );
-            if crate::Shape::of(&self.s.parts(self.el)).is_some_and(|g| want.matches(&g)) {
+            if cadrs_cadir::Shape::of(&self.s.parts(self.el)).is_some_and(|g| want.matches(&g)) {
                 return Ok(self.outcome(
                     id,
                     Some("the body it removes chosen against the saved body".into()),
@@ -1009,7 +1446,32 @@ impl Builder<'_> {
     }
 }
 
-impl Builder<'_> {
+/// The sketch's drawn curves in chains: those joined end to end, a closed curve alone.
+fn chains(g: &cadrs_sketch::Sketch) -> Vec<Vec<cadrs_sketch::CurveId>> {
+    let ends = |c: cadrs_sketch::CurveId| -> Vec<cadrs_sketch::Vec2> {
+        g.curve_ends(c)
+            .map(|(a, b)| vec![g.points[a].pos, g.points[b].pos])
+            .unwrap_or_default()
+    };
+    let mut chains: Vec<Vec<cadrs_sketch::CurveId>> = Vec::new();
+    for (c, _) in g.curves.iter().filter(|(_, k)| !k.construction) {
+        let touching = |chain: &Vec<cadrs_sketch::CurveId>| {
+            chain.iter().any(|o| {
+                ends(*o)
+                    .iter()
+                    .any(|p| ends(c).iter().any(|q| (*p - *q).length() < 1e-6))
+            })
+        };
+        let (mut joined, apart): (Vec<_>, Vec<_>) = chains.into_iter().partition(touching);
+        let mut chain: Vec<_> = joined.drain(..).flatten().collect();
+        chain.push(c);
+        chains = apart;
+        chains.push(chain);
+    }
+    chains
+}
+
+impl Cx<'_, '_> {
     /// A revolve: the latest sketch before it (the record names no profile), its angles (one
     /// side, or symmetric), solid or surface; its axis (not in the record) the one of the
     /// model's axes or the sketch's lines that builds the saved body, else the model's Z.
@@ -1086,7 +1548,7 @@ impl Builder<'_> {
                     y.flip = flip;
                     self.set_kind(id, FeatureKind::Revolve(y));
                     if self.error(id).is_none()
-                        && crate::Shape::of(&self.s.parts(self.el))
+                        && cadrs_cadir::Shape::of(&self.s.parts(self.el))
                             .is_some_and(|g| want.matches(&g))
                     {
                         return Ok(
@@ -1107,7 +1569,7 @@ impl Builder<'_> {
                     if self.error(id).is_some() {
                         continue;
                     }
-                    let Some(g) = crate::Shape::of(&self.s.parts(self.el)) else {
+                    let Some(g) = cadrs_cadir::Shape::of(&self.s.parts(self.el)) else {
                         continue;
                     };
                     let inside = (0..3).all(|k| {
@@ -1140,7 +1602,7 @@ impl Builder<'_> {
     }
 }
 
-impl Builder<'_> {
+impl Cx<'_, '_> {
     /// A loft through its sections (the record numbers them, not mapped yet: the latest that
     /// many sketches, in order), no rails; solid or surface (not read) the one that builds the
     /// saved body, else solid.
@@ -1191,7 +1653,8 @@ impl Builder<'_> {
                 y.body = body;
                 self.set_kind(id, FeatureKind::Loft(y));
                 if self.error(id).is_none()
-                    && crate::Shape::of(&self.s.parts(self.el)).is_some_and(|g| want.matches(&g))
+                    && cadrs_cadir::Shape::of(&self.s.parts(self.el))
+                        .is_some_and(|g| want.matches(&g))
                 {
                     return Ok(self.outcome(id, Some("its sections the latest sketches; solid or surface chosen against the saved body".into())));
                 }
@@ -1202,7 +1665,7 @@ impl Builder<'_> {
     }
 }
 
-impl Builder<'_> {
+impl Cx<'_, '_> {
     /// Meshes converted into solids: an exact copy of each body tessellated (the converted
     /// mesh's faces are its triangles; the copy is the more accurate).
     fn f3d_mesh_copy(&mut self, f: &Value, name: &str) -> Result<Outcome, String> {
@@ -1228,7 +1691,7 @@ impl Builder<'_> {
     }
 }
 
-impl Builder<'_> {
+impl Cx<'_, '_> {
     /// Extrude `id` (`x`) of `set` of `regs` instead: whether it builds `want`, and what it
     /// builds.
     fn f3d_try_regions(
@@ -1238,8 +1701,8 @@ impl Builder<'_> {
         sketch: cadrs_core::ids::FeatureId,
         regs: &[cadrs_sketch::region::Region],
         set: &[usize],
-        want: &crate::Shape,
-    ) -> (bool, Option<crate::Shape>) {
+        want: &cadrs_cadir::Shape,
+    ) -> (bool, Option<cadrs_cadir::Shape>) {
         let mut y = x.clone();
         y.sketches.clear();
         y.regions = set
@@ -1250,7 +1713,7 @@ impl Builder<'_> {
         if self.error(id).is_some() {
             return (false, None);
         }
-        let g = crate::Shape::of(&self.s.parts(self.el));
+        let g = cadrs_cadir::Shape::of(&self.s.parts(self.el));
         (g.is_some_and(|g| want.matches(&g)), g)
     }
 }

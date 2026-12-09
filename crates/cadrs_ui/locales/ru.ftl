@@ -1341,6 +1341,8 @@ sketch-missing-face = Грань отсутствует
 sketch-select-plane = Выберите плоскость эскиза
 sketch-plane = Плоскость эскиза
 sketch-implicit-mate-connector = Неявный соединитель
+# A toast: the connector clicked for the sketch plane comes after the sketch.
+sketch-connector-below = Выберите соединитель, расположенный выше эскиза в списке элементов.
 sketch-disable-imprinting = Отключить отпечатывание
 sketch-show-constraints = Показать зависимости
 sketch-show-expressions = Показать выражения
@@ -1838,6 +1840,8 @@ model-pattern-scale-instances = Масштабировать копии
 model-pattern-scale = Масштаб последней
 model-pattern-scale-runs = Группы
 model-reapply-features = Применить элементы повторно
+model-pattern-open-extend = Продлевать открытые концы
+model-pattern-open-skip = Пропускать копии, которые не подходят
 model-mirror-plane = Плоскость отражения
 
 ## crates/cadrs_app/src/transform_ui.rs
@@ -1985,6 +1989,7 @@ model-publish-parts = Тела
 model-publish-edges = Кривые и рёбра
 model-publish-sketches = Эскизы
 model-publish-connectors = Соединители
+model-publish-exclude-bom = Исключить из спецификации
 
 ## crates/cadrs_app/src/revolve_dialog.rs
 model-revolve-full = Полный

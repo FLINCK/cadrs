@@ -598,6 +598,14 @@ impl NurbsCurve {
         self.hders_fixed(u, 0)[0].w
     }
 
+    /// Point and first derivative: [`Self::ders2`]'s without the second, on the basis of
+    /// first derivatives alone.
+    pub fn ders1(&self, u: f64) -> (P3, V3) {
+        let h = self.hders_fixed(u, 1);
+        let c0 = h[0].xyz() / h[0].w;
+        (P3::from(c0), (h[1].xyz() - c0 * h[1].w) / h[0].w)
+    }
+
     /// Point, first and second derivative (as [`Self::ders`] with `d` = 2, without allocating).
     pub fn ders2(&self, u: f64) -> (P3, V3, V3) {
         let h = self.hders_fixed(u, 2);

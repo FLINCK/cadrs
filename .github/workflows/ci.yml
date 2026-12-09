@@ -33,7 +33,8 @@ env:
 # github-runners.slice (at most 24 of its 32 threads and 75% of its RAM). The machine has the
 # system packages installed and the job no sudo, so it has no package, swap or cache steps.
 #
-# To require it before merging, mark "cargo fmt, build, test" as a required status check for main.
+# main's ruleset ("main: merge queue") requires "cargo fmt, build, test" and "Scenarios (no GPU)"
+# of a pull request and again of its merge group.
 
 jobs:
   # A push whose tree a successful run already tested (the pull request's merge commit, when main
@@ -182,6 +183,12 @@ jobs:
       - name: cargo test --profile kernel -p cadrs_core --tests --no-fail-fast
         if: ${{ !cancelled() && steps.build-tests.outcome == 'success' }}
         run: cargo test --profile kernel -p cadrs_core --tests --no-fail-fast
+
+      # The Fusion importer (#449): designs written as the gallery's JSON, and cadmpeg's public
+      # .f3d files (in cargo's checkout of it), whose per-feature coverage table the log shows.
+      - name: cargo test --profile kernel -p cadrs_fusion --tests --no-fail-fast -- --nocapture
+        if: ${{ !cancelled() && steps.build-tests.outcome == 'success' }}
+        run: cargo test --profile kernel -p cadrs_fusion --tests --no-fail-fast -- --nocapture
 
       # The committed icons (crates/cadrs_icons) match their drawing functions in cadrs_icons_gen.
       - name: cargo run -q -p cadrs_icons_gen -- --check

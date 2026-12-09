@@ -106,6 +106,27 @@ impl PatternScale {
     }
 }
 
+/// Feature pattern without Reapply: what a copy of a cut does where the seed's tool lay on
+/// its part's boundary (a slot open at an edge), as Fusion's pattern computing has it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum OpenEnds {
+    /// The copy ends where the seed's did (Fusion's Adjust).
+    #[default]
+    AsSeed,
+    /// The copy runs on to the part's boundary (Fusion's Optimized).
+    Extend,
+    /// A copy that would have to run on is left out (Fusion's Identical).
+    Skip,
+}
+
+impl OpenEnds {
+    pub const ALL: [OpenEnds; 3] = [OpenEnds::AsSeed, OpenEnds::Extend, OpenEnds::Skip];
+
+    fn is_default(&self) -> bool {
+        *self == OpenEnds::AsSeed
+    }
+}
+
 /// What a pattern or mirror copies (PS22.2, PS26.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum PatternType {
@@ -212,6 +233,9 @@ pub struct PatternFeature {
     /// Feature pattern: regenerate each instance (PS22.3).
     #[serde(default)]
     pub reapply: bool,
+    /// Feature pattern without Reapply: the copies' open ends.
+    #[serde(default, skip_serializing_if = "OpenEnds::is_default")]
+    pub open_ends: OpenEnds,
     /// Skip instances (PS22.5): on, and the instances left out, by grid index.
     #[serde(default)]
     pub skip_on: bool,
@@ -263,6 +287,7 @@ impl Default for PatternFeature {
             tangent_to_curve: true,
             equal_spacing: true,
             reapply: false,
+            open_ends: OpenEnds::AsSeed,
             skip_on: false,
             skipped: Vec::new(),
             op: BooleanOp::New,

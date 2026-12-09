@@ -902,6 +902,8 @@ impl Feature {
             FeatureKind::SheetMetalTool(x) => x.sketch_ids(),
             // P3I.6: a flat pattern extrude's sketches.
             FeatureKind::FlatExtrude(x) => x.sketch_ids(),
+            // A moved sketch shows where it went, not where it was drawn (#616).
+            FeatureKind::Transform(x) if !x.copies() => x.sketches.clone(),
             _ => Vec::new(),
         }
     }
@@ -1412,6 +1414,7 @@ impl Feature {
             }
             FeatureKind::Transform(x) => {
                 x.parts.iter().for_each(|p| add(p.feature));
+                x.sketches.iter().copied().for_each(&mut add);
                 for d in [&x.line, &x.direction].into_iter().flatten() {
                     direction_parent(d).into_iter().for_each(&mut add);
                 }
@@ -1936,6 +1939,12 @@ pub struct ExtrudeFeature {
     /// (an Add then makes a new part), and no longer the parts found by themselves.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub merge_scope_set: bool,
+    /// Faces of the result that lie on one surface across an edge are one face, as Fusion 360
+    /// makes them: two lines drawn end to end along one line sweep one wall, and arcs of one
+    /// circle one cylinder. Off (Onshape's way), each sketch curve keeps its own face. Set by
+    /// the import of a Fusion design.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub merge_faces: bool,
     /// The first end: its type...
     #[serde(default)]
     pub end: EndType,
@@ -2023,6 +2032,7 @@ impl Default for ExtrudeFeature {
             merge_all: false,
             merge_scope: Vec::new(),
             merge_scope_set: false,
+            merge_faces: false,
             end: EndType::Blind,
             depth: DEFAULT_DEPTH,
             depth_expr: "25 mm".into(),

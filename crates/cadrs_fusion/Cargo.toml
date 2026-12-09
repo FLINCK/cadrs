@@ -1,0 +1,22 @@
+[package]
+name = "cadrs_fusion"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Imports Fusion designs (.f3d, .f3z, the Fusion 360 Gallery's JSON) with their history as cadrs features"
+
+[[bin]]
+name = "cadrs-fusion"
+path = "src/main.rs"
+
+[dependencies]
+cadrs_core = { workspace = true, features = ["native-import"] }
+cadrs_sketch.workspace = true
+cadrs_cadir.workspace = true
+cadrs_cadmpeg.workspace = true
+cadrs_kernel.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

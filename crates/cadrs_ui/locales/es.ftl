@@ -1341,6 +1341,8 @@ sketch-missing-face = Falta la cara
 sketch-select-plane = Seleccione un plano de croquis
 sketch-plane = Plano de croquis
 sketch-implicit-mate-connector = Conector implícito
+# A toast: the connector clicked for the sketch plane comes after the sketch.
+sketch-connector-below = Seleccione un conector situado sobre el croquis en la lista de operaciones.
 sketch-disable-imprinting = Desactivar impresión
 sketch-show-constraints = Mostrar restricciones
 sketch-show-expressions = Mostrar expresiones
@@ -1838,6 +1840,8 @@ model-pattern-scale-instances = Escalar instancias
 model-pattern-scale = Escala de la última
 model-pattern-scale-runs = Tandas
 model-reapply-features = Volver a aplicar operaciones
+model-pattern-open-extend = Extender extremos abiertos
+model-pattern-open-skip = Omitir copias que no encajan
 model-mirror-plane = Plano de simetría
 
 ## crates/cadrs_app/src/transform_ui.rs
@@ -1985,6 +1989,7 @@ model-publish-parts = Cuerpos
 model-publish-edges = Curvas y aristas
 model-publish-sketches = Croquis
 model-publish-connectors = Conectores
+model-publish-exclude-bom = Excluir de la LDM
 
 ## crates/cadrs_app/src/revolve_dialog.rs
 model-revolve-full = Completa

@@ -199,6 +199,16 @@ body; the cache keeps eight surfaces, first in first out; the writer has `unreac
 From the review at `ee6876a7`; a plane's cut through a cone is measured exactly
 (`mass::cut_by_weight`) but its curve is a B-spline.
 
+## Meshing
+
+### ☐ #622's seed columns are in; its row spacing gave way to main's
+The pull request's `steps_at` change (seed columns keep the edges' angle on a face narrower than
+the chord) is merged; in `seed_grid` main's own rows (`exact_v`, `ruled_between_ends`, and no
+more than 64 columns apart) were kept over the pull request's.
+
+- **Open:** the pull request is unanswered on GitHub; its 541-part assembly (11.1 M triangles to
+  4.5 M) has not been measured on this tree.
+
 ## Tests and measures
 
 ### ☐ The histories have no full round and no base that is a union, a sweep or a revolve

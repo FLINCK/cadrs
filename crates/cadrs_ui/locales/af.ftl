@@ -1341,6 +1341,8 @@ sketch-missing-face = Ontbrekende vlak
 sketch-select-plane = Kies 'n sketsvlak
 sketch-plane = Sketsvlak
 sketch-implicit-mate-connector = Implisiete verbinder
+# A toast: the connector clicked for the sketch plane comes after the sketch.
+sketch-connector-below = Kies ’n verbinder bo die skets in die kenmerklys.
 sketch-disable-imprinting = Skakel afdrukking af
 sketch-show-constraints = Wys beperkings
 sketch-show-expressions = Wys uitdrukkings
@@ -1838,6 +1840,8 @@ model-pattern-scale-instances = Skaal kopieë
 model-pattern-scale = Skaal van die laaste
 model-pattern-scale-runs = Lopies
 model-reapply-features = Pas kenmerke weer toe
+model-pattern-open-extend = Verleng oop ente
+model-pattern-open-skip = Slaan kopieë oor wat nie pas nie
 model-mirror-plane = Spieëlvlak
 
 ## crates/cadrs_app/src/transform_ui.rs
@@ -1985,6 +1989,7 @@ model-publish-parts = Liggame
 model-publish-edges = Krommes en rande
 model-publish-sketches = Sketse
 model-publish-connectors = Verbinders
+model-publish-exclude-bom = Sluit uit van materiaallys
 
 ## crates/cadrs_app/src/revolve_dialog.rs
 model-revolve-full = Volledig

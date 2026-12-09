@@ -1118,6 +1118,30 @@ fn mean_speeds(dom: &Domain, ub: (f64, f64), vb: (f64, f64)) -> Option<(f64, f64
         .then_some((su, sv))
 }
 
+/// Whether a face's boundary `pts` is its (u, v) box's two ends in v with the same stations
+/// in u on both, at least three: then the rulings across (a surface straight along v) join
+/// each station to itself.
+fn ruled_between_ends(pts: &[P2], ubox: (f64, f64), vbox: (f64, f64)) -> bool {
+    let (eu, ev) = (tol::REL * (ubox.1 - ubox.0), tol::REL * (vbox.1 - vbox.0));
+    let (mut low, mut high): (Vec<f64>, Vec<f64>) = (Vec::new(), Vec::new());
+    for q in pts {
+        if (q.y - vbox.0).abs() <= ev {
+            low.push(q.x);
+        } else if (q.y - vbox.1).abs() <= ev {
+            high.push(q.x);
+        } else {
+            return false;
+        }
+    }
+    low.sort_by(f64::total_cmp);
+    high.sort_by(f64::total_cmp);
+    low.dedup_by(|a, b| (*a - *b).abs() <= eu);
+    high.dedup_by(|a, b| (*a - *b).abs() <= eu);
+    low.len() >= 3
+        && low.len() == high.len()
+        && low.iter().zip(&high).all(|(a, b)| (a - b).abs() <= eu)
+}
+
 /// Interior points on a grid stepped by the surface's curvature, inside the loops and clear of
 /// the boundary. `pts` is the boundary, `loops` ranges into it; `(mu, mv)` scales (u, v) to
 /// about true lengths.
@@ -1190,23 +1214,29 @@ fn seed_grid(
     if wu <= p.chord {
         us.clear();
     }
-    // Half the face's width, as far apart as rows may be. The triangulation draws a face straight
-    // along v [`STRAIGHT_SQUEEZE`] times shorter, so there half its width is that much longer
-    // along v (a fillet strip 0.47 mm round and 290 mm long took a row every 0.24 mm, 27 000
-    // triangles).
-    let across_v = 0.5
-        * wu
-        * if hv.is_finite() {
-            1.0
-        } else {
-            STRAIGHT_SQUEEZE
-        };
     // Straight along v (cylinders, cones, extrusions): long triangles from one end to the other
     // are exact there and keep the rulings whole; only very long ones are cut.
+    let mut exact_v = false;
     if vs.is_empty() {
+        // (The columns' mean spacing.)
+        let du = wu / (us.len() + 1) as f64;
         // Rows no further apart than half the face's width, or Delaunay bridges a narrow
-        // strip from rail to rail across its curve.
-        let n = (wv / across_v).ceil() as usize;
+        // strip from rail to rail across its curve. Where v is exactly straight the rows are
+        // drawn 32 times closer ([`mesh_face_split`]'s scale), so that is half the width as
+        // drawn: a fillet 1 mm wide along a 2 m beam took 2 500 rows, 61 000 triangles.
+        exact_v = !hv.is_finite();
+        // Between two ends alike (an extruded arc's face): the rulings from end to end are
+        // the triangles' sides, with no rows. (A strip a millimetre wide and a metre and a
+        // half long took 500 rows, 51 000 triangles; a plate's rim of 160 of them, 8 million.)
+        if exact_v && ruled_between_ends(pts, ubox, vbox) {
+            return grid;
+        }
+        let apart = if exact_v {
+            0.5 * STRAIGHT_SQUEEZE * wu
+        } else {
+            0.5 * wu
+        };
+        let n = (wv / (du * 64.0).min(apart)).ceil() as usize;
         vs = uniform(vbox.0, vbox.1, n.clamp(1, GRID_MAX));
     } else if us.is_empty() {
         let dv = wv / (vs.len() + 1) as f64;
@@ -1215,8 +1245,8 @@ fn seed_grid(
     }
     // Rows (columns) no further apart than half the face's width across them, or Delaunay
     // bridges a narrow curved strip from side to side.
-    if !us.is_empty() {
-        at_least(&mut vs, vbox.0, vbox.1, (wv / across_v).ceil() as usize);
+    if !us.is_empty() && !exact_v {
+        at_least(&mut vs, vbox.0, vbox.1, (wv / (0.5 * wu)).ceil() as usize);
     }
     if !vs.is_empty() {
         at_least(&mut us, ubox.0, ubox.1, (wu / (0.5 * wv)).ceil() as usize);
@@ -2867,6 +2897,29 @@ pub fn face_centroids_within(body: &Body, rel: f64) -> Vec<P3> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A face between two ends with the same stations takes no rows; one with an end cut
+    /// askew, or a station more on one end, does.
+    #[test]
+    fn rulings_between_like_ends() {
+        let ends = |low: &[f64], high: &[f64]| -> Vec<P2> {
+            let low = low.iter().map(|&u| P2::new(u, 0.0));
+            low.chain(high.iter().map(|&u| P2::new(u, 1540.0)))
+                .collect()
+        };
+        let (ub, vb) = ((0.0, 2.0), (0.0, 1540.0));
+        let us = [0.0, 0.5, 1.0, 1.5, 2.0];
+        assert!(ruled_between_ends(&ends(&us, &us), ub, vb));
+        assert!(!ruled_between_ends(&ends(&us, &us[..4]), ub, vb));
+        assert!(!ruled_between_ends(
+            &ends(&us, &[0.0, 0.6, 1.0, 1.5, 2.0]),
+            ub,
+            vb
+        ));
+        let mut askew = ends(&us, &us);
+        askew.push(P2::new(1.0, 700.0));
+        assert!(!ruled_between_ends(&askew, ub, vb));
+    }
 
     /// A hemisphere bounded by a meridian circle through both poles, closed by its disc: the
     /// half of the sphere left of the loop in (u, v) (y ≤ 0), or the other half (`far`: the loop

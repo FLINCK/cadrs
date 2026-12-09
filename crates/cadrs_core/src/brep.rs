@@ -28,7 +28,9 @@ use serde::{Deserialize, Serialize};
 use cadrs_kernel::naming::{self, BodyNames};
 use cadrs_kernel::{self as kernel, BodyId, Kernel, Tessellation};
 use cadrs_sketch::region::{Piece, Region};
-use cadrs_sketch::{CurveId, EdgeName, FaceName, FaceOrigin, OpId, PlaneFrame, Vec2, Vec3};
+use cadrs_sketch::{
+    CurveId, EdgeName, FaceName, FaceOrigin, OpId, PlaneFrame, Vec2, Vec3, geom::BezierGeom,
+};
 use nalgebra::{Point2, Point3, Unit, Vector3};
 use slotmap::Key;
 
@@ -45,6 +47,10 @@ pub struct ProfileGroup {
     pub regions: Vec<(u64, Region)>,
     /// Chains of sketch curves (surface and thin extrudes of a whole sketch, PS4.10).
     pub chains: Vec<ChainGeom>,
+    /// Where a spline's spans stay apart (the ends of the sketch's curves, as
+    /// [`join_runs`] takes them): elsewhere the spans of one spline that carry on smoothly are
+    /// one curve of the profile, so one face of what it sweeps. `None`: every span its own.
+    pub spline_stops: Option<Vec<Vec2>>,
 }
 
 impl ProfileGroup {
@@ -54,6 +60,7 @@ impl ProfileGroup {
             frame,
             regions,
             chains: Vec::new(),
+            spline_stops: None,
         }
     }
 }
@@ -309,6 +316,93 @@ fn to_curve(piece: &Piece, curve: CurveId) -> kernel::Curve2 {
     }
 }
 
+/// Whether Bézier `b` carries on from `a` smoothly: from its end, along its end's tangent.
+fn carries_on(a: &BezierGeom, b: &BezierGeom) -> bool {
+    let (u, v) = (a.p[3] - a.p[2], b.p[1] - b.p[0]);
+    let (lu, lv) = (u.length(), v.length());
+    a.p[3].distance(b.p[0]) <= 1e-9
+        && lu > 1e-12
+        && lv > 1e-12
+        && u.dot(v) > 0.0
+        && (u.x * v.y - u.y * v.x).abs() <= 1e-7 * lu * lv
+}
+
+/// Béziers that each carry on from the one before ([`carries_on`]) as one cubic B-spline: each
+/// span as long in the parameter as its handles are beside its neighbour's (so the curve runs
+/// through each joint at one speed), a double knot at each joint, the joints' own points left
+/// out (they lie between the handles either side).
+fn spline_of(run: &[BezierGeom], source: Option<u64>) -> kernel::Curve2 {
+    let p = |v: Vec2| Point2::new(v.x, v.y);
+    let mut knots = vec![0.0; 4];
+    let mut poles = vec![p(run[0].p[0])];
+    let (mut t, mut h) = (0.0, 1.0);
+    for (i, g) in run.iter().enumerate() {
+        if i > 0 {
+            let before = &run[i - 1];
+            h *= (g.p[1] - g.p[0]).length() / (before.p[3] - before.p[2]).length();
+            knots.extend([t, t]);
+        }
+        t += h;
+        poles.extend([p(g.p[1]), p(g.p[2])]);
+    }
+    poles.push(p(run[run.len() - 1].p[3]));
+    knots.extend([t; 4]);
+    kernel::Curve2::Spline {
+        degree: 3,
+        knots,
+        poles,
+        weights: Vec::new(),
+        source,
+    }
+}
+
+/// A ring's pieces as a loop's curves; with `stops` ([`ProfileGroup::spline_stops`]), each run
+/// of one spline's spans as one curve.
+fn loop_curves(ring: &[(Piece, CurveId)], stops: Option<&[Vec2]>) -> Vec<kernel::Curve2> {
+    let Some(stops) = stops else {
+        return ring.iter().map(|(p, c)| to_curve(p, *c)).collect();
+    };
+    let n = ring.len();
+    // Whether piece `i` carries on from the piece before it in the ring.
+    let joins = |i: usize| -> bool {
+        let (a, b) = (&ring[(i + n - 1) % n], &ring[i]);
+        match (a.0, b.0) {
+            (Piece::Bezier(g), Piece::Bezier(h)) => {
+                n > 1
+                    && a.1 == b.1
+                    && carries_on(&g, &h)
+                    && !stops.iter().any(|q| q.distance(h.p[0]) <= 1e-7)
+            }
+            _ => false,
+        }
+    };
+    // From a piece that starts a run (any, in a ring that is one closed spline).
+    let first = (0..n).find(|&i| !joins(i)).unwrap_or(0);
+    let mut out = Vec::new();
+    let mut run: Vec<BezierGeom> = Vec::new();
+    let flush = |run: &mut Vec<BezierGeom>, c: CurveId, out: &mut Vec<kernel::Curve2>| {
+        match run.len() {
+            0 => {}
+            1 => out.push(to_curve(&Piece::Bezier(run[0]), c)),
+            _ => out.push(spline_of(run, Some(curve_source(c)))),
+        }
+        run.clear();
+    };
+    for k in 0..n {
+        let i = (first + k) % n;
+        let (piece, c) = &ring[i];
+        if k > 0 && !joins(i) {
+            flush(&mut run, ring[(i + n - 1) % n].1, &mut out);
+        }
+        match piece {
+            Piece::Bezier(g) => run.push(*g),
+            _ => out.push(to_curve(piece, *c)),
+        }
+    }
+    flush(&mut run, ring[(first + n - 1) % n].1, &mut out);
+    out
+}
+
 /// The kernel profile of one sketch's regions, from their exact boundary pieces.
 pub fn profile(group: &ProfileGroup) -> kernel::Profile {
     let f = &group.frame;
@@ -318,7 +412,7 @@ pub fn profile(group: &ProfileGroup) -> kernel::Profile {
         normal: Unit::new_normalize(Vector3::from(cross(f.u, f.v))),
     };
     let lp = |ring: &[(Piece, CurveId)]| kernel::Loop {
-        curves: ring.iter().map(|(p, c)| to_curve(p, *c)).collect(),
+        curves: loop_curves(ring, group.spline_stops.as_deref()),
     };
     let regions = group
         .regions

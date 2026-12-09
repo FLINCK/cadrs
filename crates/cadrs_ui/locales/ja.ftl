@@ -1341,6 +1341,8 @@ sketch-missing-face = 面が見つかりません
 sketch-select-plane = スケッチ平面を選択
 sketch-plane = スケッチ平面
 sketch-implicit-mate-connector = 暗黙のコネクタ
+# A toast: the connector clicked for the sketch plane comes after the sketch.
+sketch-connector-below = フィーチャーリストでスケッチより上にあるコネクタを選択してください。
 sketch-disable-imprinting = インプリントを無効化
 sketch-show-constraints = 拘束を表示
 sketch-show-expressions = 式を表示
@@ -1838,6 +1840,8 @@ model-pattern-scale-instances = インスタンスを拡大縮小
 model-pattern-scale = 最後の倍率
 model-pattern-scale-runs = 段階数
 model-reapply-features = フィーチャーを再適用
+model-pattern-open-extend = 開いた端を延長
+model-pattern-open-skip = 合わないコピーをスキップ
 model-mirror-plane = ミラー平面
 
 ## crates/cadrs_app/src/transform_ui.rs
@@ -1985,6 +1989,7 @@ model-publish-parts = ボディ
 model-publish-edges = カーブとエッジ
 model-publish-sketches = スケッチ
 model-publish-connectors = コネクタ
+model-publish-exclude-bom = 部品表から除外
 
 ## crates/cadrs_app/src/revolve_dialog.rs
 model-revolve-full = 全周

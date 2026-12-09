@@ -124,9 +124,20 @@ impl Curve {
         }
     }
 
+    /// Point and first derivative.
+    pub fn d1(&self, t: f64) -> (P3, V3) {
+        match self {
+            Curve::Nurbs(n) => n.ders1(t),
+            _ => {
+                let (p, d, _) = self.d2(t);
+                (p, d)
+            }
+        }
+    }
+
     /// The first derivative at `t` (not normalized).
     pub fn tangent(&self, t: f64) -> V3 {
-        self.d2(t).1
+        self.d1(t).1
     }
 
     /// Whether the curve closes with period 2π (circles and ellipses).

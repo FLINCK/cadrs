@@ -202,6 +202,7 @@ fn use_projects_part_edges_and_follows_them() {
             .frame();
     let refs = vec![(ex, &*solid)];
     let ctx = cadrs_core::links::LinkContext {
+        curves: None,
         solids: refs,
         features: &features,
     };
@@ -315,6 +316,7 @@ fn use_projects_other_sketches_arcs_circles_and_lines() {
     let s3 = d.sketch(PlaneRef::Front);
     let features = d.features();
     let ctx = cadrs_core::links::LinkContext {
+        curves: None,
         solids: vec![],
         features: &features[..1],
     };
@@ -417,6 +419,7 @@ fn a_cylinder_projects_its_circle_and_silhouettes() {
     let sil = cadrs_core::links::silhouettes(&solid, &side, top.normal());
     assert_eq!(sil.len(), 2);
     let ctx = cadrs_core::links::LinkContext {
+        curves: None,
         solids: vec![(ex, &solid)],
         features: &features,
     };
@@ -499,6 +502,7 @@ fn pierce_holds_a_point_where_an_edge_crosses_the_plane() {
         edge,
     };
     let ctx = cadrs_core::links::LinkContext {
+        curves: None,
         solids: vec![(ex, &solid)],
         features: &features,
     };
@@ -544,6 +548,7 @@ fn pierce_holds_a_point_where_an_edge_crosses_the_plane() {
     let features = d.features();
     let n = features.len() - 1;
     let ctx = cadrs_core::links::LinkContext {
+        curves: None,
         solids: vec![],
         features: &features[..n],
     };
@@ -658,6 +663,7 @@ fn links_and_texts_are_saved() {
             .unwrap()
             .frame();
     let ctx = cadrs_core::links::LinkContext {
+        curves: None,
         solids: vec![(ex, &solid)],
         features: &features,
     };
@@ -768,6 +774,7 @@ fn use_of_an_offset_ellipse_edge_projects_the_whole_offset_ellipse() {
     assert!(edge.distance(at) < 0.5, "{}", edge.distance(at));
     let frame = PlaneRef::Top.frame();
     let ctx = cadrs_core::links::LinkContext {
+        curves: None,
         solids: vec![(ex, &*solid)],
         features: &features,
     };
@@ -972,6 +979,7 @@ fn an_arc_edge_seen_at_an_angle_projects_to_an_elliptical_arc() {
     let solid = parts(&features).remove(0).solid;
     let top = cap_name(&features, ex, 0, true).unwrap();
     let ctx = cadrs_core::links::LinkContext {
+        curves: None,
         solids: vec![(ex, &*solid)],
         features: &features,
     };
@@ -1087,6 +1095,7 @@ fn a_spline_edge_projects_to_a_spline() {
     let solid = parts(&features).remove(0).solid;
     let top = cap_name(&features, ex, 0, true).unwrap();
     let ctx = cadrs_core::links::LinkContext {
+        curves: None,
         solids: vec![(ex, &*solid)],
         features: &features,
     };
@@ -1276,6 +1285,7 @@ fn a_slanted_cut_cylinders_edge_is_used_as_an_ellipse_and_a_plate_round_it_joins
     let s3 = d.sketch(plane);
     let frame = plane.frame();
     let ctx = cadrs_core::links::LinkContext {
+        curves: None,
         solids: vec![(leg, &*solid)],
         features: &features,
     };
@@ -1628,6 +1638,7 @@ fn a_point_constrained_to_another_sketchs_point_follows_it() {
     let refs = |d: &Doc| {
         let features = d.features();
         let ctx = cadrs_core::links::LinkContext {
+            curves: None,
             solids: vec![],
             features: &features[..1],
         };

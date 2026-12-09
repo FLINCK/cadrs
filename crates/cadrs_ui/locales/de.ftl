@@ -1341,6 +1341,8 @@ sketch-missing-face = Fehlende Fläche
 sketch-select-plane = Skizzenebene auswählen
 sketch-plane = Skizzenebene
 sketch-implicit-mate-connector = Impliziter Konnektor
+# A toast: the connector clicked for the sketch plane comes after the sketch.
+sketch-connector-below = Wählen Sie einen Konnektor oberhalb der Skizze in der Feature-Liste.
 sketch-disable-imprinting = Aufprägen deaktivieren
 sketch-show-constraints = Abhängigkeiten anzeigen
 sketch-show-expressions = Ausdrücke anzeigen
@@ -1838,6 +1840,8 @@ model-pattern-scale-instances = Instanzen skalieren
 model-pattern-scale = Maßstab der letzten
 model-pattern-scale-runs = Durchläufe
 model-reapply-features = Features erneut anwenden
+model-pattern-open-extend = Offene Enden verlängern
+model-pattern-open-skip = Nicht passende Kopien auslassen
 model-mirror-plane = Spiegelebene
 
 ## crates/cadrs_app/src/transform_ui.rs
@@ -1985,6 +1989,7 @@ model-publish-parts = Körper
 model-publish-edges = Kurven und Kanten
 model-publish-sketches = Skizzen
 model-publish-connectors = Konnektoren
+model-publish-exclude-bom = Aus Stückliste ausschließen
 
 ## crates/cadrs_app/src/revolve_dialog.rs
 model-revolve-full = Voll

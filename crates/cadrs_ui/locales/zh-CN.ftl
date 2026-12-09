@@ -1341,6 +1341,8 @@ sketch-missing-face = 缺失的面
 sketch-select-plane = 选择草图平面
 sketch-plane = 草图平面
 sketch-implicit-mate-connector = 隐式连接器
+# A toast: the connector clicked for the sketch plane comes after the sketch.
+sketch-connector-below = 请选择特征列表中位于草图上方的连接器。
 sketch-disable-imprinting = 禁用压印
 sketch-show-constraints = 显示约束
 sketch-show-expressions = 显示表达式
@@ -1838,6 +1840,8 @@ model-pattern-scale-instances = 缩放实例
 model-pattern-scale = 最后一个的比例
 model-pattern-scale-runs = 分组数
 model-reapply-features = 重新应用特征
+model-pattern-open-extend = 延伸开放端
+model-pattern-open-skip = 跳过不适合的副本
 model-mirror-plane = 镜像平面
 
 ## crates/cadrs_app/src/transform_ui.rs
@@ -1985,6 +1989,7 @@ model-publish-parts = 实体
 model-publish-edges = 曲线和边
 model-publish-sketches = 草图
 model-publish-connectors = 连接器
+model-publish-exclude-bom = 从 BOM 中排除
 
 ## crates/cadrs_app/src/revolve_dialog.rs
 model-revolve-full = 完整

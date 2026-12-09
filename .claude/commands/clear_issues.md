@@ -197,8 +197,9 @@ merged or closed is given up here. Oldest first:
   force-push), run the tests of step 5, push, mark it ready again. That is this run's work: go
   to step 7.
 - Ready, checks still running: leave it.
-- Ready, green and mergeable: `gh pr merge --merge`, give up the claim, then
-  `git pull --ff-only` on main and go on.
+- Ready, green and mergeable: `gh pr merge --merge` (it joins main's merge queue, which runs
+  the checks on the merged result and then merges it), give up the claim and go on.
+- In the merge queue: leave it. Thrown out of the queue by a red check: as a red check above.
 
 A check that is red on main too is not the pull request's fault: note it and go on.
 
@@ -378,8 +379,8 @@ step 4 with the branch's name in `docs/ISSUES.md`, return to main, and report it
 - Wait for CI on the pushed head (`gh pr checks <pr> --watch`; the checks run on a draft
   too). Red on main too: not this pull request's fault, so leave it open and report it.
   - A bugfix. Red and its fault: back to draft, fix, run step 5's tests, push, mark it ready,
-    and wait again. Green: `gh pr merge --merge` (unless someone already has) and give up the
-    claim.
+    and wait again. Green: `gh pr merge --merge` (unless someone already has; it joins main's
+    merge queue, which merges it when its checks pass there) and give up the claim.
   - A feature or interface change (the draft with `needs-look`). Red and its fault: take the
     label off, fix, run step 5's tests, push, put the label back, and wait again. Green: one
     comment on the pull request, `gh pr comment <pr> --body "Ready for human review"`, and
