@@ -8171,6 +8171,9 @@ fn trace_cut(
     None
 }
 
+/// Rounds of stations [`build_strip`] adds before it gives up.
+const MAX_REFINEMENTS: usize = 200;
+
 /// The strip of `ef`: exact where it can be, else a B-spline through sections at stations
 /// covering the spine parameters `cover`, refined to `tol`. The sections at the parameters of
 /// `pinned` are those balls (an end pinched to its vertex: [`pinch`]).
@@ -8251,7 +8254,7 @@ fn build_strip(
     // refinement to the next: a station that was a check point, and the stations and check
     // points the refinement didn't move, aren't solved again.
     let mut known: HashMap<u64, (Ball, Ball)> = HashMap::new();
-    loop {
+    for _ in 0..MAX_REFINEMENTS {
         ts.sort_by(|a, b| a.total_cmp(b));
         let mut keep: Vec<f64> = Vec::new();
         for &t in &ts {
@@ -8332,7 +8335,9 @@ fn build_strip(
         // Stations already as close as they go: the sections kink there (a face's curvature
         // jumps), so the strip is only continuous there; failing that, good enough within a
         // hundred times the tolerance.
-        if ts.len() == stalled {
+        // (No more than before: a station added beside one that then gives way, the count
+        // going back and forth, at a pinch.)
+        if ts.len() <= stalled {
             let fresh: Vec<f64> = bad
                 .iter()
                 .copied()
@@ -8364,6 +8369,10 @@ fn build_strip(
         }
         ts.extend(bad);
     }
+    Err(failed(
+        "surface",
+        "the fillet surface doesn't settle along the edge",
+    ))
 }
 
 /// The ball at end j of `ef` where its faces run on into each other smoothly at the vertex

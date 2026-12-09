@@ -1,4 +1,5 @@
-//! Booleans that once left wrong topology, each reduced to its simplest shape.
+//! Booleans that once left wrong topology, each reduced to its simplest shape, and what was
+//! built on them.
 
 use cadrs_kernel::native::*;
 use cadrs_kernel::*;
@@ -39,26 +40,9 @@ fn rod_touching_inside(k: &mut NativeKernel, a: f64, depth: f64) -> BodyId {
     k.extrude(&profile, Extent::Blind(depth)).unwrap().bodies[0]
 }
 
-/// The union's edges, none shorter than a micron (but the poles' points), and its check.
-fn assert_no_splinters(k: &NativeKernel, out: BodyId, what: &str) {
-    let short: Vec<f64> = k
-        .edges(out)
-        .unwrap()
-        .iter()
-        .map(|e| e.length)
-        .filter(|&l| l > 0.0 && l < 1e-4)
-        .collect();
-    assert!(short.is_empty(), "{what}: edges {short:?} long");
-    let issues = k.get(out).unwrap().check_with(topo::CheckLevel::Full);
-    assert!(issues.is_empty(), "{what}: {issues:?}");
-}
-
 /// A half disc of radius 35 revolved half a turn about its straight side (a hemisphere whose
-/// flat face is the profile's plane) and a rod extruded from that plane into it, its circle
-/// touching the rim inside: the sphere and the rod's cylinder are tangent where they touch, and
-/// the rod's corner 2e-6 along is that point, not a second vertex with an edge to it.
-#[test]
-fn rod_into_a_hemisphere_touching_its_rim_leaves_no_splinter() {
+/// flat face is the profile's plane), united with [`rod_touching_inside`] extruded into it.
+fn hemisphere_and_rod(k: &mut NativeKernel, a: f64) -> BodyId {
     let (s, n) = (Point2::new(0.0, -35.0), Point2::new(0.0, 35.0));
     let half = vec![
         Curve2::Line {
@@ -78,14 +62,35 @@ fn rod_into_a_hemisphere_touching_its_rim_leaves_no_splinter() {
         origin: Point3::origin(),
         dir: Vector3::z_axis(),
     };
+    let ball = k
+        .revolve(&Profile::new(front(), vec![region(half)]), axis, PI)
+        .unwrap()
+        .bodies[0];
+    let rod = rod_touching_inside(k, a, -10.0);
+    k.boolean(BoolOp::Union, ball, &[rod]).unwrap().bodies[0]
+}
+
+/// The union's edges, none shorter than a micron (but the poles' points), and its check.
+fn assert_no_splinters(k: &NativeKernel, out: BodyId, what: &str) {
+    let short: Vec<f64> = k
+        .edges(out)
+        .unwrap()
+        .iter()
+        .map(|e| e.length)
+        .filter(|&l| l > 0.0 && l < 1e-4)
+        .collect();
+    assert!(short.is_empty(), "{what}: edges {short:?} long");
+    let issues = k.get(out).unwrap().check_with(topo::CheckLevel::Full);
+    assert!(issues.is_empty(), "{what}: {issues:?}");
+}
+
+/// [`hemisphere_and_rod`]: the sphere and the rod's cylinder are tangent where they touch, and
+/// the rod's corner 2e-6 along is that point, not a second vertex with an edge to it.
+#[test]
+fn rod_into_a_hemisphere_touching_its_rim_leaves_no_splinter() {
     for deg in [-60.0f64, -15.0, 15.0, 60.0] {
         let mut k = NativeKernel::new();
-        let ball = k
-            .revolve(&Profile::new(front(), vec![region(half.clone())]), axis, PI)
-            .unwrap()
-            .bodies[0];
-        let rod = rod_touching_inside(&mut k, deg.to_radians(), -10.0);
-        let out = k.boolean(BoolOp::Union, ball, &[rod]).unwrap().bodies[0];
+        let out = hemisphere_and_rod(&mut k, deg.to_radians());
         assert_no_splinters(&k, out, &format!("at {deg}°"));
     }
 }
@@ -112,5 +117,43 @@ fn rod_under_a_disc_touching_its_rim_leaves_no_splinter() {
         let rod = rod_touching_inside(&mut k, deg.to_radians(), 10.0);
         let out = k.boolean(BoolOp::Union, top, &[rod]).unwrap().bodies[0];
         assert_no_splinters(&k, out, &format!("at {deg}°"));
+    }
+}
+
+/// The curve where [`hemisphere_and_rod`]'s sphere meets its rod, rounded: it ends where the
+/// two are tangent, the strip pinching to a point there. Refining it there added a station that
+/// a neighbour gave way to, back and forth, never stalling.
+#[test]
+fn round_of_a_curve_ending_where_its_faces_turn_tangent_settles() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut k = NativeKernel::new();
+        let a = 75f64.to_radians();
+        let out = hemisphere_and_rod(&mut k, a);
+        let touch = Point3::new(35.0 * a.cos(), 0.0, 35.0 * a.sin());
+        let curves: Vec<EdgeId> = k
+            .edges(out)
+            .unwrap()
+            .iter()
+            .filter(|e| e.length > 1.0 && !matches!(e.curve, CurveKind::Circle | CurveKind::Line))
+            .filter(|e| (e.start - touch).norm().min((e.end - touch).norm()) < 1e-4)
+            .map(|e| e.id)
+            .collect();
+        assert_eq!(curves.len(), 2);
+        for e in curves {
+            let r = k.fillet(out, &[e], 1.0).map(|o| {
+                k.get(o.bodies[0])
+                    .unwrap()
+                    .check_with(topo::CheckLevel::Full)
+            });
+            let _ = tx.send((e, r.map_err(|e| e.to_string())));
+        }
+    });
+    for _ in 0..2 {
+        let (e, r) = rx
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .expect("still rounding after 60 s");
+        let issues = r.unwrap_or_else(|err| panic!("edge {}: {err}", e.0));
+        assert!(issues.is_empty(), "edge {}: {issues:?}", e.0);
     }
 }
