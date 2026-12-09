@@ -811,6 +811,28 @@ impl PatternKind {
     }
 }
 
+/// The value typed for one of a pattern's numbers, `#names` read from `vars`: a count is a
+/// whole number of instances (rounded, at least 1, at most [`MAX_INSTANCES`]), a bare length
+/// is in mm whatever the workspace's unit, as the pattern's dialog reads its fields.
+pub fn eval_field(
+    field: PatternField,
+    text: &str,
+    vars: &dyn crate::units::Variables,
+) -> Result<f64, String> {
+    let v = crate::units::eval_vars(text, PatternKind::quantity(field), vars)
+        .map_err(|e| e.to_string())?;
+    if !v.is_finite() {
+        return Err("not a number".into());
+    }
+    match field {
+        PatternField::Count { .. } if v < 1.0 => {
+            Err("a pattern needs at least one instance".into())
+        }
+        PatternField::Count { .. } => Ok(v.round().min(MAX_INSTANCES as f64)),
+        _ => Ok(v),
+    }
+}
+
 /// The edit that sets one of pattern `id`'s numbers from the sketch: its copies made again
 /// ([`crate::SketchOp::EditPattern`]), or with every count 1 the pattern deleted, as its
 /// dialog does. An error (and nothing to do) for a value the pattern cannot have.
@@ -830,7 +852,20 @@ pub fn set_field(
         return Ok(crate::SketchOp::DeletePattern { id });
     }
     kind.validate(s)?;
-    Ok(crate::SketchOp::EditPattern { id, kind })
+    let edit = crate::SketchOp::EditPattern { id, kind };
+    // A number set by hand is no longer its formula's.
+    Ok(if p.expression(field).is_some() {
+        crate::SketchOp::Batch(vec![
+            edit,
+            crate::SketchOp::SetPatternExpr {
+                id,
+                field,
+                expr: None,
+            },
+        ])
+    } else {
+        edit
+    })
 }
 
 /// A pattern's seed as its labels see it: the point they measure from (a circle's or arc's
@@ -2087,6 +2122,72 @@ mod tests {
         assert!(!readable(&s, &kind, &sd, 0.5));
         // (One instance: by the seed alone.)
         assert!(!readable(&s, &linear(1, 10.0, None), &sd, 2.0));
+    }
+
+    /// #643: a pattern keeps the formulas its numbers were typed as; a file without any reads
+    /// and writes as before, a number set by hand drops its formula, and so does a direction
+    /// that goes.
+    #[test]
+    fn a_pattern_keeps_the_formulas_of_its_numbers() {
+        use crate::units::{Quantity, VarValue};
+        let mut s = Sketch::new();
+        let seed = hole(&mut s, 0.0, 0.0);
+        let id = add(&mut s, linear(3, 10.0, Some((2, 8.0))), &[seed], &[]).unwrap();
+        let plain = ron::to_string(&s.patterns[id]).unwrap();
+        assert!(!plain.contains("expressions"), "{plain}");
+        assert_eq!(
+            ron::from_str::<SketchPattern>(&plain).unwrap(),
+            s.patterns[id]
+        );
+        let count = PatternField::Count { second: false };
+        let across = PatternField::Spacing { second: true };
+        for (field, e) in [(count, "#n"), (across, "#pitch")] {
+            SketchOp::SetPatternExpr {
+                id,
+                field,
+                expr: Some(e.into()),
+            }
+            .apply(&mut s)
+            .unwrap();
+        }
+        assert_eq!(s.patterns[id].expression(count), Some("#n"));
+        let text = ron::to_string(&s.patterns[id]).unwrap();
+        assert_eq!(
+            ron::from_str::<SketchPattern>(&text).unwrap(),
+            s.patterns[id]
+        );
+        // A circular pattern has no spacing to keep a formula of.
+        let angle = SketchOp::SetPatternExpr {
+            id,
+            field: PatternField::Angle,
+            expr: Some("#a".into()),
+        };
+        assert!(angle.apply(&mut s).is_err());
+        // The count set by hand: its formula goes, the other stays.
+        set_field(&s, id, count, 4.0)
+            .unwrap()
+            .apply(&mut s)
+            .unwrap();
+        assert_eq!(s.patterns[id].expression(count), None);
+        assert_eq!(s.patterns[id].expression(across), Some("#pitch"));
+        // Without the second direction its spacing's formula has nothing to set.
+        edit(&mut s, id, linear(4, 10.0, None)).unwrap();
+        assert!(s.patterns[id].expressions.is_empty());
+
+        // Typed values: a count rounds and is at least 1, a bare length is mm.
+        let length = |name: &str, value| {
+            let quantity = Quantity::Length;
+            (name.to_string(), VarValue { value, quantity })
+        };
+        let vars = vec![length("a", 48.0), length("b", 10.0)];
+        assert_eq!(eval_field(count, "#a / #b", &vars), Ok(5.0));
+        assert_eq!(eval_field(across, "#b + 2", &vars), Ok(12.0));
+        assert!(eval_field(count, "#b / #a", &vars).is_err());
+        assert!(
+            eval_field(count, "#a", &vars).is_err(),
+            "a length is no count"
+        );
+        assert!(eval_field(across, "#nowhere", &vars).is_err());
     }
 }
 

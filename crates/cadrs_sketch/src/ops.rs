@@ -143,6 +143,9 @@ pub enum SketchOp {
         curves: Vec<CurveId>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         points: Vec<PointId>,
+        /// The formulas its numbers were typed as (#643).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        expressions: Vec<(crate::pattern::PatternField, String)>,
     },
     /// Changes a sketch pattern's count, spacing, direction or angle: its copies are made
     /// again from the seed ([`crate::pattern::edit`]).
@@ -1025,7 +1028,11 @@ impl SketchOp {
                 kind,
                 curves,
                 points,
-            } => crate::pattern::add(s, *kind, curves, points).map(|_| ()),
+                expressions,
+            } => crate::pattern::add(s, *kind, curves, points).map(|id| {
+                let kept = expressions.iter().filter(|(f, _)| kind.value(*f).is_some());
+                s.patterns[id].expressions = kept.cloned().collect();
+            }),
             SketchOp::EditPattern { id, kind } => crate::pattern::edit(s, *id, *kind),
             SketchOp::SetPatternExpr { id, field, expr } => {
                 crate::pattern::set_expression(s, *id, *field, expr.as_deref())

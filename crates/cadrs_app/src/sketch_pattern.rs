@@ -40,7 +40,7 @@ use bevy::picking::pointer::{PointerAction, PointerButton, PointerId, PointerInp
 use bevy::prelude::*;
 use cadrs_sketch::hit::curve_polyline;
 use cadrs_sketch::pattern::{Direction, PatternField, PatternKind, Seed, pattern_of_curve};
-use cadrs_sketch::units::{Quantity, eval, format_with_unit};
+use cadrs_sketch::units::{Quantity, format_with_unit};
 use cadrs_sketch::{
     CurveId, CurveKind, CurveRef, PatternId, PlaneFrame, PointId, PointRef, Sketch, SketchEntity,
     SketchOp,
@@ -128,6 +128,10 @@ pub struct Draft {
     pub edges: [Option<(cadrs_sketch::projection::Projected, cadrs_sketch::Link)>; 2],
     /// The part vertex the centre was picked from ([`use_vertex_as_center`]), used again on ✓.
     pub vertex: Option<(cadrs_sketch::projection::Projected, cadrs_sketch::Link)>,
+    /// The numbers typed as formulas that name variables (#643), kept with the pattern.
+    pub expressions: Vec<(PatternField, String)>,
+    /// The formulas the pattern had when the dialog opened on it.
+    was: Vec<(PatternField, String)>,
 }
 
 impl Draft {
@@ -166,6 +170,8 @@ impl Draft {
             rotate: true,
             edges: [None, None],
             vertex: None,
+            expressions: Vec::new(),
+            was: Vec::new(),
         }
     }
 
@@ -174,6 +180,8 @@ impl Draft {
         let p = s.patterns.get(id)?;
         let mut d = Self::new(s, false, p.curves.clone(), p.points.clone());
         d.edit = Some(id);
+        d.expressions = p.expressions.clone();
+        d.was = p.expressions.clone();
         match p.kind {
             PatternKind::Linear { first, second } => {
                 d.first = first;
@@ -245,9 +253,36 @@ impl Draft {
         changed
     }
 
-    /// Sets one of the numbers shown on the sketch (a count at least 1).
+    /// The formula `field` was typed as, if it names a variable.
+    pub fn expression(&self, field: PatternField) -> Option<&str> {
+        self.expressions
+            .iter()
+            .find(|(f, _)| *f == field)
+            .map(|(_, e)| e.as_str())
+    }
+
+    /// Sets a number from what was typed for it: a formula naming a variable is kept.
+    pub fn set_typed(&mut self, field: PatternField, value: f64, text: &str) {
+        self.set_field(field, value);
+        if cadrs_sketch::units::names_variable(text) {
+            self.expressions.push((field, text.trim().to_string()));
+        }
+    }
+
+    /// The formulas the pattern made of the draft keeps: those of the numbers it has.
+    fn kept(&self) -> Vec<(PatternField, String)> {
+        let kind = self.kind();
+        let has = |f: &PatternField| kind.value(*f).is_some();
+        let mut kept: Vec<_> = self.expressions.iter().filter(|(f, _)| has(f)).collect();
+        kept.sort_by_key(|(f, _)| kind.fields().iter().position(|k| k == f));
+        kept.into_iter().cloned().collect()
+    }
+
+    /// Sets one of the numbers shown on the sketch (a count at least 1); a formula it had
+    /// goes.
     pub fn set_field(&mut self, field: cadrs_sketch::pattern::PatternField, value: f64) {
         use cadrs_sketch::pattern::PatternField as F;
+        self.expressions.retain(|(f, _)| *f != field);
         let count =
             (value.round().max(1.0) as u32).min(cadrs_sketch::pattern::MAX_INSTANCES as u32);
         match field {
@@ -295,15 +330,37 @@ impl Draft {
     pub fn op(&self) -> Option<SketchOp> {
         match self.edit {
             Some(id) if self.single() => Some(SketchOp::DeletePattern { id }),
-            Some(id) => Some(SketchOp::EditPattern {
-                id,
-                kind: self.kind(),
-            }),
+            Some(id) => {
+                let edit = SketchOp::EditPattern {
+                    id,
+                    kind: self.kind(),
+                };
+                let kept = self.kept();
+                let was = |f: &PatternField| self.was.iter().find(|(k, _)| k == f);
+                let mut ops = vec![edit];
+                // (The edit itself drops the formulas of numbers the pattern no longer has.)
+                for field in self.kind().fields() {
+                    let now = kept.iter().find(|(k, _)| *k == field);
+                    if now != was(&field) {
+                        ops.push(SketchOp::SetPatternExpr {
+                            id,
+                            field,
+                            expr: now.map(|(_, e)| e.clone()),
+                        });
+                    }
+                }
+                if ops.len() == 1 {
+                    ops.pop()
+                } else {
+                    Some(SketchOp::Batch(ops))
+                }
+            }
             None if self.single() || (self.curves.is_empty() && self.points.is_empty()) => None,
             None => Some(SketchOp::AddPattern {
                 kind: self.kind(),
                 curves: self.curves.clone(),
                 points: self.points.clone(),
+                expressions: self.kept(),
             }),
         }
     }
@@ -616,6 +673,12 @@ fn dialog(t: &Theme, d: &Draft) -> impl Bundle {
         tr("sketch-tool-linear-pattern")
     };
     let valid = d.op().is_some();
+    // A number typed as a formula shows the formula.
+    let typed = d.expressions.clone();
+    let shown = move |field: PatternField, plain: String| {
+        let typed = typed.iter().find(|(f, _)| *f == field);
+        typed.map_or(plain, |(_, e)| e.clone())
+    };
     FeatureDialog::new("sketch-pattern-dialog")
         .title(title)
         .valid(valid)
@@ -648,13 +711,19 @@ fn dialog(t: &Theme, d: &Draft) -> impl Bundle {
                 );
                 b.spawn(
                     NumberField::new("sketch-pattern-count", tr("model-pattern-instance-count"))
-                        .text(d.count.to_string())
+                        .text(shown(
+                            PatternField::Count { second: false },
+                            d.count.to_string(),
+                        ))
                         .label_width(label)
                         .build(&tb),
                 );
                 b.spawn(
                     NumberField::new("sketch-pattern-angle", tr("common-angle"))
-                        .text(format_with_unit(d.angle, Quantity::Angle))
+                        .text(shown(
+                            PatternField::Angle,
+                            format_with_unit(d.angle, Quantity::Angle),
+                        ))
                         .label_width(label)
                         .build(&tb),
                 );
@@ -683,13 +752,19 @@ fn dialog(t: &Theme, d: &Draft) -> impl Bundle {
                 );
                 b.spawn(
                     NumberField::new("sketch-pattern-count", tr("model-pattern-instance-count"))
-                        .text(d.first.count.to_string())
+                        .text(shown(
+                            PatternField::Count { second: false },
+                            d.first.count.to_string(),
+                        ))
                         .label_width(label)
                         .build(&tb),
                 );
                 b.spawn(
                     NumberField::new("sketch-pattern-spacing", tr("common-distance"))
-                        .text(length(d.first.spacing))
+                        .text(shown(
+                            PatternField::Spacing { second: false },
+                            length(d.first.spacing),
+                        ))
                         .label_width(label)
                         .build(&tb),
                 );
@@ -712,14 +787,20 @@ fn dialog(t: &Theme, d: &Draft) -> impl Bundle {
                 );
                 b.spawn(
                     NumberField::new("sketch-pattern-count-2", tr("model-pattern-instance-count"))
-                        .text(d.second.count.to_string())
+                        .text(shown(
+                            PatternField::Count { second: true },
+                            d.second.count.to_string(),
+                        ))
                         .label_width(label)
                         .build(&tb),
                 );
                 if d.second.count > 1 {
                     b.spawn(
                         NumberField::new("sketch-pattern-spacing-2", tr("common-distance"))
-                            .text(length(d.second.spacing))
+                            .text(shown(
+                                PatternField::Spacing { second: true },
+                                length(d.second.spacing),
+                            ))
                             .label_width(label)
                             .build(&tb),
                     );
@@ -749,7 +830,7 @@ fn sync_dialog(
         return;
     };
     let key = format!(
-        "{:?}|{}|{}|{:?}|{:?}|{:?}|{:?}|{}|{}|{}|{}",
+        "{:?}|{}|{}|{:?}|{:?}|{:?}|{:?}|{}|{}|{}|{}|{:?}",
         d.field,
         d.circular,
         d.curves.len() + d.points.len(),
@@ -761,6 +842,7 @@ fn sync_dialog(
         d.angle,
         d.equal_spacing,
         d.op().is_some(),
+        d.expressions,
     );
     if let Some((e, root)) = q_root.iter().next() {
         if root.0 == key {
@@ -1264,49 +1346,34 @@ fn on_cancel(ev: On<FeatureDialogCancel>, mut commands: Commands) {
     });
 }
 
-/// A number field committed: the counts, spacings and angle.
-fn on_number(ev: On<NumberFieldCommit>, q: Query<&Name>, mut state: ResMut<PatternTool>) {
-    let Ok(name) = q.get(ev.entity) else {
+/// The number a dialog field of the given `Name` sets.
+fn number_field(name: &str) -> Option<PatternField> {
+    Some(match name {
+        "sketch-pattern-count" => PatternField::Count { second: false },
+        "sketch-pattern-spacing" => PatternField::Spacing { second: false },
+        "sketch-pattern-count-2" => PatternField::Count { second: true },
+        "sketch-pattern-spacing-2" => PatternField::Spacing { second: true },
+        "sketch-pattern-angle" => PatternField::Angle,
+        _ => return None,
+    })
+}
+
+/// A number field committed: the counts, spacings and angle, each a number or a formula that
+/// may name the variables above the sketch (#643).
+fn on_number(ev: On<NumberFieldCommit>, q: Query<&Name>, mut commands: Commands) {
+    let Some(field) = q.get(ev.entity).ok().and_then(|n| number_field(n)) else {
         return;
     };
-    let Some(d) = state.draft.as_mut() else {
-        return;
-    };
-    let count = crate::sketch_pattern_labels::parse_count;
-    let len = |t: &str| eval(t, Quantity::Length).ok().filter(|v| v.is_finite());
-    let text = ev.text.as_str();
-    match name.as_str() {
-        "sketch-pattern-count" => {
-            if let Some(n) = count(text) {
-                if d.circular {
-                    d.count = n;
-                } else {
-                    d.first.count = n;
-                }
-            }
+    let text = ev.text.clone();
+    commands.queue(move |world: &mut World| {
+        let vars = crate::sketch_dimension::sketch_variables(world);
+        let Ok(v) = crate::sketch_pattern_labels::parse_field(field, &text, &vars) else {
+            return;
+        };
+        if let Some(d) = world.resource_mut::<PatternTool>().draft.as_mut() {
+            d.set_typed(field, v, &crate::sketch_pattern_labels::value_text(&text));
         }
-        "sketch-pattern-spacing" => {
-            if let Some(v) = len(text) {
-                d.first.spacing = v;
-            }
-        }
-        "sketch-pattern-count-2" => {
-            if let Some(n) = count(text) {
-                d.second.count = n;
-            }
-        }
-        "sketch-pattern-spacing-2" => {
-            if let Some(v) = len(text) {
-                d.second.spacing = v;
-            }
-        }
-        "sketch-pattern-angle" => {
-            if let Some(v) = eval(text, Quantity::Angle).ok().filter(|v| v.is_finite()) {
-                d.angle = v;
-            }
-        }
-        _ => {}
-    }
+    });
 }
 
 /// An option ticked or cleared: Centered (each direction's), Equal spacing and Rotate
@@ -1736,10 +1803,12 @@ pub fn preview(s: &Sketch, d: &Draft) -> Vec<Vec<cadrs_sketch::Vec2>> {
     if op.apply(&mut copy).is_err() {
         return Vec::new();
     }
-    let id = match op {
-        SketchOp::EditPattern { id, .. } => Some(id),
-        SketchOp::AddPattern { .. } => copy.patterns.keys().find(|k| !s.patterns.contains_key(*k)),
-        _ => None,
+    let id = match (op, d.edit) {
+        (SketchOp::AddPattern { .. }, _) => {
+            copy.patterns.keys().find(|k| !s.patterns.contains_key(*k))
+        }
+        (SketchOp::DeletePattern { .. }, _) => None,
+        (_, id) => id,
     };
     let Some(p) = id.and_then(|id| copy.patterns.get(id)) else {
         return Vec::new();
@@ -2040,5 +2109,43 @@ mod tests {
         let again = Draft::of_pattern(&s, id).unwrap();
         assert!(!again.rotate);
         assert_eq!(again.kind(), s.patterns[id].kind);
+    }
+
+    /// #643: a number typed as a formula goes into the pattern ✓ makes; on an existing pattern
+    /// only the formulas that changed are set, and a number dragged or typed plain drops its.
+    #[test]
+    fn the_draft_keeps_typed_formulas() {
+        let mut s = Sketch::new();
+        let seed = s.add_line(cadrs_sketch::Vec2::ZERO, cadrs_sketch::Vec2::new(0.0, 2.0));
+        let count = PatternField::Count { second: false };
+        let spacing = PatternField::Spacing { second: false };
+        let across = PatternField::Spacing { second: true };
+        let mut d = Draft::new(&s, false, vec![seed], vec![]);
+        d.set_typed(count, 4.0, "#n");
+        d.set_typed(spacing, 12.0, "#pitch");
+        // (The second direction has one instance: the pattern has no such number.)
+        d.set_typed(across, 9.0, "#pitch");
+        let op = d.op().unwrap();
+        assert!(matches!(&op, SketchOp::AddPattern { expressions, .. } if expressions.len() == 2));
+        op.apply(&mut s).unwrap();
+        let id = s.patterns.keys().next().unwrap();
+        assert_eq!(s.patterns[id].expression(count), Some("#n"));
+        assert_eq!(s.patterns[id].expression(spacing), Some("#pitch"));
+
+        // Opened again and accepted as it is: the same pattern, no formula set again.
+        let mut d = Draft::of_pattern(&s, id).unwrap();
+        assert_eq!(d.expression(count), Some("#n"));
+        assert!(
+            matches!(d.op(), Some(SketchOp::EditPattern { kind, .. }) if kind == s.patterns[id].kind)
+        );
+        // The spacing dragged: its formula goes, the count's stays.
+        d.set_field(spacing, 20.0);
+        d.op().unwrap().apply(&mut s).unwrap();
+        let p = &s.patterns[id];
+        assert_eq!(
+            (p.expression(count), p.expression(spacing)),
+            (Some("#n"), None)
+        );
+        assert_eq!(p.kind.value(spacing), Some(20.0));
     }
 }

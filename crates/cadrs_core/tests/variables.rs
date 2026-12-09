@@ -450,7 +450,7 @@ fn a_sketch_pattern_follows_its_variables() {
     use cadrs_sketch::constraint::CurveRef;
     use cadrs_sketch::pattern::{Direction, PatternField, PatternKind};
     use cadrs_sketch::{Sketch, Vec2};
-    let mut d = Document::new("Pattern");
+    let d = Document::new("Pattern");
     let el = d.elements[0].id;
     let mut d = Doc {
         d,
@@ -481,7 +481,7 @@ fn a_sketch_pattern_follows_its_variables() {
     for add in &adds {
         d.h.execute(&mut d.d, add).unwrap();
     }
-    let mut edit = |d: &mut Doc, op: SketchOp| {
+    let edit = |d: &mut Doc, op: SketchOp| {
         d.h.execute(
             &mut d.d,
             &EditSketch {
@@ -506,6 +506,7 @@ fn a_sketch_pattern_follows_its_variables() {
             },
             curves: vec![seed],
             points: vec![],
+            expressions: vec![],
         },
     );
     let pattern = |d: &Doc| {
