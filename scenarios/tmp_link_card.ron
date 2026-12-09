@@ -1,0 +1,11 @@
+Scenario(
+    start: Some("landing"),
+    steps: [
+        Custom("public open https://cadrs.net/app/?o=a560c0cfdeaac54cde945476f851486bbdf584adc280c4120616b06a6b10ba6f&d=00000000000000000000000000000d0c"),
+        WaitFor("public-download"),
+        ExpectText("public-download-text", "Looking for the linked document…"),
+        Wait(30),
+        WaitFor("error-toast"),
+        ExpectText("toast-message", "The linked document was not found: it may be private again, or nobody who has it is online"),
+    ],
+)
