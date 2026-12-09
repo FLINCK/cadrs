@@ -21,3 +21,29 @@ The third, properties for a correct BOM, is what these stories cover.
 
 Tests: `crates/cadrs_core/tests/assembly_configuration.rs` (one per story), and the scenario
 `studio_configure_properties` for the panel.
+
+## The configurable CNC router
+
+`fixtures/cnc_router.cadrs` (`cadrs_core::samples::cnc_router`) is the worked example: one
+assembly, "CNC router", whose Configuration panel has four inputs.
+
+| Input | Choices | What it sets |
+|---|---|---|
+| Table | 600 × 900, 1200 × 1200, 1200 × 2400 | the rails' and planks' length and the beam's width (their studios' Value inputs read `#Table_Y`, `#Table_X + 120 mm`), the right rail's offset, planks 5–8, the part number (CR-0609, CR-1212, CR-1224) |
+| Spindle | 1.5 kW, 2.2 kW, 4.5 kW | the Spindle studio's own configuration (diameter, length, SP-15/22/45) |
+| Axes | 3-axis, 4-axis, 5-axis | the rotary axis or the trunnion, suppressed otherwise |
+| Toolchanger | checkbox | the tool rack |
+
+4. **One machine, every option.** Naledi quotes routers: she picks the table, the spindle,
+   the axes and the tool changer.
+   *Done when* the model, the part number, the Description ("CNC router 1200 × 2400, 4.5 kW
+   spindle, 5-axis") and the bill of materials are that machine's.
+5. **An agent sets it up.** An assistant builds such an assembly over MCP.
+   *Done when* `set_configuration` takes an assembly's columns, `set_instance_configuration`'s
+   `expressions` wires an instance's input to the assembly's variable, `set_properties` writes
+   the active configuration's cell, and `get_bom` lists the result.
+
+Tests: `crates/cadrs_core/tests/cnc_router.rs`, the scenario `studio_configure_cnc_router`,
+`cadrs_app::mcp_config::tests`. `shots/` are from a live run driven over MCP (software
+rendering under Xvfb): the three machines, the panel, its Properties menu, the BOM, and a
+shelf kit built from an empty document with the MCP tools alone.
