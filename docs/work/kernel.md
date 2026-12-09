@@ -214,9 +214,25 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
   tumbled: 31117 of 31650 corners made (533 have no maker within a grid step of 3.2 mm, and
   the farthest a made one moved is 2.6 mm), 1979 regions (145, 169, 1351, 314), 1381 of them
   under four corners, in 66 s (2048 distances a corner: the lattice's bounds that the meshed
-  sweep prunes instants by are not used here yet). Next: the
-  triangles refined where makers change until every region has corners of its own; the curves
-  between regions; the sheets fitted; the body.
+  sweep prunes instants by are not used here yet).
+- **Needed**, in order (`sweep_envelope`):
+  1. *Judging.* Where two makers' sheets cross, both pass a corner and the nearer is taken:
+     take the one the other's instant does not cover (its point outside the other maker's
+     face there, or outside both faces of the other's edge).
+  2. *Refining.* A triangle's side whose ends lie on different sheets is halved (the middle
+     given its maker and moved onto it) until it is shorter than the tolerance wanted of a
+     strip, so every region has corners.
+  3. *Curves.* A side between two regions gives a point of their curve (halving on between
+     the two corners' exact points); a triangle of two regions links two such points, one of
+     three is a junction; chains between junctions are the edges, each between two regions.
+  4. *Sheets.* A start's or end's face keeps the body's surface, placed. An edge's sweep is
+     Place(t) · e(s), fitted over the region's (s, t) box. A contact's sheet is
+     Place(t(u, v)) · S(u, v) with g(u, v, t) = 0 solved for t, fitted over the region's
+     (u, v) box; where t has no root over the whole box (the sheet folds at its regression
+     curve) the box has to be divided, which is open.
+  5. *The body.* Junctions are vertices, chains edges (a B-spline through their points, with
+     a p-curve on each side from the makers' own parameters), regions faces; tolerances
+     fitted; checked; volume against the meshed sweep's.
 - **Known:** on the boat's meshed sweep (31322 vertices on a 3.2 mm grid) 239 of its 1454
   faces make the boundary. Vertices joined where the maker is the same and the instant within
   0.02 fall into about 2500 regions (115 of the start's faces, 116 of the end's, 1465 of
