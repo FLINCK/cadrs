@@ -160,6 +160,12 @@ impl<'a> Env<'a> {
         }
         common.sort_unstable();
         common.dedup();
+        if common.is_empty() && crate::native::env_flag!("CADRS_SWEEP_VERTEX") {
+            eprintln!(
+                "    no vertex of {ms:?}: {:?}",
+                ms.iter().map(verts).collect::<Vec<_>>()
+            );
+        }
         let mean = {
             let ts: Vec<f64> = ms
                 .iter()
@@ -235,6 +241,18 @@ impl<'a> Env<'a> {
                         }
                     }
                 }
+            }
+            if crate::native::env_flag!("CADRS_SWEEP_VERTEX") {
+                eprintln!(
+                    "    vertex {v} of {ms:?}: mean {mean:.4}, instants {instants:?}, off {:?}",
+                    instants
+                        .iter()
+                        .map(|&t| {
+                            let pl = self.motion.place(t);
+                            (P3::from(pl.0 * p.coords + pl.1) - x).norm()
+                        })
+                        .collect::<Vec<_>>()
+                );
             }
             for t in instants {
                 let pl = self.motion.place(t);
@@ -883,20 +901,34 @@ impl<'a> Env<'a> {
         let g = 0.5 * (5f64.sqrt() - 1.0);
         let reach = 4.0 * self.defl;
         let dips = self.dips_in(w, reach, &self.scan(w, reach, under));
-        dips.into_iter().any(|(v, t)| {
-            if v < -4.0 * self.defl {
-                return true;
-            }
-            // (A dip the mesh has twice its error away is not on the body.)
-            if v > 2.0 * self.defl {
-                return false;
-            }
+        if dips.iter().any(|d| d.0 < -4.0 * self.defl) {
+            return true;
+        }
+        // (A dip the mesh has twice its error away is not on the body.)
+        let mut near: Vec<(f64, f64)> = dips
+            .into_iter()
+            .filter(|d| d.0 <= 2.0 * self.defl)
+            .map(|(_, t)| (t, self.outside(t, w)))
+            .collect();
+        if near.iter().any(|n| n.1 < deep) {
+            return true;
+        }
+        near.sort_by(|p, q| p.0.total_cmp(&q.0));
+        // Where the body slides along the point the mesh dips over and over: of dips within
+        // four samples of one another only the lowest by the faces' own distance is followed.
+        let lowest = |i: usize| {
+            let beside =
+                |j: usize| (near[j].0 - near[i].0).abs() <= 4.0 * dt && near[j].1 < near[i].1;
+            !(i > 0 && beside(i - 1)) && !(i + 1 < near.len() && beside(i + 1))
+        };
+        (0..near.len()).filter(|&i| lowest(i)).any(|i| {
+            let (t, first) = near[i];
             // The least of the faces' own distance about the mesh's dip: by a parabola
             // through three instants, four times over.
             let (lo, hi) = ((t - dt).max(0.0), (t + dt).min(1.0));
             let mut h = 0.5 * dt;
             let mut at = t;
-            let mut f0 = self.outside(at, w);
+            let mut f0 = first;
             for _ in 0..4 {
                 if f0 < deep {
                     return true;
@@ -905,6 +937,10 @@ impl<'a> Env<'a> {
                 let (fa, fz) = (self.outside(a, w), self.outside(z, w));
                 if fa.min(fz) < deep {
                     return true;
+                }
+                // (A dip between higher instants that stays half the slack clear is left.)
+                if fa >= f0 && fz >= f0 && f0 > 0.5 * deep {
+                    return false;
                 }
                 // (The parabola's lowest instant, or the lower end where it has none.)
                 let (da, dz) = (a - at, z - at);
@@ -1639,6 +1675,7 @@ impl Net {
         let mut dead: HashSet<(u32, u32)> = HashSet::new();
         let mut left = 0;
         for _ in 0..=rounds {
+            // (Each side once, from its lower corner's triangle, before the costly question.)
             let mut sides: Vec<(u32, u32)> = self
                 .tris
                 .iter()
@@ -1650,15 +1687,20 @@ impl Net {
                     (self.pts[a] - self.pts[z]).norm() > fine
                         && (near.is_empty()
                             || near.iter().any(|c| (self.pts[a] - c).norm() <= reach))
-                        && match (&self.makers[a], &self.makers[z]) {
-                            (Some(ma), Some(mz)) => !env.one_sheet(ma, mz),
-                            _ => true,
-                        }
                 })
                 .filter(|e| !dead.contains(e))
                 .collect();
             sides.sort_unstable();
             sides.dedup();
+            let sides: Vec<(u32, u32)> = sides
+                .into_par_iter()
+                .filter(
+                    |&(a, z)| match (&self.makers[a as usize], &self.makers[z as usize]) {
+                        (Some(ma), Some(mz)) => !env.one_sheet(ma, mz),
+                        _ => true,
+                    },
+                )
+                .collect();
             left = sides.len();
             if crate::native::env_flag!("CADRS_SWEEP_TRACE") {
                 eprintln!("    refine at {fine:.4}: {left} sides, {} dead", dead.len());
@@ -2283,7 +2325,9 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
                 return Err("a corner of the boundary has no maker".into());
             }
             let cut = |a: u32, z: u32| !joined.contains(&(a.min(z), a.max(z)));
+            lap("regions");
             let (junctions, chains) = net.chains(&of, &cut);
+            lap("chains");
             // (A curve between two passes of one region that ends: a strip under the sides'
             // length too.)
             let tip = |ti: usize| {
@@ -2442,8 +2486,10 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
             if round <= 4 {
                 step *= 0.5;
             }
-            net.refine_near(&env, step, 3, &off, 4.0 * fine * h);
+            net.refine_near(&env, step, 3, &off, 4.0 * step);
+            lap("refined about the junctions");
             net.absorb(&env, 4, 0.5 * step);
+            lap("absorbed");
         }
     };
     let maker = |i: u32| net.makers[i as usize];
