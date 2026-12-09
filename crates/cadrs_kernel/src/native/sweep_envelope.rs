@@ -1396,6 +1396,59 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
                     break;
                 }
             }
+            let met = |x: &P3, feet: &[(Maker, P3)]| {
+                feet.len() == 3 && feet.iter().all(|f| (f.1 - x).norm() <= tol::REL * env.size)
+            };
+            if ms.len() == 3 && !met(&x, &feet) {
+                // Two of the sheets tangent: along their curve to the third sheet, from the
+                // triangle's middle, for each two in turn.
+                for k in 0..3 {
+                    let (ia, iz, ic) = (k, (k + 1) % 3, (k + 2) % 3);
+                    let p = |i: usize| net.pts[t[i] as usize];
+                    let Some(dir) =
+                        (nalgebra::center(&p(ia), &p(iz)) - p(ic)).try_normalize(tol::TINY)
+                    else {
+                        continue;
+                    };
+                    let (mut ma, mut mz, mut mc) = (ms[ia], ms[iz], ms[ic]);
+                    let mut y = start;
+                    let mut done = false;
+                    for _ in 0..40 {
+                        let Some((fa, fz, on)) = env
+                            .border(&ma, &mz, &y, &dir)
+                            .or_else(|| env.crossing(&ma, &mz, &y))
+                        else {
+                            break;
+                        };
+                        let Some((fc, w)) = env.foot(&mc, &on) else {
+                            break;
+                        };
+                        (ma, mz, mc) = (fa, fz, fc);
+                        if (w - on).norm() <= tol::REL * env.size {
+                            y = on;
+                            done = true;
+                            break;
+                        }
+                        y = w;
+                        if (y - start).norm() > 4.0 * fine * h + h {
+                            break;
+                        }
+                    }
+                    if done {
+                        x = y;
+                        feet = vec![(ms[0], y); 3];
+                        feet[ia].0 = ma;
+                        feet[iz].0 = mz;
+                        feet[ic].0 = mc;
+                        break;
+                    }
+                }
+            }
+            if !met(&x, &feet) {
+                // (Neither: the triangle's middle, each sheet's maker at its nearest point.)
+                x = start;
+                feet = ms.iter().filter_map(|m| env.foot(m, &x)).collect();
+            }
             let ms: Vec<(u32, Maker)> = if feet.len() == 3 {
                 t.iter()
                     .zip(&feet)
@@ -1430,12 +1483,8 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
                     .try_normalize(tol::TINY)
                     .and_then(|dir| env.border(&ma, &mz, &mid, &dir))
                     .filter(near)
-                    .or_else(|| env.crossing(&ma, &mz, &mid).filter(near))
-                    .or_else(|| {
-                        // (Neither: midway between each sheet's nearest point.)
-                        let (fa, fz) = (env.foot(&ma, &mid)?, env.foot(&mz, &mid)?);
-                        Some((fa.0, fz.0, nalgebra::center(&fa.1, &fz.1)))
-                    });
+                    .or_else(|| env.crossing(&ma, &mz, &mid).filter(near));
+                // (A side with neither is passed over: the curve runs through the others'.)
                 if let Some((fa, fz, x)) = found {
                     out.push((x, vec![(region(a), fa), (region(z), fz)]));
                 }
@@ -1465,6 +1514,47 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
             kept
         })
         .collect();
+    if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+        let off = |p: &At| {
+            p.1.iter()
+                .map(|m| (env.point(&m.1) - p.0).norm())
+                .fold(0.0, f64::max)
+        };
+        let mut bad_j = 0;
+        for (j, c) in corners.iter().enumerate() {
+            if off(c) > tol::REL_POINT * env.size {
+                bad_j += 1;
+                if bad_j <= 5 {
+                    eprintln!("  junction {j} off its makers by {:.2e}: {:?}", off(c), c.1);
+                }
+            }
+        }
+        let (mut bad_s, mut all_s) = (0, 0);
+        for (ci, ps) in chain_points.iter().enumerate() {
+            let inner = if chains[ci].ends.is_some() {
+                1..ps.len().saturating_sub(1)
+            } else {
+                0..ps.len()
+            };
+            for p in &ps[inner] {
+                all_s += 1;
+                if off(p) > tol::REL_POINT * env.size {
+                    bad_s += 1;
+                    if bad_s <= 5 {
+                        eprintln!(
+                            "  chain {ci} point off its makers by {:.2e}: {:?}",
+                            off(p),
+                            p.1
+                        );
+                    }
+                }
+            }
+        }
+        eprintln!(
+            "  {bad_j} of {} junctions and {bad_s} of {all_s} chain points off their makers",
+            corners.len()
+        );
+    }
     let chord = |pts: &[At]| -> Vec<f64> {
         let mut params = vec![0.0];
         for w in pts.windows(2) {

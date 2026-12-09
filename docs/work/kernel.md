@@ -263,12 +263,16 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
      sheets' tangent planes, else the triangle's middle), chains edges (a cubic through their
      points, with a p-curve on each side from the makers' own parameters), regions faces,
      each curve turned by the mesh's winding; shells assembled, tolerances fitted. The
-     skew-turned block: 34 faces in closed shells, 849.9866 mm³ (the meshed sweep: 849.4001)
-     in 7.4 s, and 23 problems in its check, all p-curves off their edges (most 0.1 to 1.6
-     mm, one 8.7e-5). Open: those p-curves (which points' parameters are wrong: a junction
-     left at its triangle's middle, a side whose point fell back to between two feet, or a
-     sheet's parameters running fast where its edge slides along itself), then a volume to
-     compare with that is not a mesh's.
+     skew-turned block: 34 faces in closed shells, 850.2645 mm³ (the meshed sweep: 849.4001)
+     in 7.2 s, and 17 problems in its check, all p-curves off their edges (0.1 to 1.6 mm on
+     edges 55, 57 and 24; the rest 5e-6 to 9e-5). Every point of a chain is on both its
+     makers (a side with no such point is passed over); 13 of the 64 junctions are not on
+     their three sheets (two of them tangent there, and following their curve to the third
+     does not converge: left at the triangle's middle, 2e-3 to 2e-2 off). Open: those
+     junctions; the p-curves between points whose parameters jump (a sheet whose edge or
+     face slides along itself there changes its parameters far faster than its point); then
+     a volume to compare with that is not a mesh's (`CADRS_SWEEP_DEBUG=1` lists the junctions
+     off their makers).
 - **Known:** on the boat's meshed sweep (31322 vertices on a 3.2 mm grid) 239 of its 1454
   faces make the boundary. Vertices joined where the maker is the same and the instant within
   0.02 fall into about 2500 regions (115 of the start's faces, 116 of the end's, 1465 of
