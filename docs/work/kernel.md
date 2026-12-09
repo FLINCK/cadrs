@@ -238,12 +238,14 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
      junction, the sides between two regions chain from junction to junction; the skew-turned
      block gives 48 regions, 138 chains and 92 junctions, vertices less edges plus faces 2.
      `Env::crossing` moves a side's middle onto both its sheets (each sheet's nearest point,
-     then the point of both tangent planes, again until the two meet): of the block's 27130
-     sides between regions at a quarter of the step, 26536 converge and 8 of those land
-     farther off than twice the side. Open: the 594 others (sheets tangent along the curve: a
-     contact's sheet and the sweep of the edge it runs off, a sheet and the face at an end,
-     where the curve is the one sheet's own border), each junction's point on its three
-     sheets, and the points put in order as the edge's curve.
+     then the point of both tangent planes, again until the two meet), and `Env::border`
+     finds it where the curve is by construction (a contact running off its face's edge, the
+     contact at an end, an edge at an end, a vertex's path): of the block's 27130 sides
+     between regions at a quarter of the step, 27010 are found, 8 of them farther off than
+     twice the side. Open: the 120 others (edge 5 and the start's face 5, 30; edges 2 and 9,
+     25; edges 8 and 9, 22; edge 9 and the end's face 2, 19: `CADRS_SWEEP_DEBUG=1` lists them),
+     each junction's point on its three sheets, and the points put in order as the edge's
+     curve.
   4. *Sheets.* A start's or end's face keeps the body's surface, placed. An edge's sweep is
      Place(t) · e(s), fitted over the region's (s, t) box. A contact's sheet is
      Place(t(u, v)) · S(u, v) with g(u, v, t) = 0 solved for t, fitted over the region's

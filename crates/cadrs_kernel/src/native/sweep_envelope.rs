@@ -564,6 +564,230 @@ impl Env<'_> {
         None
     }
 
+    /// Where two tangent sheets meet nearest x, across `dir` (the way along their curve):
+    /// a contact's sheet and the sweep of an edge of its face (or the contact's sheet of the
+    /// face across a smooth edge) meet where the face's contact runs off that edge; a
+    /// contact's sheet and its face at an end meet along the contact then. Also an edge's
+    /// sweep and a face of the edge at an end (along the edge then), and two edges' sweeps
+    /// (along their shared vertex's path). None for any other pair.
+    pub(crate) fn border(
+        &self,
+        a: &Maker,
+        z: &Maker,
+        x: &P3,
+        dir: &V3,
+    ) -> Option<(Maker, Maker, P3)> {
+        let swap = |r: Option<(Maker, Maker, P3)>| r.map(|(p, q, w)| (q, p, w));
+        match (*a, *z) {
+            (Maker::Face { face, t, .. }, Maker::Edge { edge, s, .. }) => {
+                if !self.edge_faces[edge].contains(&face) {
+                    return None;
+                }
+                let e = &self.b.edges[edge];
+                let surf = &self.b.faces[face].surf;
+                let at = |q: [f64; 2]| {
+                    let p = e.curve.point(q[0]);
+                    let (u, v) = surf.project(&p, None);
+                    let pl = self.motion.place(q[1]);
+                    (P2::new(u, v), P3::from(pl.0 * p.coords + pl.1))
+                };
+                let speed = self.speed(t, &e.curve.point(s)).norm().max(tol::TINY);
+                let q = self.newton2(
+                    |q| {
+                        let (uv, w) = at(q);
+                        [self.lead(face, uv, q[1]) / speed, (w - x).dot(dir)]
+                    },
+                    [s, t],
+                    [1.0 / e.curve.d1(s).1.norm().max(tol::TINY), 1.0 / speed],
+                )?;
+                if q[0] < e.t[0] || q[0] > e.t[1] || q[1] < 0.0 || q[1] > 1.0 {
+                    return None;
+                }
+                let (uv, w) = at(q);
+                Some((
+                    Maker::Face { face, uv, t: q[1] },
+                    Maker::Edge {
+                        edge,
+                        s: q[0],
+                        t: q[1],
+                    },
+                    w,
+                ))
+            }
+            (Maker::Edge { .. }, Maker::Face { .. }) => swap(self.border(z, a, x, dir)),
+            (
+                Maker::Face { face, uv, .. },
+                Maker::Start { face: g, .. } | Maker::End { face: g, .. },
+            ) if face == g => {
+                let t = if matches!(z, Maker::Start { .. }) {
+                    0.0
+                } else {
+                    1.0
+                };
+                let surf = &self.b.faces[face].surf;
+                let pl = self.motion.place(t);
+                let world = |q: [f64; 2]| P3::from(pl.0 * surf.eval(q[0], q[1]).coords + pl.1);
+                let (p, su, sv) = surf.d1(uv.x, uv.y);
+                let speed = self.speed(t, &p).norm().max(tol::TINY);
+                let q = self.newton2(
+                    |q| {
+                        [
+                            self.lead(face, P2::new(q[0], q[1]), t) / speed,
+                            (world(q) - x).dot(dir),
+                        ]
+                    },
+                    [uv.x, uv.y],
+                    [
+                        1.0 / su.norm().max(tol::TINY),
+                        1.0 / sv.norm().max(tol::TINY),
+                    ],
+                )?;
+                let uv = P2::new(q[0], q[1]);
+                Some((
+                    Maker::Face { face, uv, t },
+                    if t == 0.0 {
+                        Maker::Start { face, uv }
+                    } else {
+                        Maker::End { face, uv }
+                    },
+                    world(q),
+                ))
+            }
+            (Maker::Start { .. } | Maker::End { .. }, Maker::Face { .. } | Maker::Edge { .. }) => {
+                swap(self.border(z, a, x, dir))
+            }
+            (Maker::Edge { edge, s, .. }, Maker::Start { face, .. } | Maker::End { face, .. })
+                if self.edge_faces[edge].contains(&face) =>
+            {
+                // The edge itself, where the motion starts or stops.
+                let t = if matches!(z, Maker::Start { .. }) {
+                    0.0
+                } else {
+                    1.0
+                };
+                let e = &self.b.edges[edge];
+                let pl = self.motion.place(t);
+                let world = |s: f64| P3::from(pl.0 * e.curve.point(s).coords + pl.1);
+                let q = self.newton2(
+                    |q| [q[0], (world(q[1]) - x).dot(dir)],
+                    [0.0, s],
+                    [1.0, 1.0 / e.curve.d1(s).1.norm().max(tol::TINY)],
+                )?;
+                if q[1] < e.t[0] || q[1] > e.t[1] {
+                    return None;
+                }
+                let (u, v) = self.b.faces[face].surf.project(&e.curve.point(q[1]), None);
+                let uv = P2::new(u, v);
+                Some((
+                    Maker::Edge { edge, s: q[1], t },
+                    if t == 0.0 {
+                        Maker::Start { face, uv }
+                    } else {
+                        Maker::End { face, uv }
+                    },
+                    world(q[1]),
+                ))
+            }
+            (Maker::Edge { edge, t, .. }, Maker::Edge { edge: other, .. }) if edge != other => {
+                // The path of the vertex the two edges share.
+                let (e, o) = (&self.b.edges[edge], &self.b.edges[other]);
+                let (ke, ko) = (0..2)
+                    .flat_map(|i| (0..2).map(move |j| (i, j)))
+                    .find(|&(i, j)| e.v[i] == o.v[j])?;
+                let corner = self.b.verts[e.v[ke]].p;
+                let world = |t: f64| {
+                    let pl = self.motion.place(t);
+                    P3::from(pl.0 * corner.coords + pl.1)
+                };
+                let speed = self.speed(t, &corner).norm().max(tol::TINY);
+                let q = self.newton2(
+                    |q| [q[0], (world(q[1]) - x).dot(dir)],
+                    [0.0, t],
+                    [1.0, 1.0 / speed],
+                )?;
+                if q[1] < 0.0 || q[1] > 1.0 {
+                    return None;
+                }
+                Some((
+                    Maker::Edge {
+                        edge,
+                        s: e.t[ke],
+                        t: q[1],
+                    },
+                    Maker::Edge {
+                        edge: other,
+                        s: o.t[ko],
+                        t: q[1],
+                    },
+                    world(q[1]),
+                ))
+            }
+            (Maker::Face { face, .. }, Maker::Face { face: g, t, .. }) if face != g => {
+                // (Across the edge the two faces share: as the first face's sheet and that
+                // edge's sweep.)
+                let edge = (0..self.b.edges.len()).find(|&e| {
+                    let fs = &self.edge_faces[e];
+                    fs.contains(&face) && fs.contains(&g)
+                })?;
+                let e = &self.b.edges[edge];
+                let p = Self::seat(&self.motion.place(t), x);
+                let s = e.curve.closest(&p, e.t[0], e.t[1]);
+                let (ma, me, w) = self.border(a, &Maker::Edge { edge, s, t }, x, dir)?;
+                let Maker::Edge { s, t, .. } = me else {
+                    return None;
+                };
+                let (u, v) = self.b.faces[g].surf.project(&e.curve.point(s), None);
+                Some((
+                    ma,
+                    Maker::Face {
+                        face: g,
+                        uv: P2::new(u, v),
+                        t,
+                    },
+                    w,
+                ))
+            }
+            _ => None,
+        }
+    }
+
+    /// The root of two equations in two unknowns from `q` (`scale`: a step of each unknown
+    /// that moves a point about a unit): by Newton with differences, to a millionth of a
+    /// millionth of the size.
+    fn newton2(
+        &self,
+        f: impl Fn([f64; 2]) -> [f64; 2],
+        mut q: [f64; 2],
+        scale: [f64; 2],
+    ) -> Option<[f64; 2]> {
+        for _ in 0..40 {
+            let r = f(q);
+            if r[0].abs() <= tol::REL && r[1].abs() <= tol::REL_FINE * self.size {
+                return Some(q);
+            }
+            let mut jac = nalgebra::Matrix2::<f64>::zeros();
+            for k in 0..2 {
+                let h = tol::DIFF_STEP * self.size * scale[k];
+                let mut qq = q;
+                qq[k] += h;
+                let rr = f(qq);
+                for i in 0..2 {
+                    jac[(i, k)] = (rr[i] - r[i]) / h;
+                }
+            }
+            let step = jac.lu().solve(&nalgebra::Vector2::new(-r[0], -r[1]))?;
+            let far = (0..2).map(|k| step[k].abs() / scale[k]).fold(0.0, f64::max);
+            let damp = (0.1 * self.size / far.max(tol::TINY)).min(1.0);
+            for k in 0..2 {
+                q[k] += damp * step[k];
+            }
+            if !q.iter().all(|v| v.is_finite()) {
+                return None;
+            }
+        }
+        None
+    }
+
     /// A maker's point in the world.
     pub(crate) fn point(&self, m: &Maker) -> P3 {
         let (p, t) = match *m {
@@ -1034,10 +1258,36 @@ pub(crate) fn survey(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Option<
             .map(|&(a, z)| {
                 let (a, z) = (a as usize, z as usize);
                 let mid = nalgebra::center(&net.pts[a], &net.pts[z]);
-                let (_, _, x) = env.crossing(&net.makers[a]?, &net.makers[z]?, &mid)?;
-                Some((x - mid).norm() / (net.pts[a] - net.pts[z]).norm().max(tol::TINY))
+                let (ma, mz) = (net.makers[a]?, net.makers[z]?);
+                let side = net.pts[z] - net.pts[a];
+                let dir = env.normal(&ma).cross(&side).try_normalize(tol::TINY)?;
+                let (_, _, x) = env
+                    .border(&ma, &mz, &mid, &dir)
+                    .filter(|r| (r.2 - mid).norm() <= 2.0 * side.norm())
+                    .or_else(|| env.crossing(&ma, &mz, &mid))?;
+                Some((x - mid).norm() / side.norm().max(tol::TINY))
             })
             .collect();
+        let mut lost: std::collections::BTreeMap<String, usize> = Default::default();
+        for (&(a, z), f) in sides.iter().zip(&found) {
+            if f.is_none() {
+                let name = |m: Option<Maker>| match m {
+                    Some(Maker::Start { face, .. }) => format!("start {face}"),
+                    Some(Maker::End { face, .. }) => format!("end {face}"),
+                    Some(Maker::Face { face, .. }) => format!("face {face}"),
+                    Some(Maker::Edge { edge, .. }) => format!("edge {edge}"),
+                    None => "none".into(),
+                };
+                let (na, nz) = (name(net.makers[a as usize]), name(net.makers[z as usize]));
+                *lost
+                    .entry(format!("{} | {}", na.clone().min(nz.clone()), na.max(nz)))
+                    .or_default() += 1;
+            }
+        }
+        eprintln!("  lost: {lost:?}");
+        for e in 0..b.edges.len() {
+            eprintln!("  edge {e}: faces {:?}", &env.edge_faces[e]);
+        }
         let far = found.iter().flatten().filter(|d| **d > 2.0).count();
         eprintln!(
             "  crossings: {} of {} sides found, {} of them farther than twice the side's length",
