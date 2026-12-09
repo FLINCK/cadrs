@@ -834,6 +834,11 @@ shell-public-by-stars = Stars
 shell-public-by-stars-tooltip = Most starred first
 shell-public-recent = Recent
 shell-public-recent-tooltip = Newest first
+# Whose public documents the panel lists: a two-way switch beside its search.
+shell-public-everyone = Everyone
+shell-public-everyone-tooltip = Everyone's public documents
+shell-public-mine = Mine
+shell-public-mine-tooltip = Only the documents you made public
 shell-public-search = Search public documents…
 # Where cadrs stands with other users, under the search box.
 shell-public-status-offline = Offline: connect to find public documents
