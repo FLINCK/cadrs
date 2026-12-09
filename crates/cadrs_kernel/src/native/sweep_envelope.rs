@@ -861,6 +861,18 @@ impl Env<'_> {
             lo = lo.inf(&q);
             hi = hi.sup(&q);
         }
+        self.sheet_over(makers, by_u, lo, hi, fit)
+    }
+
+    /// [`Env::sheet`] over a given box of the sheet's parameters.
+    pub(crate) fn sheet_over(
+        &self,
+        makers: &[Maker],
+        by_u: bool,
+        lo: P2,
+        hi: P2,
+        fit: f64,
+    ) -> Option<super::nurbs::NurbsSurface> {
         if !(lo.x < hi.x && lo.y < hi.y) {
             return None;
         }
@@ -1217,6 +1229,8 @@ pub(crate) struct Chain {
     pub sides: Vec<(u32, u32)>,
     pub ends: Option<[usize; 2]>,
     pub regions: (u32, u32),
+    /// The triangle it runs into across its first side.
+    pub into: usize,
 }
 
 impl Net {
@@ -1295,6 +1309,7 @@ impl Net {
                     regions: regions(e),
                     sides,
                     ends: end.map(|z| [j, z]),
+                    into: tn,
                 });
             }
         }
@@ -1309,10 +1324,355 @@ impl Net {
                 regions: regions(e),
                 sides,
                 ends: None,
+                into: on[&e][0],
             });
         }
         (junctions, chains)
     }
+}
+
+/// The swept solid of `b` by `steps` from its makers' regions (the module's docs), the sides
+/// between sheets halved down to `fine` of the meshed sweep's step; an error says what
+/// could not be made.
+pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Result<Body, String> {
+    use super::curve::Curve;
+    use super::nurbs::NurbsCurve;
+    use super::surface::Surface;
+    use super::topo::{Coedge, Face};
+    use rayon::prelude::*;
+    use std::sync::Arc;
+    let motion = Motion::Steps(steps);
+    let env = Env::new(b, &motion).ok_or("the body's mesh doesn't close")?;
+    let place = |t: f64| super::sweep_solid::rigid_at(steps, t);
+    let (pts, tris, h) =
+        super::sweep_solid::meshed_triangles(b, &place).ok_or("the body's mesh doesn't close")?;
+    let mut net = Net::new(&env, pts, tris, h);
+    net.refine(&env, fine * h, 14);
+    for _ in 0..3 {
+        if net.absorb(&env, 4, 0.5 * fine * h) == 0 {
+            break;
+        }
+    }
+    let (of, n) = net.regions(&env);
+    if of.iter().any(|r| r.is_none()) {
+        return Err("a corner of the boundary has no maker".into());
+    }
+    let region = |i: u32| of[i as usize].unwrap_or(u32::MAX);
+    let maker = |i: u32| net.makers[i as usize];
+    let (junctions, chains) = net.chains(&of);
+    // Each junction's point, on its three sheets where they cross (else its triangle's
+    // middle), with each of its three regions' maker there.
+    type At = (P3, Vec<(u32, Maker)>);
+    let corners: Vec<At> = junctions
+        .par_iter()
+        .map(|&ti| {
+            let t = net.tris[ti];
+            let ms: Vec<Maker> = t.iter().filter_map(|&i| maker(i)).collect();
+            let mut x = P3::from(t.iter().map(|&i| net.pts[i as usize].coords).sum::<V3>() / 3.0);
+            let start = x;
+            let mut feet: Vec<(Maker, P3)> = Vec::new();
+            for _ in 0..40 {
+                feet = ms.iter().filter_map(|m| env.foot(m, &x)).collect();
+                if feet.len() != 3 {
+                    break;
+                }
+                let ns: Vec<V3> = feet.iter().map(|f| env.normal(&f.0)).collect();
+                let m = M3::from_rows(&[ns[0].transpose(), ns[1].transpose(), ns[2].transpose()]);
+                let rhs = V3::new(
+                    (feet[0].1 - x).dot(&ns[0]),
+                    (feet[1].1 - x).dot(&ns[1]),
+                    (feet[2].1 - x).dot(&ns[2]),
+                );
+                if rhs.norm() <= tol::REL_FINE * env.size {
+                    break;
+                }
+                // (Three planes that don't meet in a point: two sheets tangent there.)
+                let Some(step) = m.svd(true, true).solve(&rhs, tol::ANGULAR_POINT).ok() else {
+                    break;
+                };
+                x += step;
+                if (x - start).norm() > 4.0 * fine * h + h {
+                    x = start;
+                    break;
+                }
+            }
+            let ms: Vec<(u32, Maker)> = if feet.len() == 3 {
+                t.iter()
+                    .zip(&feet)
+                    .map(|(&i, f)| (region(i), f.0))
+                    .collect()
+            } else {
+                t.iter()
+                    .filter_map(|&i| Some((region(i), maker(i)?)))
+                    .collect()
+            };
+            (x, ms)
+        })
+        .collect();
+    // Each chain's points: on both its sheets at each side, between its junctions' points.
+    let chain_points: Vec<Vec<At>> = chains
+        .par_iter()
+        .map(|c| {
+            let mut out: Vec<At> = Vec::with_capacity(c.sides.len() + 2);
+            if let Some([j, _]) = c.ends {
+                out.push(corners[j].clone());
+            }
+            for &(a, z) in &c.sides {
+                let (Some(ma), Some(mz)) = (maker(a), maker(z)) else {
+                    continue;
+                };
+                let (pa, pz) = (net.pts[a as usize], net.pts[z as usize]);
+                let mid = nalgebra::center(&pa, &pz);
+                let near = |r: &(Maker, Maker, P3)| (r.2 - mid).norm() <= 2.0 * (pz - pa).norm();
+                let found = env
+                    .normal(&ma)
+                    .cross(&(pz - pa))
+                    .try_normalize(tol::TINY)
+                    .and_then(|dir| env.border(&ma, &mz, &mid, &dir))
+                    .filter(near)
+                    .or_else(|| env.crossing(&ma, &mz, &mid).filter(near))
+                    .or_else(|| {
+                        // (Neither: midway between each sheet's nearest point.)
+                        let (fa, fz) = (env.foot(&ma, &mid)?, env.foot(&mz, &mid)?);
+                        Some((fa.0, fz.0, nalgebra::center(&fa.1, &fz.1)))
+                    });
+                if let Some((fa, fz, x)) = found {
+                    out.push((x, vec![(region(a), fa), (region(z), fz)]));
+                }
+            }
+            match c.ends {
+                Some([_, j]) => out.push(corners[j].clone()),
+                None => {
+                    if let Some(first) = out.first().cloned() {
+                        out.push(first);
+                    }
+                }
+            }
+            // (Points that repeat dropped, but for the last.)
+            let tiny = tol::REL_POINT * env.size;
+            let mut kept: Vec<At> = Vec::with_capacity(out.len());
+            let last = out.len().saturating_sub(1);
+            for (i, p) in out.into_iter().enumerate() {
+                if i == last && kept.len() > 1 {
+                    if kept.last().is_some_and(|k: &At| (k.0 - p.0).norm() <= tiny) {
+                        kept.pop();
+                    }
+                    kept.push(p);
+                } else if kept.last().is_none_or(|k| (k.0 - p.0).norm() > tiny) {
+                    kept.push(p);
+                }
+            }
+            kept
+        })
+        .collect();
+    let chord = |pts: &[At]| -> Vec<f64> {
+        let mut params = vec![0.0];
+        for w in pts.windows(2) {
+            params.push(params[params.len() - 1] + (w[1].0 - w[0].0).norm());
+        }
+        params
+    };
+    let mut out = Body::default();
+    let verts: Vec<usize> = corners.iter().map(|c| out.add_vertex(c.0)).collect();
+    // Each chain's edge.
+    let mut edges: Vec<Option<usize>> = Vec::with_capacity(chains.len());
+    for (c, pts) in chains.iter().zip(&chain_points) {
+        if pts.len() < 2 {
+            edges.push(None);
+            continue;
+        }
+        let params = chord(pts);
+        let xs: Vec<P3> = pts.iter().map(|p| p.0).collect();
+        let curve = NurbsCurve::interpolate(&xs, &params, 3.min(xs.len() - 1), None, None);
+        let (v0, v1) = match c.ends {
+            Some([a, z]) => (verts[a], verts[z]),
+            None => {
+                let v = out.add_vertex(xs[0]);
+                (v, v)
+            }
+        };
+        edges.push(Some(out.add_edge(
+            Curve::Nurbs(Arc::new(curve)),
+            0.0,
+            params[params.len() - 1],
+            v0,
+            v1,
+        )));
+    }
+    // Each region's makers, and its chains.
+    let mut makers_of: Vec<Vec<Maker>> = vec![Vec::new(); n];
+    for (i, m) in net.makers.iter().enumerate() {
+        if let (Some(m), Some(r)) = (m, of[i]) {
+            makers_of[r as usize].push(*m);
+        }
+    }
+    let mut chains_of: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for (ci, c) in chains.iter().enumerate() {
+        if edges[ci].is_some() {
+            for r in [c.regions.0, c.regions.1] {
+                if (r as usize) < n {
+                    chains_of[r as usize].push(ci);
+                }
+            }
+        }
+    }
+    let fit = tol::REL_CONFUSION * env.size;
+    let faces: Vec<Result<Face, String>> = (0..n)
+        .into_par_iter()
+        .map(|r| {
+            let ms = &makers_of[r];
+            let first = *ms.first().ok_or("a region without corners")?;
+            let by_u = env.by_u(ms);
+            let param = |m: &Maker| match *m {
+                Maker::Start { uv, .. } | Maker::End { uv, .. } => uv,
+                _ => Env::sheet_uv(m, by_u).unwrap_or(P2::origin()),
+            };
+            // The region's maker at a chain's point.
+            let mine = |p: &At| p.1.iter().find(|q| q.0 == r as u32).map(|q| param(&q.1));
+            let mut lo = P2::new(f64::INFINITY, f64::INFINITY);
+            let mut hi = P2::new(f64::NEG_INFINITY, f64::NEG_INFINITY);
+            for q in ms.iter().map(param).chain(
+                chains_of[r]
+                    .iter()
+                    .flat_map(|&ci| chain_points[ci].iter().filter_map(mine)),
+            ) {
+                lo = lo.inf(&q);
+                hi = hi.sup(&q);
+            }
+            let pad = (hi - lo) * 0.01;
+            let (lo, hi) = (lo - pad, hi + pad);
+            let (surf, sense) = match first {
+                Maker::Start { face, .. } | Maker::End { face, .. } => {
+                    let t = if matches!(first, Maker::Start { .. }) {
+                        0.0
+                    } else {
+                        1.0
+                    };
+                    let (rot, d) = motion.place(t);
+                    (
+                        b.faces[face].surf.transformed(&Affine { m: rot, t: d }),
+                        b.faces[face].sense,
+                    )
+                }
+                _ => {
+                    let s = env
+                        .sheet_over(ms, by_u, lo, hi, fit)
+                        .ok_or_else(|| format!("the sheet of {first:?} won't fit"))?;
+                    let surf = Surface::Nurbs(Arc::new(s));
+                    // Facing as the body does there: a face's outward normal, an edge's two
+                    // faces' between them.
+                    let q = param(&first);
+                    let (_, su, sv) = surf.d1(q.x, q.y);
+                    let outward = match first {
+                        Maker::Edge { edge, s, t } => {
+                            let pe = b.edges[edge].curve.point(s);
+                            motion.place(t).0
+                                * env.edge_faces[edge]
+                                    .iter()
+                                    .map(|&fi| {
+                                        let (u, v) = b.faces[fi].surf.project(&pe, None);
+                                        env.out(fi, P2::new(u, v))
+                                    })
+                                    .sum::<V3>()
+                        }
+                        _ => env.normal(&first),
+                    };
+                    let sense = su.cross(&sv).dot(&outward) > 0.0;
+                    (surf, sense)
+                }
+            };
+            // The chains about it, each the way that keeps the region on its left seen from
+            // outside, joined end to start into loops.
+            let mut ways: Vec<(usize, bool)> = Vec::new();
+            for &ci in &chains_of[r] {
+                let (a, z) = chains[ci].sides[0];
+                let (a, z) = if region(a) == r as u32 {
+                    (a, z)
+                } else {
+                    (z, a)
+                };
+                // (By the mesh alone: across its first side into the next triangle, whose
+                // corners run anticlockwise seen from outside.)
+                let t = net.tris[chains[ci].into].map(|i| net.pts[i as usize]);
+                let normal = (t[1] - t[0]).cross(&(t[2] - t[0]));
+                let (pa, pz) = (net.pts[a as usize], net.pts[z as usize]);
+                let along = (t[0].coords + t[1].coords + t[2].coords) / 3.0
+                    - nalgebra::center(&pa, &pz).coords;
+                ways.push((ci, normal.cross(&along).dot(&(pa - pz)) > 0.0));
+            }
+            let start_of =
+                |&(ci, fwd): &(usize, bool)| chains[ci].ends.map(|e| if fwd { e[0] } else { e[1] });
+            let end_of =
+                |&(ci, fwd): &(usize, bool)| chains[ci].ends.map(|e| if fwd { e[1] } else { e[0] });
+            let mut used = vec![false; ways.len()];
+            let mut loops: Vec<Vec<(usize, bool)>> = Vec::new();
+            for i in 0..ways.len() {
+                if used[i] {
+                    continue;
+                }
+                used[i] = true;
+                let mut lp = vec![ways[i]];
+                let first_start = start_of(&ways[i]);
+                let mut at = end_of(&ways[i]);
+                while at.is_some() && at != first_start {
+                    let Some(k) = (0..ways.len()).find(|&k| !used[k] && start_of(&ways[k]) == at)
+                    else {
+                        return Err(format!("the loops of {first:?} don't close"));
+                    };
+                    used[k] = true;
+                    lp.push(ways[k]);
+                    at = end_of(&ways[k]);
+                }
+                loops.push(lp);
+            }
+            if loops.is_empty() {
+                return Err(format!("{first:?} has no boundary"));
+            }
+            // (The widest loop is the outer one.)
+            let width = |lp: &Vec<(usize, bool)>| {
+                let mut bb = Bbox::empty();
+                for &(ci, _) in lp {
+                    for p in &chain_points[ci] {
+                        bb.add(&p.0);
+                    }
+                }
+                bb.diagonal()
+            };
+            loops.sort_by(|p, q| width(q).total_cmp(&width(p)));
+            let mut face = Face {
+                surf,
+                sense,
+                loops: Vec::new(),
+            };
+            for lp in loops {
+                let mut coedges = Vec::new();
+                for (ci, fwd) in lp {
+                    let ps = &chain_points[ci];
+                    let params = chord(ps);
+                    let uvs: Vec<P3> = ps
+                        .iter()
+                        .map(|p| mine(p).map(|q| P3::new(q.x, q.y, 0.0)))
+                        .collect::<Option<_>>()
+                        .ok_or_else(|| format!("a curve of {first:?} has a point not on it"))?;
+                    let pc =
+                        NurbsCurve::interpolate(&uvs, &params, 3.min(uvs.len() - 1), None, None);
+                    coedges.push(Coedge {
+                        edge: edges[ci].ok_or("a chain without an edge")?,
+                        fwd,
+                        pc: Curve::Nurbs(Arc::new(pc)),
+                    });
+                }
+                face.loops.push(coedges);
+            }
+            Ok(face)
+        })
+        .collect();
+    for f in faces {
+        out.faces.push(f?);
+    }
+    super::boolean::assemble_shells(&mut out).map_err(|e| e.to_string())?;
+    out.fit_tolerances_searched(fine * h);
+    Ok(out)
 }
 
 /// How a meshed sweep's boundary divides by its makers.

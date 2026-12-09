@@ -3688,6 +3688,30 @@ fn sweep_solid_at(k: &mut NativeKernel, body: BodyId, motion: &SolidMotion) -> R
             Some(Err(e)) => exact = exact.or(Some(e)),
             None => {}
         }
+        if crate::native::env_flag!("CADRS_SWEEP_ENVELOPE") {
+            let t0 = web_time::Instant::now();
+            let fine = std::env::var("CADRS_SWEEP_FINE")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0.25);
+            match super::sweep_envelope::swept_body(&b, steps, fine) {
+                Ok(solid) => {
+                    let problems = solid.check();
+                    eprintln!(
+                        "sweep by makers: {} faces, volume {}, {} problems in {:.1} s: {:?}",
+                        solid.faces.len(),
+                        super::mass::body_volume(&solid),
+                        problems.len(),
+                        t0.elapsed().as_secs_f64(),
+                        problems.iter().take(6).collect::<Vec<_>>()
+                    );
+                }
+                Err(e) => eprintln!(
+                    "sweep by makers: refused in {:.1} s: {e}",
+                    t0.elapsed().as_secs_f64()
+                ),
+            }
+        }
         if crate::native::env_flag!("CADRS_SWEEP_SURVEY") {
             let t0 = web_time::Instant::now();
             eprintln!(
