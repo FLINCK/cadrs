@@ -2,7 +2,7 @@
 //! ([`cadrs_core::preferences::GridStyle`]): a faint line on every step and either a small cross
 //! on every fifth line (*Crossed*, like the schematic's grid in `cadrs_app_eda`) or a stronger line
 //! on every tenth (*Lines*, the default), with the X and Y axes in their colours
-//! (`ground_grid.wesl`); or none (*Off*). It is a quad on the XY plane around the focus, as wide
+//! (`ground_grid.wesl`; the Z axis is a line of [`crate::viewport`]'s); or none (*Off*). It is a quad on the XY plane around the focus, as wide
 //! as the grid is seen, with a material that draws the pattern per pixel, so the lines stay one
 //! pixel at any zoom. Its step follows the zoom ([`crate::viewport`]).
 
