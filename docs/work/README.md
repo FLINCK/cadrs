@@ -6,8 +6,7 @@ What is outstanding, one file per area, kept true by the commits that change it
 | Area | File |
 |---|---|
 | Kernel (`cadrs_kernel`) | [kernel.md](kernel.md) |
-
-`docs/work-list.md` (2026-11-23) is the social branch's list, from before this folder.
+| The social side (accounts, shops, quotes, credits) | [social.md](social.md), written 2026-11-23 in its own shape |
 
 ## Shape of an entry
 
