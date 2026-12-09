@@ -239,15 +239,6 @@ start and minutes typed by hand.
   into the job on the schedule and into the quote (journey 5 step 7).
 - **Done when:** the time on the schedule is the time the program took.
 
-### ◐ Tool library, setup sheets and remaining stock, held against what a programmer expects
-They exist (`cadrs_cam::tool::ToolLibrary`, `cadrs_cam::feeds`, `cadrs_core::cam::sheet`,
-`cadrs_cam::dexel::TriDexel::compare`); no check of them against journey 5 is recorded, so what
-is missing is unknown (not verified).
-
-- **Wanted:** cutters, holders, stick-out, feeds and speeds by material; a setup sheet with
-  tools, offsets and a picture of the fixture; remaining stock compared with the model (journey 5
-  steps 2, 5 and 6).
-
 ### ☐ Work orders with operations in sequence, scheduled against capacity
 A job is one machine and a time (`cadrs_org::Job`).
 
@@ -336,17 +327,3 @@ The Overview has the listing checklist and the wallet's three figures.
   location and overall (journey 9 step 6).
 - **Done when:** "where is this order and will it be on time" is answered for any order in any
   location from one screen.
-
-## Outside the social side (journey 1; no list of its own yet)
-
-### ◐ A guided first sketch, and hints offered unasked
-The Profile inspector lists loose ends and the Constraint manager marks errors
-(`sketch_diagnostics.rs`), both behind the sketch dialog's diagnostics icon; nothing guides a
-first sketch or says unasked that a shape doesn't close or a dimension over-constrains.
-
-- **Done when:** someone who has never used CAD has a dimensioned file in under ten minutes
-  without reading documentation (journey 1).
-
-### ◐ A sketch as SVG, and printed at 1:1
-A sketch's menu exports DXF and DWG (`viewport-export-sketch`, `export_dialog::Fmt::FLAT`); there
-is no SVG and no printing.

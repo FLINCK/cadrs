@@ -8,6 +8,8 @@ What is outstanding, one file per area, kept true by the commits that change it
 | Kernel (`cadrs_kernel`) | [kernel.md](kernel.md) |
 | The social side (accounts, organizations, shops, quotes, orders, credits, the phone page) | [social.md](social.md) |
 | The public network (search, downloads, the seed) | [network.md](network.md) |
+| Sketches | [sketch.md](sketch.md) |
+| CAM | [cam.md](cam.md) |
 | Drawings | [drawing.md](drawing.md) |
 | The one studio (parts, instances and mates in one tab; its node view) | [studio.md](studio.md) |
 
