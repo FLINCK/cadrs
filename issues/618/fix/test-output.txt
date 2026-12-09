@@ -1,0 +1,17 @@
+## Before the fix (the test alone, on main at 82f9d3d8)
+$ cargo test -r -p cadrs_core --test core a_fillet_follows_its_edge
+running 1 test
+test applied::a_fillet_follows_its_edge_after_the_extrudes_regions_are_picked_again ... FAILED
+
+failures:
+
+---- applied::a_fillet_follows_its_edge_after_the_extrudes_regions_are_picked_again stdout ----
+
+thread 'applied::a_fillet_follows_its_edge_after_the_extrudes_regions_are_picked_again' (28658) panicked at crates/cadrs_core/tests/applied.rs:1325:5:
+rebuild errors: [(FeatureId(ddceed7f-d591-4662-bb34-34a20dcb34d1), "The selected edges no longer exist")]
+
+
+failures:
+    applied::a_fillet_follows_its_edge_after_the_extrudes_regions_are_picked_again
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1023 filtered out; finished in 0.11s
