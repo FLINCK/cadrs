@@ -1,0 +1,36 @@
+// #587: Ctrl+M in an assembly with a face selected makes the assembly's mate connector on it.
+// The mates stand-in (`fixtures/mates_standin.cadrs`): the Puck's top face (its middle at
+// 300, 60, 12) selected, Ctrl+M, ✓: "Mate connector 1" there.
+Scenario(
+    start: Some("document"),
+    steps: [
+        Custom("fixture mates_standin"),
+        Click(ui("insert-tab")),
+        WaitFor("create-cad-studio"),
+        Click(ui("create-cad-studio")),
+        Click(ui("insert")),
+        WaitFor("insert-dialog"),
+        Click(ui("insert-search-field")),
+        Key("Ctrl+A"),
+        Type("Table"),
+        Click(ui("insert-part-table")),
+        Click(ui("insert-search-field")),
+        Key("Ctrl+A"),
+        Type("Puck"),
+        Click(ui("insert-part-puck")),
+        Click(ui("insert-dialog-accept")),
+        Custom("view 30 30 150 30 0 0.4"),
+        Wait(5),
+        Click(xyz(300, 60, 12)),
+        ExpectValue("selected", 1),
+        Key("Ctrl+M"),
+        WaitFor("mate-connector-dialog"),
+        AssertEnabled("mate-connector-dialog-accept"),
+        Click(ui("mate-connector-dialog-accept")),
+        Wait(5),
+        ExpectValue("local-connectors", 1),
+        ExpectValue("local-connector-x Mate connector 1", 300),
+        ExpectValue("local-connector-y Mate connector 1", 60),
+        ExpectValue("local-connector-z Mate connector 1", 12),
+    ],
+)
