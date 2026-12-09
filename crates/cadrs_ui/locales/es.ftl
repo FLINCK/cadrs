@@ -4875,3 +4875,5 @@ cam-datum-note = El decalaje de origen que el programa selecciona en la máquina
 cam-fixed-z = Altura Z fija
 cam-side-on-no-kerf = Sobre la línea (sin compensación de sangría)
 cam-machine-limits = Límites
+config-properties = Propiedades
+config-properties-tooltip = Dar al ensamblaje su propio número de pieza, descripción u otra propiedad en cada configuración

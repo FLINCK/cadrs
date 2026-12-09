@@ -2,6 +2,7 @@
 //! picks the configuration of an instance of a configured studio, and reaches the studios
 //! placed in studios placed in it.
 
+use cadrs_core::assembly::bom::{self, BomColumn, BomOptions};
 use cadrs_core::assembly::commands::InsertInstance;
 use cadrs_core::assembly::{Instance, InstanceId, InstanceSource, Pose};
 use cadrs_core::commands::{AddElement, NewElementKind};
@@ -11,6 +12,7 @@ use cadrs_core::configuration::{
     SetActiveConfiguration, UnconfigureParameter,
 };
 use cadrs_core::document::Document;
+use cadrs_core::properties::{self, PropertyKey, PropertyOwner, PropertyValue, SetProperties};
 use cadrs_core::rebuild;
 use cadrs_core::samples::gear_cover::DocHistory;
 use cadrs_core::samples::with_hole::{self as wh, HOLE_VOLUME, PLATE_PART};
@@ -296,4 +298,188 @@ fn a_configured_assembly_placed_in_another_builds_its_own_copies() {
     assert_eq!(back, d.d);
     d.h.undo(&mut d.d).unwrap();
     assert!(d.d.element(heavy.copy_id()).is_none());
+}
+
+/// The kit's Part number as a column of Variant: KIT-L, KIT-H.
+fn with_part_numbers() -> (Doc, ConfigInputId, ParamTarget) {
+    let (mut d, variant) = with_variant();
+    let target = ParamTarget::AssemblyProperty {
+        key: PropertyKey::PartNumber,
+    };
+    d.configure(variant, target.clone());
+    d.set_cell(&target, 0, CellValue::Expr("KIT-L".into()));
+    d.set_cell(&target, 1, CellValue::Expr("KIT-H".into()));
+    (d, variant, target)
+}
+
+/// A new assembly tab that places the kit once in each of its Variants: the tab, and the
+/// Light and Heavy copies.
+fn placed_twice(d: &mut Doc, variant: ConfigInputId) -> (ElementId, ElementId, ElementId) {
+    let top = ElementId::new();
+    d.run(&AddElement {
+        id: top,
+        kind: NewElementKind::Assembly,
+        name: None,
+        after: None,
+    });
+    let mut copies = Vec::new();
+    for row in ["Light", "Heavy"] {
+        let mut values = ConfigValues::default();
+        values.set(variant, d.row(d.asm, "Variant", row));
+        let c = InstanceConfiguration {
+            studio: d.asm,
+            values,
+        };
+        let mut i = Instance::new(
+            InstanceId::new(),
+            InstanceSource::Assembly { element: d.asm },
+            Pose::default(),
+        );
+        i.configuration = Some(c.clone());
+        d.run(&InsertInstance {
+            element: top,
+            instance: i,
+        });
+        copies.push(c.copy_id());
+    }
+    (top, copies[0], copies[1])
+}
+
+fn text(d: &Doc, element: ElementId, key: PropertyKey) -> String {
+    properties::text(&d.d, PropertyOwner::Assembly { element }, key, None)
+}
+
+#[test]
+fn an_assemblys_part_number_follows_its_configuration() {
+    let (mut d, _, target) = with_part_numbers();
+    assert_eq!(text(&d, d.asm, PropertyKey::PartNumber), "KIT-L");
+    d.pick("Variant", d.row(d.asm, "Variant", "Heavy"));
+    assert_eq!(text(&d, d.asm, PropertyKey::PartNumber), "KIT-H");
+    assert_eq!(text(&d, d.asm, PropertyKey::Configuration), "Heavy");
+
+    // A property typed in is the shown configuration's cell; another names the input.
+    let asm = d.asm;
+    d.run(&SetProperties {
+        owners: vec![PropertyOwner::Assembly { element: asm }],
+        values: vec![
+            (
+                PropertyKey::PartNumber,
+                PropertyValue::Text("KIT-H2".into()),
+            ),
+            (
+                PropertyKey::Description,
+                PropertyValue::Text("Kit, {Variant}".into()),
+            ),
+        ],
+        label: "Edit properties".into(),
+    });
+    let (input, k) = d.column(&target);
+    assert_eq!(
+        d.cfg(asm).input(input).unwrap().params[k].values,
+        vec![
+            CellValue::Expr("KIT-L".into()),
+            CellValue::Expr("KIT-H2".into())
+        ]
+    );
+    assert_eq!(text(&d, asm, PropertyKey::Description), "Kit, Heavy");
+    assert!(properties::part_numbers_in_use(&d.d).contains(&"KIT-L".to_string()));
+
+    // Unconfigured, it keeps the number it shows.
+    d.run(&UnconfigureParameter {
+        element: asm,
+        target,
+    });
+    d.pick("Variant", d.row(asm, "Variant", "Light"));
+    assert_eq!(text(&d, asm, PropertyKey::PartNumber), "KIT-H2");
+}
+
+#[test]
+fn a_parents_bom_lists_each_configuration_with_its_part_number() {
+    let (mut d, variant, _) = with_part_numbers();
+    let (top, light, heavy) = placed_twice(&mut d, variant);
+    assert_eq!(text(&d, light, PropertyKey::PartNumber), "KIT-L");
+    assert_eq!(text(&d, heavy, PropertyKey::PartNumber), "KIT-H");
+
+    let mut settings = d.d.element(top).unwrap().assembly.bom.clone();
+    settings.columns = vec![
+        BomColumn::Item,
+        BomColumn::Quantity,
+        BomColumn::Property(PropertyKey::PartNumber),
+        BomColumn::Property(PropertyKey::Configuration),
+    ];
+    let bom = bom::compute_with(
+        &d.d,
+        top,
+        &settings,
+        &BomOptions::default(),
+        &d.d.units.clone(),
+        &mut |_| None,
+    )
+    .unwrap();
+    let rows: Vec<(String, String, u32)> = bom
+        .rows
+        .iter()
+        .filter(|r| r.depth == 0 && !r.top_level)
+        .map(|r| (r.cells[2].clone(), r.cells[3].clone(), r.quantity))
+        .collect();
+    assert_eq!(
+        rows,
+        vec![
+            ("KIT-L".to_string(), "Light".to_string(), 1),
+            ("KIT-H".to_string(), "Heavy".to_string(), 1)
+        ]
+    );
+}
+
+#[test]
+fn a_configured_subassemblys_property_is_edited_where_it_is_listed() {
+    let (mut d, variant, target) = with_part_numbers();
+    let (_, light, heavy) = placed_twice(&mut d, variant);
+    // The kit's tab shows Light; the Heavy row of the parent's BOM is typed into.
+    d.run(&SetProperties {
+        owners: vec![PropertyOwner::Assembly { element: heavy }],
+        values: vec![
+            (
+                PropertyKey::PartNumber,
+                PropertyValue::Text("KIT-HX".into()),
+            ),
+            (PropertyKey::Vendor, PropertyValue::Text("Acme".into())),
+        ],
+        label: "Edit BOM cell".into(),
+    });
+    // The configured number is Heavy's alone; the vendor, not configured, is the kit's.
+    assert_eq!(text(&d, heavy, PropertyKey::PartNumber), "KIT-HX");
+    assert_eq!(text(&d, light, PropertyKey::PartNumber), "KIT-L");
+    assert_eq!(text(&d, d.asm, PropertyKey::PartNumber), "KIT-L");
+    for el in [heavy, light, d.asm] {
+        assert_eq!(text(&d, el, PropertyKey::Vendor), "Acme");
+    }
+    let (input, k) = d.column(&target);
+    assert_eq!(
+        d.cfg(d.asm).input(input).unwrap().params[k].values[1],
+        CellValue::Expr("KIT-HX".into())
+    );
+
+    let back: Document = ron::from_str(&ron::to_string(&d.d).unwrap()).unwrap();
+    assert_eq!(back, d.d);
+    d.h.undo(&mut d.d).unwrap();
+    assert_eq!(text(&d, heavy, PropertyKey::PartNumber), "KIT-H");
+    assert_eq!(text(&d, heavy, PropertyKey::Vendor), "");
+}
+
+#[test]
+fn an_assemblys_name_is_not_configured() {
+    let (mut d, variant) = with_variant();
+    let r = d.h.execute(
+        &mut d.d,
+        &ConfigureParameter {
+            element: d.asm,
+            input: variant,
+            target: ParamTarget::AssemblyProperty {
+                key: PropertyKey::Name,
+            },
+            name: None,
+        },
+    );
+    assert!(r.is_err());
 }

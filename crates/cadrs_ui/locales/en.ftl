@@ -8049,6 +8049,9 @@ config-yes = Yes
 config-no = No
 config-add-input = Add input
 config-add-input-tooltip = Add a List or Checkbox input
+# The Configuration panel's button for the assembly's own properties, and its tooltip.
+config-properties = Properties
+config-properties-tooltip = Give the assembly its own part number, description or other property in each configuration
 config-empty = No configuration inputs. A List makes a table of configurations; a Checkbox turns features on or off. Values typed in are Variables (fx), which a List can set.
 # { $name } is the input's name.
 config-input-tooltip = { $name }: right-click to rename, move or delete

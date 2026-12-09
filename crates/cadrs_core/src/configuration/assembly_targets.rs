@@ -4,6 +4,8 @@
 //! instance or mate reads `#name` (a suppression variable, an offset's expression, an input's
 //! expression), so a parent's input reaches the studios placed in it. An instance's List input
 //! is a text column instead, each cell a row's name, written when the configuration is shown.
+//! So is a property of the studio as an assembly ([`ParamTarget::AssemblyProperty`]: the Part
+//! number its row has in a parent's BOM), written into the assembly's properties.
 
 use cadrs_sketch::units::{Quantity, Units, VarValue};
 
@@ -25,6 +27,7 @@ impl ParamTarget {
                 | ParamTarget::MateSuppressed { .. }
                 | ParamTarget::MateValue { .. }
                 | ParamTarget::InstanceInput { .. }
+                | ParamTarget::AssemblyProperty { .. }
         )
     }
 }
@@ -101,6 +104,9 @@ pub fn label(target: &ParamTarget, doc: &Document, el: &Element) -> Option<Strin
                 .unwrap_or_else(|| "Configuration".into());
             format!("{} · {name}", instance(*i))
         }
+        ParamTarget::AssemblyProperty { key } => {
+            format!("{} · {}", el.name, key.label(&doc.properties))
+        }
         _ => return None,
     })
 }
@@ -160,6 +166,24 @@ pub fn configurable_instance(doc: &Document, i: &Instance) -> Vec<ParamTarget> {
         }
     }
     out
+}
+
+/// The properties of the studio as an assembly that can be configured: Part number,
+/// Description, Revision, Vendor, Category and the document's custom properties. None for a
+/// studio that places nothing (it is no row of a BOM).
+pub fn configurable_own(
+    el: &Element,
+    settings: &crate::properties::PropertySettings,
+) -> Vec<ParamTarget> {
+    if el.assembly_model().is_none() {
+        return Vec::new();
+    }
+    settings
+        .all_keys()
+        .into_iter()
+        .filter(|k| k.is_configurable() && *k != crate::properties::PropertyKey::Name)
+        .map(|key| ParamTarget::AssemblyProperty { key })
+        .collect()
 }
 
 /// The parameters of a mate feature that can be configured: its suppression and, for a mate
@@ -235,6 +259,9 @@ pub(super) fn current(
                 super::Resolved::Checked(b) => CellValue::Bool(b),
                 super::Resolved::Number(x) => CellValue::Expr(plain(x, kind.quantity())),
             }
+        }
+        ParamTarget::AssemblyProperty { key } => {
+            CellValue::Expr(asm.properties.text(*key).unwrap_or_default().to_string())
         }
         _ => return None,
     })
@@ -422,7 +449,7 @@ fn set_input(
 }
 
 /// Writes the text columns' cells for `values` into the instances (an instance's List input,
-/// by its row's name): the configuration shown, or a copy's.
+/// by its row's name) and the assembly's properties: the configuration shown, or a copy's.
 pub(super) fn apply_text(
     cfg: &Configuration,
     values: &ConfigValues,
@@ -434,15 +461,19 @@ pub(super) fn apply_text(
     for input in &cfg.inputs {
         let row = input.row_of(values.get(input.id));
         for p in &input.params {
+            let Some(cell) = p.values.get(row) else {
+                continue;
+            };
+            if let (ParamTarget::AssemblyProperty { key }, CellValue::Expr(t)) = (&p.target, cell) {
+                changed |= asm.properties.set_text(*key, t);
+                continue;
+            }
             let ParamTarget::InstanceInput {
                 instance,
                 input: of,
                 kind: ColumnKind::Text,
             } = &p.target
             else {
-                continue;
-            };
-            let Some(cell) = p.values.get(row) else {
                 continue;
             };
             let Some(k) = asm.instances.iter().position(|i| i.id == *instance) else {
