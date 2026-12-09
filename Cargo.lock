@@ -2289,7 +2289,7 @@ dependencies = [
 [[package]]
 name = "cadmpeg-asm"
 version = "0.7.1"
-source = "git+https://github.com/netrondev/cadmpeg?branch=catia#1d0feeb46889194deda9c657926c717a14148173"
+source = "git+https://github.com/netrondev/cadmpeg?branch=catia#5df93db84765b01016faa428a883ae1fbb000838"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-derive",
@@ -2300,7 +2300,7 @@ dependencies = [
 [[package]]
 name = "cadmpeg-codec-alibre"
 version = "0.7.1"
-source = "git+https://github.com/netrondev/cadmpeg?branch=catia#1d0feeb46889194deda9c657926c717a14148173"
+source = "git+https://github.com/netrondev/cadmpeg?branch=catia#5df93db84765b01016faa428a883ae1fbb000838"
 dependencies = [
  "cadmpeg-asm",
  "cadmpeg-container",
@@ -2312,7 +2312,7 @@ dependencies = [
 [[package]]
 name = "cadmpeg-codec-catia"
 version = "0.7.1"
-source = "git+https://github.com/netrondev/cadmpeg?branch=catia#1d0feeb46889194deda9c657926c717a14148173"
+source = "git+https://github.com/netrondev/cadmpeg?branch=catia#5df93db84765b01016faa428a883ae1fbb000838"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-derive",
@@ -2325,7 +2325,7 @@ dependencies = [
 [[package]]
 name = "cadmpeg-codec-creo"
 version = "0.7.1"
-source = "git+https://github.com/netrondev/cadmpeg?branch=catia#1d0feeb46889194deda9c657926c717a14148173"
+source = "git+https://github.com/netrondev/cadmpeg?branch=catia#5df93db84765b01016faa428a883ae1fbb000838"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -2337,7 +2337,7 @@ dependencies = [
 [[package]]
 name = "cadmpeg-codec-edrawings"
 version = "0.7.1"
-source = "git+https://github.com/netrondev/cadmpeg?branch=catia#1d0feeb46889194deda9c657926c717a14148173"
+source = "git+https://github.com/netrondev/cadmpeg?branch=catia#5df93db84765b01016faa428a883ae1fbb000838"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -2347,7 +2347,7 @@ dependencies = [
 [[package]]
 name = "cadmpeg-codec-f3d"
 version = "0.7.1"
-source = "git+https://github.com/netrondev/cadmpeg?branch=catia#1d0feeb46889194deda9c657926c717a14148173"
+source = "git+https://github.com/netrondev/cadmpeg?branch=catia#5df93db84765b01016faa428a883ae1fbb000838"
 dependencies = [
  "cadmpeg-asm",
  "cadmpeg-container",
@@ -2367,7 +2367,7 @@ dependencies = [
 [[package]]
 name = "cadmpeg-codec-freecad"
 version = "0.7.1"
-source = "git+https://github.com/netrondev/cadmpeg?branch=catia#1d0feeb46889194deda9c657926c717a14148173"
+source = "git+https://github.com/netrondev/cadmpeg?branch=catia#5df93db84765b01016faa428a883ae1fbb000838"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -2382,7 +2382,7 @@ dependencies = [
 [[package]]
 name = "cadmpeg-codec-iges"
 version = "0.7.1"
-source = "git+https://github.com/netrondev/cadmpeg?branch=catia#1d0feeb46889194deda9c657926c717a14148173"
+source = "git+https://github.com/netrondev/cadmpeg?branch=catia#5df93db84765b01016faa428a883ae1fbb000838"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -2396,7 +2396,7 @@ dependencies = [
 [[package]]
 name = "cadmpeg-codec-inventor"
 version = "0.7.1"
-source = "git+https://github.com/netrondev/cadmpeg?branch=catia#1d0feeb46889194deda9c657926c717a14148173"
+source = "git+https://github.com/netrondev/cadmpeg?branch=catia#5df93db84765b01016faa428a883ae1fbb000838"
 dependencies = [
  "cadmpeg-asm",
  "cadmpeg-container",
@@ -2412,7 +2412,7 @@ dependencies = [
 [[package]]
 name = "cadmpeg-codec-ironcad"
 version = "0.7.1"
-source = "git+https://github.com/netrondev/cadmpeg?branch=catia#1d0feeb46889194deda9c657926c717a14148173"
+source = "git+https://github.com/netrondev/cadmpeg?branch=catia#5df93db84765b01016faa428a883ae1fbb000838"
 dependencies = [
  "cadmpeg-asm",
  "cadmpeg-codec-sldprt",
@@ -2425,7 +2425,7 @@ dependencies = [
 [[package]]
 name = "cadmpeg-codec-nx"
 version = "0.7.1"
-source = "git+https://github.com/netrondev/cadmpeg?branch=catia#1d0feeb46889194deda9c657926c717a14148173"
+source = "git+https://github.com/netrondev/cadmpeg?branch=catia#5df93db84765b01016faa428a883ae1fbb000838"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -2443,7 +2443,7 @@ dependencies = [
 [[package]]
 name = "cadmpeg-codec-onshape"
 version = "0.7.1"
-source = "git+https://github.com/netrondev/cadmpeg?branch=catia#1d0feeb46889194deda9c657926c717a14148173"
+source = "git+https://github.com/netrondev/cadmpeg?branch=catia#5df93db84765b01016faa428a883ae1fbb000838"
 dependencies = [
  "base64 0.23.1",
  "cadmpeg-container",
@@ -2458,7 +2458,7 @@ dependencies = [
 [[package]]
 name = "cadmpeg-codec-pvz"
 version = "0.7.1"
-source = "git+https://github.com/netrondev/cadmpeg?branch=catia#1d0feeb46889194deda9c657926c717a14148173"
+source = "git+https://github.com/netrondev/cadmpeg?branch=catia#5df93db84765b01016faa428a883ae1fbb000838"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -2470,7 +2470,7 @@ dependencies = [
 [[package]]
 name = "cadmpeg-codec-rhino"
 version = "0.7.1"
-source = "git+https://github.com/netrondev/cadmpeg?branch=catia#1d0feeb46889194deda9c657926c717a14148173"
+source = "git+https://github.com/netrondev/cadmpeg?branch=catia#5df93db84765b01016faa428a883ae1fbb000838"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -2487,7 +2487,7 @@ dependencies = [
 [[package]]
 name = "cadmpeg-codec-sat"
 version = "0.7.1"
-source = "git+https://github.com/netrondev/cadmpeg?branch=catia#1d0feeb46889194deda9c657926c717a14148173"
+source = "git+https://github.com/netrondev/cadmpeg?branch=catia#5df93db84765b01016faa428a883ae1fbb000838"
 dependencies = [
  "cadmpeg-asm",
  "cadmpeg-core",
@@ -2497,7 +2497,7 @@ dependencies = [
 [[package]]
 name = "cadmpeg-codec-sldprt"
 version = "0.7.1"
-source = "git+https://github.com/netrondev/cadmpeg?branch=catia#1d0feeb46889194deda9c657926c717a14148173"
+source = "git+https://github.com/netrondev/cadmpeg?branch=catia#5df93db84765b01016faa428a883ae1fbb000838"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -2517,7 +2517,7 @@ dependencies = [
 [[package]]
 name = "cadmpeg-codec-solidcraft"
 version = "0.7.1"
-source = "git+https://github.com/netrondev/cadmpeg?branch=catia#1d0feeb46889194deda9c657926c717a14148173"
+source = "git+https://github.com/netrondev/cadmpeg?branch=catia#5df93db84765b01016faa428a883ae1fbb000838"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -2530,7 +2530,7 @@ dependencies = [
 [[package]]
 name = "cadmpeg-codec-solidedge"
 version = "0.7.1"
-source = "git+https://github.com/netrondev/cadmpeg?branch=catia#1d0feeb46889194deda9c657926c717a14148173"
+source = "git+https://github.com/netrondev/cadmpeg?branch=catia#5df93db84765b01016faa428a883ae1fbb000838"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -2541,7 +2541,7 @@ dependencies = [
 [[package]]
 name = "cadmpeg-codec-step"
 version = "0.7.1"
-source = "git+https://github.com/netrondev/cadmpeg?branch=catia#1d0feeb46889194deda9c657926c717a14148173"
+source = "git+https://github.com/netrondev/cadmpeg?branch=catia#5df93db84765b01016faa428a883ae1fbb000838"
 dependencies = [
  "base64 0.23.1",
  "cadmpeg-container",
@@ -2556,7 +2556,7 @@ dependencies = [
 [[package]]
 name = "cadmpeg-codec-usd"
 version = "0.7.1"
-source = "git+https://github.com/netrondev/cadmpeg?branch=catia#1d0feeb46889194deda9c657926c717a14148173"
+source = "git+https://github.com/netrondev/cadmpeg?branch=catia#5df93db84765b01016faa428a883ae1fbb000838"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -2569,7 +2569,7 @@ dependencies = [
 [[package]]
 name = "cadmpeg-container"
 version = "0.7.1"
-source = "git+https://github.com/netrondev/cadmpeg?branch=catia#1d0feeb46889194deda9c657926c717a14148173"
+source = "git+https://github.com/netrondev/cadmpeg?branch=catia#5df93db84765b01016faa428a883ae1fbb000838"
 dependencies = [
  "cadmpeg-core",
  "crc32fast",
@@ -2580,7 +2580,7 @@ dependencies = [
 [[package]]
 name = "cadmpeg-core"
 version = "0.7.1"
-source = "git+https://github.com/netrondev/cadmpeg?branch=catia#1d0feeb46889194deda9c657926c717a14148173"
+source = "git+https://github.com/netrondev/cadmpeg?branch=catia#5df93db84765b01016faa428a883ae1fbb000838"
 dependencies = [
  "cadmpeg-derive",
  "flate2",
@@ -2598,12 +2598,12 @@ dependencies = [
 [[package]]
 name = "cadmpeg-derive"
 version = "0.7.1"
-source = "git+https://github.com/netrondev/cadmpeg?branch=catia#1d0feeb46889194deda9c657926c717a14148173"
+source = "git+https://github.com/netrondev/cadmpeg?branch=catia#5df93db84765b01016faa428a883ae1fbb000838"
 
 [[package]]
 name = "cadmpeg-ir"
 version = "0.7.1"
-source = "git+https://github.com/netrondev/cadmpeg?branch=catia#1d0feeb46889194deda9c657926c717a14148173"
+source = "git+https://github.com/netrondev/cadmpeg?branch=catia#5df93db84765b01016faa428a883ae1fbb000838"
 dependencies = [
  "base64 0.23.1",
  "cadmpeg-core",
@@ -2619,7 +2619,7 @@ dependencies = [
 [[package]]
 name = "cadmpeg-measure"
 version = "0.7.1"
-source = "git+https://github.com/netrondev/cadmpeg?branch=catia#1d0feeb46889194deda9c657926c717a14148173"
+source = "git+https://github.com/netrondev/cadmpeg?branch=catia#5df93db84765b01016faa428a883ae1fbb000838"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -2630,7 +2630,7 @@ dependencies = [
 [[package]]
 name = "cadmpeg-parasolid"
 version = "0.7.1"
-source = "git+https://github.com/netrondev/cadmpeg?branch=catia#1d0feeb46889194deda9c657926c717a14148173"
+source = "git+https://github.com/netrondev/cadmpeg?branch=catia#5df93db84765b01016faa428a883ae1fbb000838"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-derive",
@@ -2641,7 +2641,7 @@ dependencies = [
 [[package]]
 name = "cadmpeg-protein"
 version = "0.7.1"
-source = "git+https://github.com/netrondev/cadmpeg?branch=catia#1d0feeb46889194deda9c657926c717a14148173"
+source = "git+https://github.com/netrondev/cadmpeg?branch=catia#5df93db84765b01016faa428a883ae1fbb000838"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -2656,7 +2656,7 @@ dependencies = [
 [[package]]
 name = "cadmpeg-registry"
 version = "0.7.1"
-source = "git+https://github.com/netrondev/cadmpeg?branch=catia#1d0feeb46889194deda9c657926c717a14148173"
+source = "git+https://github.com/netrondev/cadmpeg?branch=catia#5df93db84765b01016faa428a883ae1fbb000838"
 dependencies = [
  "cadmpeg-codec-alibre",
  "cadmpeg-codec-catia",
@@ -2690,7 +2690,7 @@ dependencies = [
 [[package]]
 name = "cadmpeg-tessellate"
 version = "0.7.1"
-source = "git+https://github.com/netrondev/cadmpeg?branch=catia#1d0feeb46889194deda9c657926c717a14148173"
+source = "git+https://github.com/netrondev/cadmpeg?branch=catia#5df93db84765b01016faa428a883ae1fbb000838"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
