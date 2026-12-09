@@ -3697,6 +3697,14 @@ fn sweep_solid_at(k: &mut NativeKernel, body: BodyId, motion: &SolidMotion) -> R
             match super::sweep_envelope::swept_body(&b, steps, fine) {
                 Ok(solid) => {
                     let problems = solid.check();
+                    let mut tols: Vec<f64> = solid.edges.iter().map(|e| e.tol).collect();
+                    tols.sort_by(f64::total_cmp);
+                    eprintln!(
+                        "sweep by makers: edges' tolerances: median {:.2e}, the five largest {:?}; vertices' largest {:.2e}",
+                        tols[tols.len() / 2],
+                        &tols[tols.len().saturating_sub(5)..],
+                        solid.verts.iter().map(|v| v.tol).fold(0.0, f64::max)
+                    );
                     eprintln!(
                         "sweep by makers: {} faces, volume {}, {} problems in {:.1} s: {:?}",
                         solid.faces.len(),
