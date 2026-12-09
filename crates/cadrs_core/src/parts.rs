@@ -1179,12 +1179,13 @@ fn regenerate_sketch(
     if links.is_empty() && sk.geometry.broken.is_empty() {
         return built;
     }
-    // Issue #598: the sketches the Derived features above brought in can be used too.
+    // Issue #598: the sketches the Derived features above brought in can be used too, and a
+    // sketch a Transform above moved is where it went (#616).
     let with: Vec<Feature>;
     let before: &[Feature] = if build.derived_sketches.is_empty() {
         before
     } else {
-        with = [&before[..], &build.derived_sketches[..]].concat();
+        with = crate::transform::with_derived(before, &build.derived_sketches);
         &with
     };
     let ctx = crate::links::LinkContext {

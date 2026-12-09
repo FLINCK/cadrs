@@ -2325,7 +2325,7 @@ impl Rebuilder {
             .retain(|_, w| w.3 + CONNECTORS_KEPT > generation);
         out.derived = (*state.derived).clone();
         out.derived_sketches = (*state.derived_sketches).clone();
-        let aliases = crate::transform::moved_aliases(features);
+        let aliases = crate::transform::unused_aliases(features);
         out.derived_sketches.retain(|f| !aliases.contains(&f.id));
         out.sheet_metal = (*state.sheet_metal).clone();
         out.frames = (*state.frames).clone();

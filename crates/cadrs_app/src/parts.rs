@@ -2653,7 +2653,9 @@ fn update_part_cache(
     mut cache: ResMut<PartCache>,
     mut asm: ResMut<crate::assembly::AssemblyParts>,
     mut log: ResMut<crate::scale_ui::RebuildLog>,
+    session: Option<Res<crate::sketch::SketchSession>>,
 ) {
+    let editing_sketch = session.map(|s| s.feature);
     let Some(doc) = doc else {
         return;
     };
@@ -2964,7 +2966,15 @@ fn update_part_cache(
     let effective: Vec<Feature> = if cache.derived_sketches.is_empty() {
         effective
     } else {
-        cadrs_core::transform::with_derived(&effective, &cache.derived_sketches)
+        let mut moved = cadrs_core::transform::with_derived(&effective, &cache.derived_sketches);
+        // (Not the sketch being edited: it is drawn, and picked, as it is drawn.)
+        if let Some(i) = effective
+            .iter()
+            .position(|f| Some(f.id) == editing_sketch && f.sketch().is_some())
+        {
+            moved[i] = effective[i].clone();
+        }
+        moved
     };
     let mut hidden = hidden_sketches(el, &effective, over.editing);
     // Sketches that aren't built (below the rollback bar, suppressed) aren't shown either.

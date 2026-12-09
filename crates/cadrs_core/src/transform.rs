@@ -312,9 +312,9 @@ pub fn with_derived(features: &[Feature], derived: &[Feature]) -> Vec<Feature> {
         .collect()
 }
 
-/// The ids documents of the first day of #616 gave a moved sketch (a copy's): still built, so
-/// their features find it, but not shown.
-pub fn moved_aliases(features: &[Feature]) -> Vec<FeatureId> {
+/// The ids the first day of #616 gave a moved sketch (a copy's) that nothing in `features`
+/// uses: built, so that a document of that day finds its sketch, but not shown.
+pub fn unused_aliases(features: &[Feature]) -> Vec<FeatureId> {
     features
         .iter()
         .filter_map(|f| match &f.kind {
@@ -322,6 +322,7 @@ pub fn moved_aliases(features: &[Feature]) -> Vec<FeatureId> {
             _ => None,
         })
         .flat_map(|(t, x)| x.sketches.iter().map(move |s| transformed_sketch(t, *s)))
+        .filter(|alias| features.iter().all(|f| !f.parents().contains(alias)))
         .collect()
 }
 

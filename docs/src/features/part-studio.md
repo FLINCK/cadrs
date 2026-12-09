@@ -338,8 +338,10 @@ Transform moves, turns, copies or scales **Parts to transform**. Its type:
 **Parts to transform** also takes sketches: click a sketch's row in the feature list, or one of
 its curves or regions in the view. From the Transform on, the sketch is where the Transform put
 it: every feature below it in the list that uses the sketch (an Extrude, a Revolve) follows,
-whether it was made before or after the Transform. A feature above the Transform still sees the
-sketch where it was drawn, so drag the Transform above the features that should follow. With
+whether it was made before or after the Transform, and so does a sketch below it that uses
+its curves. A feature above the Transform is still built from the sketch where it was drawn
+(the view shows the sketch only where it went), so drag the Transform above the features that
+should follow. With
 **Copy part** the sketch stays and the copy is a sketch of its own, picked in the view. A sketch
 can't be scaled by XYZ. With **Scale about centroid** and no parts picked, sketches scale about
 the centre of the box around their points.

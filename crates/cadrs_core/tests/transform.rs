@@ -767,11 +767,19 @@ fn sketch_rotated() {
     );
     let b = d.build();
     assert_eq!(b.error(old), None);
-    assert_eq!(b.derived_sketches.len(), 1, "the alias is not shown");
+    // Both extrudes stand on the turned rectangle: 5 mm and 8 mm of 200 mm².
+    let mut volumes: Vec<f64> = b.parts.iter().map(|p| p.mass.unwrap().volume).collect();
+    volumes.sort_by(f64::total_cmp);
+    close(volumes[0], 1000.0, 1e-6);
+    close(volumes[1], 1600.0, 1e-6);
+    // The app is given that sketch too while a feature uses it, and not otherwise.
+    assert!(b.derived_sketches.iter().any(|f| f.id == alias));
     assert_eq!(
         cadrs_core::feature_list::parents(&d.features(), old),
         vec![t]
     );
+    d.h.undo(&mut d.d).unwrap();
+    assert!(d.build().derived_sketches.iter().all(|f| f.id != alias));
 }
 
 /// An extrude made before its sketch was transformed follows the Transform put above it (the
@@ -810,6 +818,51 @@ fn an_extrude_follows_its_sketch_transformed() {
     close3(center(&d.parts()[0]), [-5.0, 10.0, 2.5], 1e-9);
     x.angle = 180.0;
     d.set(t, FeatureKind::Transform(x.clone()));
+    close3(center(&d.parts()[0]), [-10.0, -5.0, 2.5], 1e-9);
+    // Above the Transform (the rollback bar there): the sketch as drawn.
+    let features = d.features();
+    assert!(rebuild::build(&features[..1]).derived_sketches.is_empty());
+    // A second Transform of the sketch above the extrude: 5 mm up as well.
+    let mut up = TransformFeature::translate_xyz(Vec::new(), [0.0, 0.0, 5.0]);
+    up.sketches = vec![s];
+    let t2 = d.add("Transform", FeatureKind::Transform(up));
+    d.h.execute(
+        &mut d.d,
+        &cadrs_core::commands::MoveFeature {
+            element: d.el,
+            feature: t2,
+            to: 2,
+            label: "Move".into(),
+        },
+    )
+    .unwrap();
+    close3(center(&d.parts()[0]), [-10.0, -5.0, 7.5], 1e-9);
+    // The second one suppressed, then deleted: the extrude is back on the first one's.
+    d.h.execute(
+        &mut d.d,
+        &cadrs_core::commands::SetSuppressed {
+            element: d.el,
+            features: vec![t2],
+            suppressed: true,
+            label: "Suppress".into(),
+        },
+    )
+    .unwrap();
+    let active = d.d.element(d.el).unwrap().active_features();
+    close3(
+        center(&rebuild::build(&active).parts[0]),
+        [-10.0, -5.0, 2.5],
+        1e-9,
+    );
+    d.h.execute(
+        &mut d.d,
+        &cadrs_core::commands::DeleteFeature {
+            element: d.el,
+            feature: t2,
+            label: "Delete".into(),
+        },
+    )
+    .unwrap();
     close3(center(&d.parts()[0]), [-10.0, -5.0, 2.5], 1e-9);
     // Copy part: the sketch stays, and so does what uses it; the copy is another sketch.
     x.copy = true;
