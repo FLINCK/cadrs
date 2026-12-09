@@ -809,20 +809,55 @@ impl Env<'_> {
         None
     }
 
+    /// g of a face and its change with u and with v, each over a unit of length along it.
+    fn lead_slopes(&self, face: usize, uv: P2, t: f64) -> (f64, f64) {
+        let (_, su, sv) = self.b.faces[face].surf.d1(uv.x, uv.y);
+        let (hu, hv) = (
+            tol::DIFF_STEP * self.size / su.norm().max(tol::TINY),
+            tol::DIFF_STEP * self.size / sv.norm().max(tol::TINY),
+        );
+        let g = self.lead(face, uv, t);
+        (
+            (self.lead(face, P2::new(uv.x + hu, uv.y), t) - g) / (tol::DIFF_STEP * self.size),
+            (self.lead(face, P2::new(uv.x, uv.y + hv), t) - g) / (tol::DIFF_STEP * self.size),
+        )
+    }
+
+    /// A contact's sheet's parameters of a maker: its instant, and its face's u or v
+    /// (`by_u`), the contact curve at each instant being followed by that one.
+    pub(crate) fn sheet_uv(m: &Maker, by_u: bool) -> Option<P2> {
+        match *m {
+            Maker::Edge { s, t, .. } => Some(P2::new(s, t)),
+            Maker::Face { uv, t, .. } => Some(P2::new(if by_u { uv.x } else { uv.y }, t)),
+            _ => None,
+        }
+    }
+
+    /// Whether a contact's sheet through `makers` is followed by its face's u (else by v):
+    /// the one along which the contact curve runs less steeply.
+    pub(crate) fn by_u(&self, makers: &[Maker]) -> bool {
+        // (g changes least along the contact curve: with u where it runs along u.)
+        let (mut gu, mut gv) = (0.0f64, 0.0f64);
+        for m in makers {
+            if let Maker::Face { face, uv, t } = *m {
+                let (a, z) = self.lead_slopes(face, uv, t);
+                gu = gu.max(a.abs() / a.hypot(z).max(tol::TINY));
+                gv = gv.max(z.abs() / a.hypot(z).max(tol::TINY));
+            }
+        }
+        gu < gv
+    }
+
     /// A region's sheet as a surface over the box of its makers' parameters, within `fit`: an
-    /// edge's sweep over (s, t), a contact's sheet over its face's (u, v) (each point at the
-    /// instant its contact passes, sought from the nearest maker's); None for a face at an
-    /// end (the body's own surface, placed) and where the sheet won't fit (a point of the box
-    /// with no contact).
+    /// edge's sweep over (s, t); a contact's sheet over (w, t), w its face's u or v
+    /// ([`Env::by_u`]) and the other found where the face's point is in contact then, sought
+    /// from the nearest maker's. None for a face at an end (the body's own surface, placed)
+    /// and where the sheet won't fit (a point of the box with no contact).
     pub(crate) fn sheet(&self, makers: &[Maker], fit: f64) -> Option<super::nurbs::NurbsSurface> {
+        let by_u = self.by_u(makers);
         let mut lo = P2::new(f64::INFINITY, f64::INFINITY);
         let mut hi = P2::new(f64::NEG_INFINITY, f64::NEG_INFINITY);
-        let at = |m: &Maker| match *m {
-            Maker::Edge { s, t, .. } => Some(P2::new(s, t)),
-            Maker::Face { uv, .. } => Some(uv),
-            _ => None,
-        };
-        for q in makers.iter().filter_map(at) {
+        for q in makers.iter().filter_map(|m| Self::sheet_uv(m, by_u)) {
             lo = lo.inf(&q);
             hi = hi.sup(&q);
         }
@@ -841,32 +876,87 @@ impl Env<'_> {
             }
             Maker::Face { face, .. } => {
                 let surf = &self.b.faces[face].surf;
-                let seeds: Vec<(P2, f64)> = makers
-                    .iter()
-                    .filter_map(|m| match *m {
-                        Maker::Face { uv, t, .. } => Some((uv, t)),
-                        _ => None,
-                    })
-                    .collect();
+                // The other parameter at the nodes of a grid over the box: the nearest maker's.
+                const GRID: usize = 24;
                 let span = hi - lo;
-                let point = |u: f64, v: f64| {
-                    let uv = P2::new(u, v);
-                    let near = |q: &P2| ((q.x - u) / span.x).hypot((q.y - v) / span.y);
-                    let t0 = seeds
-                        .iter()
-                        .min_by(|p, q| near(&p.0).total_cmp(&near(&q.0)))
-                        .map_or(0.5, |s| s.1);
-                    let Some(t) = self.contact_instant(face, uv, t0) else {
+                let cell = |q: &P2| {
+                    let i = (((q.x - lo.x) / span.x * GRID as f64) as usize).min(GRID - 1);
+                    let j = (((q.y - lo.y) / span.y * GRID as f64) as usize).min(GRID - 1);
+                    (i, j)
+                };
+                let mut seeds: Vec<Option<f64>> = vec![None; GRID * GRID];
+                let mut have: Vec<(P2, f64)> = Vec::new();
+                for m in makers {
+                    if let (Maker::Face { uv, .. }, Some(q)) = (*m, Self::sheet_uv(m, by_u)) {
+                        let other = if by_u { uv.y } else { uv.x };
+                        let (i, j) = cell(&q);
+                        if seeds[j * GRID + i].is_none() {
+                            seeds[j * GRID + i] = Some(other);
+                            have.push((q, other));
+                        }
+                    }
+                }
+                let near = |q: &P2, p: &P2| ((q.x - p.x) / span.x).hypot((q.y - p.y) / span.y);
+                let seed = |q: &P2| {
+                    let (i, j) = cell(q);
+                    seeds[j * GRID + i].or_else(|| {
+                        have.iter()
+                            .min_by(|a, z| near(&a.0, q).total_cmp(&near(&z.0, q)))
+                            .map(|s| s.1)
+                    })
+                };
+                let point = |w: f64, t: f64| {
+                    let mut other = seed(&P2::new(w, t)).unwrap_or(0.0);
+                    let uv_of = |o: f64| if by_u { P2::new(w, o) } else { P2::new(o, w) };
+                    let mut found = false;
+                    for _ in 0..40 {
+                        let uv = uv_of(other);
+                        let p = surf.eval(uv.x, uv.y);
+                        let g = self.lead(face, uv, t);
+                        if g.abs() <= tol::REL * self.speed(t, &p).norm().max(tol::TINY) {
+                            found = true;
+                            break;
+                        }
+                        let (_, su, sv) = surf.d1(uv.x, uv.y);
+                        let h = tol::DIFF_STEP * self.size
+                            / if by_u { sv.norm() } else { su.norm() }.max(tol::TINY);
+                        let dg = (self.lead(face, uv_of(other + h), t) - g) / h;
+                        let step = -g / dg;
+                        if !step.is_finite() {
+                            break;
+                        }
+                        other += step;
+                    }
+                    if !found {
                         failed.store(true, std::sync::atomic::Ordering::Relaxed);
                         return P3::origin();
-                    };
+                    }
+                    let uv = uv_of(other);
                     let pl = self.motion.place(t);
-                    P3::from(pl.0 * surf.eval(u, v).coords + pl.1)
+                    P3::from(pl.0 * surf.eval(uv.x, uv.y).coords + pl.1)
                 };
                 super::sweep_pipe::fit_patch(&point, ((lo.x, hi.x), (lo.y, hi.y)), (8, 8), fit)
             }
             _ => None,
         };
+        if crate::native::env_flag!("CADRS_SWEEP_DEBUG") && makers.len() > 100 {
+            let ts: Vec<f64> = makers
+                .iter()
+                .filter_map(|m| match *m {
+                    Maker::Face { t, .. } | Maker::Edge { t, .. } => Some(t),
+                    _ => None,
+                })
+                .collect();
+            eprintln!(
+                "  sheet of {:?}: box {lo:?}..{hi:?}, t {:.4}..{:.4}, {} makers: fitted {}, a point without contact {}",
+                makers[0],
+                ts.iter().copied().fold(f64::INFINITY, f64::min),
+                ts.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+                makers.len(),
+                surface.is_some(),
+                failed.load(std::sync::atomic::Ordering::Relaxed)
+            );
+        }
         surface.filter(|_| !failed.load(std::sync::atomic::Ordering::Relaxed))
     }
 

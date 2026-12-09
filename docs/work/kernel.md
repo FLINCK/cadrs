@@ -246,15 +246,14 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
      25; edges 8 and 9, 22; edge 9 and the end's face 2, 19: `CADRS_SWEEP_DEBUG=1` lists them),
      each junction's point on its three sheets, and the points put in order as the edge's
      curve.
-  4. *Sheets* (`Env::sheet`). A start's or end's face keeps the body's surface, placed. An
-     edge's sweep is Place(t) · e(s), fitted over the region's (s, t) box: all 22 of the
-     block's edge regions of more than a corner fit to 1e-7 of the size. A contact's sheet is
-     Place(t(u, v)) · S(u, v) with g(u, v, t) = 0 solved for t, fitted over the region's
-     (u, v) box: 3 of the block's 4 fit; the largest (3391 corners) does not, and the fits
-     take 26 s between them (each point seeks its instant from the nearest of all the region's
-     makers). Open: that region (a point of its box with no contact, or the fit), a contact's
-     sheet whose box holds its regression curve, the time, and the regions of one corner
-     (step 2's).
+  4. *Sheets* (`Env::sheet`, done for the block). A start's or end's face keeps the body's
+     surface, placed. An edge's sweep is Place(t) · e(s), fitted over the region's (s, t) box.
+     A contact's sheet is fitted over (w, t), w the face's u or v (the one the contact curve
+     runs along less steeply) and the other found where g = 0 then: over (u, v) with t found,
+     a region's box holds points no instant touches. All of the block's regions of more than a
+     corner fit to 1e-7 of the size (4 contacts' sheets, 22 edges' sweeps) in under 0.1 s.
+     Open: a sheet whose box holds its regression curve or a contact curve turning back in w,
+     and the regions of one corner (step 2's).
   5. *The body.* Junctions are vertices, chains edges (a B-spline through their points, with
      a p-curve on each side from the makers' own parameters), regions faces; tolerances
      fitted; checked; volume against the meshed sweep's.
