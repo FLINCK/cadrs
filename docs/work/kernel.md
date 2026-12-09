@@ -304,6 +304,15 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
        of the time. Wanted: the cover test from the instants' intervals a neighbour already
        found, and the exact inside test (`Env::outside`) without a search of the face's
        outline each time.
+     - *Junctions of many kinds off their sheets.* The thread's 189 are spread over
+       eighteen combinations of makers (`CADRS_SWEEP_DEBUG=1` lists them: 40 of three
+       edges' sweeps, 27 of two contacts and an edge, 19 of an end face and two contacts,
+       … 2 of three start faces, which is a vertex of the body itself). Some of their makers
+       are contacts at instants outside the motion (t = −0.046, 1.015): `Env::foot` follows a
+       sheet past the motion's ends. Refusing such feet breaks the block turned about two
+       axes ("p-curve off the edge by 6.2e-2"), whose curves' ends lean on them, so the
+       sheets have to end at t = 0 and 1 in their own right (a curve along the start's
+       silhouette) before feet can be bounded.
      What the boat needed so far: a contact sought on the faces across the edges near a
      point; a point by an edge judged by the face whose foot is within it and square under
      it (a spline surface's projection stops at its rim), else outside by its distance
