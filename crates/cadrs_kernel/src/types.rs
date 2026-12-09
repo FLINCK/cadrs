@@ -872,6 +872,11 @@ pub enum RigidStep {
         /// The slide at its end.
         to: Vector3<f64>,
     },
+    /// A slide along a cubic Bézier curve: by its point at the motion's parameter.
+    Glide {
+        /// The curve's four control points, as slides.
+        poles: [Vector3<f64>; 4],
+    },
 }
 
 /// How [`crate::Kernel::sweep_solid`] moves a body: without end about an axis, in its planes, or

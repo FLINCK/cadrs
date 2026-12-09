@@ -133,11 +133,15 @@ none is a test of the kernel's yet.
   - The well's creases at 1, running over rounds of 1 (stage `open_round`): "the fillet is too
     large for the faces at the edge"; at 0.8 the fillet end's refusal; 0.5 is built. The runner
     leaves that corner sharp and rounds it in the same Fillet.
-  - The well's upright corners at 0.6 after its rims are rounded 0.2: the corner's crease runs
-    on over the rim's round as an edge 0.013 long, convex at one end: "a fillet along an edge
-    that is convex in part". The runner rounds the corners first.
+  - The well's upright corners at 0.6 after its rims are rounded 0.2: "a fillet along an edge
+    that is convex in part". Where two rims' rounds meet in the well's concave corner the rim
+    Fillet leaves a pinched patch (its normal swings 170° along an edge 0.0138 long) where the
+    part has a mitre, so the corner's crease runs on over it; it is the mitre below. The runner
+    rounds the corners first.
   - A round's fill (the rounded body less the sharp one, a sliver lying on the hull's faces)
-    united with the hull: "the boolean left an open shell". The runner rounds the hull itself.
+    united with the hull: "the boolean left an open shell". The fill has a lens of the round's
+    strip between its rail and the imprint of the hull's edge, 4.4e-4 apart, inside the band
+    where the strip and the hull's cylinder are tangent. The runner rounds the hull itself.
   - `sew_solid` of the wheelhouse's 48 B-spline faces and 2 fills (stage `roof_lower`): "face 10
     loop 0 coedge 0 (edge 56): p-curve off the edge by 1.397e-6" in the full check.
 
@@ -166,11 +170,22 @@ to nothing", then "the fillet's trimming leaks into faces it doesn't touch"
   (the local chamfer: "the local fillet doesn't close: edge 0 used (0, 1) times").
 - `offset/blind-bored-block-grown` with a bore 2e-5 across: "the boolean left an open shell".
 
-### ☐ 16 cases are "built", not passed, and one has no runner
-14 swept cases, `offset/elliptic-cylinder-shrunk-past-its-curvature` and
+### ☐ 17 cases are "built", not passed
+15 swept cases, `offset/elliptic-cylinder-shrunk-past-its-curvature` and
 `fillet/drafted-cross-inside-corners-run-into-its-rounds` (292043.602 mm³; the bench has no
-answer for it yet, `settled = false`). `swept/tumbling-benchy` is refused by its runner, which
-does not sweep the boat yet.
+answer for it yet, `settled = false`).
+
+### ☐ Two swept solids of the bench are faceted stand-ins
+`swept/tapered-thread-turned-once-in-mesh` (two turns about skew axes: 136381 planar faces, a
+STEP of 157 MB that the bench neither keeps nor draws, so its page shows no solid) and
+`swept/tumbling-benchy` (three turns and a glide: 335918.682 mm³ in 61782 faces on a grid of
+3.2 mm). `CADRS_SWEEP_DEBUG=1` says why each exact way declined.
+
+- **Wanted:** the envelope's sheets as faces, trimmed where the solid covers them, as the
+  tumbling torus and the hobbed gears have them.
+- **Known:** `sweep_faces::by_faces` takes a slide, a turn or a screw only. A ball glided along
+  a cubic is meshed as well: `ball_along`'s pipe united with its end balls fails the check
+  ("degenerate edge 5: p-curve strays 1.500e-6 from its point").
 
 ## Results that are valid but not exact
 

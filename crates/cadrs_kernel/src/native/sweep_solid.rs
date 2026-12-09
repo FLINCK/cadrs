@@ -2802,6 +2802,7 @@ fn ring_moved_flat(
     // The way the body moves at its start and at its end, and the turn's axis and angle
     // (counter-clockwise about it) where it turns.
     let (m0, m1, turn) = match *step {
+        RigidStep::Glide { .. } => return None,
         RigidStep::Slide { from, to } => {
             let d = to - from;
             let len = d.norm();
@@ -3661,10 +3662,12 @@ fn sweep_solid_at(k: &mut NativeKernel, body: BodyId, motion: &SolidMotion) -> R
         }
         // A ball carried by any other motion: the pipe of its radius along its centre's path,
         // a ball at each end, where that path nowhere curves tighter than the ball.
-        if exact.is_some()
-            && let Some(Ok(r)) = ball_along(k, &b, steps)
-        {
-            return Ok(r);
+        if exact.is_some() {
+            match ball_along(k, &b, steps) {
+                Some(Ok(r)) => return Ok(r),
+                Some(Err(e)) => declined(format!("a ball's pipe along its centre's path: {e}")),
+                None => {}
+            }
         }
         let place = |t: f64| rigid_at(steps, t);
         // A convex polyhedron whose contacts move over its faces: exactly, from its leading
@@ -4242,6 +4245,7 @@ pub(super) fn rigid_at(steps: &[RigidStep], t: f64) -> (nalgebra::Rotation3<f64>
                 d = q * (d - c) + c;
             }
             RigidStep::Slide { from, to } => d += from + (to - from) * t,
+            RigidStep::Glide { poles } => d += RigidStep::glide_at(&poles, t)[0],
         }
     }
     (r, d)
@@ -4683,6 +4687,7 @@ fn turns_may_overlap(b: &Body, steps: &[RigidStep]) -> bool {
         match *s {
             RigidStep::Turn { axis, from, to } => turn = Some((axis, to - from)),
             RigidStep::Slide { from, to } => slide = Some(to - from),
+            RigidStep::Glide { .. } => return true,
         }
     }
     let (Some((axis, angle)), Some(d)) = (turn, slide) else {
@@ -4717,7 +4722,7 @@ fn screw_of(steps: &[RigidStep]) -> Option<(crate::Axis, f64, V3)> {
     for s in steps {
         match *s {
             RigidStep::Turn { axis, from, to } if turn.is_none() => turn = Some((axis, to - from)),
-            RigidStep::Turn { .. } => return None,
+            RigidStep::Turn { .. } | RigidStep::Glide { .. } => return None,
             RigidStep::Slide { from, to } => slide += to - from,
         }
     }
@@ -4749,7 +4754,7 @@ fn cut_in_pieces_where(
         .iter()
         .map(|s| match *s {
             RigidStep::Turn { from, to, .. } => (to - from).abs(),
-            RigidStep::Slide { .. } => 0.0,
+            RigidStep::Slide { .. } | RigidStep::Glide { .. } => 0.0,
         })
         .fold(0.0, f64::max);
     let n = (turn / PI).ceil() as usize;
@@ -4766,6 +4771,9 @@ fn cut_in_pieces_where(
                 RigidStep::Slide { from, to } => RigidStep::Slide {
                     from: from + (to - from) * a,
                     to: from + (to - from) * z,
+                },
+                RigidStep::Glide { poles } => RigidStep::Glide {
+                    poles: RigidStep::glide_part(&poles, a, z),
                 },
             })
             .collect()
@@ -4988,7 +4996,7 @@ fn cut_by_leads(
     // past it where it stops (by its box, which holds it at any turn about the axis).
     let (d0, d1) = steps.iter().find_map(|s| match s {
         RigidStep::Slide { from, to } => Some((from.dot(&z), to.dot(&z))),
-        RigidStep::Turn { .. } => None,
+        RigidStep::Turn { .. } | RigidStep::Glide { .. } => None,
     })?;
     let bb = b.bbox();
     let (hb0, hb1) = (0..8)
@@ -5834,7 +5842,7 @@ fn one_turn(motion: &SolidMotion) -> Option<f64> {
                 .iter()
                 .filter_map(|s| match s {
                     RigidStep::Turn { from, to, .. } => Some((to - from).abs()),
-                    RigidStep::Slide { .. } => None,
+                    RigidStep::Slide { .. } | RigidStep::Glide { .. } => None,
                 })
                 .collect();
             match turns.as_slice() {
@@ -5957,7 +5965,7 @@ fn cut_swept_in(
                 .iter()
                 .map(|s| match *s {
                     RigidStep::Turn { from, to, .. } => (to - from).abs(),
-                    RigidStep::Slide { .. } => 0.0,
+                    RigidStep::Slide { .. } | RigidStep::Glide { .. } => 0.0,
                 })
                 .fold(0.0, f64::max);
             (turn > PI + tol::ANGULAR).then_some(steps.as_slice())
@@ -6337,7 +6345,7 @@ fn meshed_body(k: &mut NativeKernel, b: &Body, place: &Place) -> Result<OpResult
     .ok_or(KernelError::Unsupported(
         "sweeping a solid whose mesh doesn't close (for its distance)",
     ))?;
-    meshed(k, b, &|p| md.distance(p), place)
+    meshed_core(k, b, &|p| md.distance(p), place, None, true)
 }
 
 /// A body of revolution about the line through the path's start along `up` (every face a plane
@@ -6920,6 +6928,23 @@ fn meshed_within(
     place: &Place,
     within: Within,
 ) -> Result<OpResult> {
+    meshed_core(k, b, dist, place, within, false)
+}
+
+/// The nodes a side of the body's box is cut into for [`meshed_core`]'s lattice of depths.
+const LATTICE: f64 = 48.0;
+
+/// [`meshed_within`]; with `true_distance`, `dist` is the distance itself and no bound, so it
+/// changes no faster than the point moves: a lattice of it over the body's box then bounds a
+/// sampled place's depth, and `dist` is asked only of the places that may be the deepest.
+fn meshed_core(
+    k: &mut NativeKernel,
+    b: &Body,
+    dist: &(dyn Fn(&P3) -> f64 + Sync),
+    place: &Place,
+    within: Within,
+    true_distance: bool,
+) -> Result<OpResult> {
     // (A cut's fall back is logged where its target is measured, before this.)
     if within.is_none() {
         meshing("a sweep of a solid")?;
@@ -6991,23 +7016,86 @@ fn meshed_within(
             miss = miss.max(((w[0].0 * c.coords - w[0].1) - (w[1].0 * c.coords - w[1].1)).norm());
         }
     }
+    // (A point's depth changes by no more than its place moves: `stride` between samples.)
+    let stride = miss.max(tol::TINY);
     let miss = 0.6 * miss;
+    // The body's depth at the nodes of a lattice over its box.
+    let cell = (bb0.max - bb0.min).max().max(tol::point()) / LATTICE;
+    let ln = [0, 1, 2].map(|i| ((bb0.max[i] - bb0.min[i]) / cell).ceil() as usize + 1);
+    let node = |i: usize, j: usize, l: usize| {
+        bb0.min + V3::new(i as f64 * cell, j as f64 * cell, l as f64 * cell)
+    };
+    let lattice: Vec<f64> = if true_distance {
+        use rayon::prelude::*;
+        (0..ln[0] * ln[1] * ln[2])
+            .into_par_iter()
+            .map(|g| -dist(&node(g % ln[0], (g / ln[0]) % ln[1], g / (ln[0] * ln[1]))))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    // The depth of a point of the body's box, from above and from below.
+    let bounds = |q: &P3| -> (f64, f64) {
+        let at = [0, 1, 2].map(|i| (((q[i] - bb0.min[i]) / cell).round() as usize).min(ln[i] - 1));
+        let v = lattice[(at[2] * ln[1] + at[1]) * ln[0] + at[0]];
+        let r = (q - node(at[0], at[1], at[2])).norm();
+        (v + r, v - r)
+    };
     // How deep x lies in the body's places (its signed distance from the region, positive
     // inside): the best sampled instant, refined by golden-section search about it near the
     // boundary. Far from it the value is a bound: of the right sign and no deeper than the
     // point lies.
     let fill = |x: &P3| -> f64 {
         let mut best = (f64::NEG_INFINITY, 0usize);
-        for (i, (r, e)) in inverse.iter().enumerate() {
-            let q = P3::from(r * x.coords - e);
-            // (Outside the body's box it lies no deeper than that box's distance.)
-            let off = box_distance(&bb0, &q);
-            if off > 0.0 && -off <= best.0 {
-                continue;
+        let seat = |i: usize| {
+            let (r, e) = &inverse[i];
+            P3::from(r * x.coords - e)
+        };
+        if lattice.is_empty() {
+            let mut i = 0;
+            while i < inverse.len() {
+                let q = seat(i);
+                // (Outside the body's box it lies no deeper than that box's distance.)
+                let off = box_distance(&bb0, &q);
+                let v = if off > 0.0 && -off <= best.0 {
+                    -off
+                } else {
+                    -dist(&q)
+                };
+                if v > best.0 {
+                    best = (v, i);
+                }
+                // The samples it cannot have risen past the best by are passed over.
+                i += 1 + ((best.0 - v) / stride) as usize;
             }
-            let v = -dist(&q);
-            if v > best.0 {
-                best = (v, i);
+        } else {
+            // The places that may be the deepest, by the lattice's bounds; the deepest first.
+            let mut floor = f64::NEG_INFINITY;
+            let mut may: Vec<(f64, usize)> = Vec::new();
+            let mut i = 0;
+            while i < inverse.len() {
+                let q = seat(i);
+                let off = box_distance(&bb0, &q);
+                let (most, least) = if off > 0.0 {
+                    (-off, f64::NEG_INFINITY)
+                } else {
+                    bounds(&q)
+                };
+                floor = floor.max(least);
+                if most >= floor {
+                    may.push((most, i));
+                }
+                i += 1 + ((floor - most).max(0.0) / stride) as usize;
+            }
+            may.sort_by(|a, b| b.0.total_cmp(&a.0));
+            for (most, i) in may {
+                if most <= best.0 {
+                    break;
+                }
+                let v = -dist(&seat(i));
+                if v > best.0 {
+                    best = (v, i);
+                }
             }
         }
         if best.0 >= 2.0 * h {
