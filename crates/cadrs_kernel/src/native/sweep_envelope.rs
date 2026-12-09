@@ -2149,6 +2149,60 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
                     junctions.iter().filter(|&&ti| tip(ti)).count()
                 );
             }
+            if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+                let mut sizes = vec![0usize; n];
+                let mut kinds: Vec<u8> = vec![0; n];
+                for (i, r) in of.iter().enumerate() {
+                    if let (Some(r), Some(m)) = (r, net.makers[i]) {
+                        sizes[*r as usize] += 1;
+                        kinds[*r as usize] = match m {
+                            Maker::Start { .. } => 0,
+                            Maker::End { .. } => 1,
+                            Maker::Face { .. } => 2,
+                            Maker::Edge { .. } => 3,
+                        };
+                    }
+                }
+                for (k, name) in ["start", "end", "face", "edge"].iter().enumerate() {
+                    let of_kind: Vec<usize> = (0..n)
+                        .filter(|&r| kinds[r] == k as u8)
+                        .map(|r| sizes[r])
+                        .collect();
+                    let under = |m: usize| of_kind.iter().filter(|&&c| c <= m).count();
+                    eprintln!(
+                        "    {name}: {} regions, of 1 corner {}, to 3 {}, to 10 {}, to 100 {}, corners {}",
+                        of_kind.len(),
+                        under(1),
+                        under(3),
+                        under(10),
+                        under(100),
+                        of_kind.iter().sum::<usize>()
+                    );
+                }
+                let mut ids: std::collections::HashMap<(u8, usize), usize> = Default::default();
+                for m in net.makers.iter().flatten() {
+                    let key = match *m {
+                        Maker::Start { face, .. } => (0, face),
+                        Maker::End { face, .. } => (1, face),
+                        Maker::Face { face, .. } => (2, face),
+                        Maker::Edge { edge, .. } => (3, edge),
+                    };
+                    *ids.entry(key).or_default() += 1;
+                }
+                eprintln!(
+                    "    {} corners, {} triangles, side {:.3}; makers of {} faces, {} edges; the body has {} faces, {} edges",
+                    net.pts.len(),
+                    net.tris.len(),
+                    reach,
+                    ids.keys().filter(|k| k.0 == 2).count(),
+                    ids.keys().filter(|k| k.0 == 3).count(),
+                    b.faces.len(),
+                    b.edges.len()
+                );
+                if crate::native::env_flag!("CADRS_SWEEP_STOP") {
+                    return Err("stopped after a round".into());
+                }
+            }
             // (A count that no longer falls: sheets that glance, as near as they get there.)
             if off.is_empty() || round == 6 || (round >= 2 && off.len() >= before) {
                 let corners: Vec<At> = found.into_iter().map(|f| f.0).collect();

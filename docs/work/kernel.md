@@ -285,6 +285,30 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
      stretches still off their edge by more than 2e-6 after three rounds); a contact's sheet
      crossing itself has no pinch (its curve ends at the sheet's regression curve), and
      such chains are dropped; a volume to compare with that is not a mesh's; then the boat.
+  6. *The two bench cases* (`CADRS_SWEEP_FINE=1 CADRS_SWEEP_DEBUG=1 CADRS_SWEEP_ENVELOPE=1`
+     prints each stage's time and the regions by kind and size; `CADRS_SWEEP_STOP=1` stops
+     after the first round; `CADRS_SWEEP_PROBE=x,y,z,t` prints one point's faces and feet).
+     Neither comes out yet, for two reasons each:
+     - *Too coarse.* The boat at sides of a grid step: every corner has a maker, 837 regions
+       (57 start, 65 end, 565 contacts, 150 edges' sweeps) of 124 faces and 71 edges, 323
+       of the contacts' regions of ten corners or fewer; 906 of 1736 junctions are off their
+       sheets and halving the sides about them doubles the regions (1734) and the junctions
+       (4612) instead of settling. The thread: 197727 corners, 326 regions (29, 28, 66,
+       203), 196 of 590 junctions off. Wanted: regions under the sides' length found from
+       the body (which faces' contacts and edges' sweeps reach the boundary near a point)
+       rather than by halving the mesh until they show.
+     - *Too slow* for the bench's 60 s. The boat: makers 17 s, refining 34 s, the first
+       round done by 59 s, the second by 187 s. The thread: makers 87 s, refining 149 s,
+       the first round by 247 s; it turns in place, so a boundary point has the body near
+       it at 650 of the 2048 instants and the cover test (`Env::buried`) is three quarters
+       of the time. Wanted: the cover test from the instants' intervals a neighbour already
+       found, and the exact inside test (`Env::outside`) without a search of the face's
+       outline each time.
+     What the boat needed so far: a contact sought on the faces across the edges near a
+     point; a point by an edge judged by the face whose foot is within it and square under
+     it (a spline surface's projection stops at its rim), else outside by its distance
+     from the edge; cover counted from the body's own edge tolerances (8e-4 mm) down; a
+     corner no sheet is found for (39 of 31650) given a neighbour's (`Net::adopt`).
 - **Known:** on the boat's meshed sweep (31322 vertices on a 3.2 mm grid) 239 of its 1454
   faces make the boundary. Vertices joined where the maker is the same and the instant within
   0.02 fall into about 2500 regions (115 of the start's faces, 116 of the end's, 1465 of
