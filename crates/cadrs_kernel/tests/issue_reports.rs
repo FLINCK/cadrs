@@ -2432,6 +2432,44 @@ fn a_full_round_over_a_top_that_leans_between_parallel_sides() {
     }
 }
 
+/// #628 with the top leaning along the plate too (z = h + a·x + b·y over sides y = 0 and y = w):
+/// the round's axis runs aslant to the ends, and sheared level along x its section is a half
+/// ellipse r by r·√(1 + a²), so it takes l·r²(2√(1 + a² + b²) − (π/2)√(1 + a²)).
+#[test]
+fn a_full_round_over_a_top_that_leans_both_ways() {
+    let (w, l, h) = (6.0, 20.0, 30.0);
+    for (a, b) in [(0.2, 30.0_f64.to_radians().tan()), (-0.3, 0.4), (0.2, 0.0)] {
+        let mut k = NativeKernel::new();
+        let tall = polygon(&mut k, &[(0.0, 0.0), (l, 0.0), (l, w), (0.0, w)], 60.0);
+        let nm = Vector3::new(-a, -b, 1.0).normalize();
+        let cut = Plane {
+            origin: Point3::new(0.0, 0.0, h),
+            x_dir: nalgebra::Unit::new_normalize(Vector3::new(1.0, 0.0, a)),
+            normal: nalgebra::Unit::new_normalize(nm),
+        };
+        let c = [(-50.0, -50.0), (50.0, -50.0), (50.0, 50.0), (-50.0, 50.0)]
+            .map(|(x, y)| Point2::new(x, y));
+        let above = prism(
+            &mut k,
+            cut,
+            (0..4).map(|i| line(c[i], c[(i + 1) % 4])).collect(),
+            100.0,
+        );
+        let id = k.boolean(BoolOp::Subtract, tall, &[above]).unwrap().bodies[0];
+        let what = format!("a {a}, b {b}");
+        let whole = l * w * (h + a * l / 2.0 + b * w / 2.0);
+        close(volume(&k, id), whole, 1e-8, &what);
+        let (left, right) = (face(&k, id, -Vector3::y()), face(&k, id, Vector3::y()));
+        let top = face(&k, id, nm);
+        let out = k.full_round(id, left, top, right).unwrap().bodies[0];
+        sound(&k, out, &what);
+        let r = w / 2.0;
+        let taken =
+            l * r * r * (2.0 * (1.0 + a * a + b * b).sqrt() - PI / 2.0 * (1.0 + a * a).sqrt());
+        close(volume(&k, out), whole - taken, 1e-8, &what);
+    }
+}
+
 /// #629's wall with a plate leaning out of it at 50°, the root rounded by `root` if any.
 fn leaning_plate(k: &mut NativeKernel, root: Option<f64>) -> BodyId {
     let low = Plane {

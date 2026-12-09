@@ -4898,7 +4898,13 @@ pub fn full_round(
         let (plane, region) = half_round_section(n1, nm, o1, o2, om, r);
         (plane, region, n1.cross(&nm).normalize())
     } else {
-        let (n1, n2, nm) = (n1.normalize(), n2.normalize(), nm.normalize());
+        let (parallel, n1, nm) = (
+            n1.dot(&n2) <= -1.0 + tol::ANGULAR,
+            n1.normalize(),
+            nm.normalize(),
+        );
+        // Parallel sides are taken as opposite, as the square case takes them.
+        let n2 = if parallel { -n1 } else { n2.normalize() };
         // The three planes must run parallel to one direction, the round's axis.
         let a1 = n1.cross(&nm);
         if a1.norm() < tol::ANGULAR || n2.cross(&nm).norm() < tol::ANGULAR {
