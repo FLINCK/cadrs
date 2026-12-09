@@ -181,7 +181,13 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
 3.2 mm). `CADRS_SWEEP_DEBUG=1` says why each exact way declined.
 
 - **Wanted:** the envelope's sheets as faces, trimmed where the solid covers them, as the
-  tumbling torus and the hobbed gears have them.
+  tumbling torus and the hobbed gears have them. The tumbling benchy is to be a clean exact
+  B-rep (decided 2026-12-09): the faceted solid does not count as done.
+- **Needed:** `sweep_faces` knows a leading piece of a face only for a slide, a turn or a screw,
+  where it stays leading; under a motion whose screw axis moves, a face's contact curve moves
+  over it, so each face sweeps its envelope (the contact curves' locus, fitted) between the
+  solids of its leading pieces, and the boat's 1385 faces' sheets have to be united where they
+  pass through one another.
 - **Known:** `sweep_faces::by_faces` takes a slide, a turn or a screw only. A ball glided along
   a cubic is meshed as well: `ball_along`'s pipe united with its end balls fails the check
   ("degenerate edge 5: p-curve strays 1.500e-6 from its point").
