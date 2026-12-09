@@ -211,12 +211,23 @@ impl SolidRef {
         dir: [f64; 3],
         keep: impl Fn(&crate::solid::SolidFace) -> bool,
     ) -> Option<(usize, f64)> {
+        self.pick_where_from(origin, dir, f64::NEG_INFINITY, keep)
+    }
+
+    /// [`Self::pick_where`] no nearer than `from` along the line ([`Solid::pick_where_from`]).
+    pub fn pick_where_from(
+        &self,
+        origin: [f64; 3],
+        dir: [f64; 3],
+        from: f64,
+        keep: impl Fn(&crate::solid::SolidFace) -> bool,
+    ) -> Option<(usize, f64)> {
         match self.placed_seed() {
             Some((seed, pose)) => {
                 let back = pose.inverse();
-                seed.pick_where(back.apply(origin), back.rotate(dir), keep)
+                seed.pick_where_from(back.apply(origin), back.rotate(dir), from, keep)
             }
-            None => self.as_arc().pick_where(origin, dir, keep),
+            None => self.as_arc().pick_where_from(origin, dir, from, keep),
         }
     }
 

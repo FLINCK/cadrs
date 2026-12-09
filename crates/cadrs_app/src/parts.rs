@@ -1174,23 +1174,25 @@ impl SectionPick {
     }
 }
 
-/// The nearest hit of `pick` (a ray-cast from a point along `d` returning the distance) on
-/// `part`, only counting what a section view keeps: a hit before the ray enters the removed
-/// part, or past where it leaves it (unless a cap stops it there).
+/// The nearest hit of `pick` (a ray-cast from `o` along `d`, no nearer than the distance it is
+/// given, returning the hit's distance) on `part`, only counting what a section view keeps: a
+/// hit before the ray enters the removed part, or past where it leaves it (unless a cap stops
+/// it there).
 fn sectioned_hit<T>(
     section: Option<&SectionPick>,
     part: PartId,
     o: Vec3,
     d: Vec3,
-    pick: impl Fn(Vec3) -> Option<(T, f64)>,
+    pick: impl Fn(f64) -> Option<(T, f64)>,
 ) -> Option<(T, f64)> {
+    let whole = || pick(f64::NEG_INFINITY);
     let Some(s) = section.filter(|s| !s.excluded.contains(&part)) else {
-        return pick(o);
+        return whole();
     };
     let Some((t0, t1)) = s.cut.removed_span(o, o + d, 0.0, f32::MAX) else {
-        return pick(o);
+        return whole();
     };
-    if let Some((x, t)) = pick(o)
+    if let Some((x, t)) = whole()
         && (t as f32) < t0
     {
         return Some((x, t));
@@ -1198,12 +1200,11 @@ fn sectioned_hit<T>(
     if t1 >= f32::MAX / 2.0 {
         return None;
     }
-    let exit = o + d * t1;
-    if s.capped(exit) {
+    if s.capped(o + d * t1) {
         return None;
     }
-    let (x, t) = pick(exit)?;
-    Some((x, t + t1 as f64))
+    // Slack for `t1`'s `f32` rounding, which would hide a face lying on the cut.
+    pick(f64::from(t1) - 1e-4 * f64::from(t1.abs().max(1.0)))
 }
 
 impl PartCache {
@@ -6605,8 +6606,8 @@ pub fn pick_opaque_face(
         if clear {
             continue;
         }
-        if let Some((f, t)) = sectioned_hit(cache.section.as_ref(), part.id, o, d, |o| {
-            part.solid.pick_where(to64(o), to64(d), |face| {
+        if let Some((f, t)) = sectioned_hit(cache.section.as_ref(), part.id, o, d, |from| {
+            part.solid.pick_where_from(to64(o), to64(d), from, |face| {
                 skip.is_none_or(|op| face.name.op != op)
             })
         }) {
@@ -7064,9 +7065,9 @@ pub fn pick_face_preferring(
         if best.is_some_and(|(.., t, _)| t + SAME_DEPTH < enters) {
             break;
         }
-        if let Some((f, t)) = sectioned_hit(cache.section.as_ref(), part.id, o, d, |o| {
+        if let Some((f, t)) = sectioned_hit(cache.section.as_ref(), part.id, o, d, |from| {
             part.solid
-                .pick_where(to64(o), to64(d), |f| Some(f.name.op) != skip)
+                .pick_where_from(to64(o), to64(d), from, |f| Some(f.name.op) != skip)
         }) {
             let (t, name) = (t as f32, part.solid.names().faces[f].name);
             let r = rank(part.id, name);
@@ -7092,10 +7093,17 @@ pub fn pick_region(
 ) -> Option<(FeatureId, usize, f32)> {
     let (o, d) = view.ray(offset);
     let mut best: Option<(FeatureId, usize, f32, f64)> = None;
+    // A sketch on the side a section view removes is not drawn (`sketch_draw`).
+    let cut_away = |sr: &SketchRegions| {
+        cache
+            .section
+            .as_ref()
+            .is_some_and(|s| crate::section_view::plane_removed(&sr.frame, s.cut))
+    };
     for sr in cache
         .regions
         .iter()
-        .filter(|sr| !cache.flat_sketches.contains(&sr.sketch))
+        .filter(|sr| !cache.flat_sketches.contains(&sr.sketch) && !cut_away(sr))
     {
         let Some(p) = sr.frame.intersect_ray(to64(o), to64(d)) else {
             continue;
