@@ -6,7 +6,7 @@
 //!   pointer when it is over the sketch plane.
 //! - **Show dimensions** / **Hide dimensions**: a sketch that isn't being edited shows its
 //!   dimensions in the view.
-//! - **Show** / **Hide** a sketch (as its row's eye), **Show all sketches** (one undo step).
+//! - **Show** / **Hide** a sketch (a Plane or Form too), **Show all sketches** (one undo step).
 //! - **Zoom to selection**: fits the view to what the feature made (its faces), or to the
 //!   sketch.
 //! - **Dynamic suppression ▸**: suppression driven by a variable (`crate::suppress_variable`)
@@ -169,7 +169,7 @@ pub fn toggle_dimensions(world: &mut World, id: FeatureId) {
     }
 }
 
-/// Show or hide a sketch (one undo step), as its row's eye does.
+/// Show or hide a sketch, a Plane or a Form (one undo step).
 pub fn set_sketch_visible(world: &mut World, id: FeatureId, visible: bool) {
     let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() else {
         return;
@@ -225,7 +225,7 @@ pub fn show_all_sketches(world: &mut World) {
     doc.squash_element_since(mark, element, "Show all sketches");
 }
 
-/// Whether a sketch is shown in the view, or a Plane (by its eye alone, #66).
+/// Whether a sketch is shown in the view, or a Plane (by its own setting alone, #66).
 pub fn sketch_shown(world: &World, id: FeatureId) -> bool {
     let el = world
         .get_resource::<ActiveDocument>()
