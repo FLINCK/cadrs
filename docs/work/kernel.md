@@ -128,8 +128,9 @@ none is a test of the kernel's yet.
 - **Wanted:** each built, or refused for a reason a person can act on.
 - **Known:** `BENCHY_STAGE=<stage> BENCHY_DEBUG=1 brep-bench-cadrs integration/benchy out.stl`
   builds one part (stages in `shared/benchy/mod.rs`).
-  - Fore rail: single edges at 0.2 between the top plane and the cylinders of radius 41.01 and
-    79.2 or the bow's loft: "a fillet end that doesn't cross an edge round its vertex".
+  - A rim of the rail's band rounded alone at 0.2 (any one of its edges; stage `band`): "a
+    fillet end that doesn't cross an edge round its vertex". The rim runs on smoothly into the
+    next edge at both ends, and a Fillet has no end partway along a smooth chain.
   - The well's creases at 1, running over rounds of 1 (stage `open_round`): "the fillet is too
     large for the faces at the edge"; at 0.8 the fillet end's refusal; 0.5 is built. The runner
     leaves that corner sharp and rounds it in the same Fillet.
@@ -343,8 +344,7 @@ From the review at `ee6876a7`.
 `<kernel test binary> --ignored --skip histories_of`, unchanged since 2026-12-08 (at `cfe671f8`).
 
 ### ☐ The Fusion replay and the ratings are from an older kernel; brep-bench stands at 595 of 612
-- **Known:** brep-bench 595 of 612 on 2026-12-09 (52.4 s), with 16 built and
-  `swept/tumbling-benchy` refused by its runner. Fusion replay 8267 of 8625 on 2026-12-08.
+- **Known:** brep-bench 595 of 612 on 2026-12-09 (59.7 s), with 17 built. Fusion replay 8267 of 8625 on 2026-12-08.
   Independent ratings at `ee6876a7`: kernel 6.3, rolling ball 8.1.
 
 ## Structure (from the review at `ee6876a7`)
