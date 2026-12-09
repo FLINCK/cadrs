@@ -2,7 +2,8 @@
 // toolbar's Transform, "Sketch 1" clicked in the feature list for Parts to transform, Translate
 // by XYZ with Z 30 mm.
 // 01 the dialog: "Sketch 1" in Parts to transform, the sketch drawn 30 mm up.
-// 02 accepted: "Transform 1" in the list; the sketch where it was drawn is hidden, as a used one.
+// 02 accepted: "Transform 1" in the list; Sketch 1 shows where the Transform put it, not where
+//    it was drawn.
 // 03 the moved sketch's region extruded 10 mm: a 24000 mm³ block from z 30 to 40.
 Scenario(
     start: Some("document"),
