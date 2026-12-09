@@ -126,6 +126,34 @@ fn values_json(c: &Configuration, values: &ConfigValues) -> Value {
     Value::Object(out)
 }
 
+/// The instance a target names when its part was never renamed: as a label without a build
+/// names it ("Part <1>"), and as get_assembly does ("Part 1 <1>").
+fn built_name(
+    d: &crate::ActiveDocument,
+    el: &Element,
+    t: &ParamTarget,
+) -> Option<(String, String)> {
+    use cadrs_core::assembly::{InstanceSource, source_part_name};
+    let id = match t {
+        ParamTarget::InstanceSuppressed { instance }
+        | ParamTarget::InstanceInput { instance, .. } => *instance,
+        _ => return None,
+    };
+    let i = el.assembly.instance(id)?;
+    let InstanceSource::Part { element, part } = i.source else {
+        return None;
+    };
+    let studio = d.doc.element(element)?;
+    if studio.part_prop(part).is_some_and(|p| p.name.is_some()) {
+        return None;
+    }
+    let build = cadrs_core::rebuild::build(&studio.part_features());
+    Some((
+        i.name(&source_part_name(&d.doc, &i.source, None)),
+        i.name(&source_part_name(&d.doc, &i.source, Some(&build))),
+    ))
+}
+
 /// A parameter's name as the tools take it ("Extrude 1 · Depth", "Part 1 · Part number": a part
 /// named as the Parts list shows it).
 fn label(world: &World, el: &Element, t: &ParamTarget) -> String {
@@ -134,7 +162,14 @@ fn label(world: &World, el: &Element, t: &ParamTarget) -> String {
     if t.of_assembly()
         && let Ok(d) = doc(world)
     {
-        return cfg::label_in(t, &d.doc, el, &|_| String::new());
+        let label = cfg::label_in(t, &d.doc, el, &|_| String::new());
+        return match built_name(d, el, t) {
+            Some((plain, built)) => match label.strip_prefix(&plain) {
+                Some(rest) => format!("{built}{rest}"),
+                None => label,
+            },
+            None => label,
+        };
     }
     crate::configuration_ui::target_label(world, el, t)
 }
@@ -826,6 +861,7 @@ pub fn instance_label(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ActiveDocument;
     use cadrs_core::Document;
     use cadrs_mcp::Call;
 
@@ -842,6 +878,7 @@ mod tests {
     fn kit() -> World {
         let mut w = World::new();
         w.insert_resource(ActiveDocument::new(Document::new("Doc")));
+        w.init_resource::<crate::WorkspaceUnits>();
         let sketch = call(
             &mut w,
             Call::AddSketch(p(json!({ "plane": "Top", "entities": [
@@ -919,10 +956,13 @@ mod tests {
             json!(["Item", "Name", "Configuration", "Quantity"])
         );
         assert_eq!(bom["rows"].as_array().unwrap().len(), 1, "{bom}");
-        assert_eq!(bom["rows"][0]["cells"]["Configuration"], "Large", "{bom}");
+        assert_eq!(
+            bom["rows"][0]["cells"]["Configuration"], "Large, Width 10 mm",
+            "{bom}"
+        );
     }
 
-    /// set_properties names a part by its tab, and an instance by what it places.
+    /// set_properties names a part by its tab, or by an instance that places it.
     #[test]
     fn set_properties_reaches_a_part_through_its_instance() {
         let mut w = kit();
@@ -934,17 +974,29 @@ mod tests {
             }))),
         );
         assert_eq!(r["properties"]["Part number"], "PL-1", "{r}");
+        assert_eq!(r["properties"]["Vendor"], "Acme", "{r}");
+        // (What an instance of a configured studio is given is that configuration's alone.)
         let r = call(
             &mut w,
             Call::SetProperties(p(json!({
-                "tab": "Part Studio 1", "part": "Part 1", "values": { "Vendor": null },
+                "tab": "Part Studio 1", "part": "Part 1",
+                "values": { "Part number": "PL-0", "Vendor": null },
             }))),
         );
-        assert_eq!(r["properties"]["Part number"], "PL-1", "{r}");
+        assert_eq!(r["properties"]["Part number"], "PL-0", "{r}");
         assert!(r["properties"].get("Vendor").is_none(), "{r}");
+        let bom = call(
+            &mut w,
+            Call::GetBom(p(
+                json!({ "assembly": "Assembly 1", "columns": ["Part number"] }),
+            )),
+        );
+        assert_eq!(bom["rows"][0]["cells"]["Part number"], "PL-1", "{bom}");
         let e = crate::mcp::run(
             &mut w,
-            &Call::SetProperties(p(json!({ "values": { "Colour": "red" } }))),
+            &Call::SetProperties(p(json!({
+                "tab": "Assembly 1", "values": { "Colour": "red" },
+            }))),
         )
         .unwrap_err();
         assert!(e.contains("no property"), "{e}");
