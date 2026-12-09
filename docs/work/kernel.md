@@ -216,15 +216,24 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
   under four corners, in 66 s (2048 distances a corner: the lattice's bounds that the meshed
   sweep prunes instants by are not used here yet).
 - **Needed**, in order (`sweep_envelope`):
-  1. *Judging* (done): of the sheets passing a point, the nearest that no other's instant
-     covers (`Env::covers`: the body's mesh distance, and within the mesh's error the nearest
-     face's own surface); sheets lying on one another are taken in a fixed order.
-  2. *Refining* (`Net::refine`, not converging yet): a triangle's side whose ends lie on
-     different sheets is halved, its middle given its maker from the ends' own. The skew-turned
-     block at a quarter of the grid's step: 59 regions, 31 under four corners, 3 sides left
-     long; at 0.06 of it 87 regions, 53 small, 628 left long, so regions keep appearing as the
-     sides shorten. What they are is not looked at yet (`CADRS_SWEEP_FINE=<part of the step>`
-     with `CADRS_SWEEP_SURVEY=1 CADRS_SWEEP_DEBUG=1` prints the pairs left long).
+  1. *Judging* (done): of the sheets passing a point, the nearest whose point no instant
+     covers (`Env::buried`: the mesh's distance over the motion, and within the mesh's error
+     the nearest face's own surface); a sheet one of the seeds is of is taken first, and sheets
+     lying on one another in a fixed order. Two makers are of one sheet when the point midway
+     between their parameters lies near midway between their points (`Env::one_sheet`: an edge
+     sliding along itself changes its parameters fifty times faster than its point, and its
+     normal by a third of a radian between neighbours).
+  2. *Refining* (`Net::refine`, slow to end): a triangle's side whose ends lie on different
+     sheets is halved, its middle (or a point nearer an end, where a ridge is sharper than a
+     right angle) given its maker from the ends' own. The skew-turned block (59772 corners):
+     at a quarter of the grid's step 93735 corners, 52 regions, 23 of them under four corners,
+     43 sides left long after 14 rounds, 9 s; at 0.06 of it 292288 corners, 54 regions, 21
+     small, 1469 left long, 30 s. Open: the sides left long are between two passes of one edge
+     (edges 4 and 5); the small regions are corners of the first mesh on a curve between two
+     regions that took a third sheet passing there (an edge's end on a vertex's path), to be
+     given a neighbour's sheet where one passes; and the time
+     (`CADRS_SWEEP_FINE=<part of the step> CADRS_SWEEP_SURVEY=1 CADRS_SWEEP_DEBUG=1` prints
+     the pairs left long and the small regions by what surrounds them).
   3. *Curves.* A side between two regions gives a point of their curve (halving on between
      the two corners' exact points); a triangle of two regions links two such points, one of
      three is a junction; chains between junctions are the edges, each between two regions.

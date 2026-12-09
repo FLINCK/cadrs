@@ -422,11 +422,16 @@ impl<'a> Env<'a> {
                 }
             }
         }
-        // Of the sheets that pass here, the nearest that no other's instant covers.
-        let kept: Vec<&(f64, Maker, P3)> = best
+        // Of the sheets that pass here, the nearest whose point no instant covers.
+        let kept: Vec<&(f64, Maker, P3)> = best.iter().filter(|c| !self.buried(&c.2)).collect();
+        // (A sheet a seed is of before any other: a point between two sheets is of one of
+        // them unless a third covers both there.)
+        let seeded: Vec<&(f64, Maker, P3)> = kept
             .iter()
-            .filter(|c| !best.iter().any(|o| self.covers(&o.1, &c.2)))
+            .copied()
+            .filter(|c| seeds.iter().any(|m| self.one_sheet(m, &c.1)))
             .collect();
+        let kept = if seeded.is_empty() { kept } else { seeded };
         // (Sheets that lie on one another there: a face at an end before a contact's sheet
         // before an edge's sweep, then the lower index.)
         let nearest = kept.iter().map(|c| c.0).fold(f64::INFINITY, f64::min);
@@ -442,39 +447,101 @@ impl<'a> Env<'a> {
             .map(|&(_, m, w)| (m, w))
     }
 
-    /// Whether the body, at a maker's instant, covers w: by its mesh's distance, or within the
-    /// mesh's error of its boundary by the nearest face's own surface.
-    fn covers(&self, m: &Maker, w: &P3) -> bool {
-        let t = match *m {
-            Maker::Start { .. } => 0.0,
-            Maker::End { .. } => 1.0,
-            Maker::Face { t, .. } | Maker::Edge { t, .. } => t,
-        };
+    /// How far w lies outside the body at t (negative inside): by its mesh's distance, or
+    /// within the mesh's error of its boundary by the nearest face's own surface.
+    fn outside(&self, t: f64, w: &P3) -> f64 {
         let p = Self::seat(&self.motion.place(t), w);
         let (d, face, _) = self.md.nearest(&p);
-        let depth = if d.abs() > 4.0 * self.defl {
-            d
-        } else {
-            let face = face as usize;
-            let surf = &self.b.faces[face].surf;
-            let (u, v) = surf.project(&p, None);
-            (p - surf.eval(u, v)).dot(&self.out(face, P2::new(u, v)))
-        };
-        depth < -tol::REL_CONFUSION * self.size
+        if d.abs() > 4.0 * self.defl {
+            return d;
+        }
+        let face = face as usize;
+        let surf = &self.b.faces[face].surf;
+        let (u, v) = surf.project(&p, None);
+        (p - surf.eval(u, v)).dot(&self.out(face, P2::new(u, v)))
+    }
+
+    /// Whether the body covers w at some instant: w is inside the sweep, not on its boundary.
+    fn buried(&self, w: &P3) -> bool {
+        let deep = -tol::REL_CONFUSION * self.size;
+        let dt = 1.0 / SAMPLES as f64;
+        let g = 0.5 * (5f64.sqrt() - 1.0);
+        self.dips(w, 4.0 * self.defl).into_iter().any(|(v, t)| {
+            if v < -4.0 * self.defl || self.outside(t, w) < deep {
+                return true;
+            }
+            // (The least of the faces' own distance about the mesh's dip.)
+            let (mut a, mut z) = ((t - dt).max(0.0), (t + dt).min(1.0));
+            let (mut c, mut d) = (z - g * (z - a), a + g * (z - a));
+            let (mut fc, mut fd) = (self.outside(c, w), self.outside(d, w));
+            for _ in 0..24 {
+                if fc.min(fd) < deep {
+                    return true;
+                }
+                if fc < fd {
+                    (z, d, fd) = (d, c, fc);
+                    c = z - g * (z - a);
+                    fc = self.outside(c, w);
+                } else {
+                    (a, c, fc) = (c, d, fd);
+                    d = a + g * (z - a);
+                    fd = self.outside(d, w);
+                }
+            }
+            false
+        })
     }
 }
 
 impl Env<'_> {
-    /// Whether two makers are of one sheet: the same face or edge, facing the same way within
-    /// a third of a radian (an edge's sweep either way round).
-    pub(crate) fn one_sheet(&self, a: &Maker, z: &Maker) -> bool {
-        let key = |m: &Maker| match *m {
-            Maker::Start { face, .. } => (0, face),
-            Maker::End { face, .. } => (1, face),
-            Maker::Face { face, .. } => (2, face),
-            Maker::Edge { edge, .. } => (3, edge),
+    /// A maker's point in the world.
+    pub(crate) fn point(&self, m: &Maker) -> P3 {
+        let (p, t) = match *m {
+            Maker::Start { face, uv } => (self.b.faces[face].surf.eval(uv.x, uv.y), 0.0),
+            Maker::End { face, uv } => (self.b.faces[face].surf.eval(uv.x, uv.y), 1.0),
+            Maker::Face { face, uv, t } => (self.b.faces[face].surf.eval(uv.x, uv.y), t),
+            Maker::Edge { edge, s, t } => (self.b.edges[edge].curve.point(s), t),
         };
-        key(a) == key(z) && self.normal(a).cross(&self.normal(z)).norm() < 0.3
+        let (r, d) = self.motion.place(t);
+        P3::from(r * p.coords + d)
+    }
+
+    /// Whether two makers are of one sheet: the same face or edge, and midway between their
+    /// parameters a point no farther from midway between their points than twice their
+    /// distance (the same face or edge passing again at another instant lies far from it).
+    pub(crate) fn one_sheet(&self, a: &Maker, z: &Maker) -> bool {
+        let mid = match (*a, *z) {
+            (Maker::Start { face: f, .. }, Maker::Start { face: g, .. })
+            | (Maker::End { face: f, .. }, Maker::End { face: g, .. }) => return f == g,
+            (
+                Maker::Face { face: f, uv, t },
+                Maker::Face {
+                    face: g,
+                    uv: wv,
+                    t: tz,
+                },
+            ) if f == g => Maker::Face {
+                face: f,
+                uv: nalgebra::center(&uv, &wv),
+                t: 0.5 * (t + tz),
+            },
+            (
+                Maker::Edge { edge: e, s, t },
+                Maker::Edge {
+                    edge: g,
+                    s: sz,
+                    t: tz,
+                },
+            ) if e == g => Maker::Edge {
+                edge: e,
+                s: 0.5 * (s + sz),
+                t: 0.5 * (t + tz),
+            },
+            _ => return false,
+        };
+        let (pa, pz) = (self.point(a), self.point(z));
+        (self.point(&mid) - nalgebra::center(&pa, &pz)).norm()
+            <= 2.0 * (pa - pz).norm() + tol::REL * self.size
     }
 }
 
@@ -543,7 +610,11 @@ impl Net {
                         .iter()
                         .filter_map(|&i| self.makers[i as usize])
                         .collect();
-                    env.maker_from(&nalgebra::center(&pa, &pz), 0.5 * (pa - pz).norm(), &seeds)
+                    // (Midway, or nearer an end where neither sheet's nearest point to the
+                    // middle is on the boundary: a ridge sharper than a right angle.)
+                    [0.5, 0.25, 0.75, 0.125, 0.875].iter().find_map(|&l| {
+                        env.maker_from(&(pa + (pz - pa) * l), 0.5 * (pa - pz).norm(), &seeds)
+                    })
                 })
                 .collect();
             let mut at: HashMap<(u32, u32), u32> = HashMap::new();
@@ -588,6 +659,9 @@ impl Net {
                 }
             }
             self.tris = next;
+        }
+        if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+            eprintln!("  refine: {} sides whose middle has no maker", dead.len());
         }
         left
     }
@@ -657,7 +731,7 @@ pub(crate) fn survey(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Option<
         .zip(&net.pts)
         .map(|(a, z)| (a - z).norm())
         .fold(0.0, f64::max);
-    let coarse = net.refine(&env, fine * h, 10);
+    let coarse = net.refine(&env, fine * h, 40);
     if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
         let mut pairs: std::collections::HashMap<String, (usize, String)> = Default::default();
         for t in &net.tris {
@@ -673,8 +747,17 @@ pub(crate) fn survey(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Option<
                         Maker::Face { face, .. } => format!("face {face}"),
                         Maker::Edge { edge, .. } => format!("edge {edge}"),
                     };
-                    if (net.pts[a] - net.pts[z]).norm() <= fine * h {
+                    if name(ma) != name(mz) {
                         continue;
+                    }
+                    let (pa, pz) = (net.pts[a], net.pts[z]);
+                    if pairs.len() < 6 {
+                        eprintln!(
+                            "  same {ma:?} | {mz:?}: apart {:.2e}, normals {:?} {:?}",
+                            (pa - pz).norm(),
+                            env.normal(ma),
+                            env.normal(mz)
+                        );
                     }
                     let e = pairs
                         .entry(format!("{} | {}", name(ma), name(mz)))
@@ -711,6 +794,49 @@ pub(crate) fn survey(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Option<
             Maker::Face { .. } => 2,
             Maker::Edge { .. } => 3,
         };
+    }
+    if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+        let name = |m: &Maker| match *m {
+            Maker::Start { face, .. } => format!("start {face}"),
+            Maker::End { face, .. } => format!("end {face}"),
+            Maker::Face { face, .. } => format!("face {face}"),
+            Maker::Edge { edge, .. } => format!("edge {edge}"),
+        };
+        let mut around: Vec<std::collections::BTreeSet<String>> = vec![Default::default(); n];
+        let mut eg: Vec<Option<usize>> = vec![None; n];
+        for t in &net.tris {
+            for k in 0..3 {
+                let (a, z) = (t[k] as usize, t[(k + 1) % 3] as usize);
+                if let (Some(ra), Some(rz), Some(mz)) = (of[a], of[z], &net.makers[z])
+                    && ra != rz
+                {
+                    around[ra as usize].insert(name(mz));
+                    eg[ra as usize] = Some(a);
+                }
+            }
+        }
+        let mut tally: std::collections::BTreeMap<String, (usize, String)> = Default::default();
+        for r in 0..n {
+            if sizes[r] < 4
+                && let Some(i) = eg[r]
+            {
+                let m = net.makers[i].as_ref().map(|m| {
+                    (
+                        name(m),
+                        format!("{m:?} at {:?}, normal {:?}", net.pts[i], env.normal(m)),
+                    )
+                });
+                if let Some((nm, full)) = m {
+                    tally
+                        .entry(format!("{nm} among {:?}", around[r]))
+                        .or_insert((0, full))
+                        .0 += 1;
+                }
+            }
+        }
+        for (k, (c, full)) in tally.iter().take(14) {
+            eprintln!("  small {c}: {k}: {full}");
+        }
     }
     let mut regions = [0; 4];
     for &k in &kinds {
