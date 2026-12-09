@@ -128,6 +128,13 @@ fn values_json(c: &Configuration, values: &ConfigValues) -> Value {
 /// A parameter's name as the tools take it ("Extrude 1 · Depth", "Part 1 · Part number": a part
 /// named as the Parts list shows it).
 fn label(world: &World, el: &Element, t: &ParamTarget) -> String {
+    // An instance's, a mate's, the studio's own property as an assembly: "Bolt <1> ·
+    // Suppressed", "Gearbox · Part number".
+    if t.of_assembly()
+        && let Ok(d) = doc(world)
+    {
+        return cfg::label_in(t, &d.doc, el, &|_| String::new());
+    }
     crate::configuration_ui::target_label(world, el, t)
 }
 
@@ -159,8 +166,8 @@ fn parts_of(world: &World, el: &Element) -> Vec<cadrs_core::PartId> {
     out
 }
 
-/// Every configurable parameter of the studio's features and parts, by the names the tools
-/// take.
+/// Every configurable parameter of the studio's features, parts, instances and mates, and its
+/// own properties as an assembly, by the names the tools take.
 fn configurable(world: &World, el: &Element) -> Vec<(ParamTarget, String)> {
     let settings = doc(world)
         .map(|d| d.doc.properties.clone())
@@ -173,6 +180,17 @@ fn configurable(world: &World, el: &Element) -> Vec<(ParamTarget, String)> {
                 .into_iter()
                 .flat_map(|p| cfg::configurable_properties(p, &settings)),
         )
+        .chain(el.assembly.instances.iter().flat_map(|i| match doc(world) {
+            Ok(d) => cfg::assembly_targets::configurable_instance(&d.doc, i),
+            Err(_) => Vec::new(),
+        }))
+        .chain(
+            el.assembly
+                .mates
+                .iter()
+                .flat_map(cfg::assembly_targets::configurable_mate),
+        )
+        .chain(cfg::assembly_targets::configurable_own(el, &settings))
         .map(|t| {
             let label = label(world, el, &t);
             (t, label)
@@ -370,13 +388,26 @@ fn build(
                 .values
                 .iter()
                 .map(|v| match target {
-                    ParamTarget::Suppressed { .. } => bool_of(v).map(CellValue::Bool),
+                    ParamTarget::Suppressed { .. }
+                    | ParamTarget::InstanceSuppressed { .. }
+                    | ParamTarget::MateSuppressed { .. }
+                    | ParamTarget::InstanceInput {
+                        kind: cfg::ColumnKind::Boolean,
+                        ..
+                    } => bool_of(v).map(CellValue::Bool),
                     // A property's text as given (a number or boolean as it reads).
-                    ParamTarget::Property { .. } => Ok(CellValue::Expr(match v {
-                        Value::String(s) => s.clone(),
-                        Value::Null => String::new(),
-                        v => v.to_string(),
-                    })),
+                    ParamTarget::Property { .. }
+                    | ParamTarget::AssemblyProperty { .. }
+                    | ParamTarget::InstanceInput {
+                        kind: cfg::ColumnKind::Text,
+                        ..
+                    } => {
+                        Ok(CellValue::Expr(match v {
+                            Value::String(s) => s.clone(),
+                            Value::Null => String::new(),
+                            v => v.to_string(),
+                        }))
+                    }
                     _ => expr_of(v, q, units).map(CellValue::Expr),
                 })
                 .collect::<Result<Vec<_>, String>>()

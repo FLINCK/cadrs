@@ -4875,3 +4875,5 @@ cam-datum-note = 程序在机床上选用的工件偏置。自动:G54。
 cam-fixed-z = 固定 Z 高度
 cam-side-on-no-kerf = 沿线(无割缝补偿)
 cam-machine-limits = 限制
+config-properties = 属性
+config-properties-tooltip = 为装配体在每个配置中设置各自的零件号、描述或其他属性

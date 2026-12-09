@@ -4875,3 +4875,5 @@ cam-datum-note = L'origine pezzo che il programma seleziona sulla macchina. Auto
 cam-fixed-z = Altezza Z fissa
 cam-side-on-no-kerf = Sulla linea (senza compensazione del solco)
 cam-machine-limits = Limiti
+config-properties = Proprietà
+config-properties-tooltip = Dare all'assieme un proprio numero di parte, una descrizione o un'altra proprietà in ogni configurazione

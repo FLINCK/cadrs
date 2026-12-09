@@ -870,7 +870,10 @@ pub struct ConfigParamSpec {
     /// "Sketch 1 · D2" (a sketch dimension), "#len · Value" (a Variable feature's value),
     /// "Fillet 1 · Suppressed", or a part's property: "Part 1 · Part number" (Name, Part
     /// number, Description, Revision, Vendor, Category and custom properties; not Mass, Unit of
-    /// measure, Material or Appearance).
+    /// measure, Material or Appearance). In a studio that places instances also "Bolt <1> ·
+    /// Suppressed", "Bolt <1> · Size" (an input of the instance's studio: a row's name, true
+    /// or false, a value), "Fastened 1 · Suppressed", "Slider 1 · Offset Z", and the studio's
+    /// own property as an assembly, named with its tab: "Gearbox · Part number".
     pub parameter: String,
     /// Its value in each row (a List's rows in order; a Checkbox's unchecked then checked): an
     /// expression ("12 mm", "#Length - 2 mm") or a number in the workspace unit; true or

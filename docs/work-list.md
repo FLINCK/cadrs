@@ -255,6 +255,12 @@ left its flat reading.
   a mate's offset or angle, and picks an instance's configuration.
   The Configuration panel opens in every studio, and an instance's or a mate's menu has
   Configure ▸ for its columns.
+- ✔ A studio's own properties as an assembly per configuration (#490): the panel's Properties
+  button makes Part number, Description, … a text column; a parent's BOM lists each
+  configuration with its own, and a cell edited there is that configuration's. `{Input}` in an
+  assembly's property and the BOM's Configuration column read the assembly's configuration.
+- ☐ A property of a configured subassembly that has no column is the studio's in every
+  configuration (a part's is kept for that configuration alone): one rule for both. **S**
 - ✔ Node view of a studio's instances and mates: an instance is one Studio node whose sockets are
   its source's configuration inputs, opened into a box of the source's nodes; mates are nodes.
 - ✔ Mates to the parts a studio's own features build (they are ground), and default planes as

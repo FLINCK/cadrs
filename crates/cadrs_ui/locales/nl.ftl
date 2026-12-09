@@ -4875,3 +4875,5 @@ cam-datum-note = De nulpuntverschuiving die het programma op de machine kiest. A
 cam-fixed-z = Vaste Z-hoogte
 cam-side-on-no-kerf = Op de lijn (geen snedecompensatie)
 cam-machine-limits = Limieten
+config-properties = Eigenschappen
+config-properties-tooltip = Geef de samenstelling in elke configuratie een eigen onderdeelnummer, beschrijving of andere eigenschap

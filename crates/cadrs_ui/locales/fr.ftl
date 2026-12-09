@@ -4875,3 +4875,5 @@ cam-datum-note = Le décalage d'origine que le programme sélectionne sur la mac
 cam-fixed-z = Hauteur Z fixe
 cam-side-on-no-kerf = Sur la ligne (sans compensation de saignée)
 cam-machine-limits = Limites
+config-properties = Propriétés
+config-properties-tooltip = Donner à l'assemblage son propre numéro de pièce, sa description ou une autre propriété dans chaque configuration
