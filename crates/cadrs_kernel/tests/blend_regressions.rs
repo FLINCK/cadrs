@@ -5296,12 +5296,13 @@ fn rims_rounded_over_the_rounds_ends() {
         assert!((lo..hi).contains(&removed), "{removed}");
     }
     // One face per rim stretch across each junction, as Onshape's 104 (the ball rolling onto the
-    // next edge's faces before their vertex made a sliver there).
+    // next edge's faces before their vertex made a sliver there), and the rims mitred at their
+    // 4.5° turn round the slot end's crease (a three-sided corner there was a sliver too).
     let out = k.fillet(r20, &[inner, outer].concat(), 1.0).unwrap().bodies[0];
     let faces = k.faces(out).unwrap();
     let slivers = faces.iter().filter(|f| f.area < 0.3).count();
     assert!(
-        faces.len() <= 104 && slivers <= 2,
+        faces.len() <= 104 && slivers == 0,
         "{} faces, {slivers} slivers",
         faces.len()
     );
