@@ -31,10 +31,11 @@ pub fn is_part(path: &std::path::Path) -> bool {
 }
 
 /// Whether `path` is a Fusion or FreeCAD part, whose history cadrs imports (FreeCAD's through
-/// `cadrs_freecad`, Fusion's through CADIR, in a build with the `native-import` feature).
+/// `cadrs_freecad`, Fusion's through `cadrs_fusion`, in a build with the `native-import` feature).
 pub fn is_cadir_part(path: &std::path::Path) -> bool {
     path.extension().is_some_and(|e| {
-        (cfg!(feature = "native-import") && e.eq_ignore_ascii_case("f3d"))
+        (cfg!(feature = "native-import")
+            && (e.eq_ignore_ascii_case("f3d") || e.eq_ignore_ascii_case("f3z")))
             || e.eq_ignore_ascii_case("fcstd")
     })
 }
@@ -47,7 +48,7 @@ fn import_cadir(
     user: &str,
     now: cadrs_core::library::Timestamp,
 ) -> Outcome {
-    cadrs_cadir::import(name, bytes).map(|i| Done {
+    cadrs_fusion::import(name, bytes).map(|i| Done {
         report: i.report.text(),
         matches: i.report.matches(),
         doc: i.doc,

@@ -202,6 +202,11 @@ pub enum KernelRules {
     /// corners of its path is one sheet, joined at the corners as a solid sweep is. The rules
     /// an import of Onshape documents follows.
     Onshape,
+    /// Fusion's: cadrs's, merging at the precision of Fusion's modeller, 1e-6 of its
+    /// centimetre, 1e-5 mm. Fusion's own geometry holds points apart by less (coordinates
+    /// that went through single precision), which a boolean at cadrs's 1e-6 mm takes for
+    /// slivers. The rules an import of Fusion designs follows.
+    Fusion,
 }
 
 impl KernelRules {
@@ -212,7 +217,7 @@ impl KernelRules {
 
     /// The tolerances the rules run with.
     pub fn tolerances(self) -> Tolerances {
-        if self.parasolid() {
+        if self.parasolid() || self == KernelRules::Fusion {
             Tolerances::parasolid()
         } else {
             Tolerances::default()
@@ -228,6 +233,7 @@ pub fn rules() -> KernelRules {
         1 => KernelRules::Parasolid,
         2 => KernelRules::Springrep,
         3 => KernelRules::Onshape,
+        4 => KernelRules::Fusion,
         _ => KernelRules::Cadrs,
     }
 }
@@ -238,6 +244,7 @@ pub(crate) fn set_rules(r: KernelRules) {
         KernelRules::Parasolid => 1,
         KernelRules::Springrep => 2,
         KernelRules::Onshape => 3,
+        KernelRules::Fusion => 4,
     };
     RULES.store(v, std::sync::atomic::Ordering::Relaxed);
 }

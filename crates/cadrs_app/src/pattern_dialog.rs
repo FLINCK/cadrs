@@ -55,7 +55,7 @@ pub(crate) fn name(kind: &FeatureKind) -> Option<&'static str> {
 pub(crate) fn layout(kind: &FeatureKind) -> Option<String> {
     Some(match kind {
         FeatureKind::Pattern(x) => format!(
-            "pattern {} {:?} {:?} {:?} {} {} {} {} {} {} {} {} {}",
+            "pattern {} {:?} {:?} {:?} {} {} {} {} {} {} {} {} {} {:?}",
             x.scale.is_some(),
             x.kind,
             x.pattern_type,
@@ -68,7 +68,8 @@ pub(crate) fn layout(kind: &FeatureKind) -> Option<String> {
             x.second.flip,
             x.first.centered,
             x.reapply,
-            x.tangent_to_curve
+            x.tangent_to_curve,
+            x.open_ends
         ),
         FeatureKind::Mirror(x) => format!("mirror {:?} {:?} {}", x.mirror_type, x.op, x.merge_all),
         FeatureKind::MateConnector(x) => {
@@ -1045,6 +1046,19 @@ pub(crate) fn body(
                             .checked(x.reapply)
                             .build(t),
                     );
+                    if !x.reapply {
+                        use cadrs_core::pattern::OpenEnds;
+                        for (part, key, on) in [
+                            ("open-extend", "model-pattern-open-extend", OpenEnds::Extend),
+                            ("open-skip", "model-pattern-open-skip", OpenEnds::Skip),
+                        ] {
+                            b.spawn(
+                                OptionRow::new(format!("{name}-{part}"), tr(key))
+                                    .checked(x.open_ends == on)
+                                    .build(t),
+                            );
+                        }
+                    }
                 }
                 skip_rows(
                     b,
@@ -1267,6 +1281,16 @@ pub(crate) fn checkbox(k: &mut FeatureKind, name: &str, on: bool) -> Option<&'st
                     x.reapply = on;
                     Some("Reapply features")
                 }
+                "open-extend" | "open-skip" => {
+                    use cadrs_core::pattern::OpenEnds;
+                    let (to, label) = if part == "open-extend" {
+                        (OpenEnds::Extend, "Extend open ends")
+                    } else {
+                        (OpenEnds::Skip, "Skip copies that don't fit")
+                    };
+                    x.open_ends = if on { to } else { OpenEnds::AsSeed };
+                    Some(label)
+                }
                 "skip" => {
                     x.skip_on = on;
                     Some("Skip instances")
@@ -1332,6 +1356,8 @@ pub(crate) fn is_checkbox(name: &str) -> bool {
                     | "tangent"
                     | "scale"
                     | "reapply"
+                    | "open-extend"
+                    | "open-skip"
                     | "skip"
                     | "merge-all"
             )

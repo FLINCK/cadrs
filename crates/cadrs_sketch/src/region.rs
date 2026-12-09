@@ -145,7 +145,12 @@ impl Piece {
     /// there (positive turning left): pieces leaving along the same tangent sort by how they
     /// turn (one turning left comes counter-clockwise after one going straight), see
     /// [`sort_leaving`].
-    fn leave_key(&self) -> (f64, f64) {
+    ///
+    /// The direction is the one it has `reach` along (the distance within which two points are
+    /// one vertex), not at the start itself: an arc drawn from a hair before the point it
+    /// touches a line at leaves a millionth of a radian to the line's other side, and is back
+    /// on its own side well within a vertex's size.
+    fn leave_key(&self, reach: f64) -> (f64, f64) {
         let (t, k) = match *self {
             Piece::Line(a, b) => ((b - a).normalize(), 0.0),
             Piece::Arc(g) => {
@@ -171,7 +176,8 @@ impl Piece {
                 (d.normalize(), g.curvature_at(0.0))
             }
         };
-        (norm_angle(t.angle()), k)
+        let turned = (k * reach.min(self.length() / 2.0)).clamp(-0.5, 0.5);
+        (norm_angle(t.angle() + turned), k)
     }
 }
 
@@ -524,12 +530,35 @@ impl Carrier {
         const N: usize = 512;
         let mut out = Vec::new();
         if let Carrier::Bezier(h) = o {
+            let boxed = |p: &[Vec2]| {
+                let lo = p.iter().fold(p[0], |a, b| a.min(*b));
+                (lo, p.iter().fold(p[0], |a, b| a.max(*b)))
+            };
+            let apart = |a: (Vec2, Vec2), b: (Vec2, Vec2)| {
+                b.1.x < a.0.x || b.0.x > a.1.x || b.1.y < a.0.y || b.0.y > a.1.y
+            };
+            // (A curve lies within its control points' box.)
+            if apart(boxed(&g.p), boxed(&h.p)) {
+                return out;
+            }
             let pa: Vec<Vec2> = (0..=N).map(|i| g.point_at(i as f64 / N as f64)).collect();
             let pb: Vec<Vec2> = (0..=N).map(|i| h.point_at(i as f64 / N as f64)).collect();
+            // The other's polyline in runs of segments, each with its box.
+            const RUN: usize = 32;
+            let runs: Vec<(Vec2, Vec2)> = (0..N / RUN)
+                .map(|k| boxed(&pb[k * RUN..=(k + 1) * RUN]))
+                .collect();
+            let all = boxed(&pb);
             for i in 0..N {
                 let (a0, a1) = (pa[i], pa[i + 1]);
                 let (lo, hi) = (a0.min(a1), a0.max(a1));
-                for j in 0..N {
+                if apart((lo, hi), all) {
+                    continue;
+                }
+                for j in (0..N / RUN)
+                    .filter(|k| !apart((lo, hi), runs[*k]))
+                    .flat_map(|k| k * RUN..(k + 1) * RUN)
+                {
                     let (b0, b1) = (pb[j], pb[j + 1]);
                     if b0.max(b1).x < lo.x
                         || b0.min(b1).x > hi.x
@@ -688,19 +717,35 @@ impl Carrier {
                     return vec![];
                 }
                 let u = (c1 - c0) / d;
-                if (d - (r0 + r1)).abs() < tol {
-                    return vec![c0 + u * r0];
+                // Apart or one inside the other: touching when within `tol` of it.
+                if d > r0 + r1 {
+                    return if d - (r0 + r1) < tol {
+                        vec![c0 + u * r0]
+                    } else {
+                        vec![]
+                    };
                 }
-                if (d - (r0 - r1).abs()).abs() < tol {
+                if d < (r0 - r1).abs() {
                     let sign = if r0 >= r1 { 1.0 } else { -1.0 };
-                    return vec![c0 + u * (r0 * sign)];
-                }
-                if d > r0 + r1 || d < (r0 - r1).abs() {
-                    return vec![];
+                    return if (r0 - r1).abs() - d < tol {
+                        vec![c0 + u * (r0 * sign)]
+                    } else {
+                        vec![]
+                    };
                 }
                 let a = (r0 * r0 - r1 * r1 + d * d) / (2.0 * d);
                 let h = (r0 * r0 - a * a).max(0.0).sqrt();
                 let m = c0 + u * a;
+                // One point when the two are within `tol` of each other, by how far apart they
+                // are and not by how deep the circles overlap: circles 0.00002 deep in each
+                // other cross at two points 0.03 apart.
+                // (Nor two where they overlap by a solver's rounding, a millionth of a mm: an
+                // arc drawn tangent to a circle crossed it twice a thousandth apart, and the
+                // pieces between made faces a boolean could not join.)
+                let deep = (r0 + r1 - d).min(d - (r0 - r1).abs());
+                if h < tol || deep < 1e-6 {
+                    return vec![m];
+                }
                 vec![m + u.perp() * h, m - u.perp() * h]
             }
         }
@@ -725,6 +770,58 @@ struct Cycle {
     /// The curve of each segment of `poly`.
     seg: Vec<CurveId>,
     component: usize,
+}
+
+/// For each edge of the graph, whether it is a bridge: on no cycle, so taking it away parts
+/// its ends (a tail's edges are). Tarjan's low-link search, without recursion (a sketch of text
+/// has thousands of edges in a chain).
+fn bridges(vertices: usize, edges: &[Edge]) -> Vec<bool> {
+    let mut adjacent: Vec<Vec<(usize, usize)>> = vec![Vec::new(); vertices];
+    for (i, e) in edges.iter().enumerate() {
+        adjacent[e.from].push((e.to, i));
+        adjacent[e.to].push((e.from, i));
+    }
+    const UNSEEN: usize = usize::MAX;
+    let mut found = vec![UNSEEN; vertices];
+    let mut low = vec![UNSEEN; vertices];
+    let mut bridge = vec![false; edges.len()];
+    let mut clock = 0;
+    for root in 0..vertices {
+        if found[root] != UNSEEN || adjacent[root].is_empty() {
+            continue;
+        }
+        // (vertex, the edge it was reached along, the next of its edges to follow)
+        let mut stack: Vec<(usize, usize, usize)> = vec![(root, UNSEEN, 0)];
+        found[root] = clock;
+        low[root] = clock;
+        clock += 1;
+        while let Some(&mut (v, via, ref mut next)) = stack.last_mut() {
+            if let Some(&(w, e)) = adjacent[v].get(*next) {
+                *next += 1;
+                // (only the edge it came along: another edge between the same two is a loop)
+                if e == via {
+                    continue;
+                }
+                if found[w] == UNSEEN {
+                    found[w] = clock;
+                    low[w] = clock;
+                    clock += 1;
+                    stack.push((w, e, 0));
+                } else {
+                    low[v] = low[v].min(found[w]);
+                }
+            } else {
+                stack.pop();
+                if let Some(&(parent, _, _)) = stack.last() {
+                    low[parent] = low[parent].min(low[v]);
+                    if low[v] > found[parent] {
+                        bridge[via] = true;
+                    }
+                }
+            }
+        }
+    }
+    bridge
 }
 
 /// Adds a sketch curve's carrier unless the same one is there already: a curve drawn twice
@@ -769,7 +866,18 @@ fn same_carrier(k: &Carrier, c: &Carrier, tol: f64) -> bool {
         (Carrier::Ellipse(g), Carrier::Ellipse(h)) => {
             g.center.distance(h.center) < tol
                 && (g.minor - h.minor).abs() < tol
+                && (g.offset - h.offset).abs() < tol
                 && (g.a.distance(h.a) < tol || g.a.distance(-h.a) < tol)
+        }
+        (Carrier::Bezier(g), Carrier::Bezier(h)) => {
+            (0..4).all(|i| g.p[i].distance(h.p[i]) < tol)
+                || (0..4).all(|i| g.p[i].distance(h.p[3 - i]) < tol)
+        }
+        (Carrier::EllipseArc(g), Carrier::EllipseArc(h)) => {
+            same_carrier(&Carrier::Ellipse(g.e), &Carrier::Ellipse(h.e), tol)
+                && g.start().distance(h.start()) < tol
+                && g.end().distance(h.end()) < tol
+                && g.mid().distance(h.mid()) < tol
         }
         _ => false,
     }
@@ -833,14 +941,14 @@ fn carriers_and_duplicates(s: &Sketch) -> (Vec<(CurveId, Carrier)>, Duplicates) 
                     && g.minor.abs() > 1e-12
                     && g.offset_is_smooth()
                 {
-                    srcs.push((id, Carrier::Ellipse(g)));
+                    push_unique(&mut srcs, &mut dups, id, Carrier::Ellipse(g));
                 }
             }
             CurveKind::Bezier { a, b, .. } => {
                 if let Some(g) = s.bezier_geom(id)
                     && (a != b || g.length() > 1e-9)
                 {
-                    srcs.push((id, Carrier::Bezier(g)));
+                    push_unique(&mut srcs, &mut dups, id, Carrier::Bezier(g));
                 }
             }
             CurveKind::EllipseArc { .. } => {
@@ -848,7 +956,7 @@ fn carriers_and_duplicates(s: &Sketch) -> (Vec<(CurveId, Carrier)>, Duplicates) 
                     && g.e.major() > 1e-12
                     && g.e.minor.abs() > 1e-12
                 {
-                    srcs.push((id, Carrier::EllipseArc(g)));
+                    push_unique(&mut srcs, &mut dups, id, Carrier::EllipseArc(g));
                 }
             }
         }
@@ -982,6 +1090,7 @@ pub fn regions(s: &Sketch) -> Vec<Region> {
             }
         }
     }
+    let mut crossed: Vec<(usize, usize, Vec2)> = Vec::new();
     for i in 0..srcs.len() {
         for j in i + 1..srcs.len() {
             let (a0, a1) = boxes[i];
@@ -995,7 +1104,22 @@ pub fn regions(s: &Sketch) -> Vec<Region> {
                 if di < tol && dj < tol {
                     params[i].push(ti);
                     params[j].push(tj);
+                    crossed.push((i, j, p));
                 }
+            }
+        }
+    }
+    // A crossing splits every other curve through it too: where three run together (a short
+    // line tangent to two arcs), one split at a point the others pass left pieces that no
+    // longer match as the same.
+    for (k, (_, c)) in srcs.iter().enumerate() {
+        for &(i, j, p) in &crossed {
+            if k == i || k == j || !near_box(k, p) {
+                continue;
+            }
+            let (t, d) = c.project(p);
+            if d < tol {
+                params[k].push(t);
             }
         }
     }
@@ -1077,22 +1201,43 @@ pub fn regions(s: &Sketch) -> Vec<Region> {
     // Overlapping curves (a line drawn along part of another, collinear) give the same piece
     // twice: keep one, a drawn curve's over an imprinted edge's, so the graph stays planar.
     {
-        let mid = |e: &Edge| {
-            e.path
-                .get(e.path.len() / 2)
-                .copied()
-                .unwrap_or_else(|| e.piece.start())
+        // A piece's middle: exactly, for a line or an arc.
+        let mid = |e: &Edge| match e.piece {
+            Piece::Line(a, b) => Some((a + b) / 2.0),
+            Piece::Arc(g) => Some(g.point_at(g.start_angle + g.sweep / 2.0)),
+            _ => None,
+        };
+        let same_ends = |k: &Edge, e: &Edge| {
+            let (ks, ke, es, ee) = (
+                k.piece.start(),
+                k.piece.end(),
+                e.piece.start(),
+                e.piece.end(),
+            );
+            let off = |a: Vec2, b: Vec2, c: Vec2, d: Vec2| a.distance(b).max(c.distance(d));
+            off(ks, es, ke, ee).min(off(ks, ee, ke, es)) < 1e-7
         };
         let mut keep: Vec<Edge> = Vec::with_capacity(edges.len());
         for e in edges {
             let same = keep.iter().position(|k| {
                 ((k.from == e.from && k.to == e.to) || (k.from == e.to && k.to == e.from))
                     && (k.piece.length() - e.piece.length()).abs() < tol
-                    && k.path
-                        .iter()
-                        .map(|p| p.distance(mid(&e)))
-                        .fold(f64::MAX, f64::min)
-                        < tol * 10.0
+                    && match (mid(k), mid(&e)) {
+                        // Drawn lines and arcs between the very same two points: one piece
+                        // when their middles are within 10⁻⁴ mm, as Fusion has them (0.00009
+                        // apart is one curve there, 0.0005 a sliver that is a profile of its
+                        // own, also in a sketch 2 m across). Ends that are one vertex only by
+                        // the tolerance leave no sliver to keep.
+                        (Some(a), Some(b))
+                            if !imprinted(k.curve) && !imprinted(e.curve) && same_ends(k, &e) =>
+                        {
+                            a.distance(b) < tol.min(1e-4)
+                        }
+                        (_, m) => {
+                            let m = m.unwrap_or(e.path[e.path.len() / 2]);
+                            polyline_distance(&k.path, m) < tol * 10.0
+                        }
+                    }
             });
             match same {
                 Some(i) if imprinted(keep[i].curve) && !imprinted(e.curve) => keep[i] = e,
@@ -1103,18 +1248,16 @@ pub fn regions(s: &Sketch) -> Vec<Region> {
         edges = keep;
     }
 
-    // 3. Prune dangling edges until every vertex has degree ≥ 2.
-    loop {
-        let mut degree: HashMap<usize, usize> = HashMap::new();
-        for e in &edges {
-            *degree.entry(e.from).or_default() += 1;
-            *degree.entry(e.to).or_default() += 1;
-        }
-        let before = edges.len();
-        edges.retain(|e| degree[&e.from] >= 2 && degree[&e.to] >= 2);
-        if edges.len() == before {
-            break;
-        }
+    // 3. Drop every edge on no loop: a tail, and a bridge between two loops (a line from one
+    //    hole to another, or to the outline). A face walked along a bridge both ways had it in
+    //    its boundary twice, which an extrude made into a wall of no thickness.
+    {
+        let on_no_loop = bridges(verts.len(), &edges);
+        let mut i = 0;
+        edges.retain(|_| {
+            i += 1;
+            !on_no_loop[i - 1]
+        });
     }
 
     // 4. Connected components (union-find over vertices).
@@ -1166,7 +1309,7 @@ pub fn regions(s: &Sketch) -> Vec<Region> {
         outgoing
             .entry(half_from(h))
             .or_default()
-            .push((half_piece(h).leave_key(), h));
+            .push((half_piece(h).leave_key(tol), h));
     }
     for list in outgoing.values_mut() {
         sort_leaving(list);
@@ -1565,9 +1708,9 @@ mod tests {
                 t0: d,
                 sweep: 1.0,
             };
-            assert!(arc.leave_key().1 > 0.0);
+            assert!(arc.leave_key(0.0).1 > 0.0);
             for first in [0, 1] {
-                let mut list = vec![(line.leave_key(), 0), (arc.leave_key(), 1)];
+                let mut list = vec![(line.leave_key(0.0), 0), (arc.leave_key(0.0), 1)];
                 list.rotate_left(first);
                 sort_leaving(&mut list);
                 assert_eq!(
@@ -1584,7 +1727,7 @@ mod tests {
             t0: 0.0,
             sweep: 1.0,
         };
-        let mut list = vec![(up.leave_key(), 1), (east.leave_key(), 0)];
+        let mut list = vec![(up.leave_key(0.0), 1), (east.leave_key(0.0), 0)];
         sort_leaving(&mut list);
         assert_eq!(
             list.iter().map(|x| x.1).collect::<Vec<_>>(),
@@ -1784,6 +1927,384 @@ mod tests {
         let r = regions(&s);
         assert_eq!(r.len(), 2);
         assert!(r.iter().all(|r| close(r.area(), 100.0)));
+    }
+
+    /// A line from one hole to another (Fusion 360 Gallery 112376_edba6451_0004) is on no
+    /// loop: the region keeps its two holes, each a loop of its own, and no boundary runs along
+    /// the line.
+    #[test]
+    fn a_line_between_two_holes_bounds_nothing() {
+        let mut s = Sketch::default();
+        rect(&mut s, 0.0, 0.0, 40.0, 10.0);
+        circle(&mut s, 10.0, 5.0, 2.0);
+        circle(&mut s, 30.0, 5.0, 2.0);
+        poly(&mut s, &[(12.0, 5.0), (28.0, 5.0)], false);
+        let r = regions(&s);
+        assert_eq!(r.len(), 3);
+        let plate = r.iter().find(|r| r.holes.len() == 2).expect("the plate");
+        let disc = PI * 4.0;
+        assert!(close(plate.area(), 400.0 - 2.0 * disc), "{}", plate.area());
+        assert!(plate.hole_pieces.iter().all(|h| h.len() == 1));
+        assert_eq!(plate.outer_pieces.len(), 4);
+    }
+
+    /// The same from the outline to a hole.
+    #[test]
+    fn a_line_from_the_outline_to_a_hole_bounds_nothing() {
+        let mut s = Sketch::default();
+        rect(&mut s, 0.0, 0.0, 40.0, 10.0);
+        circle(&mut s, 20.0, 5.0, 2.0);
+        poly(&mut s, &[(0.0, 5.0), (18.0, 5.0)], false);
+        let r = regions(&s);
+        assert_eq!(r.len(), 2);
+        let plate = r.iter().find(|r| r.holes.len() == 1).expect("the plate");
+        assert!(close(plate.area(), 400.0 - PI * 4.0));
+        assert_eq!(plate.outer_pieces.len(), 5);
+    }
+
+    /// An ellipse drawn three times (Fusion 360 Gallery 111773_ab926952_0000) is one hole.
+    #[test]
+    fn an_ellipse_drawn_three_times_is_one_hole() {
+        let mut s = Sketch::default();
+        rect(&mut s, -50.0, -50.0, 100.0, 100.0);
+        for _ in 0..3 {
+            SketchOp::AddEllipse {
+                center: Vec2::new(0.0, 0.0),
+                major: Vec2::new(37.5, 0.0),
+                minor: 25.0,
+                construction: false,
+            }
+            .apply(&mut s)
+            .unwrap();
+        }
+        let r = regions(&s);
+        assert_eq!(
+            r.len(),
+            2,
+            "{:?}",
+            r.iter().map(Region::area).collect::<Vec<_>>()
+        );
+        let ellipse = PI * 37.5 * 25.0;
+        assert!(r.iter().any(|r| close(r.area(), ellipse)));
+        assert!(
+            r.iter()
+                .any(|r| close(r.area(), 10000.0 - ellipse) && r.holes.len() == 1)
+        );
+    }
+
+    /// An arc rounding a corner that is still drawn (Fusion 360 Gallery
+    /// 102931_f0404cf4_0000): each arc touches its two lines tangentially and cuts the corner
+    /// off as a region of its own.
+    #[test]
+    fn arcs_tangent_to_the_sides_cut_the_corners_off() {
+        for mirror in [1.0, -1.0] {
+            let mut s = Sketch::default();
+            let m = |x: f64, y: f64| Vec2::new(x, y * mirror);
+            for (a, b) in [
+                ((0.0, 0.0), (0.0, -8.5)),
+                ((0.0, -8.5), (44.0, -8.5)),
+                ((44.0, 0.0), (44.0, -8.5)),
+                ((0.0, 0.0), (44.0, 0.0)),
+            ] {
+                SketchOp::AddPolyline {
+                    points: vec![m(a.0, a.1), m(b.0, b.1)],
+                    closed: false,
+                    construction: false,
+                    label: "Add line",
+                }
+                .apply(&mut s)
+                .unwrap();
+            }
+            // (counter-clockwise from start to end, so the mirrored ones swap their ends)
+            for (c, a, b) in [
+                // (its start a few millionths of a mm past the point it touches the side at)
+                (
+                    (41.340308105102324, -2.6596918948976795),
+                    (44.0, -2.659696008956324),
+                    (41.340308105102324, 0.0),
+                ),
+                (
+                    (41.340308105102324, -5.840308105102313),
+                    (41.340308105102324, -8.5),
+                    (44.0, -5.840308105102313),
+                ),
+            ] {
+                let (start, end) = if mirror > 0.0 { (a, b) } else { (b, a) };
+                SketchOp::AddArc {
+                    center: m(c.0, c.1),
+                    start: m(start.0, start.1),
+                    end: m(end.0, end.1),
+                    construction: false,
+                }
+                .apply(&mut s)
+                .unwrap();
+            }
+            let r = regions(&s);
+            let mut areas: Vec<f64> = r.iter().map(Region::area).collect();
+            areas.sort_by(f64::total_cmp);
+            let corner = 2.659691894897679_f64.powi(2) * (1.0 - PI / 4.0);
+            assert_eq!(areas.len(), 3, "mirror {mirror}: {areas:?}");
+            // (to the arc's own inexactness)
+            let near = |a: f64, b: f64| (a - b).abs() < 2e-4;
+            assert!(
+                near(areas[0], corner) && near(areas[1], corner),
+                "{areas:?}"
+            );
+            assert!(near(areas[2], 44.0 * 8.5 - 2.0 * corner), "{areas:?}");
+        }
+    }
+
+    #[test]
+    fn a_line_running_a_hair_past_the_arc_it_is_tangent_to_closes_the_loop() {
+        // (design 25335 of the Fusion gallery: the left side starts 0.007 below the arc's end)
+        let mut s = Sketch::default();
+        for (a, b) in [
+            ((-6.5, -0.006825), (-6.5, 16.993175)),
+            ((6.5, -0.000253), (6.5, 16.999747)),
+            ((-6.5, 16.993175), (6.5, 16.999747)),
+        ] {
+            SketchOp::AddPolyline {
+                points: vec![Vec2::new(a.0, a.1), Vec2::new(b.0, b.1)],
+                closed: false,
+                construction: false,
+                label: "Add line",
+            }
+            .apply(&mut s)
+            .unwrap();
+        }
+        SketchOp::AddArc {
+            center: Vec2::ZERO,
+            start: Vec2::new(-6.5, 0.0),
+            end: Vec2::new(6.5, -0.000253),
+            construction: false,
+        }
+        .apply(&mut s)
+        .unwrap();
+        let r = regions(&s);
+        assert_eq!(r.len(), 1);
+        assert!((r[0].area() - 287.32).abs() < 0.01, "{}", r[0].area());
+    }
+
+    #[test]
+    fn a_short_line_tangent_to_two_arcs_closes_both_loops() {
+        // (design 119886 of the Fusion gallery, as drawn: a line 0.04 long between two arcs,
+        // both within the tolerance of it all along)
+        let mut s = Sketch::default();
+        SketchOp::AddArc {
+            center: Vec2::new(-22.000265110390945, 37.999674014901444),
+            start: Vec2::new(-22.0020316751488, 17.999674092910006),
+            end: Vec2::new(-2.0002651883995046, 37.99790745014219),
+            construction: false,
+        }
+        .apply(&mut s)
+        .unwrap();
+        SketchOp::AddArc {
+            center: Vec2::new(-1.0000000149011614, 41.00000061094765),
+            start: Vec2::new(-0.999911686663199, 42.00000060704399),
+            end: Vec2::new(-2.0000000109974985, 41.000088939185616),
+            construction: false,
+        }
+        .apply(&mut s)
+        .unwrap();
+        SketchOp::AddArc {
+            center: Vec2::new(-29.96194640757965, -8.561069577604826),
+            start: Vec2::new(-30.961946407579454, -8.561069577604826),
+            end: Vec2::new(-29.96194640757965, -9.56106957760463),
+            construction: false,
+        }
+        .apply(&mut s)
+        .unwrap();
+        SketchOp::AddArc {
+            center: Vec2::new(-22.960987568695433, -2.193187123729627),
+            start: Vec2::new(-24.34123232850701, -0.7458017558936741),
+            end: Vec2::new(-23.62745286103888, -4.0788763913751955),
+            construction: false,
+        }
+        .apply(&mut s)
+        .unwrap();
+        SketchOp::AddArc {
+            center: Vec2::new(-21.961946286882505, 8.999670517127756),
+            start: Vec2::new(-21.961151332741466, 17.999670482021383),
+            end: Vec2::new(-30.96194628688459, 8.99967063782716),
+            construction: false,
+        }
+        .apply(&mut s)
+        .unwrap();
+        SketchOp::AddArc {
+            center: Vec2::new(-11.25901764856724, -11.632153081284201),
+            start: Vec2::new(-9.088622956165555, -9.561069577609226),
+            end: Vec2::new(-10.259319710053695, -8.803619179820195),
+            construction: false,
+        }
+        .apply(&mut s)
+        .unwrap();
+        SketchOp::AddArc {
+            center: Vec2::new(12.989613450027516, 38.99876492520914),
+            start: Vec2::new(15.059980589756478, 36.827686873443014),
+            end: Vec2::new(12.989878434741406, 41.99876491352826),
+            construction: false,
+        }
+        .apply(&mut s)
+        .unwrap();
+        SketchOp::AddPolyline {
+            points: vec![
+                Vec2::new(-30.96194628688459, 8.99967063782716),
+                Vec2::new(-30.961946407579568, 2.602830902155412e-07),
+            ],
+            closed: false,
+            construction: false,
+            label: "Add line",
+        }
+        .apply(&mut s)
+        .unwrap();
+        SketchOp::AddPolyline {
+            points: vec![
+                Vec2::new(-21.961151332741466, 17.999670482021383),
+                Vec2::new(-22.0020316751488, 17.999674092910006),
+            ],
+            closed: false,
+            construction: false,
+            label: "Add line",
+        }
+        .apply(&mut s)
+        .unwrap();
+        SketchOp::AddPolyline {
+            points: vec![
+                Vec2::new(-2.0002651883995046, 37.99790745014219),
+                Vec2::new(-2.0000000109974985, 41.000088939185616),
+            ],
+            closed: false,
+            construction: false,
+            label: "Add line",
+        }
+        .apply(&mut s)
+        .unwrap();
+        SketchOp::AddPolyline {
+            points: vec![
+                Vec2::new(-0.999911686663199, 42.00000060704399),
+                Vec2::new(12.989878434741406, 41.99876491352826),
+            ],
+            closed: false,
+            construction: false,
+            label: "Add line",
+        }
+        .apply(&mut s)
+        .unwrap();
+        SketchOp::AddPolyline {
+            points: vec![
+                Vec2::new(-30.961946407579568, 2.602830902155412e-07),
+                Vec2::new(-30.96194640757957, -4.0828781224580135),
+            ],
+            closed: false,
+            construction: false,
+            label: "Add line",
+        }
+        .apply(&mut s)
+        .unwrap();
+        SketchOp::AddPolyline {
+            points: vec![
+                Vec2::new(15.656379861679097, 40.37293991618266),
+                Vec2::new(-30.96194640757957, -4.0828781224580135),
+            ],
+            closed: false,
+            construction: false,
+            label: "Add line",
+        }
+        .apply(&mut s)
+        .unwrap();
+        SketchOp::AddPolyline {
+            points: vec![
+                Vec2::new(15.059980589756478, 36.827686873443014),
+                Vec2::new(-24.34123232850701, -0.7458017558936741),
+            ],
+            closed: false,
+            construction: false,
+            label: "Add line",
+        }
+        .apply(&mut s)
+        .unwrap();
+        SketchOp::AddPolyline {
+            points: vec![
+                Vec2::new(-23.62745286103888, -4.0788763913751955),
+                Vec2::new(-10.259319710053695, -8.803619179820195),
+            ],
+            closed: false,
+            construction: false,
+            label: "Add line",
+        }
+        .apply(&mut s)
+        .unwrap();
+        SketchOp::AddPolyline {
+            points: vec![
+                Vec2::new(-30.96194640757957, -4.0828781224580135),
+                Vec2::new(-30.961946407579454, -8.561069577604826),
+            ],
+            closed: false,
+            construction: false,
+            label: "Add line",
+        }
+        .apply(&mut s)
+        .unwrap();
+        SketchOp::AddPolyline {
+            points: vec![
+                Vec2::new(-29.96194640757965, -9.56106957760463),
+                Vec2::new(-18.104584968196768, -9.561069577609226),
+            ],
+            closed: false,
+            construction: false,
+            label: "Add line",
+        }
+        .apply(&mut s)
+        .unwrap();
+        SketchOp::AddPolyline {
+            points: vec![
+                Vec2::new(-18.104584968196768, -9.561069577609226),
+                Vec2::new(-9.088622956165555, -9.561069577609226),
+            ],
+            closed: false,
+            construction: false,
+            label: "Add line",
+        }
+        .apply(&mut s)
+        .unwrap();
+        let r = regions(&s);
+        let mut a: Vec<f64> = r.iter().map(Region::area).collect();
+        a.sort_by(f64::total_cmp);
+        assert_eq!(a.len(), 2, "{a:?}");
+        assert!(
+            (a[0] - 221.618).abs() < 1e-2 && (a[1] - 483.979).abs() < 1e-2,
+            "{a:?}"
+        );
+    }
+
+    #[test]
+    fn a_chord_half_a_micron_off_its_circle_cuts_a_sliver_off() {
+        // (design 120371 of the Fusion gallery: the sliver is a profile there)
+        let mut s = Sketch::default();
+        circle(&mut s, 0.0, 0.0, 8.89);
+        let y = -(8.89_f64.powi(2) - 0.09094_f64.powi(2)).sqrt();
+        poly(&mut s, &[(-0.09094, y), (0.09094, y)], false);
+        let mut a: Vec<f64> = regions(&s).iter().map(Region::area).collect();
+        a.sort_by(f64::total_cmp);
+        assert_eq!(a.len(), 2, "{a:?}");
+        assert!((a[0] - 5.6e-5).abs() < 1e-6, "{a:?}");
+    }
+
+    #[test]
+    fn circles_a_hair_deep_in_each_other_cross_twice() {
+        // (design 118360 of the Fusion gallery: 0.00002 deep, the crossings 0.03 apart; the
+        // sliver between them is too thin to be a region, so the two share that stretch)
+        let mut s = Sketch::default();
+        circle(&mut s, 0.0, 0.0, 25.4);
+        circle(&mut s, 31.75, -0.018, 6.35002);
+        let mut a: Vec<f64> = regions(&s).iter().map(Region::area).collect();
+        a.sort_by(f64::total_cmp);
+        assert_eq!(a.len(), 2, "{a:?}");
+        assert!((a[0] - PI * 6.35002_f64.powi(2)).abs() < 1e-3, "{a:?}");
+        assert!((a[1] - PI * 25.4_f64.powi(2)).abs() < 1e-3, "{a:?}");
+        // (each split at the two crossings, not touching at one point)
+        let r = regions(&s);
+        assert!(r.iter().all(|r| r.outer_pieces.len() == 2));
     }
 
     #[test]

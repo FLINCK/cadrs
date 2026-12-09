@@ -1840,6 +1840,8 @@ model-pattern-scale-instances = Skaal kopieë
 model-pattern-scale = Skaal van die laaste
 model-pattern-scale-runs = Lopies
 model-reapply-features = Pas kenmerke weer toe
+model-pattern-open-extend = Verleng oop ente
+model-pattern-open-skip = Slaan kopieë oor wat nie pas nie
 model-mirror-plane = Spieëlvlak
 
 ## crates/cadrs_app/src/transform_ui.rs

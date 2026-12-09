@@ -16,7 +16,9 @@ use cadrs_core::document::{
 };
 use cadrs_core::hole::{HoleEnd, HoleSpec, HoleStart, Length};
 use cadrs_core::mate::{ConnectorOrigin, ConnectorRef, MateConnectorFeature};
-use cadrs_core::pattern::{MirrorFeature, MirrorPlane, PatternFeature, PatternKind, PatternType};
+use cadrs_core::pattern::{
+    MirrorFeature, MirrorPlane, OpenEnds, PatternFeature, PatternKind, PatternType,
+};
 use cadrs_core::rebuild::{self, Build};
 use cadrs_core::{Appearance, ElementId, Feature, FeatureId, History, Part, PartId, samples};
 use cadrs_sketch::{PlaneRef, SketchOp, Vec2};
@@ -404,6 +406,76 @@ fn circular_feature_pattern_of_a_hole() {
     p.angle = 60.0;
     d.set(pat, FeatureKind::Pattern(p));
     close(d.volume(), plate - 6.0 * v, 1e-6);
+}
+
+#[test]
+fn a_feature_pattern_s_open_ends() {
+    // A plate 10 thick whose front edge slants from (0, 0) to (100, −20): 6000 mm² × 10. A slot
+    // 4 wide from that edge up to y = 10, 2 deep: (10 + 2.4) × 4 × 2 = 99.2 mm³. Its copies 20
+    // and 40 along X end 4 and 8 short of the edge as the seed's shape (99.2 each); run on to
+    // it they are (10 + 6.4) × 4 × 2 = 131.2 and (10 + 10.4) × 4 × 2 = 163.2; left out, none.
+    let v = Vec2::new;
+    let poly = |points: Vec<Vec2>| SketchOp::AddPolyline {
+        points,
+        closed: true,
+        construction: false,
+        label: "Add polygon",
+    };
+    let mut d = Doc::new();
+    let outline = vec![v(0.0, 0.0), v(100.0, -20.0), v(100.0, 50.0), v(0.0, 50.0)];
+    let s = d.sketch(PlaneRef::Top, vec![poly(outline)]);
+    d.extrude(s, &[v(50.0, 20.0)], |e| {
+        e.depth = 10.0;
+        e.depth_expr = "10 mm".into();
+    });
+    let plate = 60_000.0;
+    close(d.volume(), plate, 1e-6);
+    let slot = vec![v(10.0, -2.0), v(14.0, -2.8), v(14.0, 10.0), v(10.0, 10.0)];
+    let s = d.sketch(PlaneRef::Top, vec![poly(slot)]);
+    let cut = d.extrude(s, &[v(12.0, 5.0)], |e| {
+        e.op = BooleanOp::Remove;
+        e.depth = 5.0;
+        e.depth_expr = "5 mm".into();
+        e.start_offset = Some(Offset {
+            value: 8.0,
+            expr: "8 mm".into(),
+            flip: false,
+        });
+    });
+    close(d.volume(), plate - 99.2, 1e-6);
+    let mut p = PatternFeature::new(PatternKind::Linear);
+    p.pattern_type = PatternType::Feature;
+    p.features = vec![cut];
+    p.first.direction = Some(DirectionRef::PlaneNormal(PlaneRef::Right));
+    p.first.distance = 20.0;
+    p.first.count = 3;
+    let pat = d.add("Linear pattern", FeatureKind::Pattern(p.clone()));
+    close(d.volume(), plate - 3.0 * 99.2, 1e-6);
+    p.open_ends = OpenEnds::Extend;
+    d.set(pat, FeatureKind::Pattern(p.clone()));
+    close(d.volume(), plate - 99.2 - 131.2 - 163.2, 1e-6);
+    p.open_ends = OpenEnds::Skip;
+    d.set(pat, FeatureKind::Pattern(p.clone()));
+    close(d.volume(), plate - 99.2, 1e-6);
+    // A pocket closed all round (4 × 10 × 2 = 80) is copied whichever way.
+    let s = d.sketch(PlaneRef::Top, vec![rect(10.0, 30.0, 14.0, 40.0)]);
+    let pocket = d.extrude(s, &[v(12.0, 35.0)], |e| {
+        e.op = BooleanOp::Remove;
+        e.depth = 5.0;
+        e.depth_expr = "5 mm".into();
+        e.start_offset = Some(Offset {
+            value: 8.0,
+            expr: "8 mm".into(),
+            flip: false,
+        });
+    });
+    p.features = vec![pocket];
+    let pockets = d.add("Linear pattern", FeatureKind::Pattern(p.clone()));
+    for open_ends in OpenEnds::ALL {
+        p.open_ends = open_ends;
+        d.set(pockets, FeatureKind::Pattern(p.clone()));
+        close(d.volume(), plate - 99.2 - 3.0 * 80.0, 1e-6);
+    }
 }
 
 #[test]

@@ -184,6 +184,12 @@ jobs:
         if: ${{ !cancelled() && steps.build-tests.outcome == 'success' }}
         run: cargo test --profile kernel -p cadrs_core --tests --no-fail-fast
 
+      # The Fusion importer (#449): designs written as the gallery's JSON, and cadmpeg's public
+      # .f3d files (in cargo's checkout of it), whose per-feature coverage table the log shows.
+      - name: cargo test --profile kernel -p cadrs_fusion --tests --no-fail-fast -- --nocapture
+        if: ${{ !cancelled() && steps.build-tests.outcome == 'success' }}
+        run: cargo test --profile kernel -p cadrs_fusion --tests --no-fail-fast -- --nocapture
+
       # The committed icons (crates/cadrs_icons) match their drawing functions in cadrs_icons_gen.
       - name: cargo run -q -p cadrs_icons_gen -- --check
         if: ${{ !cancelled() && steps.build-tests.outcome == 'success' }}

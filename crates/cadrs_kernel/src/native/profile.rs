@@ -559,7 +559,8 @@ pub fn regions(profile: &Profile) -> Result<Vec<Region2>> {
                     },
                 )?);
             }
-            closed_loop(pieces, snap)
+            closed_loop(pieces.clone(), snap)
+                .or_else(|e| closed_loop(pieces, WIDER * snap).map_err(|_| e))
         };
         let mut outer = lp(&r.outer, 0)?;
         let a = loop_area(&outer);
@@ -638,6 +639,11 @@ pub const SNAP: f64 = 1e-3;
 /// The sketch's own point-merging distance as a fraction of its size (cadrs_sketch's regions).
 pub const SKETCH_REL: f64 = 1e-5;
 
+/// A loop still open at the profile's own snap is closed within this many times it: the
+/// sketch merged its points by its whole size, and a profile can be a small part of it (a
+/// 60 mm profile in a 550 mm sketch came with gaps of 0.005 mm).
+const WIDER: f64 = 10.0;
+
 /// A gap is closed only when it is under this fraction of the length of each curve it moves,
 /// so snapping never turns or swallows a curve.
 const SNAP_SHARE: f64 = 0.25;
@@ -706,8 +712,8 @@ pub fn close_gaps(l: &mut [Piece], snap: f64) -> Result<()> {
             l[j] = b;
             continue;
         }
-        // Move a line before a curve, else the shorter piece.
         let (ea, sb) = (l[i].end(), l[j].start());
+        // Move a line before a curve, else the shorter piece.
         let line_first = |p: &Piece| (!matches!(p.c, Curve::Line { .. }), p.length());
         let mut order = [(i, false, sb), (j, true, ea)];
         order.sort_by(|x, y| {
@@ -892,7 +898,16 @@ pub fn closed_gap(profile: &Profile) -> f64 {
                     )
                 })
                 .collect();
-            let Ok(chain) = pieces.and_then(|p| chain_loop_within(p, snap)) else {
+            let Ok(pieces) = pieces else {
+                continue;
+            };
+            // (as [`regions`] closes it: within `snap`, else within the wider one)
+            let snap = if closed_loop(pieces.clone(), snap).is_ok() {
+                snap
+            } else {
+                WIDER * snap
+            };
+            let Ok(chain) = chain_loop_within(pieces, snap) else {
                 continue;
             };
             for (k, a) in chain.iter().enumerate() {
@@ -1081,6 +1096,11 @@ pub fn merge_regions(regions: &[Region2]) -> Result<Vec<MergedFace>> {
                 if *lj == li || near.is_some_and(|b| !in_box(&b, v)) {
                     continue;
                 }
+                // (Not at the piece's own ends, within the joining distance: the sliver left
+                // there would be swept into a face of its own.)
+                if (v - p.start()).norm() < tol || (v - p.end()).norm() < tol {
+                    continue;
+                }
                 let t = p.param_of(v);
                 if t > p.t0 + tol::ROUNDOFF && t < p.t1 - tol::ROUNDOFF {
                     let q = p.c.point(t);
@@ -1213,26 +1233,30 @@ pub fn merge_regions(regions: &[Region2]) -> Result<Vec<MergedFace>> {
         }
     }
     // Which face each region went into: a point just inside its outer loop.
+    let depth = |r: &Region2| {
+        (r.outer[0].length() * 1e-3)
+            .min(size * 1e-5)
+            .max(tol::CONFUSION)
+    };
+    // (Polygons finer than the points are deep: a coarser one's chords pass inside them.)
+    let fine = regions.iter().map(depth).fold(f64::MAX, f64::min) * 0.25;
+    let polys: Vec<(Vec<P2>, Vec<Vec<P2>>)> = faces
+        .iter()
+        .map(|f| {
+            (
+                loop_polygon(&f.outer, fine),
+                f.holes.iter().map(|h| loop_polygon(h, fine)).collect(),
+            )
+        })
+        .collect();
     for r in regions {
         let p = &r.outer[0];
         let d = p.dir(0.5);
-        let len = p.length();
-        let q = p.at(0.5) + V2::new(-d.y, d.x) * (len * 1e-3).min(size * 1e-5).max(tol::CONFUSION);
-        let mut found = None;
-        for (i, (_, poly, _)) in outers.iter().enumerate() {
-            if point_in_polygon(&q, poly) {
-                let in_hole = faces[i]
-                    .holes
-                    .iter()
-                    .any(|h| point_in_polygon(&q, &loop_polygon(h, size * POLY_REL)));
-                if !in_hole {
-                    found = Some(i);
-                    break;
-                }
-            }
-        }
-        let i = found.unwrap_or(0);
-        faces[i].regions.push(r.source);
+        let q = p.at(0.5) + V2::new(-d.y, d.x) * depth(r);
+        let found = polys.iter().position(|(outer, holes)| {
+            point_in_polygon(&q, outer) && !holes.iter().any(|h| point_in_polygon(&q, h))
+        });
+        faces[found.unwrap_or(0)].regions.push(r.source);
     }
     Ok(faces)
 }
@@ -1575,5 +1599,96 @@ mod tests {
         .unwrap();
         assert!(matches!(p.c, Curve::Circle { .. }), "{:?}", p.c);
         assert!((p.t1 - p.t0 - TAU).abs() < 1e-6, "{} to {}", p.t0, p.t1);
+    }
+
+    use std::f64::consts::PI;
+
+    fn arc(region: u64, c: [f64; 2], radius: f64, start_angle: f64, sweep: f64) -> Piece {
+        let curve = Curve2::Arc {
+            center: P2::new(c[0], c[1]),
+            radius,
+            start_angle,
+            sweep,
+            source: Some(region),
+        };
+        piece_of(&curve, Src::Curve { region, curve: 1 }).unwrap()
+    }
+
+    fn line(region: u64, a: [f64; 2], b: [f64; 2]) -> Piece {
+        let curve = Curve2::Line {
+            a: P2::new(a[0], a[1]),
+            b: P2::new(b[0], b[1]),
+            source: Some(region),
+        };
+        piece_of(&curve, Src::Curve { region, curve: 2 }).unwrap()
+    }
+
+    /// Two rectangles across a line that one of them has 1e-7 longer than the other (a sketch
+    /// line ending just off the side it meets): one rectangle of four sides, no sliver of the
+    /// line left between them.
+    #[test]
+    fn a_line_a_hair_longer_leaves_no_sliver() {
+        let rect = |region, y0: f64, y1: f64, x1: f64| Region2 {
+            outer: vec![
+                line(region, [0.0, y0], [x1, y0]),
+                line(region, [10.0, y0], [10.0, y1]),
+                line(region, [x1, y1], [0.0, y1]),
+                line(region, [0.0, y1], [0.0, y0]),
+            ],
+            holes: vec![],
+            source: region,
+        };
+        // (the lower one's top and the upper one's bottom: the shared line, to x = 10 + 1e-7)
+        let mut lower = rect(1, 0.0, 5.0, 10.0);
+        lower.outer[2] = line(1, [10.0 + tol::CONFUSION, 5.0], [0.0, 5.0]);
+        let upper = rect(2, 5.0, 9.0, 10.0);
+        let faces = merge_regions(&[lower, upper]).unwrap();
+        assert_eq!(faces.len(), 1);
+        let shortest = faces[0]
+            .outer
+            .iter()
+            .map(Piece::length)
+            .fold(f64::MAX, f64::min);
+        assert!(shortest > 3.9, "{shortest}");
+        assert!((loop_area(&faces[0].outer) - 90.0).abs() < tol::LOOP_GAP);
+    }
+
+    /// Two half discs that merge beside whole circles: each circle's face is its own region's
+    /// (a point just inside an arc lay outside the coarse polygon of its loop, and the region
+    /// went to the first face).
+    #[test]
+    fn merged_regions_keep_their_own_faces() {
+        let half = |region, start: f64| Region2 {
+            outer: vec![
+                arc(region, [0.0, 0.0], 4.0, start, PI),
+                line(
+                    region,
+                    [-4.0 * start.cos(), -4.0 * start.sin()],
+                    [4.0 * start.cos(), 4.0 * start.sin()],
+                ),
+            ],
+            holes: vec![],
+            source: region,
+        };
+        let mut regions = vec![half(1, 0.0), half(2, PI)];
+        for (i, (c, start)) in [
+            ([90.0, 0.0], 0.0),
+            ([0.0, 60.0], 0.3),
+            ([90.0, 60.0], 1.1),
+            ([45.0, 30.0], 2.0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            regions.push(Region2 {
+                outer: vec![arc(i as u64 + 3, c, 4.0, start, 2.0 * PI)],
+                holes: vec![],
+                source: i as u64 + 3,
+            });
+        }
+        let faces = merge_regions(&regions).unwrap();
+        let mut got: Vec<Vec<u64>> = faces.iter().map(|f| f.regions.clone()).collect();
+        got.sort();
+        assert_eq!(got, [vec![1, 2], vec![3], vec![4], vec![5], vec![6]]);
     }
 }

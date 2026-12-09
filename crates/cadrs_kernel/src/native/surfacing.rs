@@ -1987,10 +1987,41 @@ pub(crate) fn orient(b: &mut Body) -> Result<()> {
 
 /// Simplify: faces on the same surface and edges on one curve merged.
 pub fn simplify(k: &mut NativeKernel, body: BodyId) -> Result<OpResult> {
+    simplify_within(k, body, None)
+}
+
+/// The angle (radians) within which Fusion 360 takes two planes, or two cylinders' axes, as
+/// one direction: ACIS's `resnor`. Walls swept from two lines 4e-8 rad off one line (a sketch
+/// kept in single precision) are two faces of its bodies.
+pub const FUSION_ANGULAR: f64 = tol::REL_TIGHT;
+
+/// [`simplify`], merging planes and cylinders only when their directions are within `angular`
+/// of each other (`None`: the kernel's own measure, each face's boundary on the other's
+/// surface to a point's tolerance).
+pub fn simplify_within(
+    k: &mut NativeKernel,
+    body: BodyId,
+    angular: Option<f64>,
+) -> Result<OpResult> {
     let mut b = (**k.get(body)?).clone();
     let n = b.faces.len();
     let from: Vec<Vec<(usize, usize)>> = (0..n).map(|i| vec![(0, i)]).collect();
-    let from = super::unify::unify_faces(&mut b, from, &|_, _| true);
+    let directions: Vec<Option<V3>> = b
+        .faces
+        .iter()
+        .map(|f| match &f.surf {
+            Surface::Plane { f } | Surface::Cylinder { f, .. } => Some(f.z),
+            _ => None,
+        })
+        .collect();
+    let from = super::unify::unify_faces(&mut b, from, &|f, g| match (
+        angular,
+        directions[f],
+        directions[g],
+    ) {
+        (Some(within), Some(u), Some(v)) => u.cross(&v).norm() < within,
+        _ => true,
+    });
     super::unify::merge_edges(&mut b);
     super::boolean::assemble_shells(&mut b)?;
     if b.solids.len() != 1 {

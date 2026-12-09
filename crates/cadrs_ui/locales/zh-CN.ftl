@@ -1840,6 +1840,8 @@ model-pattern-scale-instances = 缩放实例
 model-pattern-scale = 最后一个的比例
 model-pattern-scale-runs = 分组数
 model-reapply-features = 重新应用特征
+model-pattern-open-extend = 延伸开放端
+model-pattern-open-skip = 跳过不适合的副本
 model-mirror-plane = 镜像平面
 
 ## crates/cadrs_app/src/transform_ui.rs
