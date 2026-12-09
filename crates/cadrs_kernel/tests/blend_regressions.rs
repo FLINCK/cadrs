@@ -4945,3 +4945,158 @@ fn chamfer_a_sectors_rim_at_an_angle_past_its_faces() {
         );
     }
 }
+
+/// A pocket 20 by 16 at its mouth, its corners rounded 1.5 there, its walls leaning 5° in down
+/// to its floor 5 below, where its corners (cones) have ρ = 1.5 − 5 tan 5°; the floor's rim
+/// rounded r = 2. Wider than the corners, so the ball's centre runs back round each corner's
+/// axis, d past it, and the corner's round is the lemon of a spindle torus cut off at the axis.
+/// In a plane of the axis (s out from it, h up from the floor) the wall is s = ρ + h tan 5° and
+/// the ball's centre (−d, r), d = r sec 5° − r tan 5° − ρ. Along the sides the fill is
+/// r² (cot(θ/2) − (π − θ)/2) a unit length, θ = 95° between floor and wall; at the corners, by
+/// Pappus, a quarter turn of the first moment about the axis of what lies between floor, wall,
+/// arc and axis, M = ∮ s²/2 dh round it; less, at each corner, what the two sides' rounds have
+/// in common past the axis, ∫₀ᵈ 2(d − w)(r − √(r² − w²)) dw.
+#[test]
+fn fillet_round_a_drafted_pocket_floor_wider_than_its_corners() {
+    use std::f64::consts::PI;
+    let (mouth, r, depth, alpha) = (1.5f64, 2.0f64, 5.0f64, 5f64.to_radians());
+    let mut k = NativeKernel::new();
+    let body = |s: draw::Shape| match s {
+        draw::Shape::Body(b) => b,
+        _ => panic!("not a body"),
+    };
+    let bx = body(k.box_(40.0, 30.0, 10.0).unwrap());
+    let p = body(k.box_at(10.0, 7.0, 5.0, 20.0, 16.0, 6.0).unwrap());
+    let uprights: Vec<EdgeId> = [[10.0, 7.0], [30.0, 7.0], [30.0, 23.0], [10.0, 23.0]]
+        .iter()
+        .map(|c| edge_at(&k, p, [c[0], c[1], 8.0]))
+        .collect();
+    let p = k.fillet(p, &uprights, mouth).unwrap().bodies[0];
+    let sides = k
+        .faces_where(p, &|f| (f.center.z - 8.0).abs() < 1e-9)
+        .unwrap();
+    assert_eq!(sides.len(), 8);
+    // Drafted about the mouth's plane, the block's top.
+    let rho = mouth - depth * alpha.tan();
+    let z = nalgebra::Vector3::z();
+    let top = nalgebra::Point3::new(0.0, 0.0, 10.0);
+    let p = k
+        .draft(p, &DraftSpec::new(sides, alpha, -z, top))
+        .unwrap()
+        .bodies[0];
+    let b = k.boolean(BoolOp::Subtract, bx, &[p]).unwrap().bodies[0];
+    let v0 = k.mass_properties(b).unwrap().volume;
+    let on_floor = |p: &nalgebra::Point3<f64>| (p.z - 5.0).abs() < 1e-9;
+    let rim = k
+        .edges_where(b, &|e| {
+            on_floor(&e.start) && on_floor(&e.mid) && on_floor(&e.end)
+        })
+        .unwrap();
+    assert_eq!(rim.len(), 8);
+    let out = k.fillet(b, &rim, r).unwrap().bodies[0];
+    assert!(
+        k.get(out).unwrap().check().is_empty(),
+        "{:?}",
+        k.get(out).unwrap().check()
+    );
+    let faces = k.faces(out).unwrap();
+    let count = |kind: SurfaceKind| faces.iter().filter(|f| f.kind == kind).count();
+    assert_eq!(
+        (count(SurfaceKind::Cylinder), count(SurfaceKind::Torus)),
+        (4, 4)
+    );
+    let (sin, cos, tan) = (alpha.sin(), alpha.cos(), alpha.tan());
+    let d = r / cos - r * tan - rho;
+    assert!(d > 0.0);
+    // Up the wall from the floor to the ball's contact, then back along the arc (φ from −α to
+    // where it meets the axis) and down the axis, where s is 0.
+    let (sw, hw) = (r * cos - d, r - r * sin);
+    let wall = hw * (rho * rho + rho * sw + sw * sw) / 6.0;
+    let arc = |phi: f64| {
+        let (s, c) = phi.sin_cos();
+        r / 2.0 * (d * d * s - d * r * (phi + s * c) + r * r * (s - s.powi(3) / 3.0))
+    };
+    let moment = wall + arc(-(d / r).acos()) - arc(-alpha);
+    let theta = PI / 2.0 + alpha;
+    let section = r * r * (1.0 / (theta / 2.0).tan() - (PI - theta) / 2.0);
+    let straight = 2.0 * ((20.0 - 2.0 * mouth) + (16.0 - 2.0 * mouth));
+    // Each side's round runs on past the axis at its ends, d wide and thin, and at a corner the
+    // two cross: over the square of side d there the lower of them, counted once.
+    let root = (r * r - d * d).sqrt();
+    let crossed = r * d * d - d * d * root - d * r * r * (d / r).asin()
+        + 2.0 / 3.0 * (r.powi(3) - root.powi(3));
+    let want = section * straight + 2.0 * PI * moment - 4.0 * crossed;
+    let added = k.mass_properties(out).unwrap().volume - v0;
+    assert!((added - want).abs() < 1e-9, "{added} vs {want}");
+}
+
+/// An elliptical pad on a wall leaning 2°, its flank drafted 3° (a closed spline surface), its
+/// root filled r = 2, at x = 50 and mirrored at x = −50 (NIST CTC-02's side pads). The rail on
+/// the flank is a closed cut from the flank's seam, and on one side its fitted p-curve ran the
+/// turn before the face's: the local fillet gave up, and the blend tool's loft failed here and
+/// on the part left its two end sections in the solid, back to back.
+#[test]
+fn fillet_round_a_drafted_pads_root_either_way_round() {
+    use nalgebra::{Point3, Vector3};
+    let lean = 2f64.to_radians();
+    let made: Vec<(usize, f64, f64)> = [1.0, -1.0]
+        .into_iter()
+        .map(|sx| {
+            let mut k = NativeKernel::new();
+            let draw::Shape::Body(wall) = k.box_at(-50.0, 0.0, 0.0, 100.0, 100.0, 100.0).unwrap()
+            else {
+                panic!("not a body")
+            };
+            let (x, y) = (Vector3::x() * sx, Vector3::y());
+            let side = k
+                .faces_where(wall, &|f| (f.center.x - sx * 50.0).abs() < 1e-9)
+                .unwrap();
+            let leaning = DraftSpec::new(side, lean, Vector3::z(), Point3::origin());
+            let wall = k.draft(wall, &leaning).unwrap().bodies[0];
+            let face = Plane::new(Point3::new(sx * 60.0, 50.0, 50.0), y, x);
+            let profile = Profile::of(face, vec![Loop::ellipse([0.0, 0.0], 24.0, 18.0)]);
+            let pad = k
+                .extrude_with(&profile, &ExtrudeSpec::normal_to(&profile, -16.0))
+                .unwrap()
+                .bodies[0];
+            let flank = k
+                .faces_where(pad, &|f| f.kind != SurfaceKind::Plane)
+                .unwrap();
+            let spec = DraftSpec::new(flank, 3f64.to_radians(), x, face.origin);
+            let pad = k.draft(pad, &spec).unwrap().bodies[0];
+            let b = k.boolean(BoolOp::Union, wall, &[pad]).unwrap().bodies[0];
+            let before = k.mass_properties(b).unwrap();
+            let on_wall = |p: &Point3<f64>| (50.0 - p.z * lean.tan() - p.x * sx).abs() < 1e-6;
+            let root = k
+                .edges_where(b, &|e| {
+                    on_wall(&e.start) && on_wall(&e.mid) && e.curve != CurveKind::Line
+                })
+                .unwrap();
+            assert!(!root.is_empty());
+            let out = k.fillet(b, &root, 2.0).unwrap().bodies[0];
+            assert!(k.get(out).unwrap().check().is_empty());
+            let after = k.mass_properties(out).unwrap();
+            (
+                k.faces(out).unwrap().len(),
+                after.volume - before.volume,
+                after.surface_area - before.surface_area,
+            )
+        })
+        .collect();
+    let [
+        (faces, added, area),
+        (faces_mirrored, added_mirrored, area_mirrored),
+    ] = made[..]
+    else {
+        panic!()
+    };
+    assert_eq!(faces, faces_mirrored);
+    assert!(
+        (added - added_mirrored).abs() < 1e-4,
+        "{added} {added_mirrored}"
+    );
+    assert!(
+        (area - area_mirrored).abs() < 1e-4,
+        "{area} {area_mirrored}"
+    );
+}

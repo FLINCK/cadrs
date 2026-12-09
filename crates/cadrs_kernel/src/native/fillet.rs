@@ -8587,6 +8587,22 @@ fn pcurve_close_enough(gap: f64, off: f64, size: f64) -> bool {
     gap <= 1.5 * off + tol::CONFUSION.max(tol::REL_FINE * size)
 }
 
+/// P-curve `pc` on a closed spline surface moved by whole turns so that its point at `tm` is
+/// the one nearest `near` (the face's chart).
+fn closed_turn(s: &Surface, pc: Curve, tm: f64, near: Option<P2>) -> Curve {
+    let (Some(near), false, false) = (near, s.u_periodic(), s.v_periodic()) else {
+        return pc;
+    };
+    let m = pc.point(tm);
+    let [du, dv] = [(near.x - m.x, 0), (near.y - m.y, 1)]
+        .map(|(d, i)| super::pcurve::closed_periods(s)[i].map_or(0.0, |p| (d / p).round() * p));
+    if du != 0.0 || dv != 0.0 {
+        pc.transformed(&Affine::translation(V3::new(du, dv, 0.0)))
+    } else {
+        pc
+    }
+}
+
 /// A p-curve the strip gives for curve `c` on [t0, t1] on `s`, brought into the face's chart
 /// (`near`): kept where it stays as close to the curve as a fitted one would (the curve's own
 /// fit), else `None` (fitted instead).
@@ -8598,17 +8614,10 @@ fn given_pcurve(
     pc: Curve,
     near: Option<P2>,
 ) -> Option<Curve> {
-    let mut pc = super::pcurve::shift_into(s, pc, 0.5 * (t0 + t1), near);
+    let pc = super::pcurve::shift_into(s, pc, 0.5 * (t0 + t1), near);
     // A closed spline surface's turns too (a rail's piece past its face's seam is given a turn
     // on, where the rail ran to).
-    if let (Some(near), false, false) = (near, s.u_periodic(), s.v_periodic()) {
-        let m = pc.point(0.5 * (t0 + t1));
-        let [du, dv] = [(near.x - m.x, 0), (near.y - m.y, 1)]
-            .map(|(d, i)| super::pcurve::closed_periods(s)[i].map_or(0.0, |p| (d / p).round() * p));
-        if du != 0.0 || dv != 0.0 {
-            pc = pc.transformed(&Affine::translation(V3::new(du, dv, 0.0)));
-        }
-    }
+    let pc = closed_turn(s, pc, 0.5 * (t0 + t1), near);
     const N: usize = 32;
     let size = c
         .point(t0)
@@ -8762,7 +8771,14 @@ fn split(b: &Body, f: &Face, cuts: &[usize], given: &dyn Fn(usize) -> Option<Cur
                 .and_then(|pc| given_pcurve(&f.surf, &ed.curve, ed.t[0], ed.t[1], pc, near))
             {
                 Some(pc) => pc,
-                None => face_pcurve(&f.surf, &ed.curve, ed.t[0], ed.t[1], near),
+                // (A closed cut from the seam of a closed spline surface, fitted from its start,
+                // may run the turn before the face's.)
+                None => closed_turn(
+                    &f.surf,
+                    face_pcurve(&f.surf, &ed.curve, ed.t[0], ed.t[1], near),
+                    ed.mid_t(),
+                    near,
+                ),
             };
             Arc {
                 edge: e,

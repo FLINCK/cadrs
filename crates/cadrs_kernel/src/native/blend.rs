@@ -547,6 +547,93 @@ fn finish(
     Ok((lp, c1, c2))
 }
 
+/// The loop `lp` (a fill's section at a rim, x radial) less what lies past the rim's axis at
+/// x = `axis`, closed along the axis; `None` where the loop doesn't cross it once each way. A
+/// round wider than the rim it turns has its ball's centre past the axis, and its section
+/// revolved whole would pass through itself.
+fn clipped_at_axis(lp: &[Piece], axis: f64) -> Option<Vec<Piece>> {
+    let p2 = |q: P3| P2::new(q.x, q.y);
+    let inside = |q: P2| q.x - axis >= -tol::point();
+    // Where the piece crosses the axis, as its parameter.
+    let crossing = |p: &Piece| -> Option<f64> {
+        match &p.c {
+            Curve::Line { o, d } => (d.x.abs() > tol::TINY).then(|| (axis - o.x) / d.x),
+            Curve::Circle { c, x, y, r } => {
+                let amp = x.x.hypot(y.x);
+                let v = (axis - c.x) / (r * amp);
+                if !(amp > tol::TINY && v.abs() <= 1.0) {
+                    return None;
+                }
+                let (phase, half) = (y.x.atan2(x.x), v.acos());
+                [phase + half, phase - half].into_iter().find_map(|t| {
+                    let t = t + TAU * ((p.t0 - t) / TAU).ceil();
+                    (t <= p.t1).then_some(t)
+                })
+            }
+            _ => None,
+        }
+        .filter(|t| (p.t0..=p.t1).contains(t))
+    };
+    let mut out: Vec<Piece> = Vec::new();
+    let (mut leaves, mut enters): (Option<P2>, Option<(usize, P2)>) = (None, None);
+    for p in lp {
+        match (inside(p.start()), inside(p.end())) {
+            (true, true) => out.push(p.clone()),
+            (false, false) => {}
+            (starts_in, _) => {
+                let again = if starts_in {
+                    leaves.is_some()
+                } else {
+                    enters.is_some()
+                };
+                if again {
+                    return None;
+                }
+                let t = crossing(p)?;
+                // The part from the piece's start to the crossing, or from it to the end.
+                let (t0, t1) = if starts_in != p.rev {
+                    (p.t0, t)
+                } else {
+                    (t, p.t1)
+                };
+                let at = p2(p.c.point(t));
+                if starts_in {
+                    leaves = Some(at);
+                } else {
+                    enters = Some((out.len(), at));
+                }
+                if t1 - t0 > tol::TINY {
+                    out.push(Piece {
+                        t0,
+                        t1,
+                        ..p.clone()
+                    });
+                }
+            }
+        }
+    }
+    let (a, (at, b)) = (leaves?, enters?);
+    let l = (b - a).norm();
+    if l > tol::point() {
+        let along = Piece {
+            c: Curve::Line {
+                o: P3::new(a.x, a.y, 0.0),
+                d: V3::new((b.x - a.x) / l, (b.y - a.y) / l, 0.0),
+            },
+            t0: 0.0,
+            t1: l,
+            rev: false,
+            src: Src::Curve {
+                region: u64::MAX,
+                curve: u64::MAX,
+            },
+            more: vec![],
+        };
+        out.insert(at.min(out.len()), along);
+    }
+    Some(out)
+}
+
 /// The loop a chamfer removes at a convex rim whose line, from `d[0]` along the first face, misses
 /// the second face's tangent (`d[1]` not positive, or infinite) and runs on to that face's ball
 /// (`centre`, `r`): the line to past the ball, and a box over the cap it cuts off. `on_axis` is
@@ -977,6 +1064,19 @@ pub fn edge_tool_range(
                     section_loop(&leaning, kind, src)?.0
                 }
                 _ => section_loop(&corner, section, src)?.0,
+            };
+            // A fill whose contact on the plane lies past the axis (a round wider than the
+            // corner it turns): the lemon of a spindle torus, the section cut off at the axis.
+            let on_axis = -(q - c).norm();
+            let past = |p: &Piece| p.start().x < on_axis - tol::point();
+            let lp = match section {
+                SectionKind::Circle { .. } if !convex && lp.iter().any(past) => {
+                    clipped_at_axis(&lp, on_axis).ok_or_else(|| KernelError::TooLarge {
+                        op: "blend",
+                        why: "the blend is too large for the rim it turns".into(),
+                    })?
+                }
+                _ => lp,
             };
             let mf = MergedFace {
                 outer: lp,
@@ -1842,6 +1942,33 @@ pub fn blend(
     })
 }
 
+/// Whether edge `e` has an exact tool ([`edge_tool_range`]): a line between planes, or a rim (a
+/// circle between a plane square to its axis and a surface about it, or two such surfaces).
+fn exact_tool(b: &Body, e: usize) -> bool {
+    let ed = &b.edges[e];
+    let Ok([s1, s2]) = edge_sides(b, e) else {
+        return false;
+    };
+    let (f1, f2) = (&b.faces[s1.0].surf, &b.faces[s2.0].surf);
+    match &ed.curve {
+        Curve::Line { .. } => {
+            matches!(f1, Surface::Plane { .. }) && matches!(f2, Surface::Plane { .. })
+        }
+        Curve::Circle { c, x, y, .. } => {
+            let axis = x.cross(y).normalize();
+            let coax = |s: &Surface| match s {
+                Surface::Plane { f } => f.x.cross(&f.y).cross(&axis).norm() < tol::ANGULAR,
+                _ => s.axis().is_some_and(|(o, z)| {
+                    z.cross(&axis).norm() < tol::ANGULAR
+                        && (o - c).cross(&axis).norm() < tol::CONFUSION
+                }),
+            };
+            coax(f1) && coax(f2)
+        }
+        _ => false,
+    }
+}
+
 /// [`blend`] with one way of making its tools.
 fn blend_once(
     k: &mut NativeKernel,
@@ -1957,31 +2084,7 @@ fn blend_once(
         }
         // Only chains with an edge the exact tools can't take (the exact tools are better
         // wherever they apply).
-        let exact = |e: usize| -> bool {
-            let ed = &b.edges[e];
-            let Ok([s1, s2]) = edge_sides(&b, e) else {
-                return false;
-            };
-            let (f1, f2) = (&b.faces[s1.0].surf, &b.faces[s2.0].surf);
-            match &ed.curve {
-                Curve::Line { .. } => {
-                    matches!(f1, Surface::Plane { .. }) && matches!(f2, Surface::Plane { .. })
-                }
-                Curve::Circle { c, x, y, .. } => {
-                    let axis = x.cross(y).normalize();
-                    let coax = |s: &Surface| match s {
-                        Surface::Plane { f } => f.x.cross(&f.y).cross(&axis).norm() < tol::ANGULAR,
-                        _ => s.axis().is_some_and(|(o, z)| {
-                            z.cross(&axis).norm() < tol::ANGULAR
-                                && (o - c).cross(&axis).norm() < tol::CONFUSION
-                        }),
-                    };
-                    coax(f1) && coax(f2)
-                }
-                _ => false,
-            }
-        };
-        if chain.len() > 1 && chain.iter().any(|c| !exact(c.0)) {
+        if chain.len() > 1 && chain.iter().any(|c| !exact_tool(&b, c.0)) {
             for c in &chain {
                 in_chain[c.0] = true;
             }
@@ -4321,11 +4424,18 @@ fn fillet_together(
                 // itself and cut six like slivers four ways; OCCT refuses them.)
                 // (Nor where the ball's centre runs back along the edge: the tool folds too.)
                 // (Nor where a face bends tighter than the ball: the tool would cut through it.)
+                // (But a fill of flat faces and rims about their axes: the tool turns a rim
+                // tighter than the ball as a spindle torus's lemon, [`clipped_at_axis`].)
+                let eased = matches!(&e, KernelError::TooLarge { why, .. } if why == super::fillet::TIGHT)
+                    && all.iter().all(|x| {
+                        let x = x.0 as usize;
+                        exact_tool(&b, x) && edge_convex(&b, x) == Some(false)
+                    });
                 let no_ball = matches!(&e, KernelError::TooLarge { why, .. }
                     if why == super::fillet::NO_BALL
                         || why == super::fillet::FOLDED
                         || why == super::fillet::TIGHT);
-                if no_ball || local_only() {
+                if (no_ball && !eased) || local_only() {
                     return Err(e);
                 }
                 if crate::native::env_flag!("CADRS_BLEND_DEBUG") {
@@ -4364,6 +4474,11 @@ fn fillet_together(
             let FilletSize::Radius(radius) = spec.size else {
                 return Err(named(e));
             };
+            if let Some(tight @ KernelError::TooLarge { why, .. }) = &local_error
+                && why == super::fillet::TIGHT
+            {
+                return Err(tight.clone());
+            }
             if matches!(&e, KernelError::TooLarge { why, .. } if why == NEEDS_OVERFLOW) {
                 return Err(e);
             }

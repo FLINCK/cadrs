@@ -69,35 +69,30 @@ face", "needs flat side and middle faces").
 ### ☐ #628, #629: nothing is pushed and the issues are not answered
 - **Open:** push `claude/rolling-ball-surface` and reply on the issues when the owner says.
 
-## brep-bench (592 of 612 at `bd87ecb0`; `~/work/brep-bench`, `python3 harness/run.py --kernel cadrs`)
+## brep-bench (593 of 612 on 2026-12-09; `~/work/brep-bench`, `python3 harness/run.py --kernel cadrs`)
 
-### ☐ `integration/nist-ctc-02` is 3.9e-5 low in volume, 1.1e-4 high in area
-The runner's rebuild measures 47104967.906 mm³ and 2480886.579 mm² against the reference's
-47106816.176 and 2480623.935; the case allows 4e-6.
+### ☐ A fill wider than a pocket's corners has two answers
+Cylinder corners get springrep's quarter-ellipse patch (`fillet::rim_corners`), cone corners the
+spindle torus's lemon (`blend::clipped_at_axis`): 58.165 against 58.057 mm³ on a 20 × 16
+pocket, corners 1, fill 2.
 
-- **Wanted:** the part as NIST's STEP has it, within 4e-6 in volume, area, centroid and inertia.
-- **Known:** the reference is NIST's `nist_ctc_02_asme1_ap242-e2.stp` (SHA-256 `99a0a207…`),
-  written by CATIA. cad-kernel, next.BREP and springrep pass it; cad-kernel's notes
-  (`kernels/cad-kernel/src/cases/integration/nist_ctc_02.rs`) say which blends it rolls and where
-  it is off. NIST's native models are in `target/corpus/nist/x` (not in git): the SolidWorks part
-  is another build of the shape (46322868 mm³), so only the CATIA part's history is the
-  reference's. The drawing gives no dimensions.
-  Nearly all of it is the round on the rim of the foot recess's ceiling (faces grouped by their
-  surface, `kernels/cadrs/examples/surfcmp.rs` in the bench checkout): the reference has
-  cylinders of radius 8 along the straight sides and a small B-spline at each corner, a cone
-  6.43 across at the ceiling; the runner rounds it with a variable law falling to 6.43 at the
-  corners, as a constant 8 is refused (`fillet::TIGHT`). cad-kernel builds each corner as the
-  lemon of a spindle torus, the ball's centre running back round the cone's axis.
-- **Open:** cadrs reads no CATPart.
+- **Wanted:** one answer as the draft goes to 0.
+- **Known:** NIST CTC-02's reference is within 4e-6 of the lemon with full-length strips;
+  `a_pocket_floor_fillet_over_smaller_corner_rounds_closes_each_corner_with_a_patch` asserts the
+  patch.
+- **Open:** which one. The lemon is tested at 90° corners only (NIST's 60° and 30° turns by the
+  bench's numbers), and a rim whose wall is a sphere or torus is not clipped.
 
-### ☐ A round wider than a corner it turns is refused
-"the fillet is too large for the face it rolls on: the face curves tighter than the radius"
-(`fillet::tighter_face`): NIST CTC-02's recess, 8 round corners of 6.43.
+### ☐ The blend tool's loft of a closed edge leaves its two end sections in the solid
+Two coincident planes back to back, zero volume, and `Body::check()` passes them: +37.9 mm² on
+NIST CTC-02's +x side pad before the local fillet took that edge.
 
-- **Wanted:** the corner eased as a spindle torus between its seam planes, the straight sides
-  plain cylinders, in the kernel's exact surfaces.
-- **Done when:** a pocket's floor rounded wider than its corners holds its closed form, and the
-  NIST runner rounds the recess with one constant Fillet.
+- **Wanted:** a closed chain's tool that closes on itself, and a check that refuses coincident
+  opposite faces.
+- **Known:** `blend_chain::chain_tool` lofts from s = 0 to s = len with end caps. To see it,
+  take `closed_turn` out of `fillet::split`:
+  `fillet_round_a_drafted_pads_root_either_way_round` then fails with "the boolean left an open
+  shell".
 
 ### ☐ NIST CTC-02 as read from STEP less cadrs's rebuild fails, after 75 s
 "the boolean left an open shell", each way round; the reference in common with a box failed for
@@ -304,9 +299,9 @@ From the review at `ee6876a7`.
 ### ☐ 12 of the slow set's 25 tests fail
 `<kernel test binary> --ignored --skip histories_of`, unchanged since 2026-12-08 (at `cfe671f8`).
 
-### ☐ The Fusion replay and the ratings are from an older kernel; brep-bench stands at 592 of 612
-- **Known:** brep-bench 592 of 612 at `bd87ecb0` (2026-12-09, 37.1 s, the same as 2026-12-08): `integration/nist-ctc-02` wrong in volume and
-  area; `drafted-cross-inside-corners-run-into-its-rounds` and
+### ☐ The Fusion replay and the ratings are from an older kernel; brep-bench stands at 593 of 612
+- **Known:** brep-bench 593 of 612 on 2026-12-09 (43.6 s):
+  `drafted-cross-inside-corners-run-into-its-rounds` and
   `pocket-floor-round-eased-through-tighter-corners` refused; `integration/benchy` refused as a
   likeness, which locks `swept/tumbling-benchy`. Fusion replay 8267 of 8625 on 2026-12-08.
   Independent ratings at `ee6876a7`: kernel 6.3, rolling ball 8.1.
