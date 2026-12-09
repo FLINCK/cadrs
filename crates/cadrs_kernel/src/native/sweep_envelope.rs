@@ -43,6 +43,9 @@ pub(crate) struct Env<'a> {
     size: f64,
     /// How far the mesh may be off the body.
     defl: f64,
+    /// How far the body's own edges and vertices may be off its faces, at least a ten
+    /// millionth of its size: nearer than this two sheets are one, and a point is not inside.
+    slack: f64,
     places: Vec<(M3, V3)>,
     edge_faces: super::topo::EdgeFaces,
     /// How far a point of the body's frame moves from one sample to the next, at most: its
@@ -74,6 +77,12 @@ impl<'a> Env<'a> {
             md: MeshDistance::new(b, defl)?,
             size,
             defl,
+            slack: b
+                .edges
+                .iter()
+                .map(|e| e.tol)
+                .chain(b.verts.iter().map(|v| v.tol))
+                .fold(tol::REL_CONFUSION * size, f64::max),
             stride,
             places,
             edge_faces: b.edge_faces(),
@@ -368,7 +377,7 @@ impl<'a> Env<'a> {
             Maker::Edge { edge, .. } => (3, edge),
         };
         kept.into_iter()
-            .filter(|c| c.0 <= nearest + tol::REL_CONFUSION * self.size)
+            .filter(|c| c.0 <= nearest + self.slack)
             .min_by_key(|c| rank(&c.1))
             .map(|&(_, m, w)| (m, w))
     }
@@ -552,7 +561,7 @@ impl<'a> Env<'a> {
 
     /// Whether the body covers w at some instant: w is inside the sweep, not on its boundary.
     fn buried(&self, w: &P3) -> bool {
-        let deep = -tol::REL_CONFUSION * self.size;
+        let deep = -self.slack;
         let dt = 1.0 / SAMPLES as f64;
         let g = 0.5 * (5f64.sqrt() - 1.0);
         self.dips(w, 4.0 * self.defl).into_iter().any(|(v, t)| {
@@ -1207,6 +1216,7 @@ impl Net {
         use rayon::prelude::*;
         let found: Vec<Option<(Maker, P3)>> = pts.par_iter().map(|x| env.maker(x, h)).collect();
         if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+            eprintln!("  the body's slack {:.2e}", env.slack);
             let mut why = [0usize; 3];
             let mut shown = 0;
             for (x, _) in pts.iter().zip(&found).filter(|f| f.1.is_none()) {
