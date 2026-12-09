@@ -259,23 +259,32 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
      faces 2, with 3 contacts' regions of one corner left (face 4 between edge 10's sweep and
      the end's face 4; face 5 by the start's face 5), not looked at.
   5. *The body* (`sweep_envelope::swept_body`, `CADRS_SWEEP_ENVELOPE=1` tries it before the
-     sweep is meshed and prints its check). Junctions are vertices (the point of their three
-     sheets' tangent planes, else the triangle's middle), chains edges (a cubic through their
-     points, with a p-curve on each side from the makers' own parameters), regions faces,
-     each curve turned by the mesh's winding; shells assembled, tolerances fitted. A block
-     turned 1.2 rad about one skew axis comes out sound: 17 faces, nothing in its check,
-     841.126801 mm³ for the sweep by faces' 841.126844 (5e-8 of it), in 4.6 s (test
-     `a_skew_turned_block_by_makers`). Turned about two skew axes it does not yet. The
-     skew-turned block: 34 faces in closed shells, 850.2645 mm³ (the meshed sweep: 849.4001)
-     in 7.2 s, and 17 problems in its check, all p-curves off their edges (0.1 to 1.6 mm on
-     edges 55, 57 and 24; the rest 5e-6 to 9e-5). Every point of a chain is on both its
-     makers (a side with no such point is passed over); 13 of the 64 junctions are not on
-     their three sheets (two of them tangent there, and following their curve to the third
-     does not converge: left at the triangle's middle, 2e-3 to 2e-2 off). Open: those
-     junctions; the p-curves between points whose parameters jump (a sheet whose edge or
-     face slides along itself there changes its parameters far faster than its point); then
-     a volume to compare with that is not a mesh's (`CADRS_SWEEP_DEBUG=1` lists the junctions
-     off their makers).
+     sweep is meshed and prints its check and tolerances). Junctions are vertices, chains
+     edges (a cubic through their points, with a p-curve on each hand from the makers' own
+     parameters), regions faces; shells assembled, tolerances fitted. Two blocks come out
+     sound (tests `a_skew_turned_block_by_makers`, `a_block_turned_about_two_skew_axes_by_makers`):
+     turned 1.2 rad about one skew axis, 17 faces, 841.126801 mm³ for the sweep by faces'
+     841.126844 (5e-8 of it), 4.6 s; turned about two skew axes in turn (which both other
+     sweeps refuse), 27 faces, nothing in its check, 849.928 mm³ (the meshed sweep: 849.400),
+     8.2 s. What the second needed, all in `swept_body`:
+     - A side is cut where its corners are on two passes (`Env::one_sheet`: the one found
+       from the other's parameters), also within one region: an edge's sweep crosses itself
+       along a curve that ends where the sweep pinches (`Env::pinch`: the edge runs along
+       its own motion, a Whitney umbrella's point), so a chain may have one region on both
+       hands and end at a triangle of one cut side. Makers are kept by hand of the chain,
+       loops joined at the junction triangles' corners.
+     - A junction not on its three sheets has the sides about it halved further; one that
+       stays off (sheets that glance) is put at the point nearest all three.
+     - A chain is its sheets' tangent join or their crossing, whichever its sides lie nearer,
+       throughout; points past its end junction, lobes out of a vertex and back, and chains
+       between two dangling ends are dropped; junctions within a tenth of a side are one
+       vertex; a p-curve off its edge between two points gets a point more there.
+     Open: the tolerances it leaves (edges' median 4e-7 mm, but five of 3e-3 to 8e-3 and a
+     vertex of 6e-3: the glancing junction, vertices merged from near junctions, the
+     stretches next to a pinch, where the double curve closes like a square root; 48
+     stretches still off their edge by more than 2e-6 after three rounds); a contact's sheet
+     crossing itself has no pinch (its curve ends at the sheet's regression curve), and
+     such chains are dropped; a volume to compare with that is not a mesh's; then the boat.
 - **Known:** on the boat's meshed sweep (31322 vertices on a 3.2 mm grid) 239 of its 1454
   faces make the boundary. Vertices joined where the maker is the same and the instant within
   0.02 fall into about 2500 regions (115 of the start's faces, 116 of the end's, 1465 of

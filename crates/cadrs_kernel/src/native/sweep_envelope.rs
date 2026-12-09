@@ -1075,6 +1075,13 @@ impl Env<'_> {
     /// parameters a point no farther from midway between their points than twice their
     /// distance (the same face or edge passing again at another instant lies far from it).
     pub(crate) fn one_sheet(&self, a: &Maker, z: &Maker) -> bool {
+        // (The same answer whichever is given first: the earlier one is sought from.)
+        let at = |m: &Maker| match *m {
+            Maker::Start { uv, .. } | Maker::End { uv, .. } => [0.0, uv.x, uv.y],
+            Maker::Face { uv, t, .. } => [t, uv.x, uv.y],
+            Maker::Edge { s, t, .. } => [t, s, 0.0],
+        };
+        let (a, z) = if at(a) <= at(z) { (a, z) } else { (z, a) };
         let mid = match (*a, *z) {
             (Maker::Start { face: f, .. }, Maker::Start { face: g, .. })
             | (Maker::End { face: f, .. }, Maker::End { face: g, .. }) => return f == g,
@@ -1113,9 +1120,10 @@ impl Env<'_> {
         // Sought from the one's parameters, the sheet's point at the other's: on the same
         // pass it is found with the other's parameters (a contact's parameters are not a
         // box's, midway between two of them is no contact).
-        if let Some((f, w)) = self.foot(a, &pz)
-            && (w - pz).norm() <= tol::REL_POINT * self.size
-        {
+        if let Some((f, w)) = self.foot(a, &pz) {
+            if (w - pz).norm() > tol::REL_POINT * self.size {
+                return false;
+            }
             let apart = match (f, *z) {
                 (Maker::Face { uv, t, .. }, Maker::Face { uv: wv, t: tz, .. }) => {
                     ((uv - wv).norm() / self.size).max((t - tz).abs())
@@ -1813,8 +1821,9 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
                 .collect(),
         )
     };
-    // The two sheets' point nearest `mid`, each on the pass `ma`, `mz` is on.
-    let meet = |ma: &Maker, mz: &Maker, mid: &P3, dir: Option<V3>, reach: f64| {
+    // The two sheets' point nearest `mid`, each on the pass `ma`, `mz` is on: where they
+    // join tangent (`tangent`), or where they cross.
+    let meet = |tangent: bool, ma: &Maker, mz: &Maker, mid: &P3, dir: Option<V3>, reach: f64| {
         let near = |r: &(Maker, Maker, P3)| (r.2 - mid).norm() <= reach;
         let passes = |(fa, fz, x): (Maker, Maker, P3)| {
             Some((
@@ -1823,19 +1832,25 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
                 x,
             ))
         };
-        dir.and_then(|dir| env.border(ma, mz, mid, &dir))
-            .filter(near)
-            .and_then(passes)
-            .or_else(|| env.crossing(ma, mz, mid).filter(near).and_then(passes))
+        if tangent {
+            dir.and_then(|dir| env.border(ma, mz, mid, &dir))
+                .filter(near)
+                .and_then(passes)
+        } else {
+            env.crossing(ma, mz, mid).filter(near).and_then(passes)
+        }
     };
-    // Each chain's points: on both its sheets at each side, between its junctions' points.
-    let mut chain_points: Vec<Vec<At>> = chains
+    // Each chain's points: on both its sheets at each side, between its junctions' points,
+    // and whether its sheets join tangent along it.
+    let (mut chain_points, tangents): (Vec<Vec<At>>, Vec<bool>) = chains
         .par_iter()
         .map(|c| {
             let mut out: Vec<At> = Vec::with_capacity(c.sides.len() + 2);
             if let Some([j, _]) = c.ends {
                 out.push(at_end(j, c.sides[0]));
             }
+            type Found = (P3, Option<(Maker, Maker, P3)>, Option<(Maker, Maker, P3)>);
+            let mut both: Vec<Found> = Vec::with_capacity(c.sides.len());
             for &(a, z) in &c.sides {
                 let (Some(ma), Some(mz)) = (maker(a), maker(z)) else {
                     continue;
@@ -1843,9 +1858,37 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
                 let (pa, pz) = (net.pts[a as usize], net.pts[z as usize]);
                 let mid = nalgebra::center(&pa, &pz);
                 let dir = env.normal(&ma).cross(&(pz - pa)).try_normalize(tol::TINY);
-                // (A side with no such point is passed over: the curve runs through the
-                // others'.)
-                if let Some((fa, fz, x)) = meet(&ma, &mz, &mid, dir, 2.0 * (pz - pa).norm()) {
+                let reach = 2.0 * (pz - pa).norm();
+                both.push((
+                    mid,
+                    meet(true, &ma, &mz, &mid, dir, reach),
+                    meet(false, &ma, &mz, &mid, dir, reach),
+                ));
+            }
+            // Two sheets that join tangent along one curve may cross along another near it (a
+            // contact's sheet and its face at an end; an edge's sweep and the edge's face):
+            // the chain is the one its sides' middles lie nearer, taken at every side (a
+            // side with no such point is passed over).
+            let score = |pick: &dyn Fn(&Found) -> Option<&(Maker, Maker, P3)>| {
+                let (mut n, mut sum) = (0usize, 0.0);
+                for f in &both {
+                    if let Some(r) = pick(f) {
+                        n += 1;
+                        sum += (r.2 - f.0).norm();
+                    }
+                }
+                (n, if n > 0 { sum / n as f64 } else { f64::INFINITY })
+            };
+            let (by_border, by_crossing) = (score(&|f| f.1.as_ref()), score(&|f| f.2.as_ref()));
+            let tangent = if by_border.0 * 2 < by_crossing.0 {
+                false
+            } else if by_crossing.0 * 2 < by_border.0 {
+                true
+            } else {
+                by_border.1 <= by_crossing.1
+            };
+            for f in both {
+                if let Some((fa, fz, x)) = if tangent { f.1 } else { f.2 } {
                     out.push((x, vec![(0, fa), (1, fz)]));
                 }
             }
@@ -1910,7 +1953,7 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
                     };
                     let mid = nalgebra::center(&out[k].0, &next.0);
                     let dir = (next.0 - out[k].0).try_normalize(tol::TINY);
-                    if let Some((fa, fz, x)) = meet(&ma, &mz, &mid, dir, 0.5 * gap) {
+                    if let Some((fa, fz, x)) = meet(tangent, &ma, &mz, &mid, dir, 0.5 * gap) {
                         filled.push((x, vec![(0, fa), (1, fz)]));
                         added = true;
                     }
@@ -1938,9 +1981,9 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
                     kept.push(p);
                 }
             }
-            kept
+            (kept, tangent)
         })
-        .collect();
+        .unzip();
     let chord = |pts: &[At]| -> Vec<f64> {
         let mut params = vec![0.0];
         for w in pts.windows(2) {
@@ -2280,7 +2323,7 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
             let gap = (ps[k + 1].0 - ps[k].0).norm();
             let mid = nalgebra::center(&ps[k].0, &ps[k + 1].0);
             let dir = (ps[k + 1].0 - ps[k].0).try_normalize(tol::TINY);
-            if let Some((fa, fz, x)) = meet(&ma, &mz, &mid, dir, 0.5 * gap)
+            if let Some((fa, fz, x)) = meet(tangents[ci], &ma, &mz, &mid, dir, 0.5 * gap)
                 && (x - ps[k].0).norm() > 0.25 * gap
                 && (x - ps[k + 1].0).norm() > 0.25 * gap
             {
@@ -2599,7 +2642,40 @@ mod tests {
         );
     }
 
-    /// A block turned a radian about an upright axis beside it: its near side's contact is the
+    /// A block turned about two skew axes in turn, which the sweeps by faces and by leading
+    /// polygons refuse: the body made of its makers' regions is sound, and fills what the
+    /// meshed sweep does within the mesh's own error.
+    #[test]
+    #[ignore = "slow"]
+    fn a_block_turned_about_two_skew_axes_by_makers() {
+        let mut k = super::super::kernel::NativeKernel::default();
+        let id = k
+            .primitive(&crate::Primitive::Box {
+                min: P3::origin(),
+                max: P3::new(10.0, 6.0, 4.0),
+            })
+            .unwrap()
+            .bodies[0];
+        let b = k.get(id).unwrap().clone();
+        let steps = [
+            RigidStep::turn(
+                Axis::new(P3::new(3.0, -8.0, 1.0), V3::new(0.3, 0.2, 1.0)),
+                0.0,
+                1.2,
+            ),
+            RigidStep::turn(
+                Axis::new(P3::new(5.0, 3.0, 2.0), V3::new(1.0, 0.1, 0.0)),
+                0.0,
+                0.9,
+            ),
+        ];
+        let solid = swept_body(&b, &steps, 0.25).unwrap();
+        assert_eq!(solid.check(), Vec::<String>::new());
+        // (The meshed sweep's 849.40, from inside its surface.)
+        let volume = super::super::mass::body_volume(&solid);
+        assert!((849.4..850.4).contains(&volume), "{volume}");
+    }
+
     /// line over the axis, its far upright edge sweeps, and its ends' faces close it.
     #[test]
     fn a_turned_blocks_boundary_names_its_makers() {
