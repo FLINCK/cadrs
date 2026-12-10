@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::graphics::{Align, GText, Graphics, Weight};
 use crate::rich::{RefProp, ReferenceProperties};
+use crate::sheet_sketch::ItemId;
 use crate::standard::{Projection, Rect, Scale, SheetSize};
 use crate::template::DrawingUnits;
 use crate::title_layout::{BlockItem, BlockKind, BlockText, LineWeight, fitted_height};
@@ -557,7 +558,24 @@ pub fn draw_layout(
     let at = |p: [f64; 2]| [origin[0] + p[0], origin[1] + p[1]];
     for it in items {
         match &it.kind {
-            BlockKind::Line { a, b, weight } => g.line(at(*a), at(*b), weight.weight()),
+            BlockKind::Line {
+                a,
+                b,
+                construction: true,
+                ..
+            } => {
+                for d in crate::view::dashes(&[at(*a), at(*b)], &crate::annotation::CHAIN) {
+                    for w in d.windows(2) {
+                        g.line(w[0], w[1], Weight::Center);
+                    }
+                }
+            }
+            BlockKind::Line { a, b, weight, .. } => g.line(at(*a), at(*b), weight.weight()),
+            BlockKind::Circle {
+                center,
+                radius,
+                weight,
+            } => g.circle(at(*center), *radius, weight.weight()),
             BlockKind::Text(t) => {
                 let s = if raw {
                     t.text.clone()
@@ -768,8 +786,15 @@ pub fn builtin_layout(w: f64, h: f64, p: &TitleProps, units: DrawingUnits) -> Ve
     value(&mut out, c2, csh, 0.0, 1.0, 2.5, &field(TitleField::Scale));
     caption(&mut out, csh, 1.0, Caption::Sheet);
     value(&mut out, csh, 1.0, 0.0, 1.0, 2.5, &field(TitleField::Sheet));
+    // Fixed ids, so Edit sheet can select and drag an item before the block is the drawing's own.
+    for (k, it) in out.iter_mut().enumerate() {
+        it.id = ItemId::from_u128(BUILTIN_IDS + k as u128);
+    }
     out
 }
+
+/// The built-in block's first item id.
+const BUILTIN_IDS: u128 = 0x7469_746c_6500_0000_0000_0000_0000_0000;
 
 /// The projection symbol (ISO 5456-2 / ASME Y14.3): a truncated cone's side view (a
 /// trapezoid, large end left) and its end view (two concentric circles). Third angle puts the
@@ -1018,7 +1043,8 @@ mod tests {
             let known = property(n, &c).is_some() || TitleField::ALL.iter().any(|f| f.key() == n);
             assert!(known, "{n}");
         }
-        // A block of its own: a line and two texts from the frame's corner.
+        // A block of its own from the frame's corner: a line, a circle, a text, the symbol and
+        // a construction line, drawn dash-dot.
         let mut t = BlockText::new([-40.0, 10.0], 3.0, "{Customer}: {Drawing number}");
         t.align = Align::CenterLeft;
         p.layout = Some(vec![
@@ -1028,22 +1054,27 @@ mod tests {
                 at: [-50.0, 5.0],
                 size: 4.0,
             }),
+            BlockItem::circle([-20.0, 10.0], 3.0, LineWeight::Thin),
+            BlockItem::construction_line([-150.0, 0.0], [-150.0, 30.0]),
         ]);
         let inner = Rect::new(10.0, 10.0, 200.0, 140.0);
         let rect = placement(inner, SheetSize::IsoA4);
         let mut g = Graphics::default();
         draw(&mut g, rect, &ctx(&r, &p), DrawingUnits::Millimeter);
         assert_eq!(g.lines[0].a, [140.0, 10.0]);
+        let dashes: Vec<_> = g.lines.iter().filter(|l| l.a[0] == 50.0).collect();
+        assert!(dashes.len() > 3 && dashes.iter().all(|l| l.weight == Weight::Center));
         assert_eq!(g.texts.len(), 1);
         assert_eq!(g.texts[0].text, "ACME: --");
         assert_eq!(g.texts[0].pos, [160.0, 20.0]);
-        assert_eq!(g.circles.len(), 2);
+        assert_eq!(g.circles.len(), 3);
+        assert_eq!(g.circles[2].center, [180.0, 20.0]);
         let mut raw = Graphics::default();
         draw_with(&mut raw, rect, &ctx(&r, &p), DrawingUnits::Millimeter, true);
         assert_eq!(raw.texts[0].text, "{Customer}: {Drawing number}");
         // Its box is where views and tables keep clear of.
         let b = block_rect(&p, inner, SheetSize::IsoA4);
-        assert_eq!((b.min[0], b.max[1] > 20.0), (140.0, true));
+        assert_eq!((b.min[0], b.max[1] > 20.0), (50.0, true));
         assert_eq!(
             block_rect(&TitleProps::default(), inner, SheetSize::IsoA4),
             rect
@@ -1063,6 +1094,14 @@ mod tests {
             })
             .collect();
         assert!(texts.contains(&"{Drawing number}") && texts.contains(&"DWG. NO."));
+        // The same ids every time, so an item picked in one frame is found in the next.
+        let again = layout(
+            &TitleProps::default(),
+            inner,
+            SheetSize::IsoA4,
+            DrawingUnits::Millimeter,
+        );
+        assert!(start.iter().zip(&again).all(|(a, b)| a.id == b.id));
     }
 
     #[test]

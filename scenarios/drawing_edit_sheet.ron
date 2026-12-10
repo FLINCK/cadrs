@@ -1,7 +1,7 @@
 // Edit sheet: a drawing's own title block and properties. Sheet properties gives the drawing a
 // property of its own (Project); Edit sheet (the sheet's right-click menu) shows the block's texts
 // as written, draws a line, places a text that reads the property, moves it and deletes the
-// line; Reset puts the built-in block back. The ANSI A sheet's title block is x 110–269,
+// line, draws a circle and a construction line; Reset puts the built-in block back. The ANSI A sheet's title block is x 110–269,
 // y 10–54 (sheet mm).
 Scenario(
     start: Some("document"),
@@ -33,6 +33,14 @@ Scenario(
         WaitFor("sheet-edit-bar"),
         ExpectValue("title-block-shows {Drawing number}", 1),
         Screenshot("02-edit-sheet"),
+        // The built-in block's lines can be picked straight away: the left edge deleted, undone.
+        Click(world(110, 30)),
+        Key("Delete"),
+        ExpectValue("title-block-own", 1),
+        ExpectValue("title-block-lines", 18),
+        Key("Ctrl+Z"),
+        ExpectValue("title-block-own", 0),
+        ExpectValue("title-block-lines", 19),
         // A line: the block becomes the drawing's own.
         Click(ui("sheet-edit-line")),
         ClickWorld(90, 12),
@@ -60,6 +68,20 @@ Scenario(
         Key("Delete"),
         ExpectValue("title-block-lines", 19),
         Key("Ctrl+Z"),
+        ExpectValue("title-block-lines", 20),
+        // A circle: its centre, then a point on it.
+        Click(ui("sheet-edit-circle")),
+        ClickWorld(70, 30),
+        ClickWorld(75, 30),
+        Key("Escape"),
+        ExpectValue("title-block-circles", 1),
+        // A construction line: not one of the block's lines.
+        Click(ui("sheet-edit-construction")),
+        ClickWorld(20, 15),
+        ClickWorld(20, 50),
+        Key("Escape"),
+        Key("Escape"),
+        ExpectValue("title-block-construction-lines", 1),
         ExpectValue("title-block-lines", 20),
         Screenshot("04-own-block"),
         // Done: the values shown.

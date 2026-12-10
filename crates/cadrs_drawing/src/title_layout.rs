@@ -1,5 +1,6 @@
-//! A title block of the drawing's own: lines, texts and the projection symbol that
-//! "Edit sheet" places, drawn in place of the built-in block on every sheet.
+//! A title block of the drawing's own: lines, circles, texts and the projection symbol that
+//! "Edit sheet" places, drawn in place of the built-in block on every sheet. Construction lines
+//! are drawn as thin dash-dot lines.
 //!
 //! Points are millimetres from the frame's inner bottom-right corner, so the block stays in the
 //! corner when a sheet changes size. A text reads properties in braces like a title block cell
@@ -11,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::graphics::{Align, Weight};
 use crate::sheet_sketch::{ItemId, P2};
 
-/// One line, text or symbol of the block.
+/// One line, circle, text or symbol of the block.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BlockItem {
     pub id: ItemId,
@@ -23,6 +24,15 @@ pub enum BlockKind {
     Line {
         a: P2,
         b: P2,
+        #[serde(default)]
+        weight: LineWeight,
+        /// Drawn as a thin dash-dot line.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        construction: bool,
+    },
+    Circle {
+        center: P2,
+        radius: f64,
         #[serde(default)]
         weight: LineWeight,
     },
@@ -77,7 +87,40 @@ impl BlockItem {
     }
 
     pub fn line(a: P2, b: P2, weight: LineWeight) -> Self {
-        Self::new(BlockKind::Line { a, b, weight })
+        Self::new(BlockKind::Line {
+            a,
+            b,
+            weight,
+            construction: false,
+        })
+    }
+
+    pub fn construction_line(a: P2, b: P2) -> Self {
+        Self::new(BlockKind::Line {
+            a,
+            b,
+            weight: LineWeight::Thin,
+            construction: true,
+        })
+    }
+
+    pub fn circle(center: P2, radius: f64, weight: LineWeight) -> Self {
+        Self::new(BlockKind::Circle {
+            center,
+            radius,
+            weight,
+        })
+    }
+
+    /// A construction line.
+    pub fn is_construction(&self) -> bool {
+        matches!(
+            self.kind,
+            BlockKind::Line {
+                construction: true,
+                ..
+            }
+        )
     }
 
     pub fn text(t: BlockText) -> Self {
@@ -87,7 +130,11 @@ impl BlockItem {
     /// What the undo label calls it.
     pub fn noun(&self) -> &'static str {
         match self.kind {
+            BlockKind::Line {
+                construction: true, ..
+            } => "construction line",
             BlockKind::Line { .. } => "line",
+            BlockKind::Circle { .. } => "circle",
             BlockKind::Text(_) => "text",
             BlockKind::Projection { .. } => "projection symbol",
         }
@@ -156,6 +203,10 @@ pub fn item_bounds(item: &BlockItem) -> (P2, P2) {
             [a[0].min(b[0]), a[1].min(b[1])],
             [a[0].max(b[0]), a[1].max(b[1])],
         ),
+        BlockKind::Circle { center, radius, .. } => (
+            [center[0] - radius, center[1] - radius],
+            [center[0] + radius, center[1] + radius],
+        ),
         BlockKind::Text(t) => text_box(t.at, t.height, &t.text, t.bold, t.align),
         BlockKind::Projection { at, size } => symbol_box(*at, *size),
     }
@@ -171,10 +222,16 @@ pub fn layout_bounds(items: &[BlockItem]) -> Option<(P2, P2)> {
     })
 }
 
-/// The polyline an item is highlighted and picked by: a line itself, else its box.
+/// The polyline an item is highlighted by: a line or circle itself, else its box.
 pub fn item_outline(item: &BlockItem) -> Vec<P2> {
     match &item.kind {
         BlockKind::Line { a, b, .. } => vec![*a, *b],
+        BlockKind::Circle { center, radius, .. } => (0..=64)
+            .map(|k| {
+                let t = k as f64 / 64.0 * std::f64::consts::TAU;
+                [center[0] + radius * t.cos(), center[1] + radius * t.sin()]
+            })
+            .collect(),
         _ => {
             let (lo, hi) = item_bounds(item);
             vec![lo, [hi[0], lo[1]], hi, [lo[0], hi[1]], lo]
@@ -197,6 +254,9 @@ fn seg_distance(p: P2, a: P2, b: P2) -> f64 {
 pub fn item_distance(item: &BlockItem, p: P2) -> f64 {
     match &item.kind {
         BlockKind::Line { a, b, .. } => seg_distance(p, *a, *b),
+        BlockKind::Circle { center, radius, .. } => {
+            ((p[0] - center[0]).hypot(p[1] - center[1]) - radius).abs()
+        }
         _ => {
             let (lo, hi) = item_bounds(item);
             let dx = (lo[0] - p[0]).max(p[0] - hi[0]).max(0.0);
@@ -206,10 +266,14 @@ pub fn item_distance(item: &BlockItem, p: P2) -> f64 {
     }
 }
 
-/// A line's ends (0, 1); a text or symbol has none.
+/// A line's ends (0, 1), a circle's centre (0) and the point on its right that sets its
+/// radius (1); a text or symbol has none.
 pub fn item_grips(item: &BlockItem) -> Vec<(P2, usize)> {
     match &item.kind {
         BlockKind::Line { a, b, .. } => vec![(*a, 0), (*b, 1)],
+        BlockKind::Circle { center, radius, .. } => {
+            vec![(*center, 0), ([center[0] + radius, center[1]], 1)]
+        }
         _ => Vec::new(),
     }
 }
@@ -223,6 +287,7 @@ pub fn moved(item: &BlockItem, d: P2) -> BlockItem {
             m(a);
             m(b);
         }
+        BlockKind::Circle { center, .. } => m(center),
         BlockKind::Text(t) => m(&mut t.at),
         BlockKind::Projection { at, .. } => m(at),
     }
@@ -232,21 +297,39 @@ pub fn moved(item: &BlockItem, d: P2) -> BlockItem {
 /// The item after its grip `grip` was dragged to `to`.
 pub fn drag_grip(item: &BlockItem, grip: usize, to: P2) -> BlockItem {
     let mut out = item.clone();
-    if let BlockKind::Line { a, b, .. } = &mut out.kind {
-        if grip == 0 {
-            *a = to;
-        } else {
-            *b = to;
+    match &mut out.kind {
+        BlockKind::Line { a, b, .. } => {
+            if grip == 0 {
+                *a = to;
+            } else {
+                *b = to;
+            }
         }
+        BlockKind::Circle { center, radius, .. } => {
+            if grip == 0 {
+                *center = to;
+            } else {
+                *radius = (to[0] - center[0]).hypot(to[1] - center[1]);
+            }
+        }
+        _ => {}
     }
     out
 }
 
-/// Every point a line end snaps to: the lines' ends.
+/// Every point a line end or circle snaps to: the lines' ends, the circles' centres and
+/// quadrant points.
 pub fn snap_points(items: &[BlockItem]) -> Vec<P2> {
     items
         .iter()
-        .flat_map(|i| item_grips(i).into_iter().map(|(p, _)| p))
+        .flat_map(|i| match &i.kind {
+            BlockKind::Circle { center, radius, .. } => {
+                let [x, y] = *center;
+                let r = *radius;
+                vec![[x, y], [x + r, y], [x, y + r], [x - r, y], [x, y - r]]
+            }
+            _ => item_grips(i).into_iter().map(|(p, _)| p).collect(),
+        })
         .collect()
 }
 
@@ -273,7 +356,16 @@ mod tests {
         let (lo, hi) = layout_bounds(&[line.clone(), text.clone()]).unwrap();
         assert_eq!(lo[0], -100.0);
         assert!(hi[0] > -50.0 && hi[1] == 40.0);
-        let items = vec![line, text];
+        let circle = BlockItem::circle([-80.0, 20.0], 5.0, LineWeight::Thin);
+        assert!((item_distance(&circle, [-80.0, 26.0]) - 1.0).abs() < 1e-9);
+        let big = drag_grip(&circle, 1, [-80.0, 28.0]);
+        assert!(matches!(big.kind, BlockKind::Circle { radius, .. } if radius == 8.0));
+        assert!(snap_points(std::slice::from_ref(&circle)).contains(&[-80.0, 15.0]));
+        let guide = BlockItem::construction_line([-200.0, 0.0], [-200.0, 90.0]);
+        assert!(guide.is_construction() && !line.is_construction());
+        let (lo, _) = layout_bounds(&[line.clone(), guide.clone()]).unwrap();
+        assert_eq!(lo[0], -200.0);
+        let items = vec![line, text, circle, guide];
         let s = ron::to_string(&items).unwrap();
         let back: Vec<BlockItem> = ron::from_str(&s).unwrap();
         assert_eq!(back, items);

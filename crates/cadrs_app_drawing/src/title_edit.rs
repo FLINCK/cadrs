@@ -2,16 +2,20 @@
 //! drawing's own and editable, so a drawing (and a template saved from it) can have a block of
 //! its own (`cadrs_drawing::title_layout`).
 //!
-//! - A bar at the top of the sheet has the tools: **Select**, **Line**, **Text**, **Reset**
-//!   (the built-in block again) and **Done** (or Esc).
+//! - A bar at the top of the sheet has the tools: **Select**, **Line**, **Circle**,
+//!   **Construction line**, **Text**, **Reset** (the built-in block again) and **Done** (or Esc).
 //! - While it is open the block's texts show as written, properties in braces, and nothing
 //!   else on the sheet takes the pointer.
 //! - **Line**: click the start, then each end; the lines chain until Esc or a double-click.
-//!   Ends snap to the block's line ends, and horizontal or vertical within 3°.
+//!   Ends snap to the block's line ends and circles' centres and quadrants, and horizontal or
+//!   vertical within 3°.
+//! - **Circle**: click the centre, then a point on the circle; snaps like a line's ends.
+//! - **Construction line**: drawn like a line; it shows, prints and exports as a thin dash-dot line.
 //! - **Text**: a click places a text and opens its dialog: its text, **Insert property**, height,
 //!   bold and alignment. A double-click on a text opens it again.
 //! - **Select**: a click selects an item (Ctrl adds), dragging moves the selection, a selected
-//!   line's ends drag on their own; Delete removes the selection.
+//!   line's ends (a circle's centre and radius point) drag on their own; Delete removes the
+//!   selection.
 //!
 //! The first change turns the built-in block into the drawing's own. Every change is one
 //! undoable drawing edit, refused while the drawing properties are locked.
@@ -72,6 +76,8 @@ pub enum EditTool {
     #[default]
     Select,
     Line,
+    Circle,
+    Construction,
     Text,
 }
 
@@ -92,7 +98,7 @@ pub struct SheetEdit {
     pub selected: Vec<ItemId>,
     pub hovered: Option<ItemId>,
     drag: Option<EditDrag>,
-    /// Line tool: where the next line starts (layout coordinates).
+    /// Line tools: where the next line starts; circle tool: its centre (layout coordinates).
     chain: Option<P2>,
     /// The pointer in layout coordinates, as the line tool would place it.
     pointer: Option<P2>,
@@ -334,21 +340,50 @@ fn edit_pointer(
                 });
                 e.last_click = Some((now, q));
                 match e.tool {
-                    EditTool::Line => {
+                    EditTool::Line | EditTool::Construction => {
                         let b = line_point(&items, e.chain, q, px);
+                        let construction = e.tool == EditTool::Construction;
                         match e.chain {
                             Some(a) if (a[0] - b[0]).hypot(a[1] - b[1]) > 1e-6 => {
                                 let mut next = items.clone();
-                                next.push(BlockItem::line(a, b, LineWeight::Thin));
+                                let (item, label) = if construction {
+                                    (
+                                        BlockItem::construction_line(a, b),
+                                        "Draw title block construction line",
+                                    )
+                                } else {
+                                    (
+                                        BlockItem::line(a, b, LineWeight::Thin),
+                                        "Draw title block line",
+                                    )
+                                };
+                                next.push(item);
                                 e.chain = Some(b);
                                 commands.queue(move |w: &mut World| {
-                                    if !commit(w, next, "Draw title block line") {
+                                    if !commit(w, next, label) {
                                         w.resource_mut::<SheetEdit>().chain = None;
                                     }
                                 });
                             }
                             Some(_) if double => e.chain = None,
                             Some(_) => {}
+                            None => e.chain = Some(b),
+                        }
+                    }
+                    EditTool::Circle => {
+                        let b = line_point(&items, e.chain, q, px);
+                        match e.chain {
+                            Some(c) => {
+                                let radius = (b[0] - c[0]).hypot(b[1] - c[1]);
+                                if radius > 1e-6 {
+                                    let mut next = items.clone();
+                                    next.push(BlockItem::circle(c, radius, LineWeight::Thin));
+                                    e.chain = None;
+                                    commands.queue(move |w: &mut World| {
+                                        commit(w, next, "Draw title block circle");
+                                    });
+                                }
+                            }
                             None => e.chain = Some(b),
                         }
                     }
@@ -427,7 +462,7 @@ fn edit_pointer(
                 {
                     let next = dragged(&items, &e.selected, &d);
                     let label = match d.grip {
-                        Some(_) => "Drag title block line end",
+                        Some(_) => "Drag title block grip",
                         None => "Move title block items",
                     };
                     if next != items {
@@ -443,7 +478,9 @@ fn edit_pointer(
     }
     let pointer = dui.pointer.filter(|_| over).map(|p| sub(f2(p), origin));
     let shown = match (e.tool, pointer) {
-        (EditTool::Line, Some(q)) => Some(line_point(&items, e.chain, q, px)),
+        (EditTool::Line | EditTool::Circle | EditTool::Construction, Some(q)) => {
+            Some(line_point(&items, e.chain, q, px))
+        }
         (_, q) => q,
     };
     if e.pointer != shown {
@@ -528,7 +565,7 @@ fn sync_bar(
     };
     let t = &*theme;
     let area = sheet_area(&rect, &dui);
-    let at = Vec2::new(area.center().x - 230.0, area.min.y + 10.0);
+    let at = Vec2::new(area.center().x - 330.0, area.min.y + 10.0);
     commands
         .spawn((card_bundle(t, "sheet-edit-bar", at), EditBar))
         .with_children(|c| {
@@ -559,6 +596,18 @@ fn sync_bar(
                         "drawing-edit-sheet-select",
                     ),
                     (EditTool::Line, "line", "line", "drawing-edit-sheet-line"),
+                    (
+                        EditTool::Circle,
+                        "circle",
+                        "center-circle",
+                        "drawing-edit-sheet-circle",
+                    ),
+                    (
+                        EditTool::Construction,
+                        "construction",
+                        "construction-line",
+                        "drawing-edit-sheet-construction",
+                    ),
                     (EditTool::Text, "text", "text", "drawing-edit-sheet-text"),
                 ];
                 for (k, name, icon, key) in tools {
@@ -653,18 +702,43 @@ fn draw_overlay(
             }
         } else if e.hovered == Some(it.id) {
             outline(&mut g, it, blue());
-        } else if !matches!(it.kind, BlockKind::Line { .. }) {
+        } else if !matches!(it.kind, BlockKind::Line { .. } | BlockKind::Circle { .. }) {
             // Texts and symbols show their boxes, to be found and picked.
             outline(&mut g, it, Color::srgba(0.12, 0.48, 0.88, 0.25));
         }
     }
     if let Some(q) = e.pointer
-        && e.tool == EditTool::Line
+        && e.tool != EditTool::Select
+        && e.tool != EditTool::Text
     {
         if let Some(a) = e.chain {
-            g.line_2d(at(a), at(q), orange());
+            match e.tool {
+                EditTool::Circle => {
+                    let r = (q[0] - a[0]).hypot(q[1] - a[1]) as f32;
+                    g.circle_2d(Isometry2d::from_translation(at(a)), r, orange());
+                    dashed(&mut g, at(a), at(q), px, orange());
+                }
+                EditTool::Construction => dashed(&mut g, at(a), at(q), px, orange()),
+                _ => {
+                    g.line_2d(at(a), at(q), orange());
+                }
+            }
         }
         g.circle_2d(Isometry2d::from_translation(at(q)), 2.5 * px, orange());
+    }
+}
+
+/// A dashed line from `a` to `b`: 6 px dashes, 4 px gaps (`px` is a pixel in sheet mm).
+fn dashed(g: &mut Gizmos<SheetThin>, a: Vec2, b: Vec2, px: f32, c: Color) {
+    let len = a.distance(b);
+    if len <= 0.0 {
+        return;
+    }
+    let dir = (b - a) / len;
+    let mut t = 0.0;
+    while t < len {
+        g.line_2d(a + dir * t, a + dir * (t + 6.0 * px).min(len), c);
+        t += 10.0 * px;
     }
 }
 

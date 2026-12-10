@@ -121,7 +121,25 @@ fn title_block_layout(
     let count = |f: fn(&BlockKind) -> bool| items.iter().filter(|i| f(&i.kind)).count() as f64;
     Some(match field {
         "own" => Ok(f64::from(d.title.layout.is_some())),
-        "lines" => Ok(count(|k| matches!(k, BlockKind::Line { .. }))),
+        "lines" => Ok(count(|k| {
+            matches!(
+                k,
+                BlockKind::Line {
+                    construction: false,
+                    ..
+                }
+            )
+        })),
+        "construction-lines" => Ok(count(|k| {
+            matches!(
+                k,
+                BlockKind::Line {
+                    construction: true,
+                    ..
+                }
+            )
+        })),
+        "circles" => Ok(count(|k| matches!(k, BlockKind::Circle { .. }))),
         "texts" => Ok(count(|k| matches!(k, BlockKind::Text(_)))),
         "text-y" => items
             .iter()

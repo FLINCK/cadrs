@@ -4547,6 +4547,9 @@ drawing-edit-sheet-locked = The drawing properties are locked: unlock them to ed
 drawing-edit-sheet-new-text = Text
 drawing-edit-sheet-select = Select
 drawing-edit-sheet-line = Line
+drawing-edit-sheet-circle = Circle
+# A dashed helper line that is shown only while editing the sheet, never printed.
+drawing-edit-sheet-construction = Construction line
 drawing-edit-sheet-text = Text
 # Puts the built-in title block back.
 drawing-edit-sheet-reset = Reset
