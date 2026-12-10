@@ -702,8 +702,13 @@ fn frame_of(
 ) -> Option<(ConnectorFrame, Option<f64>)> {
     match point {
         ImplicitPoint::FaceCentroid(f) => {
-            let z = face_normal(s, f)?;
-            Some((ConnectorFrame::new(area_centroid(s, f)?, z, x_for(z)), None))
+            let c = area_centroid(s, f)?;
+            // A face that isn't flat: on it where it is nearest its centroid.
+            let (at, z) = match face_normal(s, f) {
+                Some(z) => (c, z),
+                None => s.face_near(s.faces.iter().position(|x| x.name == *f)?, c)?,
+            };
+            Some((ConnectorFrame::new(at, z, x_for(z)), None))
         }
         ImplicitPoint::AxisMiddle(f) => {
             let circles: Vec<&SolidEdge> = s
@@ -1044,6 +1049,8 @@ pub fn implicit_points(s: &Solid, entity: &EntityRef) -> Vec<ImplicitConnector> 
                 points.push(ImplicitPoint::SphereCenter(*f));
             } else if edges.iter().any(|e| e.circle.is_some()) {
                 points.push(ImplicitPoint::AxisMiddle(*f));
+            } else {
+                points.push(ImplicitPoint::FaceCentroid(*f));
             }
             for e in &edges {
                 if e.circle.is_some() {

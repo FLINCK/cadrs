@@ -511,7 +511,9 @@ pub fn origin_frame(
                 let at = add(o, scale(d, dot(sub(center, o), d)));
                 return Ok(frame_with_z(at, d));
             }
-            Err("A mate connector needs a flat face or a face of revolution".into())
+            // Any other face: on it where it is nearest its centroid, Z out of it.
+            let (at, n) = part.solid.face_near(i, center).ok_or_else(lost)?;
+            Ok(frame_with_z(at, n))
         }
         ConnectorOrigin::Edge(e) => {
             let (part, i) = find_edge(parts, e).ok_or_else(lost)?;

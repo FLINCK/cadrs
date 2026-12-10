@@ -2071,6 +2071,18 @@ fn scenario_course_asm_bom_template() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_mate_connector_preselect() {
+    run_scenario("mate_connector_preselect");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_mate_connector_preselect_assembly() {
+    run_scenario("mate_connector_preselect_assembly");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_asm_connector_tool_origin() {
     run_scenario("course_asm_connector_tool_origin");
 }
