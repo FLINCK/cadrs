@@ -247,6 +247,47 @@ fn a_curve_drawn_near_a_face_cuts_it_along_its_feet() {
 }
 
 #[test]
+fn a_closed_curve_inside_a_face_cuts_its_inside_out() {
+    // A circle of radius 2 (four rational quarter arcs) in the middle of the square.
+    let mut k = NativeKernel::new();
+    let sq = square(&mut k);
+    let w = std::f64::consts::FRAC_1_SQRT_2;
+    let at = |x: f64, y: f64| Point3::new(5.0 + 2.0 * x, 5.0 + 2.0 * y, 0.0);
+    let ring = [
+        (1.0, 0.0),
+        (1.0, 1.0),
+        (0.0, 1.0),
+        (-1.0, 1.0),
+        (-1.0, 0.0),
+        (-1.0, -1.0),
+        (0.0, -1.0),
+        (1.0, -1.0),
+        (1.0, 0.0),
+    ];
+    let arcs: Vec<PathCurve> = (0..4)
+        .map(|i| PathCurve::Bezier3 {
+            poles: (0..3)
+                .map(|j| at(ring[2 * i + j].0, ring[2 * i + j].1))
+                .collect(),
+            weights: vec![1.0, w, 1.0],
+        })
+        .collect();
+    let r = k
+        .split_faces(sq, &[FaceId(0)], &SplitTool::Curves(arcs))
+        .unwrap();
+    let b = r.bodies[0];
+    valid(&k, b);
+    let mut areas: Vec<f64> = k.faces(b).unwrap().iter().map(|f| f.area).collect();
+    areas.sort_by(f64::total_cmp);
+    let disc = 4.0 * std::f64::consts::PI;
+    assert_eq!(areas.len(), 2, "{areas:?}");
+    assert!(
+        (areas[0] - disc).abs() < 1e-4 && (areas[1] - (100.0 - disc)).abs() < 1e-4,
+        "{areas:?}"
+    );
+}
+
+#[test]
 fn lines_joined_end_to_end_cut_a_face_as_one() {
     // x = 4 drawn as two lines that meet in the middle of the square.
     let mut k = NativeKernel::new();
@@ -408,4 +449,25 @@ fn a_grid_of_curves_is_one_surface_through_them_all() {
         "{}",
         area(&k, body)
     );
+}
+
+/// brep-bench's benchy, its wheelhouse of 48 B-spline faces and 2 fills sewn at 1e-6: an eave's
+/// side lies 1.397e-6 from the edge it shares between the points sewing compares, a gap the
+/// edge's tolerance takes.
+#[test]
+fn faces_sewn_keep_the_gaps_between_the_points_compared() {
+    let path = format!(
+        "{}/tests/data/benchy_wheelhouse_sewn.body",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let mut body = cadrs_kernel::native::bodyio::read(&std::fs::read(path).unwrap()).unwrap();
+    // (As its faces came to be sewn: no gap recorded yet.)
+    body.edges.iter_mut().for_each(|e| e.tol = 0.0);
+    body.verts.iter_mut().for_each(|v| v.tol = 0.0);
+    let mut k = NativeKernel::new();
+    let b = k.insert(body);
+    let sewn = k.sew_solid(&[b], 1e-6).unwrap().bodies[0];
+    valid(&k, sewn);
+    let v = k.mass_properties(sewn).unwrap().volume;
+    assert!((v - 9798.285250132774).abs() < 1e-6 * v, "volume {v}");
 }

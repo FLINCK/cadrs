@@ -775,7 +775,7 @@ fn value_for(world: &World, id: DimensionId, text: &str) -> Result<f64, String> 
 }
 
 /// The variables the sketch being edited can use: the Variable Studios' and those above it.
-fn sketch_variables(world: &World) -> Vec<(String, units::VarValue)> {
+pub(crate) fn sketch_variables(world: &World) -> Vec<(String, units::VarValue)> {
     world
         .get_resource::<SketchSession>()
         .map(|s| crate::variables_ui::defined_before(world, s.element, s.feature))

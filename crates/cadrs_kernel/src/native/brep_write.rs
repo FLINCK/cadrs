@@ -340,6 +340,8 @@ fn surface(s: &Surface) -> (String, UvMap) {
                 },
             )
         }
+        // (OCCT has no rolling ball's surface: its B-spline, on the same parameters.)
+        Surface::RollingBall(_) => surface(&s.as_spline(None)),
         Surface::Nurbs(n) => {
             let rational = n
                 .cps
@@ -411,7 +413,7 @@ impl Writer {
         }
         let mut surf_of = Vec::with_capacity(b.faces.len());
         for f in &b.faces {
-            let (rec, map) = surface(&f.surf);
+            let (rec, map) = surface(&super::step::exported(b, f, true));
             self.surfaces.push(rec);
             surf_of.push((self.surfaces.len(), map));
         }

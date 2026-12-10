@@ -1643,6 +1643,29 @@ pub trait Kernel {
     /// The number of solids in a body (0 for a surface body).
     fn solid_count(&self, body: BodyId) -> Result<usize>;
 
+    /// How exact the body is: the largest tolerance of its vertices and edges (mm), the
+    /// distance its curves, their p-curves and its faces may stray from one another.
+    /// [`native::tol::CONFUSION`] for exact geometry; a body read from a file with gaps, healed, or
+    /// built by an operation that had to fit or merge more loosely says so here, and its
+    /// measures are only known to about its area times this.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use cadrs_kernel::{DefaultKernel, Extent, Kernel, native::tol};
+    /// # use cadrs_kernel::{Curve2, Loop, Plane, Profile, Region};
+    /// # fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Profile {
+    /// #     let c = [nalgebra::Point2::new(x0, y0), nalgebra::Point2::new(x1, y0), nalgebra::Point2::new(x1, y1), nalgebra::Point2::new(x0, y1)];
+    /// #     let curves = (0..4).map(|i| Curve2::Line { a: c[i], b: c[(i + 1) % 4], source: None }).collect();
+    /// #     Profile::new(Plane::top(), vec![Region { outer: Loop { curves }, holes: vec![], source: None }])
+    /// # }
+    /// let mut k = DefaultKernel::new();
+    /// let block = k.extrude(&rect(0.0, 0.0, 20.0, 10.0), Extent::Blind(5.0))?.bodies[0];
+    /// assert_eq!(k.max_tolerance(block)?, tol::CONFUSION);
+    /// # Ok::<(), cadrs_kernel::KernelError>(())
+    /// ```
+    fn max_tolerance(&self, body: BodyId) -> Result<f64>;
+
     /// Whether two solid bodies touch or overlap: their union joins some solid of one to some
     /// solid of the other (it has fewer solids than they had between them; for two single
     /// solids, it is one). Only asks the question (the automatic merge scope of a new body), so

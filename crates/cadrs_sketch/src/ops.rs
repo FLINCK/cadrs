@@ -143,12 +143,22 @@ pub enum SketchOp {
         curves: Vec<CurveId>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         points: Vec<PointId>,
+        /// The formulas its numbers were typed as (#643).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        expressions: Vec<(crate::pattern::PatternField, String)>,
     },
     /// Changes a sketch pattern's count, spacing, direction or angle: its copies are made
     /// again from the seed ([`crate::pattern::edit`]).
     EditPattern {
         id: crate::PatternId,
         kind: crate::pattern::PatternKind,
+    },
+    /// Keeps (or with `None` drops) the formula one of a pattern's numbers was typed as
+    /// (#643), as [`SketchOp::SetDimensionExpr`] does a dimension's.
+    SetPatternExpr {
+        id: crate::PatternId,
+        field: crate::pattern::PatternField,
+        expr: Option<String>,
     },
     /// Deletes a sketch pattern and its copies, keeping the seed ([`crate::pattern::delete`]).
     DeletePattern { id: crate::PatternId },
@@ -347,7 +357,7 @@ impl SketchOp {
                 ..
             } => "Linear pattern".into(),
             SketchOp::AddPattern { .. } => "Circular pattern".into(),
-            SketchOp::EditPattern { .. } => "Edit pattern".into(),
+            SketchOp::EditPattern { .. } | SketchOp::SetPatternExpr { .. } => "Edit pattern".into(),
             SketchOp::DeletePattern { .. } => "Delete pattern".into(),
             SketchOp::Offset { .. } => "Offset".into(),
             SketchOp::Scale { .. } => "Scale sketch".into(),
@@ -1018,8 +1028,15 @@ impl SketchOp {
                 kind,
                 curves,
                 points,
-            } => crate::pattern::add(s, *kind, curves, points).map(|_| ()),
+                expressions,
+            } => crate::pattern::add(s, *kind, curves, points).map(|id| {
+                let kept = expressions.iter().filter(|(f, _)| kind.value(*f).is_some());
+                s.patterns[id].expressions = kept.cloned().collect();
+            }),
             SketchOp::EditPattern { id, kind } => crate::pattern::edit(s, *id, *kind),
+            SketchOp::SetPatternExpr { id, field, expr } => {
+                crate::pattern::set_expression(s, *id, *field, expr.as_deref())
+            }
             SketchOp::DeletePattern { id } => crate::pattern::delete(s, *id),
             SketchOp::Offset {
                 chain,

@@ -188,20 +188,46 @@ pub fn open_new(world: &mut World) {
         return;
     };
     let name = next_name(asm);
+    let connector = preselected(world);
     close_others(world);
-    world.insert_resource(ConnectorSession {
+    let session = ConnectorSession {
         element,
         target: Target::New(LocalConnectorId::new()),
         name,
-        origin_type: OriginType::OnEntity,
-        connector: None,
+        origin_type: if connector.is_some_and(|c| c.edit.between.is_some()) {
+            OriginType::BetweenEntities
+        } else {
+            OriginType::OnEntity
+        },
+        connector,
         realign: false,
         move_on: false,
         owner_on: true,
         field: AppliedField::ConnectorOrigin,
         sticky: None,
-    });
+    };
+    world.insert_resource(session.clone());
     world.resource_mut::<crate::viewport::Selection>().0.clear();
+    if connector.is_some() {
+        preview(world, &session);
+    }
+}
+
+/// The connector the selection asks for (#587): at the first selected entity's own point (a
+/// face's middle, an edge's midpoint or centre), between it and a second entity of the same
+/// instance.
+fn preselected(world: &mut World) -> Option<MateConnector> {
+    let picked = world.resource::<crate::viewport::Selection>().0.clone();
+    let mut entities = picked.iter().filter_map(entity_of);
+    let (instance, entity) = entities.next()?;
+    let between = entities.find(|(i, e)| *i == instance && *e != entity);
+    world.resource_scope(|world, mut parts: Mut<super::AssemblyParts>| {
+        let doc = world.get_resource::<ActiveDocument>()?;
+        let pts = connectors::entity_points(doc, &mut parts, instance, entity)?;
+        let mut c = MateConnector::implicit(instance, pts.points.first()?);
+        c.edit.between = between.map(|(_, e)| e);
+        Some(c)
+    })
 }
 
 /// **Add mate connector to instance origin…** (P3B.9, X15): the Mate connector dialog with a new

@@ -115,6 +115,46 @@ fn an_outline_is_drawn_from_where_it_is() {
     }
 }
 
+/// A slide along a cubic ([`RigidStep::Glide`]): its point, its parts, and a ball carried along
+/// it, which fills the pipe of its radius about the curve with a ball at each end (π r² L +
+/// 4π r³/3) within the meshed sweep's hundredth.
+#[test]
+fn a_glide_follows_its_cubic() {
+    let poles = [
+        Vector3::zeros(),
+        Vector3::new(8.0, 0.0, 0.0),
+        Vector3::new(12.0, 8.0, 6.0),
+        Vector3::new(20.0, 8.0, 6.0),
+    ];
+    let [p, d1, d2] = RigidStep::glide_at(&poles, 0.0);
+    assert_eq!(
+        (p, d1, d2),
+        (poles[0], poles[1] * 3.0, Vector3::new(-24.0, 48.0, 36.0))
+    );
+    assert_eq!(RigidStep::glide_at(&poles, 1.0)[0], poles[3]);
+    let part = RigidStep::glide_part(&poles, 0.25, 0.75);
+    for i in 0..=8 {
+        let t = i as f64 / 8.0;
+        let whole = RigidStep::glide_at(&poles, 0.25 + 0.5 * t)[0];
+        assert!((RigidStep::glide_at(&part, t)[0] - whole).norm() < 1e-12);
+    }
+    let mut k = DefaultKernel::new();
+    let ball = k
+        .primitive(&Primitive::ball(Point3::origin(), 1.0))
+        .unwrap()
+        .first()
+        .unwrap();
+    let motion = SolidMotion::rigid(vec![RigidStep::glide(poles)]);
+    let swept = k.sweep_solid(ball, &motion).unwrap().first().unwrap();
+    let n = 100_000;
+    let length: f64 = (0..n)
+        .map(|i| RigidStep::glide_at(&poles, (i as f64 + 0.5) / n as f64)[1].norm() / n as f64)
+        .sum();
+    let want = PI * length + 4.0 * PI / 3.0;
+    let got = volume(&k, swept);
+    assert!((got - want).abs() < 1e-2 * want, "{got} against {want}");
+}
+
 #[test]
 fn motions_are_their_steps() {
     let axis = Axis::new(p3(1.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 2.0));

@@ -157,6 +157,11 @@ impl Motion<'_> {
                     v += (to - from) + a.cross(&w);
                     d += a;
                 }
+                RigidStep::Glide { poles } => {
+                    let [a, a1, _] = RigidStep::glide_at(&poles, t);
+                    v += a1 + a.cross(&w);
+                    d += a;
+                }
             }
         }
         let rt = r.inverse();

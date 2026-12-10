@@ -1,9 +1,13 @@
-//! Property tests: no input panics a reader or a B-spline constructor. Each reader gets valid
-//! files with random edits (numbers swapped for extreme ones, bytes flipped, deleted, inserted,
-//! the file cut short) and must return a body or an error, never panic. The B-spline
+//! Property tests: no input panics or hangs a reader or a B-spline constructor. Each reader gets
+//! valid files with random edits (numbers swapped for extreme ones, bytes flipped, deleted,
+//! inserted, the file cut short) and must return a body or an error, never panic. The B-spline
 //! constructors get random degrees, knots, weights and points; what they accept must evaluate.
 //!
+//! A case that runs past `CASE_TIMEOUT_MS` fails and names its input: each test's cases run in a
+//! child process, stopped when one overruns.
+//!
 //! `PROPTEST_CASES=<n>` runs more cases (the default keeps the suite to a few seconds);
+//! `PROPTEST_TIMEOUT=<ms>` sets another limit for a case;
 //! `FUZZ_TRACE=1` prints each case before it runs.
 
 use cadrs_kernel::exchange::ExchangeFormat;
@@ -111,13 +115,26 @@ fn edits() -> impl Strategy<Value = Vec<Edit>> {
     proptest::collection::vec(edit(), 1..6)
 }
 
+/// How long a case may run: they take milliseconds, but a body read as sound with one pole of a
+/// p-curve sent 10¹⁰ round its surface takes its volume 7 CPU-minutes (13 s on 32 idle cores).
+const CASE_TIMEOUT_MS: u32 = 300_000;
+
 fn config(cases: u32) -> ProptestConfig {
+    let default = ProptestConfig::default();
     ProptestConfig {
         cases: std::env::var("PROPTEST_CASES")
             .ok()
             .and_then(|s| s.parse().ok())
             .unwrap_or(cases),
-        ..ProptestConfig::default()
+        // (`PROPTEST_TIMEOUT`, where it is set, is the default's.)
+        timeout: if default.timeout != 0 {
+            default.timeout
+        } else {
+            CASE_TIMEOUT_MS
+        },
+        // Each step of shrinking a case that overruns costs the whole timeout.
+        max_shrink_time: CASE_TIMEOUT_MS,
+        ..default
     }
 }
 
@@ -178,6 +195,24 @@ fn body_file() -> Vec<u8> {
     cadrs_kernel::native::exchange::write_body(&k, parts[0].0).unwrap()
 }
 
+/// A body file with a rolling ball's surface in it: a rod cut aslant, the cut's rim rounded.
+/// Bytes either side of a rolling ball's radius in a body file that hold its record.
+const RECORD: usize = 160;
+
+fn rounded_body_file() -> Vec<u8> {
+    let mut k = NativeKernel::new();
+    let (body, edges) =
+        crate::rolling_rounds::shape(&mut k, crate::rolling_rounds::Shape::Rod, 0.4, 0.7);
+    let round = k.fillet(body, &edges, 0.8125).unwrap().first().unwrap();
+    let file = cadrs_kernel::native::exchange::write_body(&k, round).unwrap();
+    let read = bodyio::read(&file).unwrap();
+    assert!(read.faces.iter().any(|f| matches!(
+        f.surf,
+        cadrs_kernel::native::surface::Surface::RollingBall(_)
+    )));
+    file
+}
+
 /// Bytes that read to a body must also take the kernel's queries on it without panicking.
 fn use_body(b: native::topo::Body) {
     let _ = b.check();
@@ -229,6 +264,40 @@ proptest! {
                 let n = bytes.len();
                 bytes[i % n] = v;
             }
+        }
+        if let Ok(b) = bodyio::read(&bytes) {
+            use_body(b);
+        }
+    }
+
+    #[test]
+    fn body_reader_never_panics_at_a_rolling_balls_surface(raw in proptest::collection::vec((any::<usize>(), any::<u8>()), 0..8)) {
+        static FILE: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+        let mut bytes = FILE.get_or_init(rounded_body_file).clone();
+        for (i, v) in raw {
+            let n = bytes.len();
+            bytes[i % n] = v;
+        }
+        if let Ok(b) = bodyio::read(&bytes) {
+            use_body(b);
+        }
+    }
+
+    /// Edits within the surface's own record: its spine, radius and contacts.
+    #[test]
+    fn body_reader_never_panics_within_a_rolling_balls_record(raw in proptest::collection::vec((0usize..2 * RECORD, any::<u8>()), 1..6)) {
+        static FILE: std::sync::OnceLock<(Vec<u8>, usize)> = std::sync::OnceLock::new();
+        let (file, at) = FILE.get_or_init(|| {
+            let file = rounded_body_file();
+            // (Its radius, which no other number of the file is.)
+            let r = 0.8125f64.to_le_bytes();
+            let at = file.windows(8).position(|w| w == r).unwrap();
+            (file, at)
+        });
+        let mut bytes = file.clone();
+        for (i, v) in raw {
+            let i = (at + i).saturating_sub(RECORD).min(bytes.len() - 1);
+            bytes[i] = v;
         }
         if let Ok(b) = bodyio::read(&bytes) {
             use_body(b);
@@ -388,6 +457,36 @@ fn brep_reader_regressions() {
         if let Ok((b, _)) = brep_occt::read(&bytes) {
             use_body(b);
         }
+    }
+}
+
+/// Bodies whose check never ended, as the body reader's property tests met them.
+#[test]
+fn body_reader_regressions() {
+    use cadrs_kernel::native::curve::Curve;
+    // An edge of a circle or an ellipse with an enormous range (one byte of the file: 6.98 read
+    // as 4.9e188), whose p-curve's chords each cross most of the others: the check listed every
+    // pair (15 s for the ellipse's 4 096, 30 GB for the circle's million).
+    for file in [body_file(), rounded_body_file()] {
+        let sound = bodyio::read(&file).unwrap();
+        let mut tried = 0;
+        for e in 0..sound.edges.len() {
+            if !matches!(
+                sound.edges[e].curve,
+                Curve::Circle { .. } | Curve::Ellipse { .. }
+            ) {
+                continue;
+            }
+            for t1 in [4.9e188, 1e9, 1e3] {
+                let mut b = sound.clone();
+                b.edges[e].t[1] = t1;
+                if let Ok(b) = bodyio::read(&bodyio::write(&b)) {
+                    use_body(b);
+                }
+                tried += 1;
+            }
+        }
+        assert!(tried > 0, "no edge of a circle or an ellipse in the seed");
     }
 }
 

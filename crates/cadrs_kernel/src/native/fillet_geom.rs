@@ -660,7 +660,7 @@ impl Spine {
     }
 
     /// The parameter on the curve itself (a closed B-spline's wrapped into its range).
-    fn on_curve(&self, t: f64) -> f64 {
+    pub fn on_curve(&self, t: f64) -> f64 {
         let natural = matches!(self.curve, Curve::Line { .. } | Curve::Circle { .. });
         if self.closed && !natural {
             let (lo, hi) = (self.t[0].min(self.t[1]), self.t[0].max(self.t[1]));
@@ -787,6 +787,8 @@ pub fn exact_kind(f: [&Face; 2], spine: &Spine) -> Option<Exact> {
             let z = x.cross(y).normalize();
             let coaxial = |s: &Surface| match s {
                 Surface::Plane { f } => f.x.cross(&f.y).cross(&z).norm() < tol::ANGULAR,
+                // (Any line through a sphere's centre is its axis, however its frame is turned.)
+                Surface::Sphere { f, .. } => (f.o - c).cross(&z).norm() < tol::CONFUSION,
                 _ => s.axis().is_some_and(|(o, a)| {
                     a.cross(&z).norm() < tol::ANGULAR && (o - c).cross(&z).norm() < tol::CONFUSION
                 }),
@@ -815,6 +817,9 @@ pub enum StripKind {
     Exact(Exact),
     /// u is the spine's parameter, v ∈ [0, 1] across (0 on the first face).
     Nurbs,
+    /// A rolling ball's surface in closed form ([`rolling_strip`]): u is its centre's curve's
+    /// parameter, the rails' too, v ∈ [0, 1] across.
+    Rolling,
 }
 
 impl Strip {
@@ -918,6 +923,96 @@ pub fn exact_strip(kind: Exact, b: &Ball, spine: &Spine) -> Option<Strip> {
         }
         _ => None,
     }
+}
+
+/// The round of radius `r` between a plane and a cylinder it cuts aslant, as the rolling ball's
+/// surface through `mid` ([`super::rolling`]); None for other faces, or where that is no surface.
+pub fn rolling_strip(surfs: [&Surface; 2], mid: &Ball, r: f64, spine: &Spine) -> Option<Strip> {
+    use super::rolling::{RollingBall, Toward};
+    // (Before the faces are looked at: most edges are no ellipse.)
+    if mid.flat || !matches!(spine.curve, Curve::Ellipse { .. }) {
+        return None;
+    }
+    let seen = |s: &Surface| match s {
+        Surface::Nurbs(n) => super::recognize::surface(n),
+        _ => None,
+    };
+    let seen = [seen(surfs[0]), seen(surfs[1])];
+    let surf = |i: usize| seen[i].as_ref().unwrap_or(surfs[i]);
+    // Which of the two is the plane.
+    let (kp, kc) = match (surf(0), surf(1)) {
+        (Surface::Plane { .. }, Surface::Cylinder { .. }) => (0, 1),
+        (Surface::Cylinder { .. }, Surface::Plane { .. }) => (1, 0),
+        _ => return None,
+    };
+    let (Surface::Plane { f: pf }, Surface::Cylinder { f: cf, .. }) = (surf(kp), surf(kc)) else {
+        return None;
+    };
+    let (n, z) = (pf.x.cross(&pf.y).normalize(), cf.z.normalize());
+    // (A plane square to the axis cuts a circle, the torus's; one along it, lines.)
+    let slant = n.dot(&z);
+    if slant.abs() < tol::TANGENT || n.cross(&z).norm() < tol::TANGENT {
+        return None;
+    }
+    // The centre's ellipse: about where its plane meets the axis, its short axis square to
+    // both the axis and the normal, as long as the centre's cylinder is wide.
+    let c0 = cf.o + z * ((mid.c - cf.o).dot(&n) / slant);
+    let off = mid.c - cf.o;
+    let rc = (off - z * off.dot(&z)).norm();
+    let toward = |k: usize| (mid.q[k].p - mid.c) / r;
+    let out = toward(kc).dot(&(off - z * off.dot(&z))).signum();
+    let scale = (rc + out * r) / rc;
+    if !(rc > tol::REL_POINT * (1.0 + r) && scale > tol::REL_POINT) {
+        return None;
+    }
+    // The centre's ellipse on the edge's own axes (either may be its long one), so the strip's
+    // parameter is the edge's.
+    let Curve::Ellipse { x, y, .. } = &spine.curve else {
+        return None;
+    };
+    let long = n.cross(&z.cross(&n)).normalize();
+    let (a, b) = if x.dot(&long).abs() > y.dot(&long).abs() {
+        (rc / slant.abs(), rc)
+    } else {
+        (rc, rc / slant.abs())
+    };
+    let centre = Curve::Ellipse {
+        c: c0,
+        x: *x,
+        y: *y,
+        a,
+        b,
+    };
+    let mut to = [
+        Toward::Fixed(n * toward(kp).dot(&n).signum()),
+        Toward::Axis {
+            o: cf.o,
+            z,
+            away: out > 0.0,
+        },
+    ];
+    if kp == 1 {
+        to.swap(0, 1);
+    }
+    // (No surface where the faces turn tangent or the ball is wider than the ellipse bends.)
+    let ball = RollingBall::new(centre, to, r).ok()?;
+    // The ball it was made from is one of its sections.
+    let tm = 0.5 * (spine.t[0] + spine.t[1]);
+    let um = ball.spine().closest(&mid.c, tm - PI, tm + PI);
+    let near = tol::CONFUSION * (1.0 + r);
+    // (The ball at the edge's middle lies a little along from the section there, no more.)
+    if (um - tm).abs() > 0.25 * PI
+        || (ball.spine().point(um) - mid.c).norm() > near
+        || (0..2).any(|k| (ball.point(um, k as f64) - mid.q[k].p).norm() > near)
+    {
+        return None;
+    }
+    Some(Strip {
+        rails: [ball.rail(0), ball.rail(1)],
+        surf: Surface::RollingBall(std::sync::Arc::new(ball)),
+        kind: StripKind::Rolling,
+        on_faces: None,
+    })
 }
 
 /// The exact chamfer strips: a plane along a straight edge between surfaces unchanged along
@@ -1166,3 +1261,84 @@ pub fn strip_error(s: &Strip, truth: &[(f64, Ball)]) -> Vec<f64> {
 }
 
 pub use super::math::bracket_root;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The round of a rod's slanted top, its edge's ellipse given long axis first and short
+    /// axis first: the strip's parameter is the edge's either way.
+    #[test]
+    fn a_rolling_strip_runs_on_its_edges_parameter_whichever_axis_comes_first() {
+        let (r, lean) = (0.5, 1.04f64.sqrt());
+        let top = P3::new(0.0, 0.0, 14.0);
+        let (x, y) = (V3::new(1.0, 0.0, 0.2) / lean, V3::y());
+        let n = x.cross(&y);
+        let plane = Surface::Plane {
+            f: Frame { o: top, x, y, z: n },
+        };
+        let rod = Surface::Cylinder {
+            f: Frame {
+                o: P3::origin(),
+                x: V3::x(),
+                y: V3::y(),
+                z: V3::z(),
+            },
+            r: 5.0,
+        };
+        let at = |p: P3, n: V3| Contact {
+            uv: P2::origin(),
+            p,
+            n,
+        };
+        for (edge, turn) in [
+            (
+                Curve::Ellipse {
+                    c: top,
+                    x,
+                    y,
+                    a: 5.0 * lean,
+                    b: 5.0,
+                },
+                0.0,
+            ),
+            (
+                Curve::Ellipse {
+                    c: top,
+                    x: y,
+                    y: -x,
+                    a: 5.0,
+                    b: 5.0 * lean,
+                },
+                -0.5 * PI,
+            ),
+        ] {
+            for angle in [0.3f64, 1.9, 3.5, 5.6] {
+                let out = V3::new(angle.cos(), angle.sin(), 0.0);
+                let c = P3::new(4.5 * out.x, 4.5 * out.y, 14.0 + 0.9 * out.x - r * lean);
+                let mid = Ball {
+                    c,
+                    q: [at(c + n * r, n), at(c + out * r, out)],
+                    flat: false,
+                };
+                let tm = angle + turn;
+                let spine = Spine::new(edge.clone(), [tm - 0.5, tm + 0.5], false);
+                let strip = rolling_strip([&plane, &rod], &mid, r, &spine).unwrap();
+                let Surface::RollingBall(ball) = &strip.surf else {
+                    unreachable!()
+                };
+                assert!(
+                    (ball.point(tm, 0.0) - mid.q[0].p).norm() < tol::REL,
+                    "{angle}"
+                );
+                assert!(
+                    (ball.point(tm, 1.0) - mid.q[1].p).norm() < tol::REL,
+                    "{angle}"
+                );
+                for k in 0..2 {
+                    assert!((strip.rails[k].point(tm) - mid.q[k].p).norm() < tol::REL);
+                }
+            }
+        }
+    }
+}

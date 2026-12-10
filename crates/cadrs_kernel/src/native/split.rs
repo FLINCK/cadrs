@@ -110,6 +110,27 @@ fn one_chart(surf: &Surface, boundary: &[Vec<Arc>], cuts: &[Arc]) -> (Vec<Vec<Ar
         .collect();
     let tol = tol::REL_POINT * (1.0 + (hi - lo).norm());
     let meets = |v: usize, q: P2| ends.iter().any(|(w, p)| *w == v && (p - q).norm() <= tol);
+    // The outer loop as a polygon, where it closes in (u, v) (a band's runs on a turn).
+    let outer: Vec<P2> = loops[0]
+        .iter()
+        .flat_map(|a| (0..16).map(move |i| a.uv_at(i as f64 / 16.0)))
+        .collect();
+    let closes = loops[0]
+        .first()
+        .zip(loops[0].last())
+        .is_some_and(|(a, z)| (a.uv_at(0.0) - z.uv_at(1.0)).norm() <= tol);
+    let within_outer = |q: P2| {
+        closes
+            && (0..outer.len())
+                .filter(|&i| {
+                    let (a, b) = (outer[i], outer[(i + 1) % outer.len()]);
+                    (a.y > q.y) != (b.y > q.y)
+                        && q.x < a.x + (q.y - a.y) / (b.y - a.y) * (b.x - a.x)
+                })
+                .count()
+                % 2
+                == 1
+    };
     let mut placed: Vec<Option<Arc>> = cuts
         .iter()
         .map(|c| {
@@ -160,11 +181,13 @@ fn one_chart(surf: &Surface, boundary: &[Vec<Arc>], cuts: &[Arc]) -> (Vec<Vec<Ar
                 within(q.x, lo.x, hi.x, periods[0].is_some())
                     && within(q.y, lo.y, hi.y, periods[1].is_some())
             };
-            let mut best_in = false;
+            // (Then the one keeping it inside the outer loop itself, whose range is wider than
+            // a turn where the face reaches past its seam's line beside the seam's end.)
+            let mut best_in = (false, false);
             for d in shifts {
                 let n = usize::from(meets(c.v[0], s + d)) + usize::from(meets(c.v[1], e + d));
-                let i = inside(d);
-                if best.is_none_or(|(bn, _, _)| n > bn || (n == bn && i && !best_in)) {
+                let i = (inside(d), inside(d) && within_outer(m + d));
+                if best.is_none_or(|(bn, _, _)| n > bn || (n == bn && i > best_in)) {
                     best = Some((n, d.x, d.y));
                     best_in = i;
                 }
@@ -580,8 +603,20 @@ pub fn split_face(surf: &Surface, flip: bool, boundary: &[Vec<Arc>], cuts: &[Arc
     // Directions closer than this (radians) are told apart further along (the arcs tangent,
     // their first steps within the p-curves' own error of each other).
     const TANGENT: f64 = 1e-4;
+    // At a node whose shortest arc is under a millimetre the first step is so short that the
+    // p-curves' own error turns it by more than that: a tie there is as wide as that error.
+    const WIDEST_TIE: f64 = 0.1;
+    let tie_at = |n: usize| -> f64 {
+        let step = scale[n] * FIRST_STEP;
+        if step.is_finite() && step > ntol {
+            (tol::CONFUSION / step).clamp(TANGENT, WIDEST_TIE)
+        } else {
+            TANGENT
+        }
+    };
     let next = |k: usize| -> Option<usize> {
         let n = ends[k][1];
+        let tie = tie_at(n);
         let din = arr[k];
         let mut best: Option<(f64, f64, usize)> = None;
         for &c in &out_at[n] {
@@ -609,9 +644,9 @@ pub fn split_face(surf: &Surface, flip: bool, boundary: &[Vec<Arc>], cuts: &[Arc
                     at.x, at.y, arcs[k].edge, din, arcs[c].edge, d
                 );
             }
-            if best.is_none_or(|(a, b, _)| {
-                key.0 > a + TANGENT || ((key.0 - a).abs() <= TANGENT && key.1 > b)
-            }) {
+            if best
+                .is_none_or(|(a, b, _)| key.0 > a + tie || ((key.0 - a).abs() <= tie && key.1 > b))
+            {
                 best = Some((key.0, key.1, c));
             }
         }
