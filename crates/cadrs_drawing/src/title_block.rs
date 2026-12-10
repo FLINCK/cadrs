@@ -361,6 +361,16 @@ pub fn expand(text: &str, ctx: &TitleContext) -> String {
 
 /// [`expand`] with `lookup` naming the properties.
 fn expand_with(text: &str, lookup: &dyn Fn(&str) -> Option<Option<String>>) -> String {
+    expand_names(text, lookup, DASHES)
+}
+
+/// `text` with every `{name}` that `lookup` knows replaced by its value, or by `missing` when
+/// it has none; braces that name nothing it knows stay as typed.
+pub fn expand_names(
+    text: &str,
+    lookup: &dyn Fn(&str) -> Option<Option<String>>,
+    missing: &str,
+) -> String {
     let mut out = String::new();
     let mut rest = text;
     while let Some(close) = rest.find('}') {
@@ -371,7 +381,7 @@ fn expand_with(text: &str, lookup: &dyn Fn(&str) -> Option<Option<String>>) -> S
         };
         out.push_str(&rest[..open]);
         match lookup(&rest[open + 1..close]) {
-            Some(v) => out.push_str(filled(v.as_deref()).unwrap_or(DASHES)),
+            Some(v) => out.push_str(filled(v.as_deref()).unwrap_or(missing)),
             None => out.push_str(&rest[open..=close]),
         }
         rest = &rest[close + 1..];
@@ -536,6 +546,29 @@ pub fn block_rect(props: &TitleProps, inner: Rect, sheet: SheetSize) -> Rect {
     }
 }
 
+/// What `{name}` reads in a block text: a cell's value (`fields`, from [`resolve`]) or a
+/// property ([`property`]).
+fn field_or_property(
+    name: &str,
+    fields: &BTreeMap<TitleField, String>,
+    ctx: &TitleContext,
+) -> Option<Option<String>> {
+    let n = name.trim();
+    match TitleField::ALL
+        .iter()
+        .find(|f| f.key().eq_ignore_ascii_case(n))
+    {
+        Some(f) => Some(Some(fields[f].clone()).filter(|v| v != DASHES)),
+        None => property(n, ctx),
+    }
+}
+
+/// A lookup of every name a block text can read in `ctx`, for [`expand_names`].
+pub fn lookup<'a>(ctx: &'a TitleContext<'a>) -> impl Fn(&str) -> Option<Option<String>> + 'a {
+    let fields = resolve(ctx);
+    move |name| field_or_property(name, &fields, ctx)
+}
+
 /// Draws `items` with their origin at `origin` (sheet mm).
 pub fn draw_layout(
     g: &mut Graphics,
@@ -545,16 +578,7 @@ pub fn draw_layout(
     raw: bool,
 ) {
     let fields = resolve(ctx);
-    let lookup = |name: &str| {
-        let n = name.trim();
-        match TitleField::ALL
-            .iter()
-            .find(|f| f.key().eq_ignore_ascii_case(n))
-        {
-            Some(f) => Some(Some(fields[f].clone())),
-            None => property(n, ctx),
-        }
-    };
+    let lookup = |name: &str| field_or_property(name, &fields, ctx);
     let at = |p: [f64; 2]| [origin[0] + p[0], origin[1] + p[1]];
     for it in items {
         match &it.kind {

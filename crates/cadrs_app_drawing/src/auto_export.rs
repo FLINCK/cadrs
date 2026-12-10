@@ -1,6 +1,7 @@
 //! Automatic exports (Preferences › Exports, [`cadrs_core::auto_export`]): when the open
 //! document gets a new version, every drawing's sheet named for PDF is written as PDF and its
-//! sheet named for DXF as DXF, into the export folder, as `<drawing> <version>.<ext>`. The files
+//! sheet named for DXF as DXF, into the export folder, as `<name> <version>.<ext>` (the name
+//! from properties, [`cadrs_core::auto_export::file_base`], else the drawing's). The files
 //! are written off the main thread, from the document as it was when the version was made, and
 //! a toast says where they went.
 
@@ -13,7 +14,7 @@ use bevy::prelude::*;
 use cadrs_app::auto_export::AutoExports;
 use cadrs_app::history_panel::DocLog;
 use cadrs_app::{ActiveDocument, AppClock, AppState};
-use cadrs_core::auto_export::AutoExport;
+use cadrs_core::auto_export::{AutoExport, file_base};
 use cadrs_core::ids::DocumentId;
 use cadrs_core::views::ViewGeometry;
 use cadrs_core::{Document, ElementKind};
@@ -130,6 +131,8 @@ pub(crate) fn export(
         (Format::Pdf, settings.pdf_sheet.trim()),
         (Format::Dxf, settings.dxf_sheet.trim()),
     ];
+    // Names already written this time, per format, so two drawings named alike both stay.
+    let mut used: Vec<(Format, String)> = Vec::new();
     for el in &doc.elements {
         let ElementKind::Drawing(d) = &el.kind else {
             continue;
@@ -148,7 +151,18 @@ pub(crate) fn export(
                 format,
                 ..ExportOptions::default()
             };
-            let base = format!("{} {version}", el.name);
+            let named = file_base(doc, &el.name, d, i, &settings.name, version);
+            let named = cadrs_drawing::export::file_safe(&named);
+            let mut base = named.clone();
+            let mut n = 1;
+            while used
+                .iter()
+                .any(|(f, b)| *f == format && b.eq_ignore_ascii_case(&base))
+            {
+                n += 1;
+                base = format!("{named} ({n})");
+            }
+            used.push((format, base.clone()));
             match cadrs_drawing::export::write_files(&pages, &opts, Path::new(folder), &base) {
                 Ok(files) => out.files.extend(files),
                 Err(e) => out.errors.push(e),
@@ -207,6 +221,7 @@ mod tests {
             folder: dir.display().to_string(),
             pdf_sheet: format!(" {sheet} "),
             dxf_sheet: "No such sheet".into(),
+            name: String::new(),
         };
         let out = export(&doc, "V2", &settings, None, &HashMap::new());
         assert!(out.errors.is_empty(), "{:?}", out.errors);
@@ -219,6 +234,31 @@ mod tests {
         let out = export(&doc, "V3", &both, None, &HashMap::new());
         assert_eq!(out.files.len(), 2);
         assert!(dir.join("Drawing 1 V3.dxf").is_file());
+        // Named from a property two drawings share: the second gets a number.
+        let mut d = cadrs_drawing::Drawing::from_template(t, None);
+        d.title
+            .custom
+            .push(cadrs_drawing::title_block::CustomProperty {
+                name: "Customer".into(),
+                value: "ACME: North".into(),
+            });
+        let mut doc = Document::new("Doc");
+        doc.elements.push(Element::drawing("Drawing 1", d.clone()));
+        doc.elements.push(Element::drawing("Drawing 2", d));
+        let named = AutoExport {
+            name: "{Customer}".into(),
+            dxf_sheet: String::new(),
+            ..both
+        };
+        let out = export(&doc, "V4", &named, None, &HashMap::new());
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+        assert_eq!(
+            out.files,
+            vec![
+                dir.join("ACME_ North V4.pdf"),
+                dir.join("ACME_ North V4 (2).pdf")
+            ]
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -241,6 +281,7 @@ mod tests {
             folder: dir.display().to_string(),
             pdf_sheet: sheet,
             dxf_sheet: String::new(),
+            name: String::new(),
         }));
         let mut log = DocLog::default();
         let mut h = cadrs_core::history_log::HistoryLog::start(&doc, 0, "me");
