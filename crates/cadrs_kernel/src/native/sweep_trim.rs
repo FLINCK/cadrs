@@ -1410,6 +1410,15 @@ impl Env<'_> {
                         a.uv_at(1.0)
                     );
                 }
+                for a in boundary.iter().flatten().chain(&cuts) {
+                    eprintln!(
+                        "    arc {} (cut {}): {:?}",
+                        a.edge,
+                        a.cut,
+                        [0.0, 0.00001, 0.0001, 0.001, 0.01, 0.99, 0.999, 0.9999, 0.99999, 1.0]
+                            .map(|t| { let q = a.uv_at(t); format!("({:.7}, {:.9})", q.x, q.y) })
+                    );
+                }
                 eprintln!("    sense {}", f.sense);
             }
             let split = split_face(&f.surf, !f.sense, &boundary, &cuts).faces;

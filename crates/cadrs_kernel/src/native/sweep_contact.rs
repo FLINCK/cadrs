@@ -97,10 +97,20 @@ fn refined<X: Clone>(
 impl Env<'_> {
     /// The lead of the edge's k-th face at the edge's point of parameter s, at t.
     fn edge_lead(&self, edge: usize, k: usize, s: f64, t: f64) -> f64 {
+        let (p, n) = self.edge_foot(edge, k, s);
+        n.dot(&self.speed(t, &p))
+    }
+
+    /// The edge's point of parameter s on its k-th face and that face's outward normal there,
+    /// in the body's frame: found from the edge's own curve in the face, not by a search of
+    /// the surface (a body of a thousand faces asks for it a hundred million times).
+    fn edge_foot(&self, edge: usize, k: usize, s: f64) -> (P3, V3) {
         let pe = self.b.edges[edge].curve.point(s);
         let face = self.edge_faces[edge][k];
-        let (u, v) = self.b.faces[face].surf.project(&pe, None);
-        self.lead(face, P2::new(u, v), t)
+        let surf = &self.b.faces[face].surf;
+        let seed = self.uv_on(face, edge, s);
+        let (u, v) = surf.project(&pe, Some((seed.x, seed.y)));
+        (surf.eval(u, v), self.out(face, P2::new(u, v)))
     }
 
     /// Whether the edge's two faces meet at an angle all along it (at five points of it).
@@ -143,11 +153,23 @@ impl Env<'_> {
         let (n, m) = GRID;
         let s_at = |i: usize| e.t[0] + (e.t[1] - e.t[0]) * i as f64 / n as f64;
         let t_at = |j: usize| j as f64 / m as f64;
-        // The two leads at the grid's nodes.
+        // The two leads at the grid's nodes: a node's point and normals are its column's, the
+        // motion's velocity its row's.
+        let feet: Vec<[(P3, V3); 2]> = (0..=n)
+            .map(|i| {
+                let first = self.edge_foot(edge, 0, s_at(i));
+                [first, if sharp { self.edge_foot(edge, 1, s_at(i)) } else { first }]
+            })
+            .collect();
+        let jets: Vec<_> = (0..=m).map(|j| self.motion.jet(t_at(j))).collect();
         let leads: Vec<[f64; 2]> = (0..(n + 1) * (m + 1))
             .map(|g| {
-                let (s, t) = (s_at(g % (n + 1)), t_at(g / (n + 1)));
-                [self.edge_lead(edge, 0, s, t), second(s, t)]
+                let (f, j) = (&feet[g % (n + 1)], &jets[g / (n + 1)]);
+                let lead = |k: usize| {
+                    f[k].1
+                        .dot(&j.r[0].tr_mul(&(j.r[1] * f[k].0.coords + j.d[1])))
+                };
+                [lead(0), if sharp { lead(1) } else { 1.0 }]
             })
             .collect();
         // A node of the grid ringed by one row of nodes outside it: whether it is in contact.
@@ -1362,9 +1384,23 @@ impl Env<'_> {
         use super::super::surface::Surface;
         use super::super::topo::{Coedge, Edge, Face};
         use std::sync::Arc as Rc;
+        // (`CADRS_SWEEP_DEBUG`: each stage's time.)
+        let clock = std::cell::Cell::new(web_time::Instant::now());
+        let told = std::env::var("CADRS_SWEEP_DEBUG").is_ok();
+        let stage = |name: &str| {
+            if told {
+                eprintln!(
+                    "  contact set: {name} in {:.1} s",
+                    clock.get().elapsed().as_secs_f64()
+                );
+            }
+            clock.set(web_time::Instant::now());
+        };
         let loops = self.edges_loops();
+        stage("the edges' regions");
         let arcs = self.lead_arcs(&loops);
         let links = self.time_links(&arcs);
+        stage("the contacts at the motion's ends");
         let fit = tol::REL_CONFUSION * self.size;
         let near = tol::REL_POINT * self.size;
         // Each vertex's instants and each edge's points at the motion's ends where the
@@ -1538,6 +1574,7 @@ impl Env<'_> {
             }
             plans.push(Plan::Edge(li, uses));
         }
+        stage("the edges' cells");
         // The faces' cells: over (u or v, t).
         for face in 0..self.b.faces.len() {
             let (cycles, loose) = self.face_cycles(face, &arcs, &links);
@@ -1588,6 +1625,20 @@ impl Env<'_> {
                 }
                 plans.push(Plan::Face(face, run));
             }
+        }
+        stage("the faces' cycles");
+        if told {
+            let edges = plans.iter().filter(|p| matches!(p, Plan::Edge(..))).count();
+            eprintln!(
+                "  contact set: {} sheets to fit ({edges} of edges, {} of faces), {} refused so far",
+                plans.len(),
+                plans.len() - edges,
+                refused.len()
+            );
+        }
+        // (`CADRS_SWEEP_COUNT`: no further, to see what a body and motion ask for.)
+        if std::env::var("CADRS_SWEEP_COUNT").is_ok() {
+            return Err("counted only".into());
         }
         // Each cell's sheet, all at once: the fitting is most of the work.
         let fitted: Vec<Result<(Surface, bool, Vec<Vec<Use>>, Own, String), String>> = {
@@ -1794,6 +1845,7 @@ impl Env<'_> {
                 Err(e) => refused.push(e),
             }
         }
+        stage("the sheets fitted");
         // The faces where the motion starts and ends: the parts that trail and that lead.
         for face in 0..self.b.faces.len() {
             for end in [false, true] {
@@ -2072,6 +2124,7 @@ impl Env<'_> {
                 }
             }
         }
+        stage("the faces at the motion's ends");
         // The body: a vertex where curves end, an edge a curve, a face a cell.
         let mut out = Body::default();
         let vertex = |out: &mut Body, p: P3| -> usize {
@@ -2081,11 +2134,33 @@ impl Env<'_> {
             }
         };
         let mut params: Vec<Vec<f64>> = Vec::with_capacity(curves.len());
+        // Per curve, which of its points it is fitted through: not one within half a
+        // spacing of an end, where a point a little off the end's own turns the fit into
+        // a hook there.
+        let mut kept: Vec<Vec<usize>> = Vec::with_capacity(curves.len());
         for pts in &curves {
             let mut at = vec![0.0];
             for w in pts.windows(2) {
                 at.push(at[at.len() - 1] + (w[1] - w[0]).norm().max(tol::TINY));
             }
+            let (last, length) = (pts.len() - 1, at[at.len() - 1]);
+            let gap = 0.5 * length / last.max(1) as f64;
+            let keep: Vec<usize> = (0..=last)
+                .filter(|&i| i == 0 || i == last || (at[i] >= gap && length - at[i] >= gap))
+                .collect();
+            let keep = if keep.len() >= 4.min(pts.len()) {
+                keep
+            } else {
+                (0..=last).collect()
+            };
+            let all = pts;
+            let pts: Vec<P3> = keep.iter().map(|&i| all[i]).collect();
+            let pts = &pts;
+            let mut at = vec![0.0];
+            for w in pts.windows(2) {
+                at.push(at[at.len() - 1] + (w[1] - w[0]).norm().max(tol::TINY));
+            }
+            kept.push(keep);
             let v = [
                 vertex(&mut out, pts[0]),
                 vertex(&mut out, *pts.last().unwrap()),
@@ -2121,7 +2196,10 @@ impl Env<'_> {
                     ring.into_iter()
                         .map(|u| {
                             let at = &params[u.curve];
-                            let uv: Vec<P3> = u.uv.iter().map(|q| P3::new(q.x, q.y, 0.0)).collect();
+                            let uv: Vec<P3> = kept[u.curve]
+                                .iter()
+                                .map(|&i| P3::new(u.uv[i].x, u.uv[i].y, 0.0))
+                                .collect();
                             Coedge {
                                 edge: u.curve,
                                 fwd: u.fwd,
