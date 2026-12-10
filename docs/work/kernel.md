@@ -120,6 +120,27 @@ CASCADE reads 47106842.253).
 Part Studio (`cadrs_core::import::AddImport`) has parts of 47100785.505 mm³ and 2481839.185 mm²
 (2026-12-09) against 47106816.176 and 2480623.935; `import_step` alone reads 3.8e-6 high (above).
 
+### ☐ The benchy's construction takes 6.7 s
+`integration/benchy` in the bench's runner: 6.71 s (17.6 s of CPU), 7.97 s before a spline
+farther than the tolerance by its poles' box was left out of `on_curve` and of the nearest
+edge's choice (640,000 misses of the 32 samples kept per thread made 55 million points).
+
+- **Wanted:** as near instant as it can be made (the person, 2026-12-10).
+- **Done when:** the bench's time for it, with the same volume to the last digit
+  (15550.87590880753).
+- **Known:** its 109 booleans take 5.2 s of the profiled 6.0 (70 subtractions 4.1 s), their
+  surface-surface intersections 3.1 s; the largest are the union of 1106 by 271 faces
+  (0.48 s, 0.18 of it splitting faces) and the subtractions of 164 by 58 (0.42 s), 216 by 24
+  (0.27 s), 131 by 35 and 92 by 26 (0.22 s each), nine tenths of each intersecting. By
+  function, of 18.6 CPU-seconds sampled after the change: a spline curve's point 21%,
+  `Surface::project_grid` 17% (`check_faces::sided_roots` 4.7, `ssi_numeric::sdist` 3.6,
+  `ssi::sdist_hint` 3.4), the mass integrals of the result 16%, the check of the whole body
+  after each boolean (`NativeKernel::whole_of`, `blend::made_problem`) 7%.
+  `cargo build --profile profiling` in the runner's folder with
+  `RUSTFLAGS="-C force-frame-pointers=yes"` gives `perf record --call-graph fp` its stacks.
+- **Open:** whether the check after a boolean can keep to the faces it changed; why the
+  intersections of 164 by 58 faces take 0.36 s.
+
 ### ☐ Steps of the benchy's construction the kernel refuses
 `integration/benchy` passes (15550.876 mm³ against 15550.9999, 9432.403 mm² against 9432.404)
 by a runner that goes round these (`kernels/cadrs/src/shared/benchy` in the bench checkout);
@@ -490,9 +511,16 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        2.360917 with 55,760 facets in 1.4 s), a wall's glyph, both hawse bridges and the
        bored one, the well's half, the stern limit (142225.080121 and 156058.137681;
        meshed 142185.640320 and 156025.193540), the hull (39748.720401 and 43195.373666;
-       39649.443676 and 43088.497038) and the sharp one, the opened hull and the opened
-       sharp one, the rail's band (178 faces, 2.0 s, 3223.175194 at 1°; 3209.634527) and
-       the raw rail. The bow support passes at 1° and has 3 edges with one face at 5° (a
+       39649.443676 and 43088.497038) and the sharp one, the opened hull, the rail's band (178 faces, 2.0 s, 3223.175194 at 1°; 3209.634527) and
+       the raw rail. The opened sharp hull passed at 5° (26525.106447) until the
+       sheets' seeds were filled from their neighbours, and now its volume is no number:
+       a boundary of face 36's contact passes a fold of the sheet (its two directions
+       parallel to 2e-8 at (16.072, 0.021) of its parameters, 3e-3 all along there),
+       where the sheet lies twice over itself; the points its p-curve is given are on
+       one layer up to 5.10665 of the edge's 5.151313 and on the other from 5.115178, so
+       no curve in the parameters follows them, `curve_on` halves on the jump until its
+       steps are 1e-6 and the cubic through them runs to 3e3. A contact cut along its
+       fold has no such boundary. The bow support passes at 1° and has 3 edges with one face at 5° (a
        crossing ends within a face). Edges left with one face, at 1° and at 5°: the
        stern's glyph 10 and 34 (2 refusals), the wheelhouse 14 and 47 (0 and 3 refusals;
        12 and 17 edges of two faces that run the same way in both); none takes over 6 s. (The opened hull's side, fitted smooth round its chine with knots 2e-4 mm
@@ -570,8 +598,14 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        builds it now: 1388 faces cut into 2384) asks for 15489 sheets (10802 of edges,
        4687 of faces; 58 refusals before fitting): the edges' regions take 13 s and the
        sheets 28 s, of which 362 fits that fail take 125 core-seconds (one 17 s) and 12
-       of whole faces that fit 24; 18103 cells on 44256 shared curves, 182 refusals,
-       and the trim is not through 55 s later. What that took (the same run
+       of whole faces that fit 24; 7637 of them are left out for being within the sweep
+       wherever they are (5243 sweeps of hollow edges, 2147 of the body's 4362 sharp
+       ones, before they are fitted; 2394 contacts that the instants beside them cover
+       at every point of their boundary and of a grid of 12 by 12 within, once fitted),
+       which leaves 10470 cells (18103 with them) on 44256 shared curves, 182 refusals,
+       and the trim is not through 355 s later. The parts that close and the thread
+       are the same solids with and without the sheets left out
+       (`CADRS_SWEEP_HOLLOW=1` keeps them); an L-shaped block along five screws too. What that took (the same run
        was 55 s and 153 s, 870 of the fits' 1070 core-seconds on ones that fail): the
        motion's rate at an instant written out (nalgebra's products of 3 by 3 matrices
        are calls that are not inlined: 45% of the run) and without its second
@@ -580,10 +614,10 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        line in t and the rate once along one in s; a fit given up when six rounds leave
        its worst miss where it was, sixteen times what is asked or more; the faces
        whose box holds a node from a tree of the boxes. Open: two edges a few millionths of their parameter long (3925, 4540) get
-       cells with instants of -500 to 100, which then don't fit; every cell is fitted
-       and crossed before any is known to be covered, though a concave edge's sweep and
-       a contact of negative exposure are covered wherever they are (to be left out
-       before the fitting); 95% of the trim's seeds find no crossing. A contact through
+       cells with instants of -500 to 100, which then don't fit; a covered contact is
+       fitted before it is known to be covered, and one covered in part is kept whole
+       (to be cut along its fold, where its exposure is zero); 95% of the trim's seeds
+       find no crossing. A contact through
        a corner of its face at the motion's
        very start or end ends on that vertex (`time_links`; the stern limit's plane, whose
        lead is exactly zero at a corner at t = 0).

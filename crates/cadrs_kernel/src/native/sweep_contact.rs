@@ -202,6 +202,68 @@ impl Env<'_> {
         })
     }
 
+    /// Whether the body is hollow all along the edge (its faces meet about more than half a
+    /// turn of it, at five points): where such an edge is in contact the body about it has
+    /// its point within itself an instant before and an instant after, so its sweep is no
+    /// part of the swept solid's boundary.
+    fn hollow(&self, edge: usize) -> bool {
+        let e = &self.b.edges[edge];
+        let faces = &self.edge_faces[edge];
+        if e.degenerate || faces.len() != 2 || faces[0] == faces[1] {
+            return false;
+        }
+        let polys = &self.polys[faces[0]];
+        let inside = |q: P2| {
+            let mut odd = false;
+            for poly in polys {
+                for k in 0..poly.len() {
+                    let (a, z) = (poly[k], poly[(k + 1) % poly.len()]);
+                    if (a.y > q.y) != (z.y > q.y)
+                        && q.x < a.x + (q.y - a.y) / (z.y - a.y) * (z.x - a.x)
+                    {
+                        odd = !odd;
+                    }
+                }
+            }
+            odd
+        };
+        let Some(first) = polys.iter().flatten().next() else {
+            return false;
+        };
+        let (lo, hi) = polys
+            .iter()
+            .flatten()
+            .fold((*first, *first), |(lo, hi), p| (lo.inf(p), hi.sup(p)));
+        let surf = &self.b.faces[faces[0]].surf;
+        (0..5).all(|i| {
+            let s = e.t[0] + (e.t[1] - e.t[0]) * (i as f64 + 0.5) / 5.0;
+            let h = 0.01 * (e.t[1] - e.t[0]);
+            let q = self.uv_on(faces[0], edge, s);
+            let along = self.uv_on(faces[0], edge, s + h) - self.uv_on(faces[0], edge, s - h);
+            let Some(across) = V2::new(-along.y, along.x).try_normalize(tol::TINY) else {
+                return false;
+            };
+            // Into the first face from the edge, in space: the side of the edge's curve in
+            // the face's (u, v) that is within the face, a little way off.
+            let into = [0.001, 0.00001].into_iter().find_map(|part| {
+                let step = across * (part * (hi - lo).norm());
+                match (inside(q + step), inside(q - step)) {
+                    (true, false) => Some(step),
+                    (false, true) => Some(-step),
+                    _ => None,
+                }
+            });
+            let Some(into) = into else {
+                return false;
+            };
+            let (_, su, sv) = surf.d1(q.x, q.y);
+            let Some(into) = (su * into.x + sv * into.y).try_normalize(tol::TINY) else {
+                return false;
+            };
+            self.edge_foot(edge, 1, s).1.dot(&into) > tol::ANGULAR_POINT
+        })
+    }
+
     /// The parts of a sharp edge's (s, t) that are of the contact set, each by its boundary
     /// (for an edge its faces are smooth across: the parts where they trail): found on a grid
     /// of the leads' signs, every point then moved onto its curve and every corner solved.
@@ -2077,14 +2139,22 @@ impl Env<'_> {
         }
         // (`CADRS_SWEEP_DEBUG`: what each try at a sheet cost.)
         let tries: std::sync::Mutex<Vec<(String, bool, f64)>> = Default::default();
+        let keep_hollow = crate::native::env_flag!("CADRS_SWEEP_HOLLOW");
+        let mut left_out = 0;
         // Each cell's sheet, all at once: the fitting is most of the work.
-        let fitted: Vec<Result<(Surface, bool, Vec<Vec<Use>>, Own, String), String>> = {
+        // (None: a sheet left out, being within the sweep wherever it is.)
+        let fitted: Vec<Result<Option<(Surface, bool, Vec<Vec<Use>>, Own, String)>, String>> = {
             use rayon::prelude::*;
             plans
                 .into_par_iter()
                 .map(|plan| match plan {
                     Plan::Edge(li, uses) => {
                         let l = &loops[li];
+                        // (`CADRS_SWEEP_HOLLOW=1`: a hollow edge's sweep and a covered
+                        // contact fitted and trimmed like any other, to compare.)
+                        if !keep_hollow && self.hollow(l.edge) {
+                            return Ok(None);
+                        }
                         let e = &self.b.edges[l.edge];
                         let (mut lo, mut hi) = (l.arcs[0].pts[0], l.arcs[0].pts[0]);
                         for p in l.arcs.iter().flat_map(|a| &a.pts) {
@@ -2149,13 +2219,13 @@ impl Env<'_> {
                                 })
                                 .sum::<V3>();
                         let (_, su, sv) = surf.d1(mid.x, mid.y);
-                        Ok((
+                        Ok(Some((
                             surf,
                             su.cross(&sv).dot(&outward) > 0.0,
                             vec![uses],
                             Own::Edge(l.edge),
                             format!("edge {} over {lo:?}..{hi:?}", l.edge),
-                        ))
+                        )))
                     }
                     Plan::Face(face, run) => {
                         let makers: Vec<Maker> = run
@@ -2279,13 +2349,67 @@ impl Env<'_> {
                                 continue;
                             };
                             let surf = Surface::Nurbs(Rc::new(sheet));
+                            // A contact the instants beside it cover, at every point of
+                            // its boundary and at the nodes of a grid within it, is within
+                            // the sweep: left out.
+                            let under = |uv: P2, t: f64| {
+                                let p = self.b.faces[face].surf.eval(uv.x, uv.y);
+                                let rate = self.speed(t, &p).norm_squared() / self.size;
+                                self.exposure(face, uv, t)
+                                    .is_some_and(|x| x < -tol::REL_POINT * rate)
+                            };
+                            let seeds: Vec<(P2, f64)> =
+                                run.iter().flat_map(|r| r.2.iter().copied()).collect();
+                            let within = |q: P2| {
+                                let mut odd = false;
+                                for k in 0..ring.len() {
+                                    let (a, z) = (ring[k], ring[(k + 1) % ring.len()]);
+                                    if (a.y > q.y) != (z.y > q.y)
+                                        && q.x < a.x + (q.y - a.y) / (z.y - a.y) * (z.x - a.x)
+                                    {
+                                        odd = !odd;
+                                    }
+                                }
+                                odd
+                            };
+                            const GRID: usize = 12;
+                            let inner: Option<Vec<bool>> = match over {
+                                Over::Chord => None,
+                                _ if keep_hollow => None,
+                                _ => (0..GRID * GRID)
+                                    .map(|g| {
+                                        let part = |i: usize| (i as f64 + 0.5) / GRID as f64;
+                                        P2::new(
+                                            lo.x + (hi.x - lo.x) * part(g % GRID),
+                                            lo.y + (hi.y - lo.y) * part(g / GRID),
+                                        )
+                                    })
+                                    .filter(|q| within(*q))
+                                    .map(|q| match over {
+                                        Over::Face => self
+                                            .instant_over(face, &seeds, hi - lo, q)
+                                            .map(|t| under(q, t)),
+                                        _ => {
+                                            let place = self.motion.place(q.y);
+                                            let p = Self::seat(&place, &surf.eval(q.x, q.y));
+                                            let (u, v) = self.b.faces[face].surf.project(&p, None);
+                                            Some(under(P2::new(u, v), q.y))
+                                        }
+                                    })
+                                    .collect(),
+                            };
+                            if inner.is_some_and(|i| i.len() >= 4 && i.iter().all(|u| *u))
+                                && seeds.iter().all(|&(uv, t)| under(uv, t))
+                            {
+                                return Ok(None);
+                            }
                             let at = uses
                                 .iter()
                                 .find(|u| u.curve == run[0].0)
                                 .map_or(P2::origin(), |u| u.uv[u.uv.len() / 2]);
                             let (_, su, sv) = surf.d1(at.x, at.y);
                             let m = makers[run[0].2.len() / 2];
-                            return Ok((
+                            return Ok(Some((
                                 surf,
                                 su.cross(&sv).dot(&self.normal(&m)) > 0.0,
                                 vec![uses],
@@ -2293,15 +2417,12 @@ impl Env<'_> {
                                     Over::U(_) | Over::Chord => Own::Face(face),
                                     Over::Face => Own::Solved {
                                         face,
-                                        seeds: run
-                                            .iter()
-                                            .flat_map(|r| r.2.iter().copied())
-                                            .collect(),
+                                        seeds,
                                         span: hi - lo,
                                     },
                                 },
                                 format!("face {face} over {over:?} {lo:?}..{hi:?}"),
-                            ));
+                            )));
                         }
                         Err(format!("a contact of face {face} won't fit"))
                     }
@@ -2310,15 +2431,24 @@ impl Env<'_> {
         };
         for f in fitted {
             match f {
-                Ok((surf, sense, rings, own, name)) => {
+                Ok(Some((surf, sense, rings, own, name))) => {
                     cells.push((surf, sense, rings, false));
                     owns.push(own);
                     names.push(name);
                 }
+                Ok(None) => left_out += 1,
                 Err(e) => refused.push(e),
             }
         }
         stage("the sheets fitted");
+        if told {
+            let sharp: Vec<usize> = (0..self.b.edges.len()).filter(|&e| self.sharp(e)).collect();
+            eprintln!(
+                "  contact set: {left_out} sheets left out, within the sweep (hollow edges' sweeps and covered contacts; {} of the body's {} sharp edges are hollow)",
+                sharp.iter().filter(|&&e| self.hollow(e)).count(),
+                sharp.len()
+            );
+        }
         if told {
             let tries = tries.into_inner().unwrap();
             let mut by: std::collections::BTreeMap<(String, bool), (usize, f64, f64)> =
