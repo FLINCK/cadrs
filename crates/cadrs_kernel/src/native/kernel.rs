@@ -4483,6 +4483,9 @@ fn canonical_motion(
                         from: lin * from,
                         to: lin * to,
                     },
+                    RigidStep::Glide { poles } => RigidStep::Glide {
+                        poles: poles.map(|p| lin * p),
+                    },
                 })
                 .collect(),
         },

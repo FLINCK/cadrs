@@ -301,6 +301,27 @@ pub fn mesh_solid(triangles: &[[P3; 3]], tol: f64) -> Result<Body, String> {
             Body::reverse_face(f);
         }
     }
+    // Pieces that share no edge (lumps, and the voids inside them) are shells of their own.
+    let ef = body.edge_faces();
+    let mut seen = vec![false; nf];
+    let mut stack = vec![0];
+    seen[0] = true;
+    let mut reached = 1;
+    while let Some(f) = stack.pop() {
+        for c in body.faces[f].loops.iter().flatten() {
+            for &g in &ef[c.edge] {
+                if !std::mem::replace(&mut seen[g], true) {
+                    reached += 1;
+                    stack.push(g);
+                }
+            }
+        }
+    }
+    if reached < nf {
+        body.shells.clear();
+        body.solids.clear();
+        super::boolean::assemble_shells(&mut body).map_err(|e| e.to_string())?;
+    }
     // A planar region's corners lie within `tol` of its plane, not on it (a file's coplanar
     // triangles, written to 6 digits): the edges' and vertices' tolerances hold those gaps.
     body.fit_tolerances_searched(tol);
@@ -619,6 +640,29 @@ mod tests {
                 < 1e-9
         );
         assert!(mesh_solid(&tris[..20], 1e-6).is_err());
+    }
+
+    /// A cube with a cube-shaped hollow inside and a second cube beside it: three shells, the
+    /// hollow a void of the first solid.
+    #[test]
+    fn a_hollow_cube_and_another_are_two_solids_of_three_shells() {
+        let inner: Vec<[P3; 3]> = cube(P3::new(4.0, 4.0, 4.0), 2.0)
+            .into_iter()
+            .map(|t| [t[0], t[2], t[1]])
+            .collect();
+        let tris = [
+            cube(P3::origin(), 10.0),
+            inner,
+            cube(P3::new(20.0, 0.0, 0.0), 5.0),
+        ]
+        .concat();
+        let b = mesh_solid(&tris, tol::point()).unwrap();
+        let issues = b.check();
+        assert!(issues.is_empty(), "{issues:?}");
+        assert_eq!((b.shells.len(), b.solids.len()), (3, 2));
+        assert!(
+            (super::super::mass::body_volume(&b) - (1000.0 - 8.0 + 125.0)).abs() < tol::point()
+        );
     }
 
     /// A side whose triangles are a few µm out of plane (a tessellated STEP part's, NIST's

@@ -217,6 +217,12 @@ fn seen(motion: &SolidMotion, inv: &Affine) -> Option<Vec<f64>> {
                         out.extend_from_slice(inv.vector(from).as_slice());
                         out.extend_from_slice(inv.vector(to).as_slice());
                     }
+                    RigidStep::Glide { poles } => {
+                        out.push(3.0);
+                        for p in poles {
+                            out.extend_from_slice(inv.vector(p).as_slice());
+                        }
+                    }
                 }
             }
         }
