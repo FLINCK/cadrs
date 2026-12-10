@@ -1362,6 +1362,12 @@ fn scenario_toolbar_labels() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_toolbar_tab_per_studio() {
+    run_scenario("toolbar_tab_per_studio");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_ps2_search_tools() {
     run_scenario("course_ps2_search_tools");
 }

@@ -227,6 +227,8 @@ fn axis_of(what: &str) -> usize {
 ///   `cursor-badge`: 1 while any is (#547);
 /// - `ui-named mate-offset-x`: how many things have that name (0: it isn't there);
 /// - `tool-names-shown`: how many of the toolbar's tools show their names under their icons.
+/// - `toolbar-tab`: which of the toolbar's tabs shows, by its section (0 Model, 1 Surface, …
+///   5 Assembly; a sketch's count from 0 too), or -1 for a toolbar without tabs (#627).
 /// - `connector-x Mate connector 1`, `-y`, `-z` (mm): where that Mate connector feature is;
 ///   `local-connectors`: the shown studio's own connectors; `local-connector-x Mate connector
 ///   1`, `-y`, `-z`: where one is in the studio (#587).
@@ -237,6 +239,10 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
     };
     if what == "tool-names-shown" {
         return Ok(cadrs_ui::tool_names_shown(world) as f64);
+    }
+    if what == "toolbar-tab" {
+        let mut q = world.query::<&cadrs_ui::ToolbarTabs>();
+        return Ok(q.iter(world).next().map_or(-1.0, |t| t.active as f64));
     }
     if what == "cursor-badge" {
         let shown = cadrs_ui::cursor::badge_shown(world);
