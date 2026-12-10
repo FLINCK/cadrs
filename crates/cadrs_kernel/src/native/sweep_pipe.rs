@@ -380,6 +380,7 @@ pub(super) fn fit_patch(
 /// [`fit_patch`] given up as soon as `sound` says a point asked for was not found: fitting on
 /// through points that are not the surface's halves its sites to the last, at ten seconds a
 /// sheet.
+#[allow(clippy::type_complexity)]
 pub(super) fn fit_patch_while(
     at: &(dyn Fn(f64, f64) -> P3 + Sync),
     ((u0, u1), (v0, v1)): ((f64, f64), (f64, f64)),
@@ -411,11 +412,26 @@ pub(super) fn fit_patch_while(
     // Twelve rounds, and on while each three more halve the worst miss: a bend a thousandth of
     // the patch wide (a hull's chine, fitted smooth) takes sixteen halvings of the sites
     // about it.
+    // Before that, six rounds whose last three all leave it over half what it was, and
+    // sixteen times what is asked, are a jump or an end where the surface stands upright,
+    // which no number of sites fits: a bend's miss halves every round, if not evenly (a body
+    // of a thousand faces spent four fifths of its fitting on such).
     for round in 0..24 {
         if round >= 12 {
             let r = rounds.borrow();
             if !(r[round - 1].2 <= 0.5 * r[round - 4].2) {
                 break;
+            }
+        } else if round >= 6 {
+            let r = rounds.borrow();
+            let least = r[round - 3..]
+                .iter()
+                .map(|x| x.2)
+                .fold(f64::INFINITY, f64::min);
+            if !(least <= 0.5 * r[round - 6].2 || least <= 16.0 * tol) {
+                drop(r);
+                give_up("a miss that stays");
+                return None;
             }
         }
         let surf = tensor(at, &us, &vs);

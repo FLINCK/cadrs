@@ -6465,7 +6465,14 @@ fn meshed_body(k: &mut NativeKernel, b: &Body, place: &Place) -> Result<OpResult
     .ok_or(KernelError::Unsupported(
         "sweeping a solid whose mesh doesn't close (for its distance)",
     ))?;
-    meshed_core(k, b, &|p| md.distance(p), place, None, true)
+    meshed_core(
+        k,
+        b,
+        &|p| md.distance(p),
+        place,
+        None,
+        Some(&|p, cap| md.distance_within(p, cap)),
+    )
 }
 
 /// A body of revolution about the line through the path's start along `up` (every face a plane
@@ -7048,35 +7055,35 @@ fn meshed_within(
     place: &Place,
     within: Within,
 ) -> Result<OpResult> {
-    meshed_core(k, b, dist, place, within, false)
+    meshed_core(k, b, dist, place, within, None)
 }
 
 /// The nodes a side of the body's box is cut into for [`meshed_core`]'s lattice of depths.
 const LATTICE: f64 = 48.0;
 
-/// [`meshed_within`]; with `true_distance`, `dist` is the distance itself and no bound, so it
-/// changes no faster than the point moves: a lattice of it over the body's box then bounds a
-/// sampled place's depth, and `dist` is asked only of the places that may be the deepest.
+/// The signed distance of a point known to lie within the second argument of a body's
+/// boundary.
+type Near<'a> = Option<&'a (dyn Fn(&P3, f64) -> f64 + Sync)>;
+
+/// [`meshed_within`]; with `near`, `dist` is the distance itself and no bound, so it changes
+/// no faster than the point moves: a lattice of it over the body's box then bounds a sampled
+/// place's depth, and the distance is asked only of the places that may be the deepest, as
+/// `near`, of a point no farther from the boundary than those bounds say.
 fn meshed_core(
     k: &mut NativeKernel,
     b: &Body,
     dist: &(dyn Fn(&P3) -> f64 + Sync),
     place: &Place,
     within: Within,
-    true_distance: bool,
+    near: Near,
 ) -> Result<OpResult> {
     // (A cut's fall back is logged where its target is measured, before this.)
     if within.is_none() {
         meshing("a sweep of a solid")?;
     }
-    meshed_with(
-        b,
-        dist,
-        place,
-        within,
-        true_distance,
-        |lo, n, h, depth, t0| contour(k, lo, n, h, depth, t0),
-    )
+    meshed_with(b, dist, place, within, near, |lo, n, h, depth, t0| {
+        contour(k, lo, n, h, depth, t0)
+    })
 }
 
 /// What `finish` makes of the grid [`meshed_core`] contours (its least corner, its nodes each
@@ -7086,7 +7093,7 @@ pub(super) fn meshed_with<T>(
     dist: &(dyn Fn(&P3) -> f64 + Sync),
     place: &Place,
     within: Within,
-    true_distance: bool,
+    near: Near,
     finish: impl FnOnce(P3, [usize; 3], f64, &(dyn Fn(&P3) -> f64 + Sync), web_time::Instant) -> T,
 ) -> T {
     let t0 = web_time::Instant::now();
@@ -7165,7 +7172,7 @@ pub(super) fn meshed_with<T>(
     let node = |i: usize, j: usize, l: usize| {
         bb0.min + V3::new(i as f64 * cell, j as f64 * cell, l as f64 * cell)
     };
-    let lattice: Vec<f64> = if true_distance {
+    let lattice: Vec<f64> = if near.is_some() {
         use rayon::prelude::*;
         (0..ln[0] * ln[1] * ln[2])
             .into_par_iter()
@@ -7210,8 +7217,9 @@ pub(super) fn meshed_with<T>(
             }
         } else {
             // The places that may be the deepest, by the lattice's bounds; the deepest first.
+            // (Each with how far from the boundary those bounds let it lie.)
             let mut floor = f64::NEG_INFINITY;
-            let mut may: Vec<(f64, usize)> = Vec::new();
+            let mut may: Vec<(f64, usize, f64)> = Vec::new();
             let mut i = 0;
             while i < inverse.len() {
                 let q = seat(i);
@@ -7223,16 +7231,19 @@ pub(super) fn meshed_with<T>(
                 };
                 floor = floor.max(least);
                 if most >= floor {
-                    may.push((most, i));
+                    may.push((most, i, most.abs().max(least.abs())));
                 }
                 i += 1 + ((floor - most).max(0.0) / stride) as usize;
             }
             may.sort_by(|a, b| b.0.total_cmp(&a.0));
-            for (most, i) in may {
+            for (most, i, reach) in may {
                 if most <= best.0 {
                     break;
                 }
-                let v = -dist(&seat(i));
+                let v = match near {
+                    Some(near) if reach.is_finite() => -near(&seat(i), 1.001 * reach + tol::TINY),
+                    _ => -dist(&seat(i)),
+                };
                 if v > best.0 {
                     best = (v, i);
                 }
@@ -7244,9 +7255,16 @@ pub(super) fn meshed_with<T>(
         if best.0 <= -miss - 2.0 * h {
             return best.0 + miss;
         }
+        // (Within a sample of the best one, x's place in the body is within `stride` of its
+        // place there.)
+        let reach = 1.001 * (best.0.abs() + stride) + tol::TINY;
         let f = |t: f64| {
             let (r, d) = place(t);
-            -dist(&P3::from(r.inverse() * (x.coords - d)))
+            let q = P3::from(r.inverse() * (x.coords - d));
+            match near {
+                Some(near) => -near(&q, reach),
+                None => -dist(&q),
+            }
         };
         let dt = 1.0 / nt as f64;
         let c = best.1 as f64 * dt;
@@ -7274,7 +7292,7 @@ pub(super) fn meshed_triangles(b: &Body, place: &Place) -> Option<(Vec<P3>, Vec<
         &|p| md.distance(p),
         place,
         None,
-        true,
+        Some(&|p, cap| md.distance_within(p, cap)),
         |lo, n, h, depth, t0| {
             let (pts, mesh) = contour_mesh(lo, n, h, depth, t0);
             (pts, mesh, h)

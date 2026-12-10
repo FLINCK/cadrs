@@ -154,6 +154,23 @@ impl Env<'_> {
         n.dot(&self.speed(t, &p))
     }
 
+    /// [`Env::edge_lead`] along the way from `a` to `z` of the edge's (s, t), by the part of
+    /// the way gone: along a line of one s the edge's foot is found once, along one of one t
+    /// the motion's rate (a grid's sides are such lines, and its roots are most of the leads
+    /// a contact set asks for).
+    fn lead_along(&self, edge: usize, k: usize, a: P2, z: P2) -> impl Fn(f64) -> f64 + '_ {
+        let foot = (a.x == z.x).then(|| self.edge_foot(edge, k, a.x));
+        let jet = (a.y == z.y).then(|| self.motion.jet1(a.y));
+        move |w: f64| {
+            let q = a + (z - a) * w;
+            let (p, n) = foot.unwrap_or_else(|| self.edge_foot(edge, k, q.x));
+            match &jet {
+                Some(j) => n.dot(&j.rate(&p.coords)),
+                None => n.dot(&self.speed(q.y, &p)),
+            }
+        }
+    }
+
     /// The edge's point of parameter s on its k-th face and that face's outward normal there,
     /// in the body's frame: found from the edge's own curve in the face, not by a search of
     /// the surface (a body of a thousand faces asks for it a hundred million times).
@@ -221,14 +238,11 @@ impl Env<'_> {
                 ]
             })
             .collect();
-        let jets: Vec<_> = (0..=m).map(|j| self.motion.jet(t_at(j))).collect();
+        let jets: Vec<_> = (0..=m).map(|j| self.motion.jet1(t_at(j))).collect();
         let leads: Vec<[f64; 2]> = (0..(n + 1) * (m + 1))
             .map(|g| {
                 let (f, j) = (&feet[g % (n + 1)], &jets[g / (n + 1)]);
-                let lead = |k: usize| {
-                    f[k].1
-                        .dot(&j.r[0].tr_mul(&(j.r[1] * f[k].0.coords + j.d[1])))
-                };
+                let lead = |k: usize| f[k].1.dot(&j.rate(&f[k].0.coords));
                 [lead(0), if sharp { lead(1) } else { 1.0 }]
             })
             .collect();
@@ -261,24 +275,8 @@ impl Env<'_> {
             let (ga, gz) = (lead(a.0, a.1), lead(z.0, z.1));
             let k = if ga[0] * gz[0] > 0.0 { 1 } else { 0 };
             let (pa, pz) = (at(a.0, a.1), at(z.0, z.1));
-            let f = |w: f64| {
-                let p = pa + (pz - pa) * w;
-                self.edge_lead(edge, k, p.x, p.y)
-            };
-            let (mut lo, mut hi, mut flo) = (0.0, 1.0, ga[k]);
-            for _ in 0..60 {
-                let mid = 0.5 * (lo + hi);
-                let fm = f(mid);
-                if (fm > 0.0) == (flo > 0.0) && fm != 0.0 {
-                    (lo, flo) = (mid, fm);
-                } else {
-                    hi = mid;
-                }
-            }
-            (
-                Bound::Lead(self.edge_faces[edge][k]),
-                pa + (pz - pa) * (0.5 * (lo + hi)),
-            )
+            let w = root_from(self.lead_along(edge, k, pa, pz), (0.0, ga[k]), (1.0, gz[k]));
+            (Bound::Lead(self.edge_faces[edge][k]), pa + (pz - pa) * w)
         };
         // Each square's pieces of the boundary, as pairs of crossings of its sides. A crossing
         // is its side (by the lower node and whether it runs along t) and which of the side's
@@ -290,21 +288,11 @@ impl Env<'_> {
         // Where lead k changes sign between two nodes, as a part of the way from a to z.
         let root = |a: (usize, usize), z: (usize, usize), k: usize| -> f64 {
             let (pa, pz) = (at(a.0, a.1), at(z.0, z.1));
-            let f = |w: f64| {
-                let p = pa + (pz - pa) * w;
-                self.edge_lead(edge, k, p.x, p.y)
-            };
-            let (mut lo, mut hi, mut flo) = (0.0, 1.0, lead(a.0, a.1)[k]);
-            for _ in 0..60 {
-                let mid = 0.5 * (lo + hi);
-                let fm = f(mid);
-                if (fm > 0.0) == (flo > 0.0) && fm != 0.0 {
-                    (lo, flo) = (mid, fm);
-                } else {
-                    hi = mid;
-                }
-            }
-            0.5 * (lo + hi)
+            root_from(
+                self.lead_along(edge, k, pa, pz),
+                (0.0, lead(a.0, a.1)[k]),
+                (1.0, lead(z.0, z.1)[k]),
+            )
         };
         let twice = |a: (usize, usize), z: (usize, usize)| {
             sharp && real(a.0, a.1) && real(z.0, z.1) && within(a.0, a.1) == within(z.0, z.1) && {
@@ -338,8 +326,16 @@ impl Env<'_> {
                         2 => join(only(cut[0]), only(cut[1])),
                         4 => {
                             // (Two corners across from one another: joined through the
-                            // middle where the middle is in contact.)
-                            let mid = real(i, j) && real(i + 1, j + 1) && {
+                            // middle where the middle is in contact, unless their leads'
+                            // signs are the other way round: such parts meet only where
+                            // both leads are zero.)
+                            let (p, q) = if inside[0] {
+                                (c[0], c[2])
+                            } else {
+                                (c[1], c[3])
+                            };
+                            let alike = (lead(p.0, p.1)[0] > 0.0) == (lead(q.0, q.1)[0] > 0.0);
+                            let mid = alike && real(i, j) && real(i + 1, j + 1) && {
                                 let p = nalgebra::center(&at(i, j), &at(i + 1, j + 1));
                                 self.edge_lead(edge, 0, p.x, p.y) * second(p.x, p.y) <= 0.0
                             };
@@ -505,13 +501,10 @@ impl Env<'_> {
             }
             let mut ring = vec![start];
             let (mut before, mut here) = (start, start);
-            loop {
-                let Some(&next) = links[&here]
-                    .iter()
-                    .find(|&&s| s != before && !seen.contains(&s))
-                else {
-                    break;
-                };
+            while let Some(&next) = links[&here]
+                .iter()
+                .find(|&&s| s != before && !seen.contains(&s))
+            {
                 seen.insert(next);
                 ring.push(next);
                 (before, here) = (here, next);
@@ -1161,8 +1154,8 @@ impl Env<'_> {
                     && began.elapsed().as_secs_f64() > 0.2
                 {
                     eprintln!(
-                        "  contact at t {t} across face {face} ({}): {stepped} steps in {across:.2} s, {} points after {:.2} s, joined {}",
-                        format!("{:?}", surf.kind()),
+                        "  contact at t {t} across face {face} ({:?}): {stepped} steps in {across:.2} s, {} points after {:.2} s, joined {}",
+                        surf.kind(),
                         uvs.len(),
                         began.elapsed().as_secs_f64(),
                         to.is_some()
@@ -1245,7 +1238,7 @@ impl Env<'_> {
                 let Some((j, e)) = partner(i, if back { 0 } else { 1 }) else {
                     break false;
                 };
-                if j == start && cycle.len() > 0 && e == 0 {
+                if j == start && !cycle.is_empty() && e == 0 {
                     break true;
                 }
                 if used.contains(&j) {
@@ -1345,8 +1338,8 @@ impl Env<'_> {
 
 /// The instant a point of a cell of the contact set is in contact, from its parameters.
 pub(crate) enum Own {
-    /// The cell's second parameter: an edge's.
-    Second,
+    /// The cell's second parameter: this edge's sweep.
+    Edge(usize),
     /// The cell's second parameter: this face's.
     Face(usize),
     /// The same for all of it: a face where the motion starts or ends.
@@ -1770,6 +1763,7 @@ impl Env<'_> {
     /// face's, and the faces where the motion starts and ends that trail or lead), joined
     /// along the curves they share. It crosses itself wherever the sweep does: the envelope
     /// is the part of it no place of the body covers.
+    #[allow(clippy::type_complexity)]
     pub(crate) fn contact_body(&self) -> Result<(Body, Vec<Own>), String> {
         use super::super::curve::Curve;
         use super::super::nurbs::NurbsCurve;
@@ -2020,6 +2014,54 @@ impl Env<'_> {
             }
         }
         stage("the faces' cycles");
+        // (`CADRS_SWEEP_BODY_FACE=<n>`: that face's lead over its (u, v) at nine instants
+        // from `CADRS_SWEEP_FROM` to `CADRS_SWEEP_TO`: + and - by its sign, p and m where a
+        // contact there would lie under the instants beside it.)
+        if let Some(face) = std::env::var("CADRS_SWEEP_BODY_FACE")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|&f| f < self.b.faces.len())
+        {
+            let get = |k: &str, d: f64| {
+                std::env::var(k)
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(d)
+            };
+            let (from, to) = (get("CADRS_SWEEP_FROM", 0.0), get("CADRS_SWEEP_TO", 1.0));
+            let first = self.polys[face].iter().flatten().next().copied();
+            let (lo, hi) = self.polys[face]
+                .iter()
+                .flatten()
+                .fold((first, first), |(lo, hi), q| {
+                    (lo.map(|l| l.inf(q)), hi.map(|h| h.sup(q)))
+                });
+            if let (Some(lo), Some(hi)) = (lo, hi) {
+                eprintln!("    face {face} over {lo:?}..{hi:?}");
+                for k in 0..=8 {
+                    let t = from + (to - from) * k as f64 / 8.0;
+                    eprintln!("      t {t:.5}");
+                    for j in (0..=8).rev() {
+                        let row: String = (0..=48)
+                            .map(|i| {
+                                let q = P2::new(
+                                    lo.x + (hi.x - lo.x) * i as f64 / 48.0,
+                                    lo.y + (hi.y - lo.y) * j as f64 / 8.0,
+                                );
+                                let open = self.exposure(face, q, t).unwrap_or(0.0) > 0.0;
+                                match (self.lead(face, q, t) > 0.0, open) {
+                                    (true, true) => '+',
+                                    (true, false) => 'p',
+                                    (false, true) => '-',
+                                    (false, false) => 'm',
+                                }
+                            })
+                            .collect();
+                        eprintln!("        |{row}|");
+                    }
+                }
+            }
+        }
         if told {
             let edges = plans.iter().filter(|p| matches!(p, Plan::Edge(..))).count();
             eprintln!(
@@ -2062,6 +2104,34 @@ impl Env<'_> {
                             ));
                         };
                         let surf = Surface::Nurbs(Rc::new(sheet));
+                        // (`CADRS_SWEEP_BODY_EDGE=<n>`: the signs of that edge's two leads
+                        // over each of its cells: a and b where they differ, the contact.)
+                        if std::env::var("CADRS_SWEEP_BODY_EDGE")
+                            .ok()
+                            .and_then(|v| v.parse().ok())
+                            == Some(l.edge)
+                        {
+                            eprintln!(
+                                "    edge {} of faces {:?}, a cell over {lo:?}..{hi:?}",
+                                l.edge, &self.edge_faces[l.edge]
+                            );
+                            for j in (0..=16).rev() {
+                                let t = lo.y + (hi.y - lo.y) * j as f64 / 16.0;
+                                let row: String = (0..=32)
+                                    .map(|i| {
+                                        let s = lo.x + (hi.x - lo.x) * i as f64 / 32.0;
+                                        let lead = |k: usize| self.edge_lead(l.edge, k, s, t) > 0.0;
+                                        match (lead(0), lead(1)) {
+                                            (true, true) => '+',
+                                            (false, false) => '-',
+                                            (true, false) => 'a',
+                                            (false, true) => 'b',
+                                        }
+                                    })
+                                    .collect();
+                                eprintln!("      t {t:.4} |{row}|");
+                            }
+                        }
                         // Facing as the body does there: between the edge's faces' normals.
                         let mid = l
                             .arcs
@@ -2083,7 +2153,7 @@ impl Env<'_> {
                             surf,
                             su.cross(&sv).dot(&outward) > 0.0,
                             vec![uses],
-                            Own::Second,
+                            Own::Edge(l.edge),
                             format!("edge {} over {lo:?}..{hi:?}", l.edge),
                         ))
                     }

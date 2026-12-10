@@ -1083,7 +1083,7 @@ pub fn unit_speed(b: &mut Body) {
                 respeed(c, u0, ku).map(|c| Surface::Extrusion { c, d: *d })
             }
             Surface::Revolution { f, m } => {
-                respeed(m, v0, kv).map(|m| Surface::Revolution { f: f.clone(), m })
+                respeed(m, v0, kv).map(|m| Surface::Revolution { f: *f, m })
             }
             _ => None,
         };

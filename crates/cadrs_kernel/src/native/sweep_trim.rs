@@ -358,6 +358,7 @@ impl Env<'_> {
     /// The contact set's body less what the sweep covers: the faces' crossings traced from
     /// where the cover changes across each face, each face split along them, the covered
     /// pieces dropped.
+    #[allow(clippy::type_complexity)]
     pub(crate) fn cut_by_crossings(
         &self,
         shell: &Body,
@@ -375,7 +376,7 @@ impl Env<'_> {
         let covered = |fi: usize, q: &P2| -> bool {
             let p = shell.faces[fi].surf.eval(q.x, q.y);
             let (at, face) = match &own[fi] {
-                contact::Own::Second => (Some(q.y), None),
+                contact::Own::Edge(_) => (Some(q.y), None),
                 contact::Own::Face(face) => (Some(q.y), Some(*face)),
                 contact::Own::At(t) => (Some(*t), None),
                 contact::Own::Solved { face, seeds, span } => {
@@ -793,7 +794,10 @@ impl Env<'_> {
         // Where each face's grid finds another face passing between two of its nodes
         // (Rossignac et al., CAD 39, 2007, step 6: every patch against all others), brought
         // onto the two faces' crossing.
-        let passes: Vec<(Vec<Start>, Why, usize)> = (0..nf)
+        // (The faces whose box holds a point, from a tree of the boxes: a boat's eighteen
+        // thousand cells asked one by one of every node are a hundred billion askings.)
+        let boxed = super::super::bvh::Bvh::new(cover.iter().map(|c| c.1).collect());
+        let mut passes: Vec<(Vec<Start>, Why, usize)> = (0..nf)
             .into_par_iter()
             .map(|fi| {
                 let sf = &shell.faces[fi].surf;
@@ -821,7 +825,10 @@ impl Env<'_> {
                                     o.binary_search_by_key(&g, |o| o.0).ok().map(|x| o[x].2)
                                 })
                         };
-                        let here = (0..nf)
+                        let mut near = boxed.query(&Bbox { min: p, max: p });
+                        near.sort_unstable();
+                        let here = near
+                            .into_iter()
                             .filter(|&g| g != fi && cover[g].1.contains(&p) && cover[g].2.holds(&p))
                             .map(|g| {
                                 let sg = &shell.faces[g].surf;
@@ -912,9 +919,70 @@ impl Env<'_> {
                 (starts, why, seen)
             })
             .collect();
+        // An edge's sweep crosses itself from where the edge slides along itself: two cells
+        // of one edge touch there, at a vertex of both, and their crossing starts beside it
+        // however short of the grid it is.
+        let mut pinches: Vec<usize> = vert_faces.keys().copied().collect();
+        pinches.sort_unstable();
+        let mut pinched = 0;
+        for v in pinches {
+            let at = &vert_faces[&v];
+            for (i, a) in at.iter().enumerate() {
+                for z in &at[i + 1..] {
+                    let (x, y) = (a.0, z.0);
+                    let same = matches!(
+                        (&own[x], &own[y]),
+                        (contact::Own::Edge(ex), contact::Own::Edge(ey)) if ex == ey
+                    );
+                    if !same || face_edges[x].iter().any(|e| face_edges[y].contains(e)) {
+                        continue;
+                    }
+                    let corner = |a: &(usize, &Coedge, usize)| {
+                        let q = a.1.pc.point(shell.edges[a.1.edge].t[a.2]);
+                        P2::new(q.x, q.y)
+                    };
+                    let (sx, sy) = (&shell.faces[x].surf, &shell.faces[y].surf);
+                    let (cx, cy) = (corner(a), corner(z));
+                    // The way in the cell's parameters along which its point stands still.
+                    let (p0, su, sv) = sx.d1(cx.x, cx.y);
+                    let gram =
+                        nalgebra::Matrix2::new(su.dot(&su), su.dot(&sv), su.dot(&sv), sv.dot(&sv));
+                    let eig = gram.symmetric_eigen();
+                    let least = if eig.eigenvalues[0] <= eig.eigenvalues[1] {
+                        0
+                    } else {
+                        1
+                    };
+                    let still: V2 = eig.eigenvectors.column(least).into_owned();
+                    // (That far along it that the point is a step away: it leaves as the
+                    // square of how far.)
+                    let mut reach = 0.05 * (boxes[x].1 - boxes[x].0).norm() / still.norm();
+                    for _ in 0..4 {
+                        let q = cx + still * reach;
+                        let d = (sx.eval(q.x, q.y) - p0).norm().max(tol::TINY);
+                        reach *= (h / d).sqrt();
+                    }
+                    let start = [1.0, -1.0].into_iter().find_map(|way| {
+                        let (mut qx, mut qy) = (cx + still * reach * way, cy - still * reach * way);
+                        (within(&polys[x], &qx) && within(&polys[y], &qy)).then_some(())?;
+                        let p = onto(sx, sy, &mut qx, &mut qy, close)?;
+                        along(sx, sy, &qx, &qy)?;
+                        ((p - p0).norm() <= 4.0 * h
+                            && within(&polys[x], &qx)
+                            && within(&polys[y], &qy))
+                        .then_some((qx, y, qx, qy, p))
+                    });
+                    if let Some(start) = start {
+                        passes[x].0.push(start);
+                        passes[x].2 += 1;
+                        pinched += 1;
+                    }
+                }
+            }
+        }
         if debug {
             eprintln!(
-                "  crossings: the faces' passings found by {:.1} s",
+                "  crossings: the faces' passings found by {:.1} s, {pinched} beside a vertex where an edge's sweep touches itself",
                 t0.elapsed().as_secs_f64()
             );
         }
@@ -1005,6 +1073,28 @@ impl Env<'_> {
                         continue;
                     }
                     let sg = &shell.faces[g].surf;
+                    // The vertices two cells of one edge's sweep touch at, in each cell's
+                    // parameters: their crossing ends at one (the edge slides along
+                    // itself there, and its sweep either side comes together).
+                    let corner_in = |at: &[(usize, &Coedge, usize)], x: usize| {
+                        at.iter().find(|a| a.0 == x).map(|a| {
+                            let q = a.1.pc.point(shell.edges[a.1.edge].t[a.2]);
+                            P2::new(q.x, q.y)
+                        })
+                    };
+                    let one_edge = matches!(
+                        (&own[fa], &own[g]),
+                        (contact::Own::Edge(a), contact::Own::Edge(z)) if a == z
+                    );
+                    let mut touch: Vec<(usize, P2, P2)> = if one_edge {
+                        vert_faces
+                            .iter()
+                            .filter_map(|(&v, at)| Some((v, corner_in(at, fa)?, corner_in(at, g)?)))
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                    touch.sort_by_key(|t| t.0);
                     // Each way along it to where it leaves a face.
                     let mut ways: Vec<(Vec<(P2, P2, P3)>, usize)> = Vec::new();
                     let mut closed = false;
@@ -1037,7 +1127,15 @@ impl Env<'_> {
                         };
                         let mut end = None;
                         let mut touching = 0;
+                        let mut pinch: Option<(usize, P2, P2)> = None;
                         for n in 0..4000 {
+                            pinch = touch.iter().copied().find(|t| {
+                                let to = shell.verts[t.0].p - p;
+                                to.norm() <= 1.5 * h && to.dot(&dir) > 0.0
+                            });
+                            if pinch.is_some() {
+                                break;
+                            }
                             let mut tried = None;
                             let mut len = h;
                             for _ in 0..6 {
@@ -1218,6 +1316,40 @@ impl Env<'_> {
                             }
                             run.push((nq, ng, np));
                             (qf, qg, p) = (nq, ng, np);
+                        }
+                        // (Any two cells that touch at a vertex of both: where no step
+                        // finds a point of both their crossing has come to it.)
+                        if pinch.is_none() && end.is_none() && !closed {
+                            pinch = vert_faces
+                                .iter()
+                                .filter_map(|(&v, at)| {
+                                    let d = (shell.verts[v].p - p).norm();
+                                    (d <= 2.0 * h).then_some(())?;
+                                    Some((d, v, corner_in(at, fa)?, corner_in(at, g)?))
+                                })
+                                .min_by(|a, z| a.0.total_cmp(&z.0).then(a.1.cmp(&z.1)))
+                                .map(|t| (t.1, t.2, t.3));
+                        }
+                        if let Some((v, ef, eg)) = pinch {
+                            // (On into the cells round it that either crosses there.)
+                            for &(beyond, c, k) in
+                                vert_faces[&v].iter().filter(|a| a.0 != fa && a.0 != g)
+                            {
+                                let q = c.pc.point(shell.edges[c.edge].t[k]);
+                                for (y, qy) in [(fa, ef), (g, eg)] {
+                                    jobs.push_back((
+                                        beyond,
+                                        y,
+                                        P2::new(q.x, q.y),
+                                        qy,
+                                        shell.verts[v].p,
+                                        Some(dir),
+                                        None,
+                                        true,
+                                    ));
+                                }
+                            }
+                            end = Some((ef, eg, shell.verts[v].p, At::Vertex(v)));
                         }
                         let at = match end {
                             Some((ef, eg, ep, at)) => {
@@ -1428,9 +1560,8 @@ impl Env<'_> {
                     .collect::<Vec<_>>()
             );
             eprintln!(
-                "  crossings: {} traced from {seeds} seeds ({lost} with no crossing found, {open} ends within a face, {hugging} along both faces' edges, {short} back to their vertex){}, by {:.1} s",
+                "  crossings: {} traced from {seeds} seeds ({lost} with no crossing found, {open} ends within a face, {hugging} along both faces' edges, {short} back to their vertex), by {:.1} s",
                 traces.len(),
-                "",
                 t0.elapsed().as_secs_f64()
             );
         }
@@ -2424,6 +2555,19 @@ impl Env<'_> {
                     .filter(|w| w[0] + w[1] == 2 && w[0] != 1)
                     .count()
             );
+            for (e, _) in ways.iter().filter(|(_, w)| w[0] + w[1] == 2 && w[0] != 1) {
+                let cells: Vec<(usize, bool)> = out
+                    .faces
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, f)| f.loops.iter().flatten().any(|c| c.edge == *e))
+                    .map(|(k, f)| (made_from[k], f.sense))
+                    .collect();
+                eprintln!(
+                    "    edge {e} (a crossing {}) runs the same way in cells {cells:?}",
+                    cut_edges.contains(e)
+                );
+            }
             let mut lone: std::collections::BTreeMap<usize, (usize, usize)> = Default::default();
             for (k, f) in out.faces.iter().enumerate() {
                 for c in f.loops.iter().flatten().filter(|c| uses[c.edge] == 1) {

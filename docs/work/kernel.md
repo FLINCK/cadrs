@@ -176,7 +176,9 @@ answer for it yet, `settled = false`).
 
 ### ☐ The bench's tumbling benchy is a faceted stand-in
 `swept/tumbling-benchy` (three turns and a glide): 335918.250 mm³ in 61769 faces on a grid of
-3.2 mm, 12.3 s. `CADRS_SWEEP_DEBUG=1` says why each exact way declined.
+3.2 mm, 12.3 s in the bench's runner (the sweep itself 4.1 s, 371 G instructions; 452 G before
+its distances were asked within the bounds its lattice already has), a STEP of 68 MB the
+bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined.
 
 - **Wanted:** the envelope's sheets as faces, trimmed where the solid covers them, as the
   tumbling torus and the hobbed gears have them. The tumbling benchy is to be a clean exact
@@ -496,11 +498,17 @@ answer for it yet, `settled = false`).
        12 and 17 edges of two faces that run the same way in both); none takes over 6 s. (The opened hull's side, fitted smooth round its chine with knots 2e-4 mm
        apart, has a contact that bends there within a thousandth of the sheet's width: a
        fit goes on past twelve rounds while every three more halve its worst miss, 16
-       here, 1.3 s for the 8 s it took to fail.) Through the whole tumble none closes, each
-       within 44 s (measured before the folds below were told apart): the
-       stern limit (8 faces) 57 of its 207 edges with one face and nothing refused, the
-       keel's glyph (4 faces) 20 of 59 with 2 refusals, the wheelhouse 626 of 1697 with
-       175; 19 of the stern limit's
+       here, 1.3 s for the 8 s it took to fail.) Through the whole tumble the keel's glyph
+       (4 faces) closes: 26 faces on 58 edges, 562.490298 mm³, 0.2 s (10.577366 at 10°,
+       116.130240 at 90°, 279.568188 at half the tumble); of 3000 points each way, one of
+       the body at an instant read outside it and three within it are in the body at no
+       instant, not traced. The others don't: the stern limit (8 faces) 33 of its 201
+       edges with one face and nothing refused, 1.0 s (it closes to 90°: 364479.190665);
+       a hawse bridge 12 of 749, its volume 0, 8.8 s (it closes to 30°: 245.445248); a
+       wall's glyph 235 of 727 with 67 that run the same way in both faces, 30 s, 20 of
+       them cutting pieces along crossings of 4000 steps that never leave their faces
+       (31802 seeds for 277 crossings); the wheelhouse 626 of 1697 with 175 refusals when
+       last measured, before the folds below were told apart. 19 of the stern limit's
        crossings end within a face, two from either side a few thousandths apart, where a
        sheet folds back (the papers' theta = 0: the crossing turns a cusp in space where it
        runs on in the sheet's parameters, and the tracer's step, taken in space, has
@@ -517,6 +525,22 @@ answer for it yet, `settled = false`).
        its points covered, is kept or dropped with the pieces beside it across the contact
        set's own edges (a sliver 6.4e-3 mm wide lies within the cover's error of the body
        that made its crossing).
+       *An edge's sweep touches itself* where the edge runs along its own motion (a
+       pinch: both its faces' leads are zero there). The parts of its contact on either
+       side have their leads' signs the other way round and are cells of their own that
+       meet at that one point (`edge_loops` joined them through a grid square into one
+       cell with one sense: the keel's glyph read a volume of 0 with 4 edges running the
+       same way in both faces); their crossing starts at the pinch and may be shorter
+       than the grid, so it is started beside the vertex the two cells share, the way the
+       sheet stands still there, and ends on it. A face's contact fitted over one of its
+       parameters and t takes the other from its neighbours inward over the box, not
+       from the nearest known point (a cylinder's lead has another zero half a turn on,
+       and Newton from 1.17 rad off lands on it: misses of 1.3 to 2.7 mm that no fit
+       closes). `Env::exposure` is the second derivative in t of how far out of the body
+       a contact's point lies (negative: the instants beside it cover it; zero on a
+       fold): nothing uses it yet but `CADRS_SWEEP_BODY_FACE=<n>`, which maps a face's
+       lead and exposure (`CADRS_SWEEP_BODY_EDGE=<n>` maps an edge's two leads). Open:
+       cells cut along their folds before the trim, the covered side left out.
        *A face's contact folds* (the papers' theta = 0) wherever the edge of regression
        of its positions' envelope runs within the face: the stern limit's 67 mm plane
        does at 5°. Beyond the fold the sheet's own normal points into the sweep, so one
@@ -542,12 +566,25 @@ answer for it yet, `settled = false`).
        edges' regions 5 s, the contacts at the ends 3 s, the sheets 10 s (9 s of it one fit
        that fails), the passings 20 s, the pieces' points 47 s (a point's cover is scanned
        at all 2048 samples when the whole motion moves the body a millimetre: the cost of
-       so short a motion, not of the boat). The whole motion asks for 12567 sheets (9393
-       of edges, 3174 of faces; 914 refusals before fitting): the edges' regions take 45 s
-       and the sheets 512 s, of which 385 fits that fail take 2560 core-seconds (one 99 s)
-       and 13 of whole faces that fit 236 (one 211 s); the trim then met a sheet with a
-       point that is no number (its proximity grid now takes such a face for near
-       everything). A contact through a corner of its face at the motion's
+       so short a motion, not of the boat). The whole motion (the boat as the bench
+       builds it now: 1388 faces cut into 2384) asks for 15489 sheets (10802 of edges,
+       4687 of faces; 58 refusals before fitting): the edges' regions take 13 s and the
+       sheets 28 s, of which 362 fits that fail take 125 core-seconds (one 17 s) and 12
+       of whole faces that fit 24; 18103 cells on 44256 shared curves, 182 refusals,
+       and the trim is not through 55 s later. What that took (the same run
+       was 55 s and 153 s, 870 of the fits' 1070 core-seconds on ones that fail): the
+       motion's rate at an instant written out (nalgebra's products of 3 by 3 matrices
+       are calls that are not inlined: 45% of the run) and without its second
+       derivative where only the first is read; an edge's region's roots by
+       `root_from`, not sixty halvings, with the edge's foot found once along a grid
+       line in t and the rate once along one in s; a fit given up when six rounds leave
+       its worst miss where it was, sixteen times what is asked or more; the faces
+       whose box holds a node from a tree of the boxes. Open: two edges a few millionths of their parameter long (3925, 4540) get
+       cells with instants of -500 to 100, which then don't fit; every cell is fitted
+       and crossed before any is known to be covered, though a concave edge's sweep and
+       a contact of negative exposure are covered wherever they are (to be left out
+       before the fitting); 95% of the trim's seeds find no crossing. A contact through
+       a corner of its face at the motion's
        very start or end ends on that vertex (`time_links`; the stern limit's plane, whose
        lead is exactly zero at a corner at t = 0).
        A torus whole (one face closed both ways; brep-bench's tumbling torus is 25.275073
@@ -766,6 +803,6 @@ in `native::tol`.
 ## Housekeeping
 
 ### ☐ Work that exists only on this machine
-`swept_exact` is not pushed, nor `benchy_complete`'s commits after `38c3e7dc` (the person,
-2026-12-10: no more pushes there). In `~/work/brep-bench` the last commits are not pushed, and
+`benchy_complete`'s commits after `38c3e7dc` are not pushed (the person, 2026-12-10: no more
+pushes there). In `~/work/brep-bench` the last commits are not pushed, and
 the runner's `Cargo.toml` path to this checkout and `kernels/cadrs/examples/` are uncommitted.

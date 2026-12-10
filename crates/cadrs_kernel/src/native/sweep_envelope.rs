@@ -471,8 +471,7 @@ impl<'a> Env<'a> {
 
     /// A point of the body's frame, its velocity in that frame at t.
     fn speed(&self, t: f64, p: &P3) -> V3 {
-        let j = self.motion.jet(t);
-        j.r[0].tr_mul(&(j.r[1] * p.coords + j.d[1]))
+        self.motion.rate(t, &p.coords)
     }
 
     /// The instants at which the body's mesh comes nearest x, each a dip of its distance over
@@ -617,6 +616,29 @@ impl<'a> Env<'a> {
     fn lead(&self, face: usize, uv: P2, t: f64) -> f64 {
         let p = self.b.faces[face].surf.eval(uv.x, uv.y);
         self.out(face, uv).dot(&self.speed(t, &p))
+    }
+
+    /// How open a face's contact at its (u, v) and t lies: the second derivative in t of how
+    /// far out of the body the contact's point in space is, so negative where the instants
+    /// beside t cover it (the papers' θ, arXiv 1305.7351 Theorem 39, the other way up).
+    pub(crate) fn exposure(&self, face: usize, uv: P2, t: f64) -> Option<f64> {
+        let d = self.b.faces[face].surf.d2(uv.x, uv.y);
+        let n = self.out(face, uv);
+        let j = self.motion.jet(t);
+        // In the body's frame a point p moves by ω p + c; those two's rates in t.
+        let (turn, shift) = (j.r[0].tr_mul(&j.r[1]), j.r[0].tr_mul(&j.d[1]));
+        let turn_rate = j.r[1].tr_mul(&j.r[1]) + j.r[0].tr_mul(&j.r[2]);
+        let shift_rate = j.r[1].tr_mul(&j.d[1]) + j.r[0].tr_mul(&j.d[2]);
+        let w = turn * d[0] + shift;
+        let (e, f, g) = (d[1].dot(&d[1]), d[1].dot(&d[2]), d[2].dot(&d[2]));
+        let det = e * g - f * f;
+        if det.abs() < tol::TINY {
+            return None;
+        }
+        let (wu, wv) = (w.dot(&d[1]), w.dot(&d[2]));
+        let (a, b) = ((g * wu - f * wv) / det, (e * wv - f * wu) / det);
+        let bend = a * a * d[3].dot(&n) + 2.0 * a * b * d[4].dot(&n) + b * b * d[5].dot(&n);
+        Some(-bend + n.dot(&(turn * w - turn_rate * d[0] - shift_rate)))
     }
 
     /// The way a maker's sheet faces at its point, in the world: a face's outward normal, or
@@ -1649,6 +1671,58 @@ impl Env<'_> {
                         }
                     }
                 }
+                let uv_of = |w: f64, o: f64| if by_u { P2::new(w, o) } else { P2::new(o, w) };
+                // The other parameter where the lead is zero at (w, t), from `other`.
+                let solve = |w: f64, t: f64, mut other: f64| -> Option<f64> {
+                    for _ in 0..40 {
+                        let uv = uv_of(w, other);
+                        let p = surf.eval(uv.x, uv.y);
+                        let g = self.lead(face, uv, t);
+                        if g.abs() <= tol::REL * self.speed(t, &p).norm().max(tol::TINY) {
+                            return Some(other);
+                        }
+                        let (_, su, sv) = surf.d1(uv.x, uv.y);
+                        let h = tol::DIFF_STEP * self.size
+                            / if by_u { sv.norm() } else { su.norm() }.max(tol::TINY);
+                        let dg = (self.lead(face, uv_of(w, other + h), t) - g) / h;
+                        let step = -g / dg;
+                        if !step.is_finite() {
+                            return None;
+                        }
+                        other += step;
+                    }
+                    None
+                };
+                // The grid's other cells from their neighbours inward, each at its middle:
+                // the nearest maker's may be on the far side of a turn of the contact (a
+                // cylinder's has another zero half a turn on, and from 1.17 rad off the
+                // solve lands on it).
+                let mut reached: std::collections::VecDeque<(usize, usize)> = (0..GRID * GRID)
+                    .filter(|&k| seeds[k].is_some())
+                    .map(|k| (k % GRID, k / GRID))
+                    .collect();
+                while let Some((i, j)) = reached.pop_front() {
+                    let Some(from) = seeds[j * GRID + i] else {
+                        continue;
+                    };
+                    let beside = [
+                        (i > 0).then(|| (i - 1, j)),
+                        (i + 1 < GRID).then(|| (i + 1, j)),
+                        (j > 0).then(|| (i, j - 1)),
+                        (j + 1 < GRID).then(|| (i, j + 1)),
+                    ];
+                    for (a, z) in beside.into_iter().flatten() {
+                        if seeds[z * GRID + a].is_some() {
+                            continue;
+                        }
+                        let w = lo.x + span.x * (a as f64 + 0.5) / GRID as f64;
+                        let t = lo.y + span.y * (z as f64 + 0.5) / GRID as f64;
+                        if let Some(other) = solve(w, t, from) {
+                            seeds[z * GRID + a] = Some(other);
+                            reached.push_back((a, z));
+                        }
+                    }
+                }
                 let near = |q: &P2, p: &P2| ((q.x - p.x) / span.x).hypot((q.y - p.y) / span.y);
                 let seed = |q: &P2| {
                     let (i, j) = cell(q);
@@ -1659,32 +1733,12 @@ impl Env<'_> {
                     })
                 };
                 let point = |w: f64, t: f64| {
-                    let mut other = seed(&P2::new(w, t)).unwrap_or(0.0);
-                    let uv_of = |o: f64| if by_u { P2::new(w, o) } else { P2::new(o, w) };
-                    let mut found = false;
-                    for _ in 0..40 {
-                        let uv = uv_of(other);
-                        let p = surf.eval(uv.x, uv.y);
-                        let g = self.lead(face, uv, t);
-                        if g.abs() <= tol::REL * self.speed(t, &p).norm().max(tol::TINY) {
-                            found = true;
-                            break;
-                        }
-                        let (_, su, sv) = surf.d1(uv.x, uv.y);
-                        let h = tol::DIFF_STEP * self.size
-                            / if by_u { sv.norm() } else { su.norm() }.max(tol::TINY);
-                        let dg = (self.lead(face, uv_of(other + h), t) - g) / h;
-                        let step = -g / dg;
-                        if !step.is_finite() {
-                            break;
-                        }
-                        other += step;
-                    }
-                    if !found {
+                    let from = seed(&P2::new(w, t)).unwrap_or(0.0);
+                    let Some(other) = solve(w, t, from) else {
                         failed.store(true, std::sync::atomic::Ordering::Relaxed);
                         return P3::origin();
-                    }
-                    let uv = uv_of(other);
+                    };
+                    let uv = uv_of(w, other);
                     let pl = self.motion.place(t);
                     P3::from(pl.0 * surf.eval(uv.x, uv.y).coords + pl.1)
                 };
