@@ -71,6 +71,9 @@ fn refined<X: Clone>(
         let mut off = false;
         for k in 0..xs.len() - 1 {
             next.push(xs[k].clone());
+            if pts[k + 1] == pts[k] {
+                continue;
+            }
             let m = mid(&xs[k], &xs[k + 1]);
             // (Across the chord: along it the cubic's parameter and the true one differ.)
             let d = at(&m) - curve.point(0.5 * (params[k] + params[k + 1]));
@@ -79,8 +82,8 @@ fn refined<X: Clone>(
                 .unwrap_or(V3::zeros());
             if (d - along * d.dot(&along)).norm() > within {
                 off = true;
+                next.push(m);
             }
-            next.push(m);
         }
         next.push(xs[xs.len() - 1].clone());
         if !off {
@@ -922,6 +925,59 @@ impl Env<'_> {
         P3::from(pl.0 * p.coords + pl.1)
     }
 
+    /// A face's contact over a box of the face's own (u, v), each point at the instant its
+    /// lead is zero, found from the nearest of `seeds`.
+    fn sheet_by_time(
+        &self,
+        face: usize,
+        seeds: &[(P2, f64)],
+        lo: P2,
+        hi: P2,
+        fit: f64,
+    ) -> Option<super::super::nurbs::NurbsSurface> {
+        if !(lo.x < hi.x && lo.y < hi.y) {
+            return None;
+        }
+        let surf = &self.b.faces[face].surf;
+        let span = hi - lo;
+        let failed = std::sync::atomic::AtomicBool::new(false);
+        let point = |u: f64, v: f64| {
+            let uv = P2::new(u, v);
+            let near = |q: &P2| ((q.x - u) / span.x).hypot((q.y - v) / span.y);
+            let mut t = seeds
+                .iter()
+                .min_by(|a, z| near(&a.0).total_cmp(&near(&z.0)))
+                .map_or(0.5, |s| s.1);
+            let p = surf.eval(u, v);
+            let mut found = false;
+            for _ in 0..40 {
+                let g = self.lead(face, uv, t);
+                if g.abs() <= tol::REL * self.speed(t, &p).norm().max(tol::TINY) {
+                    found = true;
+                    break;
+                }
+                let h = tol::DIFF_STEP;
+                let dg = (self.lead(face, uv, t + h) - self.lead(face, uv, t - h)) / (2.0 * h);
+                let step = -g / dg;
+                if !step.is_finite() {
+                    break;
+                }
+                t += step;
+            }
+            if !found {
+                failed.store(true, std::sync::atomic::Ordering::Relaxed);
+                return P3::origin();
+            }
+            self.world(&p, t)
+        };
+        let sheet =
+            super::super::sweep_pipe::fit_patch(&point, ((lo.x, hi.x), (lo.y, hi.y)), (8, 8), fit);
+        if failed.load(std::sync::atomic::Ordering::Relaxed) {
+            return None;
+        }
+        sheet
+    }
+
     /// The contact set as a body: a face for every cell (each sharp edge's parts, each
     /// face's, and the faces where the motion starts and ends that trail or lead), joined
     /// along the curves they share. It crosses itself wherever the sweep does: the envelope
@@ -1191,60 +1247,98 @@ impl Env<'_> {
                     .flat_map(|r| &r.2)
                     .map(|&(uv, t)| Maker::Face { face, uv, t })
                     .collect();
-                let by_u = self.by_u(&makers);
-                let on = |q: &(P2, f64)| P2::new(if by_u { q.0.x } else { q.0.y }, q.1);
-                let mut uses: Vec<Use> = run
-                    .iter()
-                    .map(|r| Use {
-                        curve: r.0,
-                        fwd: r.1,
-                        uv: r.2.iter().map(on).collect(),
-                    })
-                    .collect();
-                // (Anticlockwise in the sheet's parameters: the cycle was followed either way.)
-                let ring: Vec<P2> = uses
-                    .iter()
-                    .flat_map(|u| {
-                        let mut q = u.uv.clone();
-                        if !u.fwd {
-                            q.reverse();
-                        }
-                        q
-                    })
-                    .collect();
-                let area: f64 = (0..ring.len())
-                    .map(|k| {
-                        let (p, q) = (ring[k], ring[(k + 1) % ring.len()]);
-                        p.x * q.y - q.x * p.y
-                    })
-                    .sum();
-                if area < 0.0 {
-                    uses.reverse();
-                    for u in &mut uses {
-                        u.fwd = !u.fwd;
+                if std::env::var("CADRS_SWEEP_CELL")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    == Some(face)
+                {
+                    for r in &run {
+                        let n = r.2.len();
+                        eprintln!(
+                            "    cell of face {face}: curve {} fwd {} of {n} points: {:?}",
+                            r.0,
+                            r.1,
+                            (0..=8)
+                                .map(|k| {
+                                    let (q, t) = r.2[k * (n - 1) / 8];
+                                    format!("({:.3} {:.3} {:.4})", q.x, q.y, t)
+                                })
+                                .collect::<Vec<_>>()
+                        );
                     }
                 }
-                let (mut lo, mut hi) = (ring[0], ring[0]);
-                for p in &ring {
-                    (lo, hi) = (lo.inf(p), hi.sup(p));
-                }
-                let pad = (hi - lo) * 0.01;
-                let Some(sheet) = self.sheet_over(&makers, by_u, lo - pad, hi + pad, fit) else {
-                    refused.push(format!(
-                        "a contact of face {face} over {lo:?}..{hi:?} won't fit"
+                // (Over the face's u or v and t, or over the face: whichever the sheet fits.)
+                let first = self.by_u(&makers);
+                let mut made = false;
+                for over in [Some(first), Some(!first), None] {
+                    let on = |q: &(P2, f64)| match over {
+                        Some(true) => P2::new(q.0.x, q.1),
+                        Some(false) => P2::new(q.0.y, q.1),
+                        None => q.0,
+                    };
+                    let mut uses: Vec<Use> = run
+                        .iter()
+                        .map(|r| Use {
+                            curve: r.0,
+                            fwd: r.1,
+                            uv: r.2.iter().map(on).collect(),
+                        })
+                        .collect();
+                    // (Anticlockwise in the sheet's parameters: the cycle was followed either way.)
+                    let ring: Vec<P2> = uses
+                        .iter()
+                        .flat_map(|u| {
+                            let mut q = u.uv.clone();
+                            if !u.fwd {
+                                q.reverse();
+                            }
+                            q
+                        })
+                        .collect();
+                    let area: f64 = (0..ring.len())
+                        .map(|k| {
+                            let (p, q) = (ring[k], ring[(k + 1) % ring.len()]);
+                            p.x * q.y - q.x * p.y
+                        })
+                        .sum();
+                    if area < 0.0 {
+                        uses.reverse();
+                        for u in &mut uses {
+                            u.fwd = !u.fwd;
+                        }
+                    }
+                    let (mut lo, mut hi) = (ring[0], ring[0]);
+                    for p in &ring {
+                        (lo, hi) = (lo.inf(p), hi.sup(p));
+                    }
+                    let pad = (hi - lo) * 0.01;
+                    let sheet = match over {
+                        Some(by_u) => self.sheet_over(&makers, by_u, lo - pad, hi + pad, fit),
+                        None => {
+                            let seeds: Vec<(P2, f64)> =
+                                run.iter().flat_map(|r| r.2.iter().copied()).collect();
+                            self.sheet_by_time(face, &seeds, lo - pad, hi + pad, fit)
+                        }
+                    };
+                    let Some(sheet) = sheet else {
+                        continue;
+                    };
+                    let surf = Surface::Nurbs(Rc::new(sheet));
+                    let at = on(&run[0].2[run[0].2.len() / 2]);
+                    let (_, su, sv) = surf.d1(at.x, at.y);
+                    let m = makers[run[0].2.len() / 2];
+                    cells.push((
+                        surf,
+                        su.cross(&sv).dot(&self.normal(&m)) > 0.0,
+                        vec![uses],
+                        false,
                     ));
-                    continue;
-                };
-                let surf = Surface::Nurbs(Rc::new(sheet));
-                let at = on(&run[0].2[run[0].2.len() / 2]);
-                let (_, su, sv) = surf.d1(at.x, at.y);
-                let m = makers[run[0].2.len() / 2];
-                cells.push((
-                    surf,
-                    su.cross(&sv).dot(&self.normal(&m)) > 0.0,
-                    vec![uses],
-                    false,
-                ));
+                    made = true;
+                    break;
+                }
+                if !made {
+                    refused.push(format!("a contact of face {face} won't fit"));
+                }
             }
         }
         // The faces where the motion starts and ends: the parts that trail and that lead.
@@ -1375,6 +1469,22 @@ impl Env<'_> {
                 cells.len(),
                 curves.len()
             );
+        }
+        if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+            let mut count = vec![0usize; curves.len()];
+            for u in cells.iter().flat_map(|c| c.2.iter().flatten()) {
+                count[u.curve] += 1;
+            }
+            let mut by: std::collections::BTreeMap<(String, usize), usize> = Default::default();
+            for (key, &i) in &ids {
+                let kind = format!("{key:?}");
+                let kind = kind.split('(').next().unwrap_or("").to_string();
+                *by.entry((kind, count[i])).or_default() += 1;
+            }
+            eprintln!("  shared curves by kind and how many cells use each: {by:?}");
+            for (key, &i) in ids.iter().filter(|k| count[*k.1] != 2).take(12) {
+                eprintln!("    {key:?} is used {} times", count[i]);
+            }
         }
         // The body: a vertex where curves end, an edge a curve, a face a cell.
         let mut out = Body::default();
