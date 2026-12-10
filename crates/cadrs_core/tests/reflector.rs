@@ -19,8 +19,9 @@ fn the_fixture_is_current() {
         std::fs::write(&path, &text).unwrap();
     }
     let stored = cadrs_core::Store::load_path(&path).expect("the fixture loads");
-    assert_eq!(
-        stored.document, doc,
-        "fixtures/reflector_standin.cadrs is out of date"
+    crate::fixture::assert_current(
+        &stored.document,
+        &doc,
+        "fixtures/reflector_standin.cadrs is out of date",
     );
 }

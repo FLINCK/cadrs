@@ -643,7 +643,11 @@ fn the_gears_fixture_is_current() {
         std::fs::write(&path, &text).unwrap();
     }
     let stored = cadrs_core::Store::load_path(&path).expect("the fixture loads");
-    assert_eq!(stored.document, doc, "fixtures/gears.cadrs is out of date");
+    crate::fixture::assert_current(
+        &stored.document,
+        &doc,
+        "fixtures/gears.cadrs is out of date",
+    );
 }
 
 /// `fixtures/gears.cadrs` rebuilds, every Part Studio of it, with no errors and quickly: its

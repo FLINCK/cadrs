@@ -149,6 +149,7 @@ pub const SHORTCUTS: &[(usize, &str, &str, u8)] = &[
     (4, "Shift+Q", "sketch-constraint-symmetric", 0),
     (4, "Shift+J", "sketch-constraint-fix", 0),
     (4, "Shift+U", "sketch-constraint-curvature", OFF),
+    (4, "Shift+E", "common-extrude", 0),
     // Drawings (X12, P3C.1): the keys of tools still to come are struck through.
     (5, "F", "view-shortcut-zoom-sheet", 0),
     (5, "Ctrl+S", "view-shortcut-sheets-flyout", 0),

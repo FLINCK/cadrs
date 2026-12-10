@@ -1135,6 +1135,12 @@ fn scenario_course_s17_trim_drag() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sketch_extrude_shortcut() {
+    run_scenario("sketch_extrude_shortcut");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_s17_regions_without_trim() {
     run_scenario("course_s17_regions_without_trim");
 }

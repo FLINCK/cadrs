@@ -466,9 +466,10 @@ fn the_fixture_is_current() {
         std::fs::write(&path, &text).unwrap();
     }
     let stored = cadrs_core::Store::load_path(&path).expect("the fixture loads");
-    assert_eq!(
-        stored.document, doc,
-        "fixtures/motor_mount_standin.cadrs is out of date"
+    crate::fixture::assert_current(
+        &stored.document,
+        &doc,
+        "fixtures/motor_mount_standin.cadrs is out of date",
     );
 }
 
@@ -674,9 +675,10 @@ mod ex4 {
         );
         assert_eq!(b[&ss::LARGE_STUDIO].parts.len(), 1);
         let stored = cadrs_core::Store::load_path(&path).expect("the fixture loads");
-        assert_eq!(
-            stored.document, doc,
-            "fixtures/step_stool_standin.cadrs is out of date"
+        crate::fixture::assert_current(
+            &stored.document,
+            &doc,
+            "fixtures/step_stool_standin.cadrs is out of date",
         );
     }
 }
