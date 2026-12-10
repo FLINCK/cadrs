@@ -51,6 +51,9 @@ fn is_sketch(features: &[Feature], f: FeatureId) -> bool {
 /// A Plane feature's entity for a pick.
 fn plane_entity(features: &[Feature], cache: &PartCache, pick: Pick) -> Option<PlaneEntity> {
     Some(match pick {
+        Pick::Feature(f) if cache.curves.contains_key(&f) && features.iter().any(|x| x.id == f) => {
+            PlaneEntity::Curve(f)
+        }
         Pick::Plane(_) | Pick::Feature(_) => PlaneEntity::Plane(plane_of(features, pick)?),
         Pick::Origin => PlaneEntity::Origin,
         Pick::Face(..) | Pick::Edge(..) => match entity_of(cache, pick)? {
@@ -740,6 +743,7 @@ pub fn references(kind: &FeatureKind, cache: &PartCache, features: &[Feature]) -
                         Some(Pick::SketchCurve(*sketch, *curve))
                     }
                     PlaneEntity::Origin => Some(Pick::Origin),
+                    PlaneEntity::Curve(f) => Some(Pick::Feature(*f)),
                 });
             }
         }

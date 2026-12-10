@@ -25,6 +25,7 @@ impl Plugin for PlaneDisplayPlugin {
             Update,
             (
                 sync_hidden_planes,
+                sync_shown_curves,
                 sync_plane_quads,
                 draw_plane_feature_edges,
                 draw_curve_features,
@@ -61,6 +62,21 @@ fn sync_hidden_planes(doc: Option<Res<ActiveDocument>>, mut cache: ResMut<PartCa
         .unwrap_or_default();
     if cache.hidden_planes != want {
         cache.hidden_planes = want;
+    }
+}
+
+/// Tells the picking which curves the view draws ([`PartCache::shown_curves`]).
+fn sync_shown_curves(doc: Option<Res<ActiveDocument>>, mut cache: ResMut<PartCache>) {
+    if !doc.as_ref().is_some_and(|d| d.is_changed()) && !cache.is_changed() {
+        return;
+    }
+    let want = doc
+        .as_deref()
+        .and_then(|d| d.active_element())
+        .map(|el| shown_curves(el, &cache))
+        .unwrap_or_default();
+    if cache.shown_curves != want {
+        cache.shown_curves = want;
     }
 }
 
@@ -336,8 +352,7 @@ fn draw_curve_features(
     let Some(el) = doc.as_deref().and_then(|d| d.active_element()) else {
         return;
     };
-    let ids = shown_curves(el, &cache);
-    for id in ids {
+    for id in shown_curves(el, &cache) {
         let Some(g) = cache.curves.get(&id) else {
             continue;
         };

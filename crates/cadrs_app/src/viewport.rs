@@ -1847,6 +1847,7 @@ pub fn pick_filter(
             sketch_curves: false,
             sketch_points: false,
             plane_features: false,
+            curve_features: false,
             connectors: false,
             dots: None,
             // A click goes through the extrude's own preview.
