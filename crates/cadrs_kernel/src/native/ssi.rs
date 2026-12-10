@@ -1763,13 +1763,12 @@ fn equal_cylinders_crossing(
 /// θ, exact at every θ (the generator's meeting with the second is a quadratic in s). Fitted by
 /// θ as cubics through exact points, halved until within a tenth of the point tolerance. None
 /// where some generator misses the second or touches it (the loops join: the numeric engine's),
-/// equal cylinders a hair off meeting (their loops a hair apart where they nearly touch).
+/// equal cylinders a hair off meeting (their loops a hair apart where they nearly touch). Unequal
+/// cylinders touching at one generator: the two loops from the touching point round to it.
 fn cylinder_loops(f1: &Frame, r1: f64, f2: &Frame, r2: f64) -> Option<Vec<IntCurve>> {
-    // (Equal radii only, the pair whose loops nearly meet at two points at once: a fillet's
-    // cylinder crossing a smaller round near touching it is the numeric engine's, quicker by far.)
-    if (r1 - r2).abs() > tol::REL_POINT * (r1 + r2) {
-        return None;
-    }
+    // (Unequal radii only where they touch: a fillet's cylinder crossing a smaller round near
+    // touching it is the numeric engine's, quicker by far.)
+    let equal = (r1 - r2).abs() <= tol::REL_POINT * (r1 + r2);
     let (z1, z2) = (f1.z.normalize(), f2.z.normalize());
     let (x1, y1) = (f1.x.normalize(), z1.cross(&f1.x.normalize()));
     let perp = |v: V3| v - z2 * v.dot(&z2);
@@ -1777,6 +1776,13 @@ fn cylinder_loops(f1: &Frame, r1: f64, f2: &Frame, r2: f64) -> Option<Vec<IntCur
     let a = zp.norm_squared();
     if a < tol::ANGULAR {
         return None;
+    }
+    // Unequal cylinders touch along a generator only with their axes |r2 − r1| apart.
+    if !equal {
+        let apart = (f2.o - f1.o).dot(&z1.cross(&z2)).abs() / a.sqrt();
+        if (apart - (r2 - r1).abs()).abs() > tol::REL_POINT * (r1 + r2) {
+            return None;
+        }
     }
     // The quadratic a s² + 2 b s + c = 0 along the generator at θ, and its discriminant.
     let quad = |t: f64| {
@@ -1829,6 +1835,75 @@ fn cylinder_loops(f1: &Frame, r1: f64, f2: &Frame, r2: f64) -> Option<Vec<IntCur
         })
     };
     let room = tol::REL_FINE * a * r2 * r2;
+    if !equal {
+        // Touching at one generator θ₀ with every other meeting the second twice (a tube inside
+        // the round it rolls in, their axes askew): the discriminant has a double root there, so
+        // s± cross, and each is a loop from the touching point round to it again.
+        let i0 = (0..N).min_by(|&i, &j| discs[i].total_cmp(&discs[j]))?;
+        let apart = |i: usize| (i + N - i0) % N > 1 && (i0 + N - i) % N > 1;
+        if (0..N).any(|i| apart(i) && discs[i] <= room) {
+            return None;
+        }
+        // (Golden section on the discriminant between the samples either side of its least.)
+        let step = TAU / N as f64;
+        let (mut lo, mut hi) = ((i0 as f64 - 1.0) * step, (i0 as f64 + 1.0) * step);
+        let g = 0.5 * (5.0f64.sqrt() - 1.0);
+        for _ in 0..80 {
+            let (x1, x2) = (hi - g * (hi - lo), lo + g * (hi - lo));
+            if quad(x1).1 < quad(x2).1 {
+                hi = x2;
+            } else {
+                lo = x1;
+            }
+        }
+        let t0 = 0.5 * (lo + hi);
+        if quad(t0).1.abs() > room {
+            return None;
+        }
+        // (As close as a traced curve is refined: a tenth of the point tolerance showed in a volume.)
+        let close = FIT_REL * (r1 + r2);
+        let mut out = Vec::new();
+        for sign in [1.0, -1.0] {
+            let at = |t: f64| {
+                let d = if t <= t0 || t >= t0 + TAU {
+                    0.0
+                } else {
+                    quad(t).1.max(0.0)
+                };
+                point(t, sign * d.sqrt())
+            };
+            let mut ts: Vec<f64> = (0..=64).map(|i| t0 + TAU * i as f64 / 64.0).collect();
+            let mut fit = None;
+            for _ in 0..14 {
+                let pts: Vec<P3> = ts.iter().map(|&t| at(t)).collect();
+                let c = NurbsCurve::interpolate(&pts, &ts, 3, None, None);
+                let mut next = Vec::with_capacity(ts.len() * 2);
+                let mut fine = true;
+                for w in ts.windows(2) {
+                    next.push(w[0]);
+                    let tm = 0.5 * (w[0] + w[1]);
+                    if (c.point(tm) - at(tm)).norm() > close {
+                        next.push(tm);
+                        fine = false;
+                    }
+                }
+                next.push(t0 + TAU);
+                fit = Some(c);
+                if fine {
+                    break;
+                }
+                ts = next;
+            }
+            out.push(IntCurve {
+                c: Curve::Nurbs(std::sync::Arc::new(fit?)),
+                t0,
+                t1: t0 + TAU,
+                closed: true,
+                pcs: None,
+            });
+        }
+        return Some(out);
+    }
     // Only near touching: where some generator comes within a hair of touching the second
     // cylinder (the loops nearly meet there, two equal cylinders a hair off crossing), which the
     // numeric engine follows badly; elsewhere it is faster and as good.
@@ -2019,7 +2094,19 @@ fn analytic(a: &Surface, b: &Surface, bb: &Bbox, run_tol: f64) -> Option<Vec<Int
                     let foot = c - np * dd;
                     Some([foot + w * k, foot - w * k])
                 };
-                if let (Some(a), Some(b)) = (cuts(h0), cuts(h1)) {
+                // (The ellipse bulges off its chords by the tilt's square over the radius:
+                // 2.6e-6 mm on a cylinder of 0.05 mm at a tilt this branch took.)
+                let straight = |a: &[P3; 2], b: &[P3; 2]| {
+                    cuts(0.5 * (h0 + h1)).is_some_and(|m| {
+                        (0..2).all(|i| {
+                            (m[i] - nalgebra::center(&a[i], &b[i])).norm()
+                                <= tol::REL_TIGHT * r.abs()
+                        })
+                    })
+                };
+                if let (Some(a), Some(b)) = (cuts(h0), cuts(h1))
+                    && straight(&a, &b)
+                {
                     let mut out = Vec::new();
                     let tangent = (a[0] - a[1]).norm() < on_within(tol::point(), r.abs());
                     for i in 0..if tangent { 1 } else { 2 } {
@@ -3242,15 +3329,28 @@ fn join_polylines<T: Clone>(polys: &mut Vec<(Vec<T>, bool)>, tol: f64, at: impl 
 
 /// Fits a cubic B-spline through exact points of a traced curve, adding points of both
 /// surfaces (refined on the plane square to the chord) where the fit strays from the
-/// intersection by more than 1e-9 (relative on a big curve). An end among `fixed` (where the
+/// intersection by more than 2e-10 of the curve's size. An end among `fixed` (where the
 /// curve meets a side the intersection runs along: two branches there, a refined point may
 /// land on either) keeps its first span as it is.
 fn fit_curve(
     a: &Surface,
     b: &Surface,
+    pts: Vec<super::ssi_numeric::Pt>,
+    closed: bool,
+    fixed: &[P3],
+) -> IntCurve {
+    fit_curve_led(a, b, pts, closed, fixed, [None, None])
+}
+
+/// [`fit_curve`] leaving its first point and arriving at its last along `lead`'s unit
+/// directions (both the way the points run), where given.
+pub(super) fn fit_curve_led(
+    a: &Surface,
+    b: &Surface,
     mut pts: Vec<super::ssi_numeric::Pt>,
     closed: bool,
     fixed: &[P3],
+    lead: [Option<V3>; 2],
 ) -> IntCurve {
     if closed {
         pts.push(pts[0]);
@@ -3277,17 +3377,27 @@ fn fit_curve(
     let fit = |pts: &[super::ssi_numeric::Pt], sharp: bool| {
         let xs: Vec<P3> = pts.iter().map(|q| q.p).collect();
         let t = if sharp { centripetal(&xs) } else { chord(&xs) };
-        (
-            NurbsCurve::interpolate(&xs, &t, 3.min(xs.len() - 1), None, None),
-            t,
-        )
+        let n = xs.len() - 1;
+        // (As fast as the parameters run at that end.)
+        let led = |d: Option<V3>, i: usize, j: usize| {
+            d.map(|d| d * ((xs[j] - xs[i]).norm() / (t[j] - t[i]).abs().max(tol::TINY)))
+        };
+        let (d0, d1) = (led(lead[0], 0, 1), led(lead[1], n, n - 1));
+        let degree = if d0.is_some() || d1.is_some() {
+            3
+        } else {
+            3.min(n)
+        };
+        (NurbsCurve::interpolate(&xs, &t, degree, d0, d1), t)
     };
-    // How near the fit keeps to the intersection: 1e-9, or 2e-10 of the curve's size on a big
-    // model (a fit to 1e-9 over a metre takes thousands of points, all carried downstream).
+    // How near the fit keeps to the intersection: 2e-10 of the curve's size, whatever that is
+    // (1e-9 mm on a curve a quarter millimetre across left its faces' areas 3e-8 off), and no
+    // nearer than the refined points' own rounding that far from the origin.
     let tol = {
         let mut bb = Bbox::empty();
         pts.iter().for_each(|q| bb.add(&q.p));
-        tol::ROUNDOFF.max(2e-10 * bb.diagonal())
+        let far = bb.min.coords.amax().max(bb.max.coords.amax());
+        (2e-10 * bb.diagonal()).max(tol::EXACT * (1.0 + far))
     };
     let is_fixed = |q: &super::ssi_numeric::Pt| fixed.contains(&q.p);
     let fixed_ends = [

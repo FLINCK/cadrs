@@ -521,15 +521,6 @@ const KNOWN: &[(&str, &str, &str, &str, Known)] = &[
         "shell open top rounded",
         Known::Fails,
     ),
-    // Chamfered, shelled outward with rounded corners: "a tube round an edge curved tighter than
-    // its radius".
-    (
-        "unevenly tapered block",
-        "*",
-        "chamfer top and bottom",
-        "shell open top rounded",
-        Known::Fails,
-    ),
 ];
 
 fn known(shape: &str, way: &str, m: &str, f: &str) -> Option<Known> {

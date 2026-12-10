@@ -562,6 +562,38 @@ impl RigidStep {
     pub fn slide(from: V3, to: V3) -> Self {
         RigidStep::Slide { from, to }
     }
+
+    /// A slide along the cubic Bézier curve of the control points `poles`.
+    pub fn glide(poles: [V3; 4]) -> Self {
+        RigidStep::Glide { poles }
+    }
+
+    /// The control points of a [`RigidStep::Glide`]'s curve from `a` to `z` of its parameter.
+    pub fn glide_part(poles: &[V3; 4], a: f64, z: f64) -> [V3; 4] {
+        // The cubic's blossom at three parameters.
+        let at = |u: [f64; 3]| {
+            let mut p = *poles;
+            for (k, t) in u.into_iter().enumerate() {
+                for i in 0..3 - k {
+                    p[i] = p[i] * (1.0 - t) + p[i + 1] * t;
+                }
+            }
+            p[0]
+        };
+        [at([a, a, a]), at([a, a, z]), at([a, z, z]), at([z, z, z])]
+    }
+
+    /// The point of a [`RigidStep::Glide`]'s curve at `t`, with its first and second
+    /// derivatives.
+    pub fn glide_at(poles: &[V3; 4], t: f64) -> [V3; 3] {
+        let [a, b, c, d] = *poles;
+        let s = 1.0 - t;
+        [
+            a * (s * s * s) + b * (3.0 * s * s * t) + c * (3.0 * s * t * t) + d * (t * t * t),
+            (b - a) * (3.0 * s * s) + (c - b) * (6.0 * s * t) + (d - c) * (3.0 * t * t),
+            (c - b * 2.0 + a) * (6.0 * s) + (d - c * 2.0 + b) * (6.0 * t),
+        ]
+    }
 }
 
 impl SolidMotion {

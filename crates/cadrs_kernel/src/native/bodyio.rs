@@ -23,6 +23,7 @@ use std::sync::Arc;
 use super::curve::Curve;
 use super::math::*;
 use super::nurbs::{H, NurbsCurve, NurbsSurface};
+use super::rolling::{RollingBall, Toward};
 use super::surface::Surface;
 use super::topo::*;
 
@@ -152,6 +153,25 @@ impl W {
                 for row in &n.cps {
                     for h in row {
                         self.h(h);
+                    }
+                }
+            }
+            Surface::RollingBall(b) => {
+                self.u8(8);
+                self.curve(b.spine());
+                self.f(b.r());
+                for to in b.to() {
+                    match to {
+                        Toward::Fixed(n) => {
+                            self.u8(0);
+                            self.v(n);
+                        }
+                        Toward::Axis { o, z, away } => {
+                            self.u8(1);
+                            self.p(o);
+                            self.v(z);
+                            self.u8(u8::from(*away));
+                        }
                     }
                 }
             }
@@ -368,6 +388,24 @@ impl<'a> Rd<'a> {
                 Surface::Nurbs(Arc::new(
                     NurbsSurface::new(du, dv, ku, kv, cps)
                         .map_err(|e| format!("a NURBS surface: {}", e.message()))?,
+                ))
+            }
+            8 => {
+                let (spine, r) = (self.curve()?, self.f()?);
+                let mut to = || -> Res<Toward> {
+                    Ok(match self.u8()? {
+                        0 => Toward::Fixed(self.v()?),
+                        1 => Toward::Axis {
+                            o: self.p()?,
+                            z: self.v()?,
+                            away: self.u8()? != 0,
+                        },
+                        k => return Err(format!("unknown rolling-ball contact kind {k}")),
+                    })
+                };
+                let to = [to()?, to()?];
+                Surface::RollingBall(Arc::new(
+                    RollingBall::read(spine, to, r).map_err(String::from)?,
                 ))
             }
             t => return Err(format!("unknown surface tag {t}")),

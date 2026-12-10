@@ -155,6 +155,7 @@ type Fixed = [[f64; MAXP + 1]; MAXD + 1];
 /// same order, so the same values to the bit, without its dozen allocations (the evaluators run
 /// millions of times in mass properties and meshing). Monomorphized per degree (`N` = p + 1)
 /// so its tables are just as large as they need to be.
+#[inline]
 fn basis_ders_fixed(span: usize, u: f64, p: usize, d: usize, knots: &[f64]) -> Fixed {
     match p {
         0 => basis_ders_n::<1, { MAXP + 1 }>(span, u, d, knots),
@@ -185,6 +186,7 @@ fn basis_ders_wide(span: usize, u: f64, p: usize, d: usize, knots: &[f64]) -> Wi
 }
 
 /// A2.3 for degree `N - 1`, into rows `W` wide (`W >= N`).
+#[inline]
 fn basis_ders_n<const N: usize, const W: usize>(
     span: usize,
     u: f64,
@@ -380,6 +382,7 @@ impl BasisAt for Basis {
 }
 
 impl Basis {
+    #[inline]
     fn new(span: usize, u: f64, p: usize, d: usize, knots: &[f64]) -> Self {
         if p <= MAXP && d <= MAXD {
             Basis::Fixed(basis_ders_fixed(span, u, p, d, knots))
@@ -545,6 +548,7 @@ impl NurbsCurve {
     }
 
     /// [`Self::hders`] for `d <= MAXD`, in an array (entries above `d` zero).
+    #[inline]
     fn hders_fixed(&self, u: f64, d: usize) -> [H; MAXD + 1] {
         let n = self.cps.len() - 1;
         let p = self.degree;
@@ -558,6 +562,7 @@ impl NurbsCurve {
         self.hders_with(span, d, &Basis::new(span, u, p, d, &self.knots))
     }
 
+    #[inline]
     fn hders_with(&self, span: usize, d: usize, nd: &impl BasisAt) -> [H; MAXD + 1] {
         let p = self.degree;
         let mut out = [H::zeros(); MAXD + 1];
@@ -586,6 +591,11 @@ impl NurbsCurve {
     /// The point at `u`.
     pub fn point(&self, u: f64) -> P3 {
         dehom(&self.hders_fixed(u, 0)[0])
+    }
+
+    /// The weight at `u`: the denominator the point's coordinates are divided by.
+    pub fn weight(&self, u: f64) -> f64 {
+        self.hders_fixed(u, 0)[0].w
     }
 
     /// Point and first derivative: [`Self::ders2`]'s without the second, on the basis of
@@ -1873,6 +1883,7 @@ impl NurbsSurface {
     }
 
     /// The derivatives S_kl for k + l <= N <= 2 (A4.4), the others zero.
+    #[inline]
     fn ders_upto<const N: usize>(&self, u: f64, v: f64) -> [[V3; 3]; 3] {
         let nu = self.cps.len() - 1;
         let nv = self.cps[0].len() - 1;
@@ -1894,6 +1905,7 @@ impl NurbsSurface {
     }
 
     /// The homogeneous derivatives A_kl for k + l <= N (A4.4's first half).
+    #[inline]
     fn homogeneous<const N: usize>(
         &self,
         su: usize,
@@ -1932,6 +1944,7 @@ impl NurbsSurface {
     }
 
     /// The rational derivatives S_kl from the homogeneous ones (A4.4's second half).
+    #[inline]
     fn rational<const N: usize>(&self, a: &[[H; 3]; 3]) -> [[V3; 3]; 3] {
         let mut s = [[V3::zeros(); 3]; 3];
         for k in 0..=N {

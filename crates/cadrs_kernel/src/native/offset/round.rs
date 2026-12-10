@@ -474,6 +474,11 @@ pub(crate) fn edge_tube(b: &Body, e: usize, r: f64) -> Result<Body> {
                     source: None,
                 }],
             );
+            // (A sweep's sections are placed within the gap a loop may have, where a tube has to
+            // touch its faces' slabs along its edge's offsets in them.)
+            if let Some(tube) = fitted_tube(&ed.curve, (ed.t[0], ed.t[1]), r, fr.x) {
+                return Ok(tube);
+            }
             let mut k = NativeKernel::new();
             let body = k.insert(b.clone());
             let spec = SweepSpec {
@@ -496,6 +501,125 @@ pub(crate) fn edge_tube(b: &Body, e: usize, r: f64) -> Result<Body> {
             Ok((**k.get(id)?).clone())
         }
     }
+}
+
+/// The most sections a tube is skinned through ([`fitted_tube`]).
+const TUBE_SECTIONS: usize = 4096;
+
+/// The tube of radius `r` round `c` over `t`, flat ended, its seam toward `seam` at its start:
+/// a quintic skin through circles square to the curve, more of them until it lies within a
+/// billionth of its size of the radius from the curve midway between them. None where the
+/// curve has no direction somewhere or no number of sections holds that.
+fn fitted_tube(c: &Curve, t: (f64, f64), r: f64, seam: V3) -> Option<Body> {
+    use crate::native::topo::{Coedge, Face};
+    let unit = |s: f64| c.tangent(s).try_normalize(tol::DEGENERATE);
+    let size = r + (c.point(t.1) - c.point(t.0)).norm();
+    let near = tol::REL * size;
+    // (A closed edge's tube has no ends: caps would lie on each other inside it.)
+    let closed = (c.point(t.1) - c.point(t.0)).norm() <= near;
+    if closed && unit(t.0)?.cross(&unit(t.1)?).norm() > tol::ANGULAR {
+        return None;
+    }
+    let mut sites: Vec<f64> = (0..=16)
+        .map(|i| t.0 + (t.1 - t.0) * i as f64 / 16.0)
+        .collect();
+    let (skin, first, last) = loop {
+        // Frames carried from section to section by two reflections, which turn them least.
+        let mut x = seam;
+        let mut frames: Vec<(P3, V3, V3)> = Vec::with_capacity(sites.len());
+        for (i, &s) in sites.iter().enumerate() {
+            let (p, d) = (c.point(s), unit(s)?);
+            if let Some(&(q, _, e)) = i.checked_sub(1).and_then(|j| frames.get(j)) {
+                let v1 = p - q;
+                let along = v1.norm_squared().max(tol::TINY);
+                let (xl, dl) = (
+                    x - v1 * (2.0 * v1.dot(&x) / along),
+                    e - v1 * (2.0 * v1.dot(&e) / along),
+                );
+                let v2 = d - dl;
+                x = xl - v2 * (2.0 * v2.dot(&xl) / v2.norm_squared().max(tol::TINY));
+            }
+            x = (x - d * x.dot(&d)).try_normalize(tol::DEGENERATE)?;
+            frames.push((p, x, d));
+        }
+        if closed {
+            // The turn the frame comes back with, undone evenly along the curve.
+            let (a, z) = (frames[0], frames[frames.len() - 1]);
+            let turn = z.1.cross(&a.1).dot(&a.2).atan2(z.1.dot(&a.1));
+            for (f, &s) in frames.iter_mut().zip(&sites) {
+                let by = turn * (s - t.0) / (t.1 - t.0);
+                f.1 = f.1 * by.cos() + f.2.cross(&f.1) * by.sin();
+            }
+            *frames.last_mut()? = a;
+        }
+        let rings: Vec<crate::native::nurbs::NurbsCurve> = frames
+            .iter()
+            .map(|&(p, x, d)| {
+                let y = d.cross(&x);
+                Curve::Circle { c: p, x, y, r }.to_nurbs(0.0, TAU)
+            })
+            .collect();
+        let skin = crate::native::loft_build::skin_degree(&rings, &sites, 5);
+        let miss = |s: f64| {
+            (0..8).any(|k| {
+                let p = skin.point(TAU * (k as f64 + 0.5) / 8.0, s);
+                ((p - c.point(c.closest(&p, t.0, t.1))).norm() - r).abs() > near
+            })
+        };
+        let mut more = Vec::with_capacity(2 * sites.len());
+        for w in sites.windows(2) {
+            more.push(w[0]);
+            if miss(0.5 * (w[0] + w[1])) {
+                more.push(0.5 * (w[0] + w[1]));
+            }
+        }
+        more.push(t.1);
+        if more.len() == sites.len() {
+            let (a, z) = (frames[0], frames[frames.len() - 1]);
+            break (skin, a, z);
+        }
+        if more.len() > TUBE_SECTIONS {
+            return None;
+        }
+        sites = more;
+    };
+    let surf = Surface::Nurbs(std::sync::Arc::new(skin));
+    let mut b = crate::native::face_build::face_from_surface(&surf, None).ok()?;
+    if closed {
+        crate::native::build::fix_senses(&mut b, 0..1);
+        b.shells.clear();
+        b.solids.clear();
+        crate::native::boolean::assemble_shells(&mut b).ok()?;
+        return (b.solids.len() == 1 && b.check().is_empty()).then_some(b);
+    }
+    // (The sheet's sides: its start's circle, its seam, its end's circle, its seam again.)
+    let [start, _, end, _] = &b.faces[0].loops[0][..] else {
+        return None;
+    };
+    for ((p, x, d), (edge, fwd), out) in [
+        (first, (start.edge, start.fwd), -1.0),
+        (last, (end.edge, end.fwd), 1.0),
+    ] {
+        let plane = Surface::Plane {
+            f: Frame::from_xz(p, x, d * out),
+        };
+        let ed = &b.edges[edge];
+        let pc = crate::native::pcurve::pcurve(&plane, &ed.curve, ed.t[0], ed.t[1], None);
+        b.faces.push(Face {
+            surf: plane,
+            sense: true,
+            loops: vec![vec![Coedge {
+                edge,
+                fwd: !fwd,
+                pc,
+            }]],
+        });
+    }
+    crate::native::build::fix_senses(&mut b, 0..3);
+    b.shells.clear();
+    b.solids.clear();
+    crate::native::boolean::assemble_shells(&mut b).ok()?;
+    (b.solids.len() == 1 && b.check().is_empty()).then_some(b)
 }
 
 /// How an edge's two faces meet.
@@ -1869,6 +1993,20 @@ pub fn shell(k: &mut NativeKernel, body: BodyId, spec: &ShellSpec) -> Result<OpR
         match (done, first) {
             (Some(o), _) => o,
             (None, Some(_)) if crossing => return Err(too_thick()),
+            // A wall thicker than a round bulging out takes the round's whole face away,
+            // which the ways above build for some rounds only: the reason a person can act on.
+            (None, Some(_))
+                if b.faces.iter().any(|f| {
+                    matches!(
+                        f.surf,
+                        Surface::Cylinder { .. } | Surface::Sphere { .. } | Surface::Torus { .. }
+                    ) && super::sharp::offset_surface(&f.surf, f.sense, -t).is_none()
+                }) =>
+            {
+                return Err(KernelError::Unsupported(
+                    "a shell thicker than a round's radius",
+                ));
+            }
             (None, Some(e)) => return Err(e),
             (None, None) => {
                 return Err(KernelError::TooLarge {
@@ -2982,9 +3120,16 @@ fn face_band(b: &Body, fi: usize, t: f64) -> Result<Body> {
         Surface::Cylinder { r, .. } | Surface::Sphere { r, .. }
             if convex && t >= r * (1.0 - tol::REL) =>
         {
-            return collapsed_round(b, fi, t)?.ok_or(KernelError::Unsupported(
-                "a shell thicker than a round's radius",
-            ));
+            // (A round of another outline: its wedge to its centre and on past it.)
+            return match collapsed_round(b, fi, t)? {
+                Some(block) => Ok(block),
+                None => super::slab::face_slab(b, fi, -t).map_err(|e| {
+                    if crate::native::env_flag!("CADRS_SHELL_DEBUG") {
+                        eprintln!("shell: the round {fi}'s slab past its centre: {e}");
+                    }
+                    KernelError::Unsupported("a shell thicker than a round's radius")
+                }),
+            };
         }
         _ => {}
     }

@@ -62,3 +62,30 @@ fn a_hairline_slot_is_no_slit() {
         m.volume
     );
 }
+
+/// `Kernel::max_tolerance` is the largest tolerance any vertex or edge of the body carries: the
+/// least there is for an exact block, a loose vertex's once one is put in, and an error for a
+/// body the kernel doesn't hold.
+#[test]
+fn max_tolerance_is_the_loosest_entity_s() {
+    let mut k = NativeKernel::new();
+    let a = block(&mut k, (0.0, 0.0), (20.0, 10.0), 5.0);
+    assert_eq!(
+        k.max_tolerance(a).unwrap(),
+        cadrs_kernel::native::tol::CONFUSION
+    );
+    let mut loose = (**k.get(a).unwrap()).clone();
+    loose.verts[3].tol = 2.5e-4;
+    let loose = k.insert(loose);
+    assert_eq!(k.max_tolerance(loose).unwrap(), 2.5e-4);
+    let mut looser = (**k.get(a).unwrap()).clone();
+    looser.edges[5].tol = 4e-3;
+    looser.verts[3].tol = 2.5e-4;
+    let looser = k.insert(looser);
+    assert_eq!(k.max_tolerance(looser).unwrap(), 4e-3);
+    k.release(a);
+    assert!(matches!(
+        k.max_tolerance(a),
+        Err(KernelError::UnknownBody(_))
+    ));
+}

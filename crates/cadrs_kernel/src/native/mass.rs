@@ -308,7 +308,8 @@ impl Inner {
         out.clear();
         out.push(a);
         if self.step.is_finite() {
-            let n = ((b - a).abs() / self.step).ceil().max(1.0) as usize;
+            // (As a p-curve's pieces: a file's range must not ask for all the memory.)
+            let n = (((b - a).abs() / self.step).ceil().max(1.0) as usize).min(MAX_PIECES as usize);
             for i in 1..n {
                 out.push(a + (b - a) * i as f64 / n as f64);
             }
@@ -785,6 +786,41 @@ fn cut_pieces(pc: &Curve, ts: Vec<f64>, step: f64, v_too: bool) -> Vec<f64> {
     r
 }
 
+/// The most a rational p-curve's weight may vary along one piece (largest over smallest): its
+/// poles then lie far enough off the piece for 16 Gauss points to integrate it to rounding.
+const WEIGHT_RATIO: f64 = 1.5;
+
+/// `ts` with each piece of a rational p-curve halved until its weight varies by at most
+/// [`WEIGHT_RATIO`] along it (a conic's piece toward an asymptote otherwise converges slowly).
+fn cut_by_weight(pc: &Curve, ts: Vec<f64>) -> Vec<f64> {
+    let Curve::Nurbs(n) = pc else {
+        return ts;
+    };
+    if !n.is_rational() {
+        return ts;
+    }
+    let mut r = Vec::with_capacity(ts.len());
+    r.push(ts[0]);
+    for w in ts.windows(2) {
+        let mut stack = vec![(w[0], w[1], 0u32)];
+        while let Some((a, b, depth)) = stack.pop() {
+            let ws: [f64; 5] =
+                std::array::from_fn(|i| n.weight(a + (b - a) * i as f64 / 4.0).abs());
+            let (lo, hi) = ws.iter().fold((f64::INFINITY, 0.0f64), |(lo, hi), w| {
+                (lo.min(*w), hi.max(*w))
+            });
+            if hi <= WEIGHT_RATIO * lo || depth >= 40 {
+                r.push(b);
+            } else {
+                let m = 0.5 * (a + b);
+                stack.push((m, b, depth + 1));
+                stack.push((a, m, depth + 1));
+            }
+        }
+    }
+    r
+}
+
 /// `ts` with each piece cut into `n` equal pieces.
 fn cut_each(ts: Vec<f64>, n: usize) -> Vec<f64> {
     let mut r = Vec::with_capacity((ts.len() - 1) * n + 1);
@@ -801,7 +837,7 @@ fn cut_each(ts: Vec<f64>, n: usize) -> Vec<f64> {
 /// of hundreds of short pieces (an intersection curve's, a fitted one's: four points a piece are
 /// plenty; for the volume alone, which booleans and imports weigh solids by, from 64 pieces).
 fn smooth_rule<const ALL: bool>(pc: &Curve, pieces: usize) -> usize {
-    let fine = matches!(pc, Curve::Nurbs(_)) && pieces > 64;
+    let fine = matches!(pc, Curve::Nurbs(n) if !n.is_rational()) && pieces > 64;
     if fine && (pieces > 512 || !ALL) {
         4
     } else if fine {
@@ -830,7 +866,7 @@ fn face_integrals_v<const ALL: bool>(body: &Body, f: &Face, shift: &V3) -> QE {
             let e = &body.edges[c.edge];
             let (t0, t1) = co_range(e, c.fwd);
             let (lo, hi) = (t0.min(t1), t0.max(t1));
-            let mut ts = c.pc.pieces(lo, hi);
+            let mut ts = cut_by_weight(&c.pc, c.pc.pieces(lo, hi));
             let rule = outer_rule::<ALL>(&f.surf, &c.pc, true);
             // Periodic: pieces of at most a quarter or an eighth turn; a general extrusion's curve
             // pieces in four (|N| varies along them).
@@ -1390,7 +1426,7 @@ fn boundary_jobs<const ALL: bool>(body: &Body, f: &Face) -> Option<(Inner, Vec<[
             let (t0, t1) = co_range(e, c.fwd);
             // Pieces along the p-curve.
             let (lo, hi) = (t0.min(t1), t0.max(t1));
-            let mut ts = c.pc.pieces(lo, hi);
+            let mut ts = cut_by_weight(&c.pc, c.pc.pieces(lo, hi));
             // Refine where u or v sweep far on periodic surfaces.
             let rule = outer_rule::<ALL>(&f.surf, &c.pc, false);
             ts = cut_pieces(&c.pc, ts, rule.step, v_periodic);
@@ -1419,29 +1455,39 @@ fn boundary_jobs<const ALL: bool>(body: &Body, f: &Face) -> Option<(Inner, Vec<[
                 Surface::Sphere { f: fr, r: rs } if !e.degenerate => Some((fr, *rs)),
                 _ => None,
             };
+            let exact = |t: f64, u_prev: Option<f64>| {
+                let (fr, rs) = sphere?;
+                let (p, dp, _) = e.curve.d2(t);
+                let l = fr.local(&p);
+                let cv = (rs * rs - l.z * l.z).max(0.0).sqrt();
+                // (Near a pole, where dividing by cv blows up.)
+                if cv <= 1e-2 * rs {
+                    return None;
+                }
+                let v = (l.z / rs).clamp(-1.0, 1.0).asin();
+                let dv = dp.dot(&fr.z) / cv;
+                let mut u = l.y.atan2(l.x);
+                if let Some(up) = u_prev {
+                    u += ((up - u) / TAU).round() * TAU;
+                }
+                Some((u, v, dv))
+            };
             let mut u_prev = sphere.and_then(|_| ts.first().map(|&t| c.pc.point(t).x));
+            // A fitted edge's curve ends a little off the loop's corners, where its p-curve
+            // ends: a step from the one to the other at each end closes the loop, whose gap
+            // Green's theorem would weigh by the whole inner integral.
+            let link = |t: f64, u_prev: Option<f64>, sign: f64| {
+                let (u, v, _) = exact(t, u_prev)?;
+                let at = c.pc.point(t);
+                Some([u_ref, 0.5 * (u + at.x), 0.5 * (v + at.y), sign * (v - at.y)])
+            };
+            jobs.extend(link(ts[0], u_prev, 1.0));
             for w in ts.windows(2) {
                 let (a, b) = (w[0], w[1]);
                 let (m, r) = ((a + b) * 0.5, (b - a) * 0.5);
                 for (x, gw) in g.x.iter().zip(g.w) {
                     let t = m + r * x;
-                    let exact = sphere.and_then(|(fr, rs)| {
-                        let (p, dp, _) = e.curve.d2(t);
-                        let l = fr.local(&p);
-                        let cv = (rs * rs - l.z * l.z).max(0.0).sqrt();
-                        // (Near a pole, where dividing by cv blows up.)
-                        if cv <= 1e-2 * rs {
-                            return None;
-                        }
-                        let v = (l.z / rs).clamp(-1.0, 1.0).asin();
-                        let dv = dp.dot(&fr.z) / cv;
-                        let mut u = l.y.atan2(l.x);
-                        if let Some(up) = u_prev {
-                            u += ((up - u) / TAU).round() * TAU;
-                        }
-                        Some((u, v, dv))
-                    });
-                    let (u, v, dv) = match exact {
+                    let (u, v, dv) = match exact(t, u_prev) {
                         Some(x) => x,
                         None => {
                             let (uv, duv, _) = c.pc.d2(t);
@@ -1457,6 +1503,7 @@ fn boundary_jobs<const ALL: bool>(body: &Body, f: &Face) -> Option<(Inner, Vec<[
                     jobs.push([u_ref, u, v, gw * r * dv]);
                 }
             }
+            jobs.extend(link(ts[ts.len() - 1], u_prev, -1.0));
         }
     }
     Some((plan, jobs))

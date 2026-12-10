@@ -20,6 +20,7 @@
 //!   walls.
 //! - #574: a disc swept up from a block's top along a path that bulges sideways and comes back,
 //!   cut by rings and discs about the disc's own circle, narrower, the same size and wider.
+//! - #628: a full round between parallel sides over a middle face that leans between them.
 //!
 //! A test that fails today is `#[ignore]`d with the gap it waits on, as the springrep suites'.
 
@@ -2388,5 +2389,647 @@ fn a_cut_about_a_bulging_sweeps_base_circle_takes_its_share() {
         for &b in &cut {
             sound(&k, b, &what);
         }
+    }
+}
+
+/// A plate `t` thick and 20 long whose top leans by `tilt` across its thickness, the top
+/// replaced by a full round: the cylinder of radius t/2 touching both sides and the top takes
+/// the piece above its axis's height less the half disc.
+fn a_leaning_top_rounds(t: f64, tilt: f64) {
+    let (h, len) = (30.0, 20.0);
+    let mut k = NativeKernel::new();
+    let b = polygon(
+        &mut k,
+        &[(0.0, 0.0), (t, 0.0), (t, h + t * tilt.tan()), (0.0, h)],
+        len,
+    );
+    let (left, right) = (face(&k, b, -Vector3::x()), face(&k, b, Vector3::x()));
+    let top = face(&k, b, Vector3::new(-tilt.sin(), tilt.cos(), 0.0));
+    let out = k.full_round(b, left, top, right).unwrap().bodies[0];
+    let what = format!("thickness {t}, tilt {}°", tilt.to_degrees());
+    sound(&k, out, &what);
+    let r = t / 2.0;
+    let whole = t * (h + r * tilt.tan());
+    let taken = 2.0 * r * r / tilt.cos() - PI * r * r / 2.0;
+    close(volume(&k, out), len * (whole - taken), 1e-9, &what);
+    assert!(
+        k.faces(out)
+            .unwrap()
+            .iter()
+            .any(|f| f.kind == SurfaceKind::Cylinder
+                && f.radius.is_some_and(|x| (x - r).abs() < 1e-9)),
+        "{what}"
+    );
+}
+
+/// #628: a full round between parallel sides whose middle face is not square to them.
+#[test]
+fn a_full_round_over_a_top_that_leans_between_parallel_sides() {
+    for t in [6.0, 2.0] {
+        for deg in [30.0_f64, -30.0, 10.0, 45.0, 60.0, 1.0] {
+            a_leaning_top_rounds(t, deg.to_radians());
+        }
+    }
+}
+
+/// #628 with the top leaning along the plate too (z = h + a·x + b·y over sides y = 0 and y = w):
+/// the round's axis runs aslant to the ends, and sheared level along x its section is a half
+/// ellipse r by r·√(1 + a²), so it takes l·r²(2√(1 + a² + b²) − (π/2)√(1 + a²)).
+#[test]
+fn a_full_round_over_a_top_that_leans_both_ways() {
+    let (w, l, h) = (6.0, 20.0, 30.0);
+    for (a, b) in [(0.2, 30.0_f64.to_radians().tan()), (-0.3, 0.4), (0.2, 0.0)] {
+        let mut k = NativeKernel::new();
+        let tall = polygon(&mut k, &[(0.0, 0.0), (l, 0.0), (l, w), (0.0, w)], 60.0);
+        let nm = Vector3::new(-a, -b, 1.0).normalize();
+        let cut = Plane {
+            origin: Point3::new(0.0, 0.0, h),
+            x_dir: nalgebra::Unit::new_normalize(Vector3::new(1.0, 0.0, a)),
+            normal: nalgebra::Unit::new_normalize(nm),
+        };
+        let c = [(-50.0, -50.0), (50.0, -50.0), (50.0, 50.0), (-50.0, 50.0)]
+            .map(|(x, y)| Point2::new(x, y));
+        let above = prism(
+            &mut k,
+            cut,
+            (0..4).map(|i| line(c[i], c[(i + 1) % 4])).collect(),
+            100.0,
+        );
+        let id = k.boolean(BoolOp::Subtract, tall, &[above]).unwrap().bodies[0];
+        let what = format!("a {a}, b {b}");
+        let whole = l * w * (h + a * l / 2.0 + b * w / 2.0);
+        close(volume(&k, id), whole, 1e-8, &what);
+        let (left, right) = (face(&k, id, -Vector3::y()), face(&k, id, Vector3::y()));
+        let top = face(&k, id, nm);
+        let out = k.full_round(id, left, top, right).unwrap().bodies[0];
+        sound(&k, out, &what);
+        let r = w / 2.0;
+        let taken =
+            l * r * r * (2.0 * (1.0 + a * a + b * b).sqrt() - PI / 2.0 * (1.0 + a * a).sqrt());
+        close(volume(&k, out), whole - taken, 1e-8, &what);
+    }
+}
+
+/// A 100 × 40 × 30 block (x −50…50, y 0…40, z −30…0; the wall is y = 0) with a plate `t` thick,
+/// 50 wide (x −25…25) leaning out of the wall at `lean` from the horizontal: its lower face
+/// leaves the wall at z = −`drop`, its back face the top. The root rounded by `root` if any.
+/// (#629's: lean 50°, t 6, drop 5, to the report's three decimals.)
+fn leaning_plate(k: &mut NativeKernel, lean: f64, t: f64, drop: f64, root: Option<f64>) -> BodyId {
+    let low = Plane {
+        origin: Point3::new(0.0, 0.0, -30.0),
+        ..Plane::top()
+    };
+    let p = |x, y| Point2::new(x, y);
+    let c = [p(-50.0, 0.0), p(50.0, 0.0), p(50.0, 40.0), p(-50.0, 40.0)];
+    let block = prism(
+        k,
+        low,
+        (0..4).map(|i| line(c[i], c[(i + 1) % 4])).collect(),
+        30.0,
+    );
+    // Sketch (u, v) = model (y, z), extruded along +x from x = −25.
+    let side = Plane {
+        origin: Point3::new(-25.0, 0.0, 0.0),
+        x_dir: Vector3::y_axis(),
+        normal: Vector3::x_axis(),
+    };
+    let (s, c_) = lean.sin_cos();
+    let len = 50.0;
+    let back = t * s - (drop - t * c_) / s * c_; // where the back face meets z = 0
+    assert!(
+        drop > t * c_ && back > 0.0,
+        "the back face must come out of the top"
+    );
+    let c = [
+        p(0.0, -drop),
+        p(-len * c_, -drop + len * s),
+        p(-len * c_ + t * s, -drop + len * s + t * c_),
+        p(back, 0.0),
+        p(back, -drop),
+    ];
+    let plate = prism(
+        k,
+        side,
+        (0..5).map(|i| line(c[i], c[(i + 1) % 5])).collect(),
+        50.0,
+    );
+    let b = k.boolean(BoolOp::Union, block, &[plate]).unwrap().bodies[0];
+    let Some(r) = root else { return b };
+    let e: Vec<EdgeId> = k
+        .edges(b)
+        .unwrap()
+        .iter()
+        .filter(|e| {
+            [e.start, e.end]
+                .iter()
+                .all(|q| q.y.abs() < 1e-9 && (q.z + drop).abs() < 1e-9)
+        })
+        .map(|e| e.id)
+        .collect();
+    assert_eq!(e.len(), 1);
+    k.fillet(b, &e, r).unwrap().bodies[0]
+}
+
+/// The upright edges between the wall and the plate's sides at x = `side`·25 (one, or two
+/// collinear where the root's round left its end's edge apart).
+fn plate_uprights(k: &NativeKernel, b: BodyId, side: f64) -> Vec<EdgeId> {
+    k.edges(b)
+        .unwrap()
+        .iter()
+        .filter(|e| {
+            [e.start, e.end]
+                .iter()
+                .all(|q| q.y.abs() < 1e-9 && (q.x - side * 25.0).abs() < 1e-9)
+        })
+        .map(|e| e.id)
+        .collect()
+}
+
+/// The area of a round's section (radius r, between square faces) within `w` of the edge on one
+/// face: w r − ∫₀ʷ √(r² − (r − x)²) dx; all of it, (1 − π/4) r², from w = r on.
+fn section_within(r: f64, w: f64) -> f64 {
+    let w = w.clamp(0.0, r);
+    let s = r - w;
+    r * w - (PI * r * r / 4.0 - s / 2.0 * (r * r - s * s).sqrt() - r * r / 2.0 * (s / r).asin())
+}
+
+/// The plate's side beside its upright edge: its foot, and its width at height z (the root's
+/// round's end arc bounds it up to where that touches the lower face), with the heights between
+/// the foot and the top where the width's slope jumps or the width passes `r`.
+fn side_width(
+    r: f64,
+    lean: f64,
+    drop: f64,
+    root: Option<f64>,
+) -> (Vec<f64>, Box<dyn Fn(f64) -> f64>) {
+    let line = move |z: f64| (z + drop) / lean.tan();
+    let (foot, hand, width): (f64, f64, Box<dyn Fn(f64) -> f64>) = match root {
+        None => (-drop, -drop, Box::new(line)),
+        Some(rr) => {
+            // The air between wall and lower face is 90° + lean wide: the root touches each
+            // rr / tan(45° + lean/2) from the edge.
+            let reach = rr / (PI / 4.0 + lean / 2.0).tan();
+            let (zc, zt) = (-drop - reach, -drop + reach * lean.sin());
+            let arc = move |z: f64| rr - (rr * rr - (z - zc) * (z - zc)).sqrt();
+            (
+                zc,
+                zt,
+                Box::new(move |z: f64| if z <= zt { arc(z) } else { line(z) }),
+            )
+        }
+    };
+    let (mut lo, mut hi) = (foot, 0.0);
+    for _ in 0..200 {
+        let m = 0.5 * (lo + hi);
+        if width(m) < r {
+            lo = m;
+        } else {
+            hi = m;
+        }
+    }
+    let mut cuts = vec![foot, hand, lo, 0.0];
+    cuts.retain(|z| (foot..=0.0).contains(z));
+    cuts.sort_by(f64::total_cmp);
+    (cuts, width)
+}
+
+/// What one upright edge's round of radius `r` adds: at height z the section within the plate's
+/// side's width there (the faces beyond cut the rest off), from the side's foot to the top.
+fn upright_fill(r: f64, lean: f64, drop: f64, root: Option<f64>) -> f64 {
+    let (cuts, width) = side_width(r, lean, drop, root);
+    let f = |z: f64| section_within(r, width(z));
+    cuts.windows(2)
+        .filter(|w| w[1] > w[0])
+        .map(|w| integral(f, w[0], w[1], 4000))
+        .sum()
+}
+
+/// The area of that round's face: at height z the arc from the wall to the side's width there.
+/// Without a root in closed form, r ((L − r tan α)(π/2 − θ₀) + r tan α cos θ₀), θ₀ the arc's
+/// end at the top.
+fn upright_strip(r: f64, lean: f64, drop: f64, root: Option<f64>) -> f64 {
+    if root.is_none() {
+        let t = lean.tan();
+        let th = (1.0 - r.min(drop / t) / r).asin();
+        return r * ((drop - r * t) * (PI / 2.0 - th) + r * t * th.cos());
+    }
+    let (cuts, width) = side_width(r, lean, drop, root);
+    let f = |z: f64| r * (PI / 2.0 - (1.0 - width(z).clamp(0.0, r) / r).asin());
+    cuts.windows(2)
+        .filter(|w| w[1] > w[0])
+        .map(|w| integral(f, w[0], w[1], 4000))
+        .sum()
+}
+
+/// The plain shape's fill in closed form (no root), for the integral above to agree with:
+/// ∫₀^W (L − w tan α)(r − √(r² − (r − w)²)) dw, W = min(r, L cot α).
+fn upright_fill_closed(r: f64, lean: f64, drop: f64) -> f64 {
+    let t = lean.tan();
+    let s0 = r - r.min(drop / t);
+    let f1 = |s: f64| s / 2.0 * (r * r - s * s).sqrt() + r * r / 2.0 * (s / r).asin();
+    let f2 = |s: f64| -(r * r - s * s).powf(1.5) / 3.0;
+    let c0 = drop - r * t;
+    c0 * r * (r - s0) + t * r * (r * r - s0 * s0) / 2.0
+        - c0 * (f1(r) - f1(s0))
+        - t * (f2(r) - f2(s0))
+}
+
+/// One case: both upright edges (or one side's) rounded by r; the volume grows by the fill
+/// per edge, a cylinder of radius r per edge, the body sound.
+fn upright_rounds(lean_deg: f64, t: f64, drop: f64, root: Option<f64>, r: f64, sides: &[f64]) {
+    let lean = lean_deg.to_radians();
+    let mut k = NativeKernel::new();
+    let b = leaning_plate(&mut k, lean, t, drop, root);
+    let e: Vec<EdgeId> = sides
+        .iter()
+        .flat_map(|&s| plate_uprights(&k, b, s))
+        .collect();
+    let what = format!("lean {lean_deg}°, root {root:?}, r {r}, sides {sides:?}");
+    assert!(!e.is_empty(), "{what}");
+    let out = k
+        .fillet(b, &e, r)
+        .unwrap_or_else(|x| panic!("{what}: {x}"))
+        .bodies[0];
+    sound(&k, out, &what);
+    // (Simpson's rule only nears the plain shape's closed form: its integrand has a root's kink.)
+    let each = match root {
+        None => upright_fill_closed(r, lean, drop),
+        Some(_) => upright_fill(r, lean, drop, root),
+    };
+    if root.is_none() {
+        close(each, upright_fill(r, lean, drop, root), 1e-6, &what);
+    }
+    // (The root's end cuts the round in a curve between two cylinders, which is fitted.)
+    let tol = if root.is_some() { 2e-5 } else { 1e-7 };
+    close(
+        volume(&k, out) - volume(&k, b),
+        sides.len() as f64 * each,
+        tol,
+        &what,
+    );
+    let faces = k.faces(out).unwrap();
+    let rounds = faces
+        .iter()
+        .filter(|f| {
+            f.kind == SurfaceKind::Cylinder && f.radius.is_some_and(|x| (x - r).abs() < 1e-9)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(rounds.len(), sides.len(), "{what}");
+    for f in &rounds {
+        close(f.area, upright_strip(r, lean, drop, root), tol, &what);
+    }
+    // (Onshape's count: 13 faces for the report's shape, 14 with its root.)
+    assert_eq!(
+        faces.len(),
+        k.faces(b).unwrap().len() + sides.len(),
+        "{what}"
+    );
+}
+
+/// #629: the report's two shapes, radii under and over the side's width at the top
+/// (4.196 mm without the root's round, 4.572 with it).
+#[test]
+fn a_round_wider_than_the_face_beside_its_edge_runs_onto_the_next() {
+    // The report's sketch to three decimals leans 50.0003°: the closed forms take the angle.
+    for root in [None, Some(30.0)] {
+        for r in [2.0, 4.0, 4.19, 4.2, 4.5, 4.6, 4.9, 5.0, 6.0, 8.0] {
+            upright_rounds(50.0, 6.0, 5.0, root, r, &[-1.0, 1.0]);
+        }
+    }
+}
+
+/// Other leans and plates, one side alone and its mirror image, each at radii either side of
+/// the side face's width at the top (drop · cot lean).
+#[test]
+fn a_round_wider_than_a_leaning_plates_side_at_other_leans() {
+    for (lean, t, drop) in [
+        (35.0_f64, 6.0, 5.0),
+        (50.0, 6.0, 5.0),
+        (65.0, 6.0, 5.0),
+        (50.0, 8.0, 8.0),
+        (75.0, 6.0, 5.0),
+    ] {
+        let width = drop / lean.to_radians().tan();
+        for f in [0.6, 0.95, 1.05, 1.5] {
+            for sides in [&[1.0][..], &[-1.0][..]] {
+                upright_rounds(lean, t, drop, None, f * width, sides);
+            }
+        }
+        // A root whose end arc bounds the side up to the top: touching the lower face above it.
+        let a = lean.to_radians();
+        let root = 1.3 * drop * (PI / 4.0 + a / 2.0).tan() / a.sin();
+        upright_rounds(lean, t, drop, Some(root), 1.3 * width, &[-1.0, 1.0]);
+    }
+}
+
+/// A root's round that ends under the top: the side is bounded by its end arc and then by the
+/// lower face's edge, and the round hangs over both.
+#[test]
+fn a_round_wider_than_a_side_bounded_by_a_root_and_the_lower_face() {
+    for lean in [65.0_f64, 75.0] {
+        let width = 5.0 / lean.to_radians().tan();
+        upright_rounds(lean, 6.0, 5.0, Some(20.0), 1.3 * width, &[-1.0, 1.0]);
+    }
+    // The lower face's stretch of the side is 0.03 mm high: every sample of the strip passes it.
+    upright_rounds(70.0, 6.0, 5.0, Some(30.0), 3.0, &[-1.0, 1.0]);
+}
+
+/// #629's own model: the side is a strip 0.44 mm wide at the top (0.17 at 88°), the end of an
+/// R30 round beside a face drafted 5° (2°), which the local fillet refuses ("a rail that doesn't
+/// leave its face").
+#[test]
+fn a_round_beside_a_drafted_face_and_its_roots_round() {
+    for lean in [85.0, 88.0] {
+        for r in [1.0, 3.0, 8.0] {
+            upright_rounds(lean, 6.0, 5.0, Some(30.0), r, &[-1.0, 1.0]);
+        }
+    }
+}
+
+/// A round that fits the side at the top and not below, where the root's end arc narrows it to
+/// nothing: it hangs over the arc and the lower face there.
+#[test]
+fn a_round_narrower_than_the_top_of_a_side_it_hangs_over_below() {
+    for (lean, t, drop, root, r) in [
+        (50.0_f64, 6.0, 5.0, 5.0, 2.0),
+        (60.0, 12.0, 10.0, 10.0, 3.0),
+        (65.0, 12.0, 10.0, 20.0, 2.0),
+    ] {
+        assert!(r < drop / lean.to_radians().tan());
+        upright_rounds(lean, t, drop, Some(root), r, &[-1.0, 1.0]);
+    }
+}
+
+/// With Allow edge overflow off the round wider than the side is refused, and says to turn it on.
+#[test]
+fn a_round_wider_than_the_face_beside_its_edge_is_refused_without_overflow() {
+    // (The last fits the side at the top and hangs over the root's arc and the lower face below.)
+    for (root, r) in [(None, 5.0), (Some(5.0), 5.0), (Some(5.0), 2.0)] {
+        let mut k = NativeKernel::new();
+        let b = leaning_plate(&mut k, 50.0_f64.to_radians(), 6.0, 5.0, root);
+        let e = plate_uprights(&k, b, 1.0);
+        let spec = FilletSpec {
+            size: FilletSize::Radius(r),
+            allow_overflow: false,
+            profile: FilletProfile::Circular,
+            propagate: true,
+        };
+        let said = k.fillet_with(b, &e, &spec).unwrap_err().to_string();
+        assert!(
+            said.contains("Allow edge overflow"),
+            "root {root:?}, r {r}: {said}"
+        );
+    }
+}
+
+/// The classic of the same family, whose face beyond is at no end vertex: a step's riser
+/// (height h) lower than the round between it and the floor; the tread grows over the fill.
+/// Added: len · section_within(r, h).
+#[test]
+fn a_round_higher_than_the_riser_it_rolls_on() {
+    for (h, r) in [(3.0, 5.0), (3.0, 3.5), (1.0, 6.0)] {
+        let mut k = NativeKernel::new();
+        // An L outline on the Right-like plane: floor y 0…30 at z 0, riser at y 10 up to h.
+        let side = Plane {
+            origin: Point3::origin(),
+            x_dir: Vector3::y_axis(),
+            normal: Vector3::x_axis(),
+        };
+        let p = |x, y| Point2::new(x, y);
+        let c = [
+            p(0.0, -5.0),
+            p(30.0, -5.0),
+            p(30.0, 0.0),
+            p(10.0, 0.0),
+            p(10.0, h),
+            p(0.0, h),
+        ];
+        let b = prism(
+            &mut k,
+            side,
+            (0..6).map(|i| line(c[i], c[(i + 1) % 6])).collect(),
+            20.0,
+        );
+        let e: Vec<EdgeId> = k
+            .edges(b)
+            .unwrap()
+            .iter()
+            .filter(|e| {
+                [e.start, e.end]
+                    .iter()
+                    .all(|q| (q.y - 10.0).abs() < 1e-9 && q.z.abs() < 1e-9)
+            })
+            .map(|e| e.id)
+            .collect();
+        assert_eq!(e.len(), 1);
+        let what = format!("riser {h}, r {r}");
+        let out = k
+            .fillet(b, &e, r)
+            .unwrap_or_else(|x| panic!("{what}: {x}"))
+            .bodies[0];
+        sound(&k, out, &what);
+        close(
+            volume(&k, out) - volume(&k, b),
+            20.0 * section_within(r, h),
+            1e-9,
+            &what,
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// #628 and #629 against Onshape: the same shapes built there, its volume and area read back.
+
+/// Onshape's own integration of these volumes (mm³) and areas (mm²) is good to about 1e-3.
+const ONSHAPE: f64 = 5e-3;
+
+#[track_caller]
+fn as_onshape(k: &NativeKernel, b: BodyId, [v, a]: [f64; 2], what: &str) {
+    sound(k, b, what);
+    close(volume(k, b), v, ONSHAPE, &format!("{what}: volume"));
+    close(area(k, b), a, ONSHAPE, &format!("{what}: area"));
+}
+
+/// #628: blocks x 0…l, y 0…w under the plane z = h + a·x + b·y, the top replaced by a full
+/// round between the sides y = 0 and y = w.
+#[test]
+fn full_rounds_over_leaning_tops_measure_as_onshapes() {
+    let third = 30.0_f64.to_radians().tan();
+    for ([w, l, h, a, b], measures) in [
+        (
+            [6.0, 20.0, 30.0, 0.0, third],
+            [3674.897241914815, 1806.7032511041139],
+        ),
+        (
+            [6.0, 20.0, 30.0, 0.2, third],
+            [3914.3066666381324, 1912.3140028691628],
+        ),
+        (
+            [6.0, 20.0, 30.0, -0.3, 0.4],
+            [3276.699896988051, 1638.30099920506],
+        ),
+        (
+            [4.0, 15.0, 25.0, 0.0, 1.0],
+            [1544.5421521229216, 1085.3339194816974],
+        ),
+        (
+            [2.0, 7.0, 40.0, 0.1, -0.7],
+            [549.0039741271148, 730.9126729611932],
+        ),
+        (
+            [8.0, 12.0, 20.0, 0.5, 0.25],
+            [2201.2634196658246, 1097.4908937090433],
+        ),
+    ] {
+        let mut k = NativeKernel::new();
+        let tall = polygon(&mut k, &[(0.0, 0.0), (l, 0.0), (l, w), (0.0, w)], 200.0);
+        let nm = Vector3::new(-a, -b, 1.0).normalize();
+        let cut = Plane {
+            origin: Point3::new(0.0, 0.0, h),
+            x_dir: nalgebra::Unit::new_normalize(Vector3::new(1.0, 0.0, a)),
+            normal: nalgebra::Unit::new_normalize(nm),
+        };
+        let c = [
+            (-500.0, -500.0),
+            (500.0, -500.0),
+            (500.0, 500.0),
+            (-500.0, 500.0),
+        ]
+        .map(|(x, y)| Point2::new(x, y));
+        let above = prism(
+            &mut k,
+            cut,
+            (0..4).map(|i| line(c[i], c[(i + 1) % 4])).collect(),
+            400.0,
+        );
+        let id = k.boolean(BoolOp::Subtract, tall, &[above]).unwrap().bodies[0];
+        let (left, right) = (face(&k, id, -Vector3::y()), face(&k, id, Vector3::y()));
+        let out = k
+            .full_round(id, left, face(&k, id, nm), right)
+            .unwrap()
+            .bodies[0];
+        as_onshape(
+            &k,
+            out,
+            measures,
+            &format!("w {w}, l {l}, h {h}, a {a}, b {b}"),
+        );
+    }
+}
+
+/// Both upright edges between the wall and a leaning plate's sides rounded by `r`, against
+/// Onshape's volume and area.
+fn plate_as_onshape((lean, t, drop, root, r): (f64, f64, f64, f64, f64), measures: [f64; 2]) {
+    let mut k = NativeKernel::new();
+    let b = leaning_plate(
+        &mut k,
+        lean.to_radians(),
+        t,
+        drop,
+        (root > 0.0).then_some(root),
+    );
+    let e: Vec<EdgeId> = [-1.0, 1.0]
+        .iter()
+        .flat_map(|&s| plate_uprights(&k, b, s))
+        .collect();
+    let what = format!("lean {lean}°, t {t}, drop {drop}, root {root}, r {r}");
+    let out = k
+        .fillet(b, &e, r)
+        .unwrap_or_else(|x| panic!("{what}: {x}"))
+        .bodies[0];
+    as_onshape(&k, out, measures, &what);
+}
+
+/// #629: radii under and over the side's width, with and without the root's round.
+#[test]
+fn rounds_wider_than_a_leaning_plates_side_measure_as_onshapes() {
+    for (shape, measures) in [
+        (
+            (50.0, 6.0, 5.0, 0.0, 4.0),
+            [134348.5396132397, 21764.07405411],
+        ),
+        (
+            (50.0, 6.0, 5.0, 0.0, 5.0),
+            [134360.89232497485, 21768.04816353644],
+        ),
+        (
+            (50.0, 6.0, 5.0, 0.0, 6.0),
+            [134374.27020932594, 21773.237614836806],
+        ),
+        (
+            (50.0, 6.0, 5.0, 30.0, 4.0),
+            [135056.64184406967, 21729.414651874897],
+        ),
+        (
+            (50.0, 6.0, 5.0, 30.0, 5.0),
+            [135084.81520560628, 21731.13164798043],
+        ),
+        (
+            (50.0, 6.0, 5.0, 30.0, 6.0),
+            [135115.2278963475, 21734.577001909125],
+        ),
+        ((35.0, 6.0, 5.0, 0.0, 8.0), [134665.7345401, 21879.3586311]),
+        ((65.0, 6.0, 5.0, 0.0, 3.0), [134069.8267920, 21659.1389257]),
+        ((50.0, 8.0, 8.0, 0.0, 9.0), [138702.9515221, 21779.5341218]),
+        ((35.0, 6.0, 5.0, 20.0, 9.0), [135639.4470023, 21807.1112086]),
+    ] {
+        plate_as_onshape(shape, measures);
+    }
+}
+
+/// A root round that ends below the top leaves the side bounded by its end arc and then by the
+/// lower face's edge: the round runs over both.
+#[test]
+fn a_round_over_a_root_and_the_lower_face_measures_as_onshapes() {
+    plate_as_onshape((65.0, 6.0, 5.0, 20.0, 3.0), [134145.2382991, 21652.3452220]);
+}
+
+/// A step 20 long (floor 20 wide, tread 10 wide, 5 under the floor) whose riser is lower than
+/// the round at its foot.
+#[test]
+fn rounds_higher_than_their_riser_measure_as_onshapes() {
+    for ((h, r), measures) in [
+        ((3.0, 5.0), [3701.8316437, 1854.4595985]),
+        ((3.0, 3.5), [3652.4580352, 1855.8851842]),
+        ((1.0, 6.0), [3274.9844438, 1751.4482137]),
+    ] {
+        let mut k = NativeKernel::new();
+        let side = Plane {
+            origin: Point3::origin(),
+            x_dir: Vector3::y_axis(),
+            normal: Vector3::x_axis(),
+        };
+        let p = |x, y| Point2::new(x, y);
+        let c = [
+            p(0.0, -5.0),
+            p(30.0, -5.0),
+            p(30.0, 0.0),
+            p(10.0, 0.0),
+            p(10.0, h),
+            p(0.0, h),
+        ];
+        let b = prism(
+            &mut k,
+            side,
+            (0..6).map(|i| line(c[i], c[(i + 1) % 6])).collect(),
+            20.0,
+        );
+        let e: Vec<EdgeId> = k
+            .edges(b)
+            .unwrap()
+            .iter()
+            .filter(|e| {
+                [e.start, e.end]
+                    .iter()
+                    .all(|q| (q.y - 10.0).abs() < 1e-9 && q.z.abs() < 1e-9)
+            })
+            .map(|e| e.id)
+            .collect();
+        let what = format!("riser {h}, r {r}");
+        let out = k
+            .fillet(b, &e, r)
+            .unwrap_or_else(|x| panic!("{what}: {x}"))
+            .bodies[0];
+        as_onshape(&k, out, measures, &what);
     }
 }

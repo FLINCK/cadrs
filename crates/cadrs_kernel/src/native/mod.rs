@@ -327,6 +327,7 @@ pub mod recognize;
 pub(crate) mod recognize;
 pub(crate) mod region2;
 pub(crate) mod rim_blend;
+pub mod rolling;
 #[cfg(feature = "testkit")]
 pub mod silhouette;
 #[cfg(not(feature = "testkit"))]
@@ -390,6 +391,7 @@ pub mod sweep;
 pub(crate) mod sweep;
 pub(crate) mod sweep_ball_pass;
 pub(crate) mod sweep_cache;
+pub(crate) mod sweep_envelope;
 #[cfg(feature = "testkit")]
 pub mod sweep_faces;
 #[cfg(not(feature = "testkit"))]

@@ -2363,7 +2363,10 @@ fn rewrite_expressions(features: &mut [Feature], f: &dyn Fn(&str) -> String) {
         }
         match &mut feat.kind {
             FeatureKind::Sketch(sk) => {
-                for (_, e) in sk.geometry.expressions.iter_mut() {
+                let g = &mut sk.geometry;
+                let patterns = g.patterns.values_mut().flat_map(|p| &mut p.expressions);
+                let dimensions = g.expressions.iter_mut().map(|(_, e)| e);
+                for e in dimensions.chain(patterns.map(|(_, e)| e)) {
                     if e.contains('#') {
                         *e = f(e);
                     }
@@ -2398,11 +2401,15 @@ fn bake_name(features: &mut [Feature], name: &str) {
         }
         match &mut feat.kind {
             FeatureKind::Sketch(sk) => {
-                sk.geometry.expressions.retain(|(_, e)| {
-                    !cadrs_sketch::units::variable_names(e)
+                let names = |e: &str| {
+                    cadrs_sketch::units::variable_names(e)
                         .iter()
                         .any(|n| n == name)
-                });
+                };
+                sk.geometry.expressions.retain(|(_, e)| !names(e));
+                for p in sk.geometry.patterns.values_mut() {
+                    p.expressions.retain(|(_, e)| !names(e));
+                }
             }
             FeatureKind::Variable(v) => {
                 if cadrs_sketch::units::variable_names(&v.expr)

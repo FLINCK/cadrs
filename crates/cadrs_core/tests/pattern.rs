@@ -767,6 +767,85 @@ fn hole_at_a_mate_connector() {
     close(c.y, 0.0, 1e-9);
 }
 
+/// An elliptic cylinder (semi-axes 30 and 10 mm about the origin, 20 mm high) and its side face,
+/// which is neither flat nor a face of revolution.
+fn elliptic_cylinder() -> (Doc, FaceRef) {
+    let mut d = Doc::new();
+    let s = d.sketch(
+        PlaneRef::Top,
+        vec![SketchOp::AddEllipse {
+            center: Vec2::ZERO,
+            major: Vec2::new(30.0, 0.0),
+            minor: 10.0,
+            construction: false,
+        }],
+    );
+    d.extrude(s, &[Vec2::ZERO], |e| {
+        e.depth = 20.0;
+        e.depth_expr = "20 mm".into();
+    });
+    let part = &d.parts()[0];
+    let i = (0..part.solid.faces.len())
+        .find(|&i| part.solid.faces[i].plane.is_none())
+        .expect("a side face");
+    let side = FaceRef {
+        part: part.id,
+        face: part.solid.faces[i].name,
+        seed: part.solid.face_point(i).unwrap(),
+    };
+    (d, side)
+}
+
+/// `p` is on the elliptic cylinder's side (within its mesh's chords) and `z` points out of it.
+#[track_caller]
+fn on_the_elliptic_side(p: [f64; 3], z: [f64; 3]) {
+    let r = (p[0] / 30.0).powi(2) + (p[1] / 10.0).powi(2);
+    assert!((r - 1.0).abs() < 0.03, "{p:?} is off the face");
+    assert!(
+        (-1e-9..=20.0 + 1e-9).contains(&p[2]),
+        "{p:?} is off the face"
+    );
+    assert!(z[2].abs() < 1e-6, "{z:?} leans along the cylinder");
+    assert!(
+        z[0] * p[0] / 900.0 + z[1] * p[1] / 100.0 > 0.0,
+        "{z:?} points in"
+    );
+}
+
+#[test]
+fn a_mate_connector_on_a_freeform_face() {
+    // #587: a face that is neither flat nor of revolution takes a connector too, on the face
+    // and out of it.
+    let (mut d, side) = elliptic_cylinder();
+    let mc = d.add(
+        "Mate connector",
+        FeatureKind::MateConnector(MateConnectorFeature {
+            origin: Some(ConnectorOrigin::Face(side)),
+            ..MateConnectorFeature::default()
+        }),
+    );
+    let b = d.build();
+    let f = b
+        .connectors
+        .get(&mc)
+        .expect("the connector on the freeform face");
+    on_the_elliptic_side(f.origin, f.normal());
+}
+
+#[test]
+fn a_freeform_face_offers_an_implicit_connector() {
+    // #587: in an assembly the same face offers a point at its middle.
+    use cadrs_core::assembly::connector::{EntityRef, ImplicitPoint, implicit_points};
+    let (d, side) = elliptic_cylinder();
+    let part = &d.parts()[0];
+    let points = implicit_points(&part.solid, &EntityRef::Face(side.face));
+    let c = points
+        .iter()
+        .find(|c| matches!(c.point, ImplicitPoint::FaceCentroid(_)))
+        .expect("the face's own point");
+    on_the_elliptic_side(c.frame.origin, c.frame.z);
+}
+
 #[test]
 fn split_types_and_options() {
     // P3.8 (the Split dialog as Onshape's): a block x −5..15 × y 0..20 × z 0..10 (4000 mm³) split

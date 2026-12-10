@@ -732,7 +732,7 @@ fn ray_surface_with(
                 }
             }
         }
-        Surface::Nurbs(_) | Surface::Revolution { .. } => {
+        Surface::Nurbs(_) | Surface::Revolution { .. } | Surface::RollingBall(_) => {
             if let Surface::Nurbs(ns) = s
                 && let Some(hits) = ray_ruled(ns, o, d)
                     .or_else(|| ray_ruled_across(ns, o, d))

@@ -307,6 +307,7 @@ impl Writer {
                 self.add(122, 0, vec![g.to_string(), real(e.x), real(e.y), real(e.z)])
             }
             Surface::Nurbs(n) => self.nurbs_surface(n),
+            Surface::RollingBall(_) => unreachable!("canonical makes it a B-spline"),
         };
         (de, c)
     }
@@ -393,7 +394,7 @@ impl Writer {
         let el = self.add(504, 1, ep);
         let mut face_de = vec![(0usize, true); b.faces.len()];
         for (fi, f) in b.faces.iter().enumerate() {
-            let (s, written) = self.surface(&f.surf);
+            let (s, written) = self.surface(&super::step::exported(b, f, false));
             let same = same_sense(b, f, &written);
             let mut loops = Vec::new();
             for l in &f.loops {
