@@ -340,6 +340,16 @@ impl Configuration {
         Some((input.id, input.row_of(values.get(input.id))))
     }
 
+    /// [`Configuration::property_cell`] of the studio's own property as an assembly.
+    pub fn assembly_property_cell(
+        &self,
+        values: &ConfigValues,
+        key: PropertyKey,
+    ) -> Option<(ConfigInputId, usize)> {
+        let (input, _) = self.param(&ParamTarget::AssemblyProperty { key })?;
+        Some((input.id, input.row_of(values.get(input.id))))
+    }
+
     /// Why `name` can't name a new input or column (or `own`, renamed), if it can't: `taken`
     /// are the other names in scope (the studio's Variables, its Variable Studios').
     pub fn name_problem(&self, name: &str, own: Option<&str>, taken: &[String]) -> Option<String> {
@@ -713,7 +723,9 @@ impl ConfiguredParam {
             ParamTarget::Suppressed { .. }
             | ParamTarget::InstanceSuppressed { .. }
             | ParamTarget::MateSuppressed { .. } => Some(ColumnKind::Boolean),
-            ParamTarget::Property { .. } => Some(ColumnKind::Text),
+            ParamTarget::Property { .. } | ParamTarget::AssemblyProperty { .. } => {
+                Some(ColumnKind::Text)
+            }
             ParamTarget::InstanceInput { kind, .. } => Some(*kind),
             _ => None,
         }
@@ -809,6 +821,9 @@ pub enum ParamTarget {
         input: ConfigInputId,
         kind: ColumnKind,
     },
+    /// A property of the studio as an assembly (its row in a parent's BOM): its text, empty
+    /// for not set. Not its Name, which is the tab's.
+    AssemblyProperty { key: PropertyKey },
 }
 
 impl ParamTarget {
@@ -838,6 +853,9 @@ impl ParamTarget {
             return format!("{kind:?}");
         }
         // (An instance's or a mate's is named with its studio: [`label_in`].)
+        if let ParamTarget::AssemblyProperty { key } = self {
+            return key.label(settings);
+        }
         if self.of_assembly() {
             return match self {
                 ParamTarget::MateValue { .. } => "Offset",
@@ -908,6 +926,7 @@ impl ParamTarget {
         matches!(
             self,
             ParamTarget::Property { .. }
+                | ParamTarget::AssemblyProperty { .. }
                 | ParamTarget::InstanceInput {
                     kind: ColumnKind::Text,
                     ..
@@ -2344,7 +2363,10 @@ fn rewrite_expressions(features: &mut [Feature], f: &dyn Fn(&str) -> String) {
         }
         match &mut feat.kind {
             FeatureKind::Sketch(sk) => {
-                for (_, e) in sk.geometry.expressions.iter_mut() {
+                let g = &mut sk.geometry;
+                let patterns = g.patterns.values_mut().flat_map(|p| &mut p.expressions);
+                let dimensions = g.expressions.iter_mut().map(|(_, e)| e);
+                for e in dimensions.chain(patterns.map(|(_, e)| e)) {
                     if e.contains('#') {
                         *e = f(e);
                     }
@@ -2379,11 +2401,15 @@ fn bake_name(features: &mut [Feature], name: &str) {
         }
         match &mut feat.kind {
             FeatureKind::Sketch(sk) => {
-                sk.geometry.expressions.retain(|(_, e)| {
-                    !cadrs_sketch::units::variable_names(e)
+                let names = |e: &str| {
+                    cadrs_sketch::units::variable_names(e)
                         .iter()
                         .any(|n| n == name)
-                });
+                };
+                sk.geometry.expressions.retain(|(_, e)| !names(e));
+                for p in sk.geometry.patterns.values_mut() {
+                    p.expressions.retain(|(_, e)| !names(e));
+                }
             }
             FeatureKind::Variable(v) => {
                 if cadrs_sketch::units::variable_names(&v.expr)
@@ -2600,10 +2626,12 @@ fn check_properties(
 ) -> Result<(), CommandError> {
     for input in &mut cfg.inputs {
         for p in &mut input.params {
-            let ParamTarget::Property { key, .. } = p.target else {
-                continue;
+            let (key, own) = match p.target {
+                ParamTarget::Property { key, .. } => (key, false),
+                ParamTarget::AssemblyProperty { key } => (key, true),
+                _ => continue,
             };
-            if !key.is_configurable() {
+            if !key.is_configurable() || own && key == PropertyKey::Name {
                 return Err(CommandError::Invalid(format!(
                     "{}: {} can't be configured",
                     input.name,
@@ -2757,9 +2785,13 @@ impl Command for ConfigureParameter {
                 "the parameter is already configured".into(),
             ));
         }
-        if let ParamTarget::Property { key, .. } = self.target
-            && !key.is_configurable()
-        {
+        if match self.target {
+            ParamTarget::Property { key, .. } => !key.is_configurable(),
+            ParamTarget::AssemblyProperty { key } => {
+                !key.is_configurable() || key == PropertyKey::Name
+            }
+            _ => false,
+        } {
             return Err(CommandError::Invalid(
                 "the property can't be configured".into(),
             ));

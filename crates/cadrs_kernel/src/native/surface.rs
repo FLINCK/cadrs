@@ -48,6 +48,9 @@ pub enum Surface {
     Extrusion { c: Curve, d: V3 },
     /// A rational B-spline surface.
     Nurbs(Arc<NurbsSurface>),
+    /// A rolling ball's surface between two faces: u along its centre's curve, v ∈ [0, 1] round
+    /// each section from the first face to the second.
+    RollingBall(Arc<super::rolling::RollingBall>),
 }
 
 /// Point and derivatives: S, Su, Sv, Suu, Suv, Svv.
@@ -166,7 +169,12 @@ impl Surface {
         match self {
             Surface::Plane { .. } | Surface::Nurbs(_) => false,
             Surface::Extrusion { c, .. } => c.is_periodic(),
-            _ => true,
+            Surface::Cylinder { .. }
+            | Surface::Cone { .. }
+            | Surface::Sphere { .. }
+            | Surface::Torus { .. }
+            | Surface::Revolution { .. }
+            | Surface::RollingBall(_) => true,
         }
     }
 
@@ -199,6 +207,7 @@ impl Surface {
             // (The point as [`Self::d2`] makes it, to the bit: a curve's point is its
             // derivatives' first, the same sums.)
             Surface::Extrusion { c, d } => c.point(u) + d * v,
+            Surface::RollingBall(b) => b.point(u, v),
             Surface::Revolution { f, m } => {
                 let l = f.local(&m.point(v));
                 let (s, c) = u.sin_cos();
@@ -330,11 +339,15 @@ impl Surface {
                 [(p + d * v).coords, d1, *d, d2, V3::zeros(), V3::zeros()]
             }
             Surface::Nurbs(n) => n.ders2(u, v),
+            Surface::RollingBall(b) => b.d2(u, v),
         }
     }
 
     /// The natural (Su × Sv) normal, unit length; falls back to neighbouring points at poles.
     pub fn normal(&self, u: f64, v: f64) -> V3 {
+        if let Surface::RollingBall(b) = self {
+            return b.normal(u, v);
+        }
         let d = self.d2(u, v);
         let n = d[1].cross(&d[2]);
         let l = n.norm();
@@ -492,6 +505,7 @@ impl Surface {
             }
             Surface::Extrusion { c, d } if hint.is_none() => project_extrusion(c, d, p),
             Surface::Extrusion { .. } | Surface::Nurbs(_) => self.project_newton(p, hint),
+            Surface::RollingBall(b) => b.project(p, hint),
         }
     }
 
@@ -1017,6 +1031,7 @@ impl Surface {
                 }
                 return bb;
             }
+            Surface::RollingBall(b) => return b.bbox(u),
             _ => {}
         }
         // Bounds on |S_uu| and |S_vv| over the rectangle.
@@ -1178,6 +1193,7 @@ impl Surface {
                 }
             }
             Surface::Nurbs(n) => (**n).clone(),
+            Surface::RollingBall(b) => b.spline(u, v),
         }
     }
 
@@ -1200,6 +1216,7 @@ impl Surface {
                     .unwrap_or(if m.is_periodic() { (0.0, TAU) } else { open }),
             ),
             Surface::Cylinder { .. } | Surface::Cone { .. } => ((0.0, TAU), open),
+            Surface::RollingBall(b) => b.param_box(),
         }
     }
 
@@ -1314,6 +1331,44 @@ impl Surface {
                 d: m.vector(d),
             },
             Surface::Nurbs(n) => Surface::Nurbs(Arc::new(n.transformed(m))),
+            Surface::RollingBall(b) if super::rolling::RollingBall::keeps(m) => {
+                Surface::RollingBall(Arc::new(b.transformed(m)))
+            }
+            // (Under an uneven map no ball's: its B-spline, mapped.)
+            Surface::RollingBall(_) => self.as_spline(None).transformed(m),
+        }
+    }
+
+    /// Whether the surface has no implicit form: its intersections are traced, its p-curves
+    /// fitted, a point's side of it found by projecting.
+    pub fn is_free_form(&self) -> bool {
+        matches!(
+            self,
+            Surface::Nurbs(_)
+                | Surface::Extrusion { .. }
+                | Surface::Revolution { .. }
+                | Surface::RollingBall(_)
+        )
+    }
+
+    /// Whether the surface is compared with another by samples (no closed form says when two
+    /// are one point set), and a projection onto it may stop short of the nearest point.
+    pub fn is_sampled(&self) -> bool {
+        matches!(
+            self,
+            Surface::Nurbs(_) | Surface::Extrusion { .. } | Surface::RollingBall(_)
+        )
+    }
+
+    /// The surface as a file format without its kind is given it, over a face's (u, v) box:
+    /// itself, but a rolling ball's surface as its B-spline there.
+    pub fn as_spline(&self, uv: Option<((f64, f64), (f64, f64))>) -> Surface {
+        match self {
+            Surface::RollingBall(_) => {
+                let (u, v) = uv.unwrap_or_else(|| self.param_box());
+                Surface::Nurbs(Arc::new(self.to_nurbs(u, v)))
+            }
+            _ => self.clone(),
         }
     }
 
@@ -1326,6 +1381,8 @@ impl Surface {
             Surface::Cone { r, .. } => (r.abs().max(1e-3), 1.0),
             Surface::Sphere { r, .. } => (*r, *r),
             Surface::Torus { rmaj, rmin, .. } => (rmaj + rmin, *rmin),
+            // (Its spine's mean speed: an ellipse's changes round it.)
+            Surface::RollingBall(b) => b.metric(),
             _ => (1.0, 1.0),
         }
     }
@@ -1417,6 +1474,8 @@ impl Surface {
                 r: rmaj + rmin * v.cos(),
             },
             Surface::Extrusion { c, d } => c.transformed(&Affine::translation(d * v)),
+            // (Its edges on the two faces; a line between is no curve of the kernel's.)
+            Surface::RollingBall(b) if v == 0.0 || v == 1.0 => b.rail(v as usize),
             _ => return None,
         })
     }
@@ -1543,10 +1602,9 @@ impl Surface {
     }
 }
 
-/// Whether a surface is compared by samples (B-splines and extrusions: no closed form says
-/// when two are one point set).
+/// [`Surface::is_sampled`].
 fn sampled_kind(s: &Surface) -> bool {
-    matches!(s, Surface::Nurbs(_) | Surface::Extrusion { .. })
+    s.is_sampled()
 }
 
 /// Parameters of a curve to sample a sweep of it at: its range, a whole turn, or a stretch of
@@ -1582,6 +1640,13 @@ fn coincidence_rows(s: &Surface) -> Vec<Vec<(f64, f64)>> {
                 })
                 .collect()
         }
+        Surface::RollingBall(_) => (0..=4)
+            .map(|i| {
+                (0..=12)
+                    .map(|j| (TAU * j as f64 / 12.0, i as f64 / 4.0))
+                    .collect()
+            })
+            .collect(),
         Surface::Extrusion { c, d } => {
             let ts = curve_samples(c, 12);
             let size = {
@@ -1673,6 +1738,12 @@ fn sampled_same_domain(a: &Surface, b: &Surface, tol: f64) -> Option<bool> {
     }
     if let (Surface::Extrusion { d: da, .. }, Surface::Extrusion { d: db, .. }) = (a, b)
         && da.normalize().cross(&db.normalize()).norm() > tol::ANGULAR
+    {
+        return None;
+    }
+    // (Balls of two radii share no surface: told before any point is projected.)
+    if let (Surface::RollingBall(x), Surface::RollingBall(y)) = (a, b)
+        && (x.r() - y.r()).abs() > tol
     {
         return None;
     }

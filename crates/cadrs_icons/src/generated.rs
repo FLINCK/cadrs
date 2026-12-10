@@ -274,6 +274,7 @@ icons! {
     VARIABLES => ("variables", Line, "Variables"),
     APPEARANCE => ("appearance", Line, "Appearances"),
     PROPERTIES => ("properties", Line, "Properties"),
+    CONFIGURE_PROPERTIES => ("configure-properties", Line, "Configure properties"),
     COMMENTS => ("comments", Line, "Comments"),
     CHAT => ("chat", Line, "Chat"),
     FIND => ("find", Line, "Find in document"),

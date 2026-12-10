@@ -33,7 +33,7 @@
 1 src/native/face_blend.rs
 8 src/native/face_build.rs
 3 src/native/features.rs
-64 src/native/fillet.rs
+63 src/native/fillet.rs
 1 src/native/fillet/seam.rs
 2 src/native/fillet_geom.rs
 2 src/native/flat_union.rs

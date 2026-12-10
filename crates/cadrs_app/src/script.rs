@@ -166,11 +166,22 @@ impl Plugin for ScriptPlugin {
     }
 }
 
+/// 0, 1 or 2 for a query that ends in `-x`, `-y` or `-z`.
+fn axis_of(what: &str) -> usize {
+    match what.as_bytes().last() {
+        Some(b'x') => 0,
+        Some(b'y') => 1,
+        _ => 2,
+    }
+}
+
 /// Answers a scenario's `ExpectValue` query from the shown Part Studio's rebuilt parts:
 /// - `parts`: how many parts it has; `errors`: how many features failed to rebuild;
 ///   `features`: how many features it has; `thread-textures`: how many cosmetic threads'
 ///   textures are on its parts (one a thread and part, `crate::threads_ui`; #493);
 /// - `selected`: how many things are selected; `undo-steps`: how many steps Ctrl+Z has to go;
+/// - `curves-shown`: how many curve features (a Helix, a package's edges) the view draws;
+///   `curves-selected`: how many of them are selected (#634);
 /// - `tools-without-detail`: how many of the toolbar buttons on screen have no detail for their
 ///   tooltip's card (`cadrs_app::tool_details`); it logs their names, and with
 ///   `CADRS_TOOL_DUMP` set prints every button with its tooltip;
@@ -215,6 +226,9 @@ impl Plugin for ScriptPlugin {
 /// - `cursor-badge line`: 1 while the icon of that name is shown beside the cursor, else 0;
 ///   `cursor-badge`: 1 while any is (#547);
 /// - `ui-named mate-offset-x`: how many things have that name (0: it isn't there).
+/// - `connector-x Mate connector 1`, `-y`, `-z` (mm): where that Mate connector feature is;
+///   `local-connectors`: the shown studio's own connectors; `local-connector-x Mate connector
+///   1`, `-y`, `-z`: where one is in the studio (#587).
 fn probe(world: &mut World, query: &str) -> Result<f64, String> {
     let (what, part) = match query.trim().split_once(' ') {
         Some((w, p)) => (w, Some(p.trim())),
@@ -255,6 +269,24 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
     // `selected`, how many things are selected; `undo-steps`, how many steps Ctrl+Z has to go.
     if what == "selected" {
         return Ok(world.resource::<crate::viewport::Selection>().0.len() as f64);
+    }
+    // `curves-shown`, the curve features (a Helix, a package's edges) the view draws;
+    // `curves-selected`, how many of them are selected.
+    if what == "curves-shown" || what == "curves-selected" {
+        let cache = world.resource::<crate::parts::PartCache>();
+        let shown = world
+            .get_resource::<crate::ActiveDocument>()
+            .and_then(|d| d.active_element())
+            .map(|el| crate::plane_display::shown_curves(el, cache))
+            .unwrap_or_default();
+        if what == "curves-shown" {
+            return Ok(shown.len() as f64);
+        }
+        let selected = &world.resource::<crate::viewport::Selection>().0;
+        return Ok(shown
+            .iter()
+            .filter(|id| selected.contains(&crate::viewport::Pick::Feature(**id)))
+            .count() as f64);
     }
     // What a big scene draws and holds: `batched`, the parts drawn in batches
     // ([`crate::part_batches`]); `display-levels`, the batches' seeds that have their coarser
@@ -459,6 +491,47 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
                 .ok_or_else(|| format!("no default plane named {name:?}")),
             _ => Err("plane-shown takes a plane's name: Top, Front or Right".into()),
         };
+    }
+    // `connector-x Mate connector 1` (`-y`, `-z`): where the Part Studio's Mate connector
+    // feature of that name is, mm. `local-connectors`: the shown studio's own connectors;
+    // `local-connector-x Mate connector 1`: where one is in the studio.
+    if let "connector-x" | "connector-y" | "connector-z" = what {
+        let name = part.ok_or("which connector? `connector-x Mate connector 1`")?;
+        let id = world
+            .get_resource::<ActiveDocument>()
+            .and_then(|d| d.active_element())
+            .and_then(|e| e.features().iter().find(|f| f.name == name).map(|f| f.id))
+            .ok_or_else(|| format!("no feature named {name:?}"))?;
+        return world
+            .get_resource::<crate::parts::PartCache>()
+            .and_then(|c| c.connectors.get(&id))
+            .map(|f| f.origin[axis_of(what)])
+            .ok_or_else(|| format!("{name:?} did not build a mate connector"));
+    }
+    if what == "local-connectors" {
+        return world
+            .get_resource::<ActiveDocument>()
+            .and_then(|d| d.active_element())
+            .and_then(|e| e.studio_assembly())
+            .map(|m| m.connectors.len() as f64)
+            .ok_or_else(|| "no studio is shown".into());
+    }
+    if let "local-connector-x" | "local-connector-y" | "local-connector-z" = what {
+        let name = part.ok_or("which connector? `local-connector-x Mate connector 1`")?;
+        return world.resource_scope(|world, mut parts: Mut<crate::assembly::AssemblyParts>| {
+            let doc = world
+                .get_resource::<ActiveDocument>()
+                .ok_or("no document is open")?;
+            let c = doc
+                .active_element()
+                .and_then(|e| e.studio_assembly())
+                .and_then(|m| m.connectors.iter().find(|c| c.name == name))
+                .ok_or_else(|| format!("no connector named {name:?}"))?
+                .connector;
+            crate::assembly::connector_tool::world_frame(doc, &mut parts, &c)
+                .map(|f| f.origin[axis_of(what)])
+                .ok_or_else(|| format!("{name:?} has no frame"))
+        });
     }
     // The shown studio's instances (#265).
     if what == "instances" {

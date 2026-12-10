@@ -415,6 +415,18 @@ fn scenario_studio_configure_instance() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_studio_configure_properties() {
+    run_scenario("studio_configure_properties");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_studio_configure_cnc_router() {
+    run_scenario("studio_configure_cnc_router");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_studio_sketch_drag() {
     run_scenario("studio_sketch_drag");
 }
@@ -623,6 +635,12 @@ fn scenario_keyboard_shortcuts() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_preferences_scroll() {
     run_scenario("preferences_scroll");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_curve_feature_pick() {
+    run_scenario("curve_feature_pick");
 }
 
 #[test]
@@ -974,6 +992,12 @@ fn scenario_mirror_box_select() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_sketch_pattern() {
     run_scenario("sketch_pattern");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sketch_pattern_variable() {
+    run_scenario("sketch_pattern_variable");
 }
 
 #[test]
@@ -2055,6 +2079,18 @@ fn scenario_course_asm_bom() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_asm_bom_template() {
     run_scenario("course_asm_bom_template");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_mate_connector_preselect() {
+    run_scenario("mate_connector_preselect");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_mate_connector_preselect_assembly() {
+    run_scenario("mate_connector_preselect_assembly");
 }
 
 #[test]

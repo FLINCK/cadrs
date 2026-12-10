@@ -6,8 +6,8 @@
 //!   next to the value it evaluated to (`depth_expr` beside `depth`, a hole's
 //!   [`crate::hole::Length`], a pattern's `count_expr` beside `count`); a sketch keeps the
 //!   expressions of its driving dimensions in [`cadrs_sketch::Sketch::expressions`] (of which
-//!   only those naming a variable are evaluated again, [`sketch_expressions`]). [`slots`]
-//!   visits them all.
+//!   only those naming a variable are evaluated again, [`sketch_expressions`]) and each of its
+//!   patterns those of its numbers ([`pattern_expressions`]). [`slots`] visits the features'.
 //! - **Order.** Variables are features: a use sees only the variables above it in the list
 //!   (after suppression and the rollback bar). [`check`] finds the uses that name a variable
 //!   defined below them (**used before it is defined**) or nowhere, and the expressions that no
@@ -27,6 +27,7 @@
 //!   expression names a variable that isn't defined above it (it then builds, with the error).
 
 use cadrs_sketch::SketchOp;
+use cadrs_sketch::pattern::{PatternField, PatternKind};
 use cadrs_sketch::units::{self, Quantity, Units, VarValue};
 use serde::{Deserialize, Serialize};
 
@@ -732,12 +733,29 @@ pub fn sketch_expressions(
         .collect()
 }
 
+/// A sketch's pattern numbers typed as formulas that name variables (#643): (pattern, which
+/// number, formula).
+pub fn pattern_expressions(
+    g: &cadrs_sketch::Sketch,
+) -> Vec<(cadrs_sketch::PatternId, PatternField, String)> {
+    g.patterns
+        .iter()
+        .flat_map(|(id, p)| p.expressions.iter().map(move |(f, e)| (id, *f, e.clone())))
+        .filter(|(_, _, e)| units::names_variable(e))
+        .collect()
+}
+
 /// Every expression a feature holds that names a variable, with its label.
 pub fn expressions(f: &Feature) -> Vec<(&'static str, String)> {
     match &f.kind {
         FeatureKind::Sketch(sk) => sketch_expressions(&sk.geometry)
             .into_iter()
             .map(|(_, e, _)| ("Dimension", e))
+            .chain(
+                pattern_expressions(&sk.geometry)
+                    .into_iter()
+                    .map(|(_, _, e)| ("Pattern", e)),
+            )
             .collect(),
         FeatureKind::Variable(v) => vec![("Value", v.expr.clone())],
         k => {
@@ -926,6 +944,17 @@ pub fn check(features: &[Feature], units: &Units) -> Vec<(FeatureId, String)> {
                         break;
                     }
                 }
+                for (_, field, e) in pattern_expressions(&sk.geometry) {
+                    let q = PatternKind::quantity(field);
+                    let w = why("Pattern", &e, q, units, &env, &later).or_else(|| {
+                        let bad = cadrs_sketch::pattern::eval_field(field, &e, &env).err()?;
+                        Some(format!("Pattern {e}: {bad}"))
+                    });
+                    if let Some(w) = w {
+                        out.push((f.id, w));
+                        break;
+                    }
+                }
             }
             k => {
                 if names.is_empty() && !has_hash(k) {
@@ -950,11 +979,15 @@ pub fn check(features: &[Feature], units: &Units) -> Vec<(FeatureId, String)> {
 /// Whether any of a feature's fields names a variable (cheaply: without cloning a sketch).
 fn has_hash(k: &FeatureKind) -> bool {
     match k {
-        FeatureKind::Sketch(sk) => sk
-            .geometry
-            .expressions
-            .iter()
-            .any(|(_, e)| units::names_variable(e)),
+        FeatureKind::Sketch(sk) => {
+            let g = &sk.geometry;
+            let patterns = g.patterns.values().flat_map(|p| &p.expressions);
+            g.expressions
+                .iter()
+                .map(|(_, e)| e)
+                .chain(patterns.map(|(_, e)| e))
+                .any(|e| units::names_variable(e))
+        }
         FeatureKind::Variable(_) => true,
         k => {
             let mut k = k.clone();
@@ -1014,6 +1047,20 @@ pub fn refresh(
                         .is_some_and(|d| (d.value - value).abs() > 1e-12 && !d.driven)
                     {
                         ops.push(SketchOp::SetDimensionValue { id, value });
+                    }
+                }
+                let patterns: Vec<_> = g.patterns.iter().map(|(id, p)| (id, p.kind)).collect();
+                for (id, was) in patterns {
+                    let mut kind = was;
+                    for (_, field, e) in pattern_expressions(g).iter().filter(|x| x.0 == id) {
+                        if let Ok(v) = cadrs_sketch::pattern::eval_field(*field, e, &env)
+                            && kind.value(*field).is_some_and(|x| (x - v).abs() > 1e-12)
+                        {
+                            kind = kind.with_value(*field, v).unwrap_or(kind);
+                        }
+                    }
+                    if kind != was {
+                        ops.push(SketchOp::EditPattern { id, kind });
                     }
                 }
                 if !ops.is_empty() {

@@ -35,7 +35,7 @@ everything around it is not.
 and organizations, transfers and payouts with a confirm step, prices in credits, Accept and pay
 with the credits held until the delivery is signed for (or returned), history with what each
 movement was for, live notices. Not yet: the faucet as a page of its own at cadrs.net (it is in
-the app, which is the site), paying from the phone page, milestones. See `docs/work-list.md` and
+the app, which is the site), paying from the phone page, milestones. See `docs/work/social.md` and
 `crates/cadrs_credits/README.md`.
 
 The ledger is kept by a bank that is a cadrs peer (the seed), which signs a receipt for every

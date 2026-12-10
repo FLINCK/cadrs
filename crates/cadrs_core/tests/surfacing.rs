@@ -340,6 +340,60 @@ fn a_helix_is_a_sweep_path() {
     assert!(close(v, tube, 2e-2), "{v} vs {tube}");
 }
 
+/// Issue #634: a Plane on a curve feature. Curve point with the helix alone is the plane at the
+/// helix's start, square to it there.
+#[test]
+fn a_plane_stands_on_a_helix() {
+    use cadrs_core::plane::{PlaneEntity, PlaneFeature, PlaneType};
+    let mut st = Studio::new();
+    let axis_sk = st.sketch(PlaneRef::Front, vec![line((0.0, 0.0), (0.0, 30.0))]);
+    let axis_curve = st.g(axis_sk).curves.keys().next().unwrap();
+    let helix = st.add(
+        "Helix",
+        FeatureKind::Helix(HelixFeature {
+            helix_type: HelixType::Axis,
+            axis: Some(AxisRef::SketchCurve {
+                sketch: axis_sk,
+                curve: axis_curve,
+            }),
+            path: HelixPath::TurnsAndPitch,
+            revolutions: 3.0,
+            pitch: 5.0,
+            radius: 10.0,
+            ..Default::default()
+        }),
+    );
+    let plane = st.add(
+        "Plane",
+        FeatureKind::Plane(PlaneFeature {
+            kind: PlaneType::CurvePoint,
+            entities: vec![PlaneEntity::Curve(helix)],
+            ..Default::default()
+        }),
+    );
+    let b = st.build();
+    let Some(cadrs_core::surfacing::CurveGeom::Helix(g)) = b.curves.get(&helix) else {
+        panic!("the helix's curve");
+    };
+    let frame = b.planes.get(&plane).expect("the plane built");
+    let start = g.at(0.0).0;
+    for k in 0..3 {
+        assert!(
+            (frame.origin[k] - start[k]).abs() < 1e-6,
+            "{:?}",
+            frame.origin
+        );
+    }
+    // Square to the helix: the normal has the helix's climb, pitch over a turn's length.
+    let n = frame.normal();
+    let climb = 5.0 / ((std::f64::consts::TAU * 10.0).powi(2) + 25.0).sqrt();
+    assert!(close(n[2].abs(), climb, 1e-2), "{n:?}");
+    // The plane is the helix's child.
+    let features = st.features();
+    let f = features.iter().find(|f| f.id == plane).unwrap();
+    assert!(f.parents().contains(&helix));
+}
+
 #[test]
 fn fill_caps_a_tube_into_a_solid() {
     let mut st = Studio::new();

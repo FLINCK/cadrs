@@ -1001,6 +1001,7 @@ fn past_centre(b: &Body, fi: usize, surf: &Surface, sense: bool, d: f64) -> Resu
             let h = if f.right_handed() { 1.0 } else { -1.0 };
             (*r, -(r + ds * h), Centre::Axis(f.o, f.z.normalize()))
         }
+        Surface::Torus { .. } => return torus_past_centre(b, fi, surf, sense, d),
         _ => return Err(unsupported("slabs of this kind of face")),
     };
     // (`beyond`: how far past the centre the face is moved; the face moves toward it, as only
@@ -1040,6 +1041,110 @@ fn past_centre(b: &Body, fi: usize, surf: &Surface, sense: bool, d: f64) -> Resu
             })
         }
     };
+    Ok(crate::native::boolean::boolean_bodies(&wedge, &far, crate::BoolOp::Union)?.body)
+}
+
+/// The slab of a torus's face moved by `d` to its tube's middle circle or past it, the face
+/// one between two of its parallels and two of its meridians. Its points move along the tube's
+/// radii into the circle and on out the other side, so the slab is the tube's sector from the
+/// face to the circle with the sector opposite it, as wide as the move overshoots, both turned
+/// about the axis as far as the face runs round it.
+fn torus_past_centre(b: &Body, fi: usize, surf: &Surface, sense: bool, d: f64) -> Result<Body> {
+    use crate::native::sweep::{self, Revolve};
+    use crate::{Curve2, Loop, Plane, Profile, Region};
+    use std::f64::consts::{PI, TAU};
+    let Surface::Torus { f: fr, rmaj, rmin } = surf else {
+        return Err(unsupported("slabs of this kind of face"));
+    };
+    let other = || unsupported("a slab past its tube's centre of a torus's face cut askew");
+    let right = fr.right_handed();
+    let ds = if sense == right { d } else { -d };
+    let beyond = -(rmin + ds);
+    let ((u0, u1), (v0, v1)) = crate::native::heal_split::face_uv_box(b, fi).ok_or_else(other)?;
+    let (turn, wide) = (u1 - u0, v1 - v0);
+    // Every edge runs along a side of the face's box in (u, v): the face is the whole box.
+    let on_side = |c: &crate::native::topo::Coedge| {
+        let e = &b.edges[c.edge];
+        let at = |k: usize| c.pc.point(e.t[0] + (e.t[1] - e.t[0]) * k as f64 / 4.0);
+        [(0, u0), (0, u1), (1, v0), (1, v1)]
+            .iter()
+            .any(|&(axis, side)| {
+                (0..=4).all(|k| {
+                    let q = at(k);
+                    (if axis == 0 { q.x } else { q.y } - side).abs() < tol::ANGULAR_POINT
+                })
+            })
+    };
+    let boxed = b.faces[fi]
+        .loops
+        .iter()
+        .flatten()
+        .all(|c| b.edges[c.edge].degenerate || on_side(c));
+    if !boxed
+        || rmin >= rmaj
+        || beyond >= rmaj - tol::point()
+        || !(tol::ANGULAR_POINT..TAU - tol::ANGULAR_POINT).contains(&wide)
+        || turn < tol::ANGULAR_POINT
+    {
+        return Err(other());
+    }
+    let whole = turn >= TAU * (1.0 - tol::REL);
+    // (A mirrored frame's u turns the other way about z.)
+    let from = if right { u0 } else { u1 };
+    let z = fr.z.normalize();
+    let x = (fr.x * from.cos() + fr.y * from.sin()).normalize();
+    let plane = Plane {
+        origin: fr.o,
+        x_dir: nalgebra::Unit::new_normalize(x),
+        normal: nalgebra::Unit::new_normalize(x.cross(&z)),
+    };
+    let kind = Revolve {
+        plane,
+        f: Frame {
+            o: fr.o,
+            x,
+            y: z.cross(&x),
+            z,
+        },
+    };
+    let centre = nalgebra::Point2::new(*rmaj, 0.0);
+    // The tube's sector of `radius` from the angle `a` round its middle, turned.
+    let sector = |radius: f64, a: f64| -> Result<Body> {
+        let at = |a: f64| centre + nalgebra::Vector2::new(a.cos(), a.sin()) * radius;
+        let curves = vec![
+            Curve2::Line {
+                a: centre,
+                b: at(a),
+                source: None,
+            },
+            Curve2::Arc {
+                center: centre,
+                radius,
+                start_angle: a,
+                sweep: wide,
+                source: None,
+            },
+            Curve2::Line {
+                a: at(a + wide),
+                b: centre,
+                source: None,
+            },
+        ];
+        let region = Region {
+            outer: Loop { curves },
+            holes: vec![],
+            source: None,
+        };
+        let regions = crate::native::profile::regions(&Profile::new(plane, vec![region]))?;
+        let mf = crate::native::profile::merge_regions(&regions)?;
+        let end = if whole { TAU } else { turn };
+        Ok(sweep::sweep_full(&mf, &[], &kind, 0.0, end, whole, true)?.body)
+    };
+    let wedge = sector(*rmin, v0)?;
+    if beyond <= tol::point().max(tol::REL * rmin) {
+        return Ok(wedge);
+    }
+    let far = sector(beyond, v0 + PI)?;
     Ok(crate::native::boolean::boolean_bodies(&wedge, &far, crate::BoolOp::Union)?.body)
 }
 
@@ -1137,35 +1242,63 @@ fn wedge_slab(
                     o: centre.of(o),
                     d: z * dir.dot(z),
                 },
-                _ => {
-                    let params: Vec<f64> = (0..=n)
-                        .map(|i| t0 + (t1 - t0) * i as f64 / n as f64)
-                        .collect();
-                    let pts: Vec<P3> = params.iter().map(|&t| img(t)).collect();
-                    Curve::Nurbs(Arc::new(NurbsCurve::interpolate(
-                        &pts, &params, 3, None, None,
-                    )))
+                // The edge's own B-spline with its poles dropped onto the axis: each point's
+                // foot exactly, where a curve through sampled feet ruled the side askew.
+                (curve, Centre::Axis(o, z)) => {
+                    let m = z * z.transpose();
+                    let onto = Affine {
+                        m,
+                        t: o.coords - m * o.coords,
+                    };
+                    Curve::Nurbs(Arc::new(curve.to_nurbs(t0, t1).transformed(&onto)))
                 }
+                (_, Centre::Point(q)) => Curve::Line {
+                    o: *q,
+                    d: V3::zeros(),
+                },
             };
             let (w0, w1) = (vt[&v0], vt[&v1]);
             if w0 == w1 {
                 return Err(unsupported("a slab of an edge that winds round its axis"));
             }
-            // The stretch of the axis, shared by the sides of the edges either side of it.
-            let top = match axis_edges.get(&(w1, w0)) {
-                Some(&t) => (t, false),
-                None => match axis_edges.get(&(w0, w1)) {
-                    Some(&t) => (t, true),
-                    None => {
-                        let (line, _) = Curve::line(xb.body.verts[w0].p, xb.body.verts[w1].p);
-                        let t = xb
-                            .edge(line, w0, w1)
-                            .ok_or(unsupported("an empty edge in a slab"))?;
-                        axis_edges.insert((w0, w1), t);
-                        (t, true)
-                    }
-                },
+            // The stretch of the axis in pieces between the centre's vertices along it, each
+            // shared by the sides of the edges either side of it.
+            let along = |w: usize, xb: &XBuilder| match centre {
+                Centre::Axis(o, z) => (xb.body.verts[w].p - o).dot(z),
+                Centre::Point(_) => 0.0,
             };
+            let (s0, s1) = (along(w0, &xb), along(w1, &xb));
+            let mut chain: Vec<(f64, usize)> = tops
+                .iter()
+                .map(|&(_, t)| (along(t, &xb), t))
+                .filter(|&(s, t)| t != w0 && t != w1 && (s - s0) * (s - s1) < 0.0)
+                .collect();
+            chain.sort_by(|a, b| a.0.total_cmp(&b.0));
+            if s1 < s0 {
+                chain.reverse();
+            }
+            let stops: Vec<usize> = std::iter::once(w0)
+                .chain(chain.iter().map(|c| c.1))
+                .chain(std::iter::once(w1))
+                .collect();
+            let mut top: Vec<(usize, bool)> = Vec::new();
+            for w in stops.windows(2) {
+                let (a, b) = (w[0], w[1]);
+                top.push(match axis_edges.get(&(b, a)) {
+                    Some(&t) => (t, false),
+                    None => match axis_edges.get(&(a, b)) {
+                        Some(&t) => (t, true),
+                        None => {
+                            let (line, _) = Curve::line(xb.body.verts[a].p, xb.body.verts[b].p);
+                            let t = xb
+                                .edge(line, a, b)
+                                .ok_or(unsupported("an empty edge in a slab"))?;
+                            axis_edges.insert((a, b), t);
+                            (t, true)
+                        }
+                    },
+                });
+            }
             (image, Some(top))
         };
         let side = side_surface(&e.curve, t0, t1, &image);
@@ -1196,7 +1329,7 @@ fn wedge_slab(
         } else {
             let (r0, r1) = (rail(v0, &mut xb)?, rail(v1, &mut xb)?);
             let mut l = vec![(a, true), (r1, true)];
-            if let Some((t, fwd)) = top {
+            for &(t, fwd) in top.iter().flatten().rev() {
                 l.push((t, !fwd));
             }
             l.push((r0, false));

@@ -45,6 +45,33 @@ fn upright_resting_on_hole_rims() {
     run("mp93_base", &["mp93_upright"], BoolOp::Union, 79380.0);
 }
 
+/// brep-bench's `integration/benchy`: a hawse bridge's tool united with the deck well's. The
+/// tool's floor lies on the well's, and its foot ends 5e-4 past the line the well's round of 1
+/// leaves the floor along, within 1e-7 of both: its end walls meet the round along 3e-4 of
+/// their own bottom edges, which are cuts of the round though no intersection curve is kept
+/// there.
+#[test]
+fn a_tool_whose_foot_ends_where_a_round_leaves_the_floor() {
+    run(
+        "benchy_well",
+        &["benchy_hawse_bridge"],
+        BoolOp::Union,
+        11333.449884233683,
+    );
+}
+
+/// brep-bench's benchy, the band's section prism in common with the bow's loft: a loft side of
+/// 80 knot spans whose far border is nearer the prism's edges' far ends than the side is.
+#[test]
+fn a_prism_across_a_loft_whose_far_border_is_nearer_its_edges_ends() {
+    run(
+        "benchy_band_prism",
+        &["benchy_bow_loft"],
+        BoolOp::Intersect,
+        1208.015360566253,
+    );
+}
+
 /// Modeling Practice Drawings 93, Extrudes 5 and 6: a cylinder over the upright's round top,
 /// longer than it, merged with it on their common surface (its seam put where it doesn't run
 /// along the top's straight edge), then a slot cut through both.

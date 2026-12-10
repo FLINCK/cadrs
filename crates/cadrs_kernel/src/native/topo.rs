@@ -1090,6 +1090,58 @@ impl Body {
         self.check_parts(level, true, None, None)
     }
 
+    /// A hash of the body's every vertex, edge range and coedge, bit for bit: two bodies of one
+    /// stamp are taken as the same body by [`super::blend::local_problem`].
+    pub(crate) fn stamp(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = rustc_hash::FxHasher::default();
+        (self.verts.len(), self.edges.len(), self.faces.len()).hash(&mut h);
+        for v in &self.verts {
+            v.p.coords.iter().for_each(|x| x.to_bits().hash(&mut h));
+            v.tol.to_bits().hash(&mut h);
+        }
+        for e in &self.edges {
+            (e.t[0].to_bits(), e.t[1].to_bits(), e.v, e.tol.to_bits()).hash(&mut h);
+            let m = e.point(e.mid_t());
+            m.coords.iter().for_each(|x| x.to_bits().hash(&mut h));
+        }
+        for f in &self.faces {
+            f.sense.hash(&mut h);
+            f.surf
+                .eval(0.31, 0.67)
+                .coords
+                .iter()
+                .for_each(|x| x.to_bits().hash(&mut h));
+            for l in &f.loops {
+                l.len().hash(&mut h);
+                for c in l {
+                    (c.edge, c.fwd).hash(&mut h);
+                    let q = c.pc.point(self.edges[c.edge].mid_t());
+                    (q.x.to_bits(), q.y.to_bits()).hash(&mut h);
+                }
+            }
+        }
+        h.finish()
+    }
+
+    /// The first problem [`CheckLevel::Full`] finds, the body's stamp kept where it finds none
+    /// ([`Body::fully_passed`]).
+    pub(crate) fn full_problem(&self) -> Option<String> {
+        if self.fully_passed() {
+            return None;
+        }
+        let why = self.check_with(CheckLevel::Full).into_iter().next();
+        if why.is_none() {
+            FULLY_PASSED.set(Some(self.stamp()));
+        }
+        why
+    }
+
+    /// Whether this body is the one [`Body::full_problem`] last passed on this thread.
+    pub(crate) fn fully_passed(&self) -> bool {
+        FULLY_PASSED.get().is_some_and(|s| s == self.stamp())
+    }
+
     /// [`Body::check`] without its last test, the solids' volumes: for a caller that has them
     /// already (a boolean, which computes them to drop empty solids).
     pub fn check_structure(&self) -> Vec<String> {
@@ -1142,14 +1194,14 @@ impl Body {
         // are now ([`passed_faces`]): those tests aren't made of them again. (A body cut pass
         // after pass is checked after each, nearly all its faces as the pass before left
         // them. The full check measures more of a face: it tests them all.)
-        let keys: Vec<u128> = if full {
+        let keys: Vec<u128> = if full && only.is_none() {
             Vec::new()
         } else {
             self.faces.iter().map(|f| face_check_key(self, f)).collect()
         };
         let passed = passed_faces(&keys);
         let again = check_compare();
-        let known = |fi: usize| !again && passed.get(fi).copied().unwrap_or(false);
+        let known = |fi: usize| !again && !fully(fi) && passed.get(fi).copied().unwrap_or(false);
         // The faces' polygons, as the crossings' test makes them: the orientation's again.
         let mut polys: Vec<Option<Vec<Vec<P2>>>> = vec![None; self.faces.len()];
         for (fi, f) in self.faces.iter().enumerate() {
@@ -1410,15 +1462,11 @@ impl Body {
                 // of revolution: rays meet those by a search costing more than integrating the
                 // volume's sign, which a many-spanned B-spline's costs more still.)
                 let spans = |k: &[f64]| k.windows(2).filter(|w| w[1] > w[0]).count();
-                let swept = sub.faces.iter().any(|f| {
-                    matches!(
-                        f.surf,
-                        Surface::Extrusion { .. } | Surface::Revolution { .. } | Surface::Nurbs(_)
-                    )
-                }) && sub.faces.iter().all(|f| match &f.surf {
-                    Surface::Nurbs(n) => spans(&n.ku) * spans(&n.kv) <= 64,
-                    _ => true,
-                });
+                let swept = sub.faces.iter().any(|f| f.surf.is_free_form())
+                    && sub.faces.iter().all(|f| match &f.surf {
+                        Surface::Nurbs(n) => spans(&n.ku) * spans(&n.kv) <= 64,
+                        _ => true,
+                    });
                 if !swept && parity_orientation_with(&sub, &sp()) == Some(true) {
                     continue;
                 }
@@ -1435,6 +1483,11 @@ impl Body {
         }
         errs
     }
+}
+
+thread_local! {
+    /// The stamp of the body [`Body::full_problem`] last passed on this thread.
+    static FULLY_PASSED: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
 }
 
 impl Body {
@@ -1674,6 +1727,7 @@ impl Body {
             Surface::Revolution { f, m } => pt(&f.o) || curve(m),
             Surface::Extrusion { c, .. } => curve(c),
             Surface::Nurbs(n) => n.cps.iter().flatten().any(|h| pt(&super::nurbs::dehom(h))),
+            Surface::RollingBall(b) => curve(b.spine()) || out(b.r()),
         };
         let i = self.faces.iter().position(|f| surf(&f.surf))?;
         Some(format!(
@@ -1829,6 +1883,8 @@ fn surface_issue(s: &Surface) -> Option<String> {
             };
         }
         Surface::Nurbs(n) => return n.validate().err().map(|e| e.message()),
+        // (Its own checks are its constructor's.)
+        Surface::RollingBall(b) => return curve_issue(b.spine()),
     };
     (!ok).then(|| "a surface isn't finite".to_string())
 }
@@ -2753,11 +2809,20 @@ fn flatten_ref(pc: &Curve, t0: f64, t1: f64, scale: (f64, f64), flat: f64, tol: 
     }
 }
 
+/// The most places in bins the crossing search gives its segments (32 MB of indices).
+const BINNED_MOST: usize = 1 << 22;
+
+/// The most crossings the search meets before it stops: a corrupt file's loops (an edge's range
+/// winding its p-curve round a circle 10¹⁸⁷ times, a million chords) cross at nearly every pair
+/// of segments, which took minutes and then all the memory.
+const CROSSINGS_MOST: usize = 1 << 16;
+
 /// The pairs of loops (a loop with itself for a self-crossing) whose polylines cross properly
 /// by more than their tolerance, each pair once with a point near the crossing. Neighbouring
 /// segments of a loop are never compared. Segments are binned in a grid of about √n × √n cells
 /// over their box, and only segments sharing a cell are compared (a dense p-curve's segments
-/// would make a sweep along one axis quadratic).
+/// would make a sweep along one axis quadratic). Past [`CROSSINGS_MOST`] crossings it stops,
+/// and answers for the pairs of loops met by then.
 fn loop_crossings(rings: &[Ring]) -> Vec<(usize, usize, P2)> {
     struct Seg {
         a: P2,
@@ -2795,8 +2860,22 @@ fn loop_crossings(rings: &[Ring]) -> Vec<(usize, usize, P2)> {
         lo = P2::new(lo.x.min(s.lo.x), lo.y.min(s.lo.y));
         hi = P2::new(hi.x.max(s.hi.x), hi.y.max(s.hi.y));
     }
-    let g = ((segs.len() as f64).sqrt().ceil() as usize).clamp(1, 512);
     let (w, h) = ((hi.x - lo.x).max(tol::TINY), (hi.y - lo.y).max(tol::TINY));
+    // A coarser grid where the segments would fill more bins than the memory is worth (a
+    // corrupt file's loops, each segment across the whole face).
+    let mut g = ((segs.len() as f64).sqrt().ceil() as usize).clamp(1, 512);
+    let filled = |g: usize| -> usize {
+        let at = |x: f64, lo: f64, w: f64| (((x - lo) / w * g as f64) as usize).min(g - 1);
+        segs.iter()
+            .map(|s| {
+                (at(s.hi.x, lo.x, w) + 1).saturating_sub(at(s.lo.x, lo.x, w))
+                    * (at(s.hi.y, lo.y, h) + 1).saturating_sub(at(s.lo.y, lo.y, h))
+            })
+            .sum()
+    };
+    while g > 1 && filled(g) > BINNED_MOST.max(16 * segs.len()) {
+        g /= 2;
+    }
     let cell = |x: f64, y: f64| {
         (((x - lo.x) / w * g as f64) as usize).min(g - 1)
             + g * (((y - lo.y) / h * g as f64) as usize).min(g - 1)
@@ -2848,7 +2927,7 @@ fn loop_crossings(rings: &[Ring]) -> Vec<(usize, usize, P2)> {
         }
     };
     let mut order: Vec<usize> = Vec::new();
-    for (bi, bin) in bins.enumerate() {
+    'bins: for (bi, bin) in bins.enumerate() {
         // (A bin's segments are in index order: of a pair, the later one is the larger index.)
         let finite = bin
             .iter()
@@ -2859,6 +2938,9 @@ fn loop_crossings(rings: &[Ring]) -> Vec<(usize, usize, P2)> {
                     if !(segs[k].hi.x < segs[j].lo.x || segs[j].hi.x < segs[k].lo.x) {
                         test(bi, j, k, &mut met);
                     }
+                }
+                if met.len() >= CROSSINGS_MOST {
+                    break 'bins;
                 }
             }
             continue;
@@ -2872,6 +2954,9 @@ fn loop_crossings(rings: &[Ring]) -> Vec<(usize, usize, P2)> {
                     break;
                 }
                 test(bi, x.max(y), x.min(y), &mut met);
+            }
+            if met.len() >= CROSSINGS_MOST {
+                break 'bins;
             }
         }
     }

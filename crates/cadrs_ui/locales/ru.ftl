@@ -4875,3 +4875,5 @@ cam-datum-note = Смещение нуля, которое программа в
 cam-fixed-z = Фиксированная высота Z
 cam-side-on-no-kerf = По линии (без компенсации реза)
 cam-machine-limits = Пределы
+config-properties = Свойства
+config-properties-tooltip = Задать сборке собственный номер детали, описание или другое свойство в каждой конфигурации

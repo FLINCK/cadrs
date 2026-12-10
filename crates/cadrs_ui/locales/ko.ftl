@@ -4875,3 +4875,5 @@ cam-datum-note = 프로그램이 기계에서 선택하는 공작물 오프셋. 
 cam-fixed-z = 고정 Z 높이
 cam-side-on-no-kerf = 선 위 (커프 보정 없음)
 cam-machine-limits = 한계
+config-properties = 속성
+config-properties-tooltip = 어셈블리에 구성마다 고유한 부품 번호, 설명 또는 다른 속성을 지정합니다

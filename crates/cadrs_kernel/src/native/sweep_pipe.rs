@@ -424,7 +424,7 @@ pub(super) fn fit_patch(
 
 /// The curve through `at` from a to b by its own parameter, within `tol`: a quintic B-spline
 /// through its points at sites halved wherever it misses midway.
-fn fit_curve(
+pub(super) fn fit_curve(
     at: &dyn Fn(f64) -> P3,
     (a, b): (f64, f64),
     n: usize,

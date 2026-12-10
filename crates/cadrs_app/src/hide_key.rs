@@ -61,7 +61,7 @@ fn hide_key(
 #[derive(Debug, Default, PartialEq)]
 struct Targets {
     parts: Vec<PartId>,
-    /// Sketches and Plane features (shown or hidden with their eye).
+    /// Sketches, Plane features and curve features (shown or hidden with their eye).
     sketches: Vec<FeatureId>,
     planes: Vec<PlaneKind>,
 }
@@ -95,6 +95,7 @@ fn targets(picks: &[Pick], el: &cadrs_core::Element, cache: &PartCache) -> Targe
             }
             Pick::Feature(f) => match el.feature(f).map(|x| &x.kind) {
                 Some(FeatureKind::Sketch(_) | FeatureKind::Plane(_)) => sketch(f, &mut t),
+                Some(k) if crate::plane_display::is_curve(k) => sketch(f, &mut t),
                 Some(_) => {
                     for p in cache.parts.iter().filter(|p| p.feature == f) {
                         part(p.id, &mut t);

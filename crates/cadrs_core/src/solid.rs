@@ -199,6 +199,11 @@ pub struct Solid {
     /// merges neighbouring faces on one surface into one face, named after the smallest of its
     /// pieces' names; references to the other names find it through these.
     pub face_aliases: Vec<FaceAlias>,
+    /// Other keys of the sketch regions its faces were swept from: `(operation, other key, the
+    /// region's key)`, sorted ([`crate::RegionRef::other_keys`]). A name with a key no face
+    /// has any more finds its face through these ([`Solid::canonical_face`]).
+    #[serde(default)]
+    pub region_keys: Vec<(OpId, u64, u64)>,
     /// Bounding boxes for picking, built on the first pick ([`Solid::pick_index`]).
     #[serde(skip)]
     pub pick_cache: PickCache,
@@ -269,6 +274,7 @@ impl Solid {
             a.name = face(&a.name);
             a.face = face(&a.face);
         }
+        s.region_keys.clear();
         for (n, _) in &mut s.looks {
             *n = face(n);
         }
@@ -886,20 +892,77 @@ impl Solid {
     }
 
     /// The name a face is known by now: the face a merged-away name was merged into
-    /// ([`Solid::face_aliases`]), else the name itself.
+    /// ([`Solid::face_aliases`]), else the same face of its sketch region under the region's
+    /// key now ([`Solid::region_keys`]), else the name itself.
     pub fn canonical_face(&self, name: &FaceName) -> FaceName {
-        if self.face_aliases.is_empty() || self.faces.iter().any(|f| f.name == *name) {
+        if !self.has_other_names() || self.faces.iter().any(|f| f.name == *name) {
             return *name;
         }
-        self.face_aliases
+        let merged = |name: &FaceName| {
+            self.face_aliases
+                .iter()
+                .find(|a| a.name == *name)
+                .map(|a| a.face)
+        };
+        merged(name)
+            .or_else(|| {
+                let now = self.rekeyed_face(name)?;
+                Some(merged(&now).unwrap_or(now))
+            })
+            .unwrap_or(*name)
+    }
+
+    fn has_other_names(&self) -> bool {
+        !self.face_aliases.is_empty() || !self.region_keys.is_empty()
+    }
+
+    /// `name` with its sketch region's key now, when no face is of the region as `name` has it
+    /// (the region was picked again with a curve more or fewer on its boundary) and one region
+    /// that had that key has this face.
+    fn rekeyed_face(&self, name: &FaceName) -> Option<FaceName> {
+        let (region, with): (u64, fn(FaceOrigin, u64) -> FaceOrigin) = match name.origin {
+            FaceOrigin::Side { region, .. } => (region, |o, region| match o {
+                FaceOrigin::Side { curve, .. } => FaceOrigin::Side { region, curve },
+                o => o,
+            }),
+            FaceOrigin::Cap { region, .. } => (region, |o, region| match o {
+                FaceOrigin::Cap { end, .. } => FaceOrigin::Cap { region, end },
+                o => o,
+            }),
+            _ => return None,
+        };
+        let first = self
+            .region_keys
+            .partition_point(|k| (k.0, k.1) < (name.op, region));
+        let keys = self.region_keys[first..]
             .iter()
-            .find(|a| a.name == *name)
-            .map_or(*name, |a| a.face)
+            .take_while(|k| (k.0, k.1) == (name.op, region));
+        let of_region = |f: &FaceName, key: u64| {
+            f.op == name.op
+                && matches!(f.origin,
+                    FaceOrigin::Side { region, .. } | FaceOrigin::Cap { region, .. } if region == key)
+        };
+        if first == self.region_keys.len() || self.faces.iter().any(|f| of_region(&f.name, region))
+        {
+            return None;
+        }
+        let known = |n: &FaceName| {
+            self.faces.iter().any(|f| f.name.base() == n.base())
+                || self.face_aliases.iter().any(|a| a.name == n.base())
+        };
+        let mut found = keys
+            .map(|k| FaceName {
+                origin: with(name.origin, k.2),
+                ..*name
+            })
+            .filter(known);
+        let now = found.next()?;
+        found.all(|other| other == now).then_some(now)
     }
 
     /// An edge name with its faces by the names they are known by now.
     pub fn canonical_edge(&self, name: &EdgeName) -> EdgeName {
-        if self.face_aliases.is_empty() {
+        if !self.has_other_names() {
             return *name;
         }
         EdgeName::new(
@@ -911,7 +974,7 @@ impl Solid {
 
     /// A vertex name with its faces by the names they are known by now.
     pub fn canonical_vertex(&self, name: &VertexName) -> VertexName {
-        if self.face_aliases.is_empty() {
+        if !self.has_other_names() {
             return *name;
         }
         let mut faces = name.faces.map(|f| self.canonical_face(&f));
@@ -1009,6 +1072,20 @@ impl Solid {
             })
             .max_by(|x, y| x.0.total_cmp(&y.0))
             .map(|(_, p)| p)
+    }
+
+    /// The middle of the face's triangle nearest `p`, and its outward normal there.
+    pub fn face_near(&self, face: usize, p: Vec3) -> Option<(Vec3, Vec3)> {
+        let f = self.faces.get(face)?;
+        (f.first_triangle..f.first_triangle + f.triangle_count)
+            .filter_map(|t| {
+                let [a, b, c] = [0, 1, 2].map(|k| self.positions[self.indices[3 * t + k] as usize]);
+                let n = cross(sub(b, a), sub(c, a));
+                let m = scale(add(add(a, b), c), 1.0 / 3.0);
+                (dot(n, n) > 0.0).then(|| (dot(sub(m, p), sub(m, p)), m, normalize(n)))
+            })
+            .min_by(|x, y| x.0.total_cmp(&y.0))
+            .map(|(_, m, n)| (m, n))
     }
 
     /// The edge a stored name refers to now: by name, else (re-indexed) the one `distance`
@@ -1211,6 +1288,18 @@ impl Solid {
         dir: Vec3,
         keep: impl Fn(&SolidFace) -> bool,
     ) -> Option<(usize, f64)> {
+        self.pick_where_from(origin, dir, f64::NEG_INFINITY, keep)
+    }
+
+    /// [`Solid::pick_where`] no nearer than `from` along the line (a section view's pick starts
+    /// where the line leaves what was cut away).
+    pub fn pick_where_from(
+        &self,
+        origin: Vec3,
+        dir: Vec3,
+        from: f64,
+        keep: impl Fn(&SolidFace) -> bool,
+    ) -> Option<(usize, f64)> {
         if !self
             .pick_bounds()
             .is_some_and(|b| line_hits_box(origin, dir, &b))
@@ -1231,6 +1320,7 @@ impl Solid {
                 let [a, b, c] =
                     [0, 1, 2].map(|k| self.positions[self.indices[3 * tri + k] as usize]);
                 if let Some(t) = ray_triangle(origin, dir, a, b, c)
+                    && t >= from
                     && best.is_none_or(|(_, bt)| t < bt)
                 {
                     best = Some((fi, t));

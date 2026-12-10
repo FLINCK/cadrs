@@ -4875,3 +4875,5 @@ cam-datum-note = Die Nullpunktverschiebung, die das Programm an der Maschine wä
 cam-fixed-z = Feste Z-Höhe
 cam-side-on-no-kerf = Auf der Linie (keine Schnittfugenkorrektur)
 cam-machine-limits = Grenzen
+config-properties = Eigenschaften
+config-properties-tooltip = Der Baugruppe in jeder Konfiguration eine eigene Teilenummer, Beschreibung oder andere Eigenschaft geben

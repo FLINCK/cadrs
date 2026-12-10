@@ -4875,3 +4875,5 @@ cam-datum-note = Die werkverskuiwing wat die program op die masjien kies. Outoma
 cam-fixed-z = Vaste Z-hoogte
 cam-side-on-no-kerf = Op die lyn (geen kerfkompensasie)
 cam-machine-limits = Perke
+config-properties = Eienskappe
+config-properties-tooltip = Gee die samestelling sy eie onderdeelnommer, beskrywing of ander eienskap in elke konfigurasie

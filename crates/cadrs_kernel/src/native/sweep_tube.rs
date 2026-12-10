@@ -77,6 +77,12 @@ fn jet(steps: &[RigidStep], t: f64) -> Jet {
                 d[0] += from + (to - from) * t;
                 d[1] += to - from;
             }
+            RigidStep::Glide { poles } => {
+                let a = RigidStep::glide_at(&poles, t);
+                for i in 0..3 {
+                    d[i] += a[i];
+                }
+            }
         }
     }
     Jet { r, d }
@@ -95,6 +101,7 @@ fn place(steps: &[RigidStep], t: f64) -> (M3, V3) {
                 d = q * (d - c) + c;
             }
             RigidStep::Slide { from, to } => d += from + (to - from) * t,
+            RigidStep::Glide { poles } => d += RigidStep::glide_at(&poles, t)[0],
         }
     }
     (r, d)
