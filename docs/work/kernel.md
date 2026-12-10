@@ -609,7 +609,11 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        node of a cell's grid within the reach of 300 other cells and a foot looked for
        on every one (0.54 billion for the boat, three quarters of the time in the
        sheets' points and derivatives). A node held that deep is rare, the hull being a
-       shell 2 mm thick: leaving such nodes out of the grids saved nothing. The parts that close and the thread
+       shell 2 mm thick: leaving such nodes out of the grids saved nothing. Asked only
+       for four times the mesh's error (0.24 mm) at each point, with no proof for what
+       lies between the points, 4296 cells still have one no sample holds that deep
+       (36 s; 5983 at a quarter of the points' spacing more): which of those points
+       are covered at all takes the body's own surfaces, not its mesh. The parts that close and the thread
        are the same solids with and without the sheets left out
        (`CADRS_SWEEP_HOLLOW=1` keeps them); an L-shaped block along five screws too. What that took (the same run
        was 55 s and 153 s, 870 of the fits' 1070 core-seconds on ones that fail): the
