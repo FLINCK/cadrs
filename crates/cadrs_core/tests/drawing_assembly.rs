@@ -55,9 +55,10 @@ fn the_ex2_fixture_is_current() {
         std::fs::write(&path, &text).unwrap();
     }
     let stored = cadrs_core::Store::load_path(&path).expect("the fixture loads");
-    assert_eq!(
-        stored.document, doc,
-        "fixtures/ujoint_assembly_standin.cadrs is out of date"
+    crate::fixture::assert_current(
+        &stored.document,
+        &doc,
+        "fixtures/ujoint_assembly_standin.cadrs is out of date",
     );
     // 2 flanges, 1 block, 4 bushes, 4 axles, 16 screws.
     let asm = doc.element(ua::ASSEMBLY).unwrap().assembly_model().unwrap();

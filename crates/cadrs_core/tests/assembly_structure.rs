@@ -151,9 +151,10 @@ fn the_ex2_fixture_is_current() {
         std::fs::write(&path, &text).unwrap();
     }
     let stored = cadrs_core::Store::load_path(&path).expect("the fixture loads");
-    assert_eq!(
-        stored.document, doc,
-        "fixtures/pneumatic_cylinder_ex2.cadrs is out of date"
+    crate::fixture::assert_current(
+        &stored.document,
+        &doc,
+        "fixtures/pneumatic_cylinder_ex2.cadrs is out of date",
     );
     let asm = doc
         .element(ex2::ASSEMBLY)
