@@ -129,7 +129,21 @@ impl Plugin for CamUiPlugin {
             .add_systems(
                 PostUpdate,
                 flag_pending_work.run_if(in_state(AppState::Document)),
-            );
+            )
+            .add_systems(Last, keep_awake);
+    }
+}
+
+/// Asks for the next frame while toolpaths are calculated or a preview moves on its own: the
+/// app otherwise sleeps until input (`cadrs_app::awake`), and a preview played at four frames
+/// a second (issue #655).
+fn keep_awake(
+    computed: Res<Computed>,
+    preview: Option<Res<preview::PreviewState>>,
+    mut redraw: MessageWriter<bevy::window::RequestRedraw>,
+) {
+    if computed.busy() || preview.is_some_and(|p| p.moves_on_its_own()) {
+        redraw.write(bevy::window::RequestRedraw);
     }
 }
 

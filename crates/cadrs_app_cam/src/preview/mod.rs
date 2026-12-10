@@ -209,6 +209,12 @@ impl PreviewState {
         self.analysis.is_some()
     }
 
+    /// Whether the view changes with no input: playing, or a worker's result still to come
+    /// (the run's check, the live stock cut to where the tool is).
+    pub fn moves_on_its_own(&self) -> bool {
+        self.playing || self.checking() || self.live.as_ref().is_some_and(|l| l.busy())
+    }
+
     /// Verify and Simulate show their own stock.
     pub fn hides_stock(&self) -> bool {
         self.mode != Mode::BackPlot
@@ -2055,8 +2061,69 @@ fn height_mesh(map: &HeightMap, part: Option<&HeightMap>, top: f32, frame: &Fram
 }
 
 #[cfg(test)]
+impl PreviewState {
+    /// An empty run's preview, paused, with no workers.
+    pub(crate) fn empty() -> PreviewState {
+        PreviewState {
+            mode: Mode::BackPlot,
+            label: String::new(),
+            frame: Frame::WORLD,
+            timeline: Timeline::new(Vec::new()),
+            ops: Vec::new(),
+            beam: false,
+            t: 0.0,
+            playing: false,
+            speed: 0.25,
+            show_tool: true,
+            show_path: true,
+            show_part: true,
+            pause_on_collision: false,
+            stock: Stock::block(cadrs_core::cam::cadrs_cam::geom::Aabb::new(
+                [0.0; 3], [1.0; 3],
+            )),
+            map: None,
+            applied: 0,
+            part: None,
+            top: 0.0,
+            mesh_dirty: false,
+            mesh_at: None,
+            summary: String::new(),
+            collisions: Vec::new(),
+            paused_at: None,
+            start: None,
+            sheet: None,
+            warnings: 0,
+            machine_warnings: Vec::new(),
+            machine_run: None,
+            machine_events: Vec::new(),
+            machine_hits: Vec::new(),
+            solid: false,
+            exact: false,
+            solid_blank: Vec::new(),
+            live: None,
+            solid_end: None,
+            held: 0.0,
+            analysis: None,
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
-    use super::machine_warning_line;
+    use super::{PreviewState, machine_warning_line};
+
+    /// A preview asks for frames while it plays and while its check is awaited (issue #655).
+    #[test]
+    fn a_preview_moves_on_its_own_while_playing_or_checking() {
+        let mut s = PreviewState::empty();
+        assert!(!s.moves_on_its_own());
+        s.playing = true;
+        assert!(s.moves_on_its_own());
+        s.playing = false;
+        let (_tx, rx) = std::sync::mpsc::channel();
+        s.analysis = Some(std::sync::Mutex::new(rx));
+        assert!(s.moves_on_its_own());
+    }
 
     /// The readout's second line: nothing without warnings, the first three, then how many
     /// more.

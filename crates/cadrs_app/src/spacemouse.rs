@@ -1,5 +1,4 @@
-//! Six-degree-of-freedom input (3Dconnexion SpaceMouse) for the Part Studio and Assembly
-//! viewport.
+//! Six-degree-of-freedom input (3Dconnexion SpaceMouse) for every tab with a 3D view.
 //!
 //! Device access runs on a background thread so a missing driver, device or spacenav daemon
 //! cannot block the Bevy event loop. Backends publish axis samples in the device's own axes (as
@@ -148,13 +147,16 @@ fn apply_motion(
         return;
     };
 
-    let viewport_active = *state.get() == AppState::Document
-        && matches!(*kind, ActiveKind::PartStudio | ActiveKind::Assembly)
-        && !eda2d.flat()
-        && windows.iter().any(|window| window.focused);
-    if viewport_active {
+    let focused = windows.iter().any(|window| window.focused);
+    if moves_view(*state.get(), *kind, eda2d.flat(), focused) {
         apply_sample(&mut view, sample, Settings::of(&prefs.0));
     }
+}
+
+/// Whether the device moves the view: in a document, on any tab with a 3D view (a CAM or PCB
+/// Studio's too, issue #655), while the window has focus.
+fn moves_view(state: AppState, kind: ActiveKind, eda_flat: bool, focused: bool) -> bool {
+    state == AppState::Document && !kind.is_flat() && !eda_flat && focused
 }
 
 /// Coalesce a short recent input window instead of replaying every queued HID report after a
@@ -551,6 +553,41 @@ mod tests {
         // A button press (type 1) is no motion.
         frame[..4].copy_from_slice(&1i32.to_ne_bytes());
         assert!(linux_backend::motion(&frame).is_none());
+    }
+
+    /// Every tab with a 3D view follows the device (issue #655: a CAM Studio's didn't).
+    #[test]
+    fn the_device_moves_every_3d_view_and_no_flat_one() {
+        for kind in [
+            ActiveKind::PartStudio,
+            ActiveKind::Assembly,
+            ActiveKind::CamStudio,
+            ActiveKind::PcbStudio,
+        ] {
+            assert!(
+                moves_view(AppState::Document, kind, false, true),
+                "{kind:?}"
+            );
+            assert!(!moves_view(AppState::Document, kind, false, false));
+            assert!(!moves_view(AppState::Landing, kind, false, true));
+        }
+        for kind in [
+            ActiveKind::Drawing,
+            ActiveKind::Render,
+            ActiveKind::VariableStudio,
+        ] {
+            assert!(
+                !moves_view(AppState::Document, kind, false, true),
+                "{kind:?}"
+            );
+        }
+        // A PCB Studio's schematic or flat layout.
+        assert!(!moves_view(
+            AppState::Document,
+            ActiveKind::PcbStudio,
+            true,
+            true
+        ));
     }
 
     #[test]
