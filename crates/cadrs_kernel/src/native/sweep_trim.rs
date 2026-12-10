@@ -144,18 +144,14 @@ impl Env<'_> {
             // The paper's theta (arXiv 1305.7351, Theorem 39), as a second difference: the
             // depth of the point under its own face just before and after its contact, less
             // the depth at it, is negative where the contact has folded into the sweep.
-            if let Some(face) = face {
-                let surf = &self.b.faces[face].surf;
-                let depth = |t: f64| {
-                    let x = Self::seat(&self.motion.place(t), &p);
-                    let (u, v) = surf.project(&x, None);
-                    (x - surf.eval(u, v)).dot(&self.out(face, P2::new(u, v)))
-                };
-                let at = depth(t);
+            if face.is_some() {
+                // (Against the whole body: past its face's boundary the point is under the
+                // next face, not the surface carried on.)
+                let at = self.outside(t, &p);
                 let fold: f64 = [t - 0.002, t + 0.002]
                     .into_iter()
                     .filter(|t| (0.0..=1.0).contains(t))
-                    .map(|t| depth(t) - at)
+                    .map(|t| self.outside(t, &p) - at)
                     .sum();
                 if fold < -0.02 * fit {
                     return true;
@@ -289,6 +285,19 @@ impl Env<'_> {
                         told += 1;
                         let q = node(fi, i, j);
                         let p = shell.faces[fi].surf.eval(q.x, q.y);
+                        eprintln!(
+                            "    node ({i}, {j}): covered {}, buried apart {}, buried {}; outside at t {:.5} by steps of 0.0005: {:?}",
+                            covered(fi, &q),
+                            self.buried_apart(&p, q.y.clamp(0.0, 1.0)),
+                            self.buried(&p),
+                            q.y,
+                            (-6..=6)
+                                .map(|k| format!(
+                                    "{:.2e}",
+                                    self.outside((q.y + k as f64 * 0.0005).clamp(0.0, 1.0), &p)
+                                ))
+                                .collect::<Vec<_>>()
+                        );
                         let reach = 4.0 * self.defl;
                         let dips = self.dips_in(&p, reach, &self.scan(&p, reach, None));
                         eprintln!(

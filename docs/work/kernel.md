@@ -398,8 +398,12 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
        the vertex within a quarter step where the two surfaces touch (a face at the
        motion's start, its funnel and the sheet of an edge of it all touch at the corner
        where the face's contact curve meets that edge, and a crossing that runs into the
-       corner has no place of its own there: 32 to 21). Left on the thread: ten sheets
-       partly covered with no crossing found, and two cuts that end loose.
+       corner has no place of its own there: 32 to 21). The fold test is taken against the
+       whole body (against a face's surface carried on past its boundary it called the
+       last 0.002 of ten funnels covered; seeds fell from 2046 to 1260 and the trim from
+       26 s to 21 s). Left on the thread: five sheets partly covered with no crossing
+       found (cells 126, 191, 201, 215, 268), and two cuts that end loose. Of the trim's
+       21 s the cover takes 14 s (296032 points) and 1177 of 1260 seeds find no crossing.
        Not closing: the ball swung about a line through it (the point of it on the axis
        never moves, so its sheets are pinched to a point there for all t and the crossing
        has no length; 195.761126 by the route in use); a box turned about z (its top and
