@@ -650,23 +650,38 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        41 others. What closed 19 of the stern limit's 33 open edges (crossings on
        beyond folds, ends at shared corners, starts from the boundary) left the
        boat's count where it was (2857 before). The 749 are the first to
-       take: a sheet that is missing leaves a hole nothing closes. Of the 178
-       refusals 103 are a face's contact that won't fit, 58 a contact whose curves
+       take: a sheet that is missing leaves a hole nothing closes. Of the 161
+       refusals 86 are a face's contact that won't fit, 58 a contact whose curves
        don't close, 12 an edge's sweep that won't fit and 5 a face at the motion's
-       start or end whose boundary doesn't close. Of 82 fits given up, 63 keep a miss
-       that more sites don't lessen (37 of them over 1 mm: what is fitted is not one
-       sheet over its box), 9 are within 1e-3 of the sheet when their rounds run out,
-       and 7 are over a box under 1e-3 wide. One traced, the wheelhouse roof's
+       start or end whose boundary doesn't close. Each way to lay a face's sheet
+       fitted it over the whole box of the cell's parameters and gave up at a point of
+       the box with no contact, though the cell has none there either (a slanted end,
+       a corner, the contact past the face's patch): a cell none fits whole is fitted
+       over itself alone (`fit_patch_asked`, by `Outline`'s raster of the cell and a
+       margin, the rest filled from the points beside it), which fits 17 of the boat's
+       103 (14 over the face, 3 over u or v and t). Of the 86 left
+       (`CADRS_SWEEP_DEBUG` prints each one's boundary, `CADRS_SWEEP_FIT=<face>` fits
+       that face alone, `CADRS_SWEEP_CHORD=1` says why a cell has no chord): 51 have a
+       boundary that turns back in t, 27 a corner where their two sides meet (there the
+       contact has no length for the chord, and over u or v and t its other parameter
+       is found within 2e-5 at best, the contact running along the parameter's own
+       line), 8 are a closed curve of three points on one edge. One of the first
+       traced, the wheelhouse roof's
        face 57 at 5° (`CADRS_SWEEP_CELL=57 CADRS_SWEEP_CHORD=1`): its contact is one
        curve bent like an L until t = 0.7306 of the span, where its corner reaches the
        face's corner and the boundary cuts it in two for the rest. The cell is no
-       graph over u or v (the L), has no instant for each point of the face, and its
-       boundary is not two sides going on in t (`chord_of` gives none: 40 of the
-       roof's 61 faces have none), so none of the four ways to lay its sheet fits. A
+       graph over u or v (the L); over the face its leg is 0.4% of the box wide with
+       all the motion across it, which 326 by 354 sites fit within 1e-4 and no
+       nearer; and its
+       boundary is not two sides going on in t (`chord_of` gives none: 4530 of the
+       boat's 4687 cells have none, 2534 for a contact of no length at an instant,
+       1684 for a point of the boundary it finds no place for, 290 for a side that
+       turns back). A
        face's contact is cut at the motion's start and end only (`time_links`): cut
        too at each instant where its boundary turns back in t, by the contact at that
        instant from the turn to the boundary across, every cell would be two sides
-       going on in t and fit over (how far along the contact, t). The parts that close and the thread
+       going on in t and fit over (how far along the contact, t), given a chord that
+       ends in a point where the sides meet. The parts that close and the thread
        are the same solids with and without the sheets left out
        (`CADRS_SWEEP_HOLLOW=1` keeps them); an L-shaped block along five screws too. What that took (the same run
        was 55 s and 153 s, 870 of the fits' 1070 core-seconds on ones that fail): the

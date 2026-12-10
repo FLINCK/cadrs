@@ -1650,6 +1650,20 @@ impl Env<'_> {
         hi: P2,
         fit: f64,
     ) -> Option<super::nurbs::NurbsSurface> {
+        self.sheet_asked(makers, by_u, lo, hi, fit, None)
+    }
+
+    /// [`Env::sheet_over`] of a contact asked for over a part of the box only (`ask`): the
+    /// rest need have no contact.
+    pub(crate) fn sheet_asked(
+        &self,
+        makers: &[Maker],
+        by_u: bool,
+        lo: P2,
+        hi: P2,
+        fit: f64,
+        ask: Option<&(dyn Fn(f64, f64) -> super::sweep_pipe::Ask + Sync)>,
+    ) -> Option<super::nurbs::NurbsSurface> {
         if !(lo.x < hi.x && lo.y < hi.y) {
             if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
                 eprintln!(
@@ -1753,23 +1767,34 @@ impl Env<'_> {
                             .map(|s| s.1)
                     })
                 };
-                let point = |w: f64, t: f64| {
+                let found = |w: f64, t: f64| {
                     let from = seed(&P2::new(w, t)).unwrap_or(0.0);
-                    let Some(other) = solve(w, t, from) else {
-                        failed.store(true, std::sync::atomic::Ordering::Relaxed);
-                        return P3::origin();
-                    };
-                    let uv = uv_of(w, other);
+                    let uv = uv_of(w, solve(w, t, from)?);
                     let pl = self.motion.place(t);
-                    P3::from(pl.0 * surf.eval(uv.x, uv.y).coords + pl.1)
+                    Some(P3::from(pl.0 * surf.eval(uv.x, uv.y).coords + pl.1))
                 };
-                super::sweep_pipe::fit_patch_while(
-                    &point,
-                    ((lo.x, hi.x), (lo.y, hi.y)),
-                    (8, 8),
-                    fit,
-                    &|| !failed.load(std::sync::atomic::Ordering::Relaxed),
-                )
+                let point = |w: f64, t: f64| {
+                    found(w, t).unwrap_or_else(|| {
+                        failed.store(true, std::sync::atomic::Ordering::Relaxed);
+                        P3::origin()
+                    })
+                };
+                match ask {
+                    Some(ask) => super::sweep_pipe::fit_patch_asked(
+                        &found,
+                        ask,
+                        ((lo.x, hi.x), (lo.y, hi.y)),
+                        (8, 8),
+                        fit,
+                    ),
+                    None => super::sweep_pipe::fit_patch_while(
+                        &point,
+                        ((lo.x, hi.x), (lo.y, hi.y)),
+                        (8, 8),
+                        fit,
+                        &|| !failed.load(std::sync::atomic::Ordering::Relaxed),
+                    ),
+                }
             }
             _ => None,
         };
