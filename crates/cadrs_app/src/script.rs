@@ -166,6 +166,15 @@ impl Plugin for ScriptPlugin {
     }
 }
 
+/// 0, 1 or 2 for a query that ends in `-x`, `-y` or `-z`.
+fn axis_of(what: &str) -> usize {
+    match what.as_bytes().last() {
+        Some(b'x') => 0,
+        Some(b'y') => 1,
+        _ => 2,
+    }
+}
+
 /// Answers a scenario's `ExpectValue` query from the shown Part Studio's rebuilt parts:
 /// - `parts`: how many parts it has; `errors`: how many features failed to rebuild;
 ///   `features`: how many features it has; `thread-textures`: how many cosmetic threads'
@@ -215,15 +224,9 @@ impl Plugin for ScriptPlugin {
 /// - `cursor-badge line`: 1 while the icon of that name is shown beside the cursor, else 0;
 ///   `cursor-badge`: 1 while any is (#547);
 /// - `ui-named mate-offset-x`: how many things have that name (0: it isn't there).
-/// 0, 1 or 2 for a query that ends in `-x`, `-y` or `-z`.
-fn axis_of(what: &str) -> usize {
-    match what.as_bytes().last() {
-        Some(b'x') => 0,
-        Some(b'y') => 1,
-        _ => 2,
-    }
-}
-
+/// - `connector-x Mate connector 1`, `-y`, `-z` (mm): where that Mate connector feature is;
+///   `local-connectors`: the shown studio's own connectors; `local-connector-x Mate connector
+///   1`, `-y`, `-z`: where one is in the studio (#587).
 fn probe(world: &mut World, query: &str) -> Result<f64, String> {
     let (what, part) = match query.trim().split_once(' ') {
         Some((w, p)) => (w, Some(p.trim())),
