@@ -92,7 +92,7 @@ pub const HEAD_PIVOT: [f64; 3] = [0.0, 170.0, 600.0];
 /// A three-jaw chuck with its axis along X through (`y`, `z`): a Ø125 body 45 long whose face
 /// is at x = `face`, and three jaws 25 long on it, 18 wide, from 15 to 55 off the axis (so
 /// they grip Ø30). Its sketches and extrudes are `ids` (body, then jaws).
-pub(super) fn chuck(
+pub(in crate::samples) fn chuck(
     s: &mut dyn Studio,
     el: ElementId,
     ids: [(FeatureId, FeatureId); 2],

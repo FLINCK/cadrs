@@ -13,6 +13,16 @@ A feature acts on the studio's own parts only.
   kept as that instance's override of its source part.
 - **Known:** #376 is open; its case is a hole drilled through two parts after they are welded.
 
+### ☐ Hidden parts are still taken by the other automatic scopes (#662)
+A new extrude's or revolve's Add leaves a hidden part alone (`merge_skip`); its Remove and
+Intersect still cut one they overlap, and a sweep, loft, rib or pattern Add still joins one.
+
+- **Known:** the rebuild can't read visibility (showing a part again would change the model), so
+  the dialog records the hidden parts in the feature (`extrude::skip_unseen_parts`); the other
+  features have no such field.
+- **Open:** whether a Remove through a hidden part should cut it (Onshape's does). Default: it
+  does.
+
 ### ☐ Sketch and construction planes as mate references (#434)
 A mate dialog takes the three default planes only (`mate_dialog.rs`: `Pick::Plane(PlaneKind)` →
 `connector_tool::plane_connector`, a connector on the Origin).
@@ -30,11 +40,19 @@ runs `assembly::resolve_after_update`, so the command waits for the parts' rebui
 
 - **Wanted:** the solve in the background.
 
+### ☐ A configured subassembly's property with no column is the studio's in every configuration
+A part's is kept for that configuration alone: one rule for both (#490).
+
 ### ☐ What a studio builds is remembered by its element alone, for the whole process
 `cadrs_core::assembly::structure::OWN_PARTS` is a static map by `ElementId`.
 
 - **Known:** two documents open on the same element ask for each other's rebuilds; an export, a
   BOM or a drawing source made before a placed studio was first built has none of its own parts.
+
+### ☐ A configured subassembly's property without a column is the studio's in every configuration
+A part's is kept for that configuration alone (#490).
+
+- **Wanted:** one rule for both.
 
 ## The list and the node view
 

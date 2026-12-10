@@ -870,7 +870,10 @@ pub struct ConfigParamSpec {
     /// "Sketch 1 · D2" (a sketch dimension), "#len · Value" (a Variable feature's value),
     /// "Fillet 1 · Suppressed", or a part's property: "Part 1 · Part number" (Name, Part
     /// number, Description, Revision, Vendor, Category and custom properties; not Mass, Unit of
-    /// measure, Material or Appearance).
+    /// measure, Material or Appearance). In a studio that places instances also "Bolt <1> ·
+    /// Suppressed", "Bolt <1> · Size" (an input of the instance's studio: a row's name, true
+    /// or false, a value), "Fastened 1 · Suppressed", "Slider 1 · Offset Z", and the studio's
+    /// own property as an assembly, named with its tab: "Gearbox · Part number".
     pub parameter: String,
     /// Its value in each row (a List's rows in order; a Checkbox's unchecked then checked): an
     /// expression ("12 mm", "#Length - 2 mm") or a number in the workspace unit; true or
@@ -920,6 +923,49 @@ pub struct SetInstanceConfiguration {
     /// instance's value. Null: no configuration of its own (the Part Studio's active one, followed).
     #[serde(default)]
     pub configuration: Option<BTreeMap<String, serde_json::Value>>,
+    /// Inputs that follow the assembly's own configuration instead of holding a value: input
+    /// name → an expression of the assembly's variables ("#Table_Y", "#Table_X + 120 mm": a
+    /// column's or a Value input's `#name`), evaluated in every configuration of the assembly.
+    /// An empty expression unwires the input. Inputs not given stay as they are.
+    #[serde(default)]
+    pub expressions: Option<BTreeMap<String, String>>,
+}
+
+/// A studio's bill of materials.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct GetBom {
+    /// The tab's name (a studio that places instances); omitted: the active tab.
+    #[serde(default)]
+    pub assembly: Option<String>,
+    /// The columns, by label: "Item", "Quantity", or a property ("Name", "Part number",
+    /// "Description", "Material", "Mass", "Configuration", a custom property's name);
+    /// omitted: the BOM's own columns.
+    #[serde(default)]
+    pub columns: Option<Vec<String>>,
+    /// Every part at any depth as one list (true) or the top level with subassemblies'
+    /// items under them (false); omitted: the BOM's own view.
+    #[serde(default)]
+    pub flattened: Option<bool>,
+}
+
+/// Sets properties of an assembly, one of a studio's parts, or what an instance places.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct SetProperties {
+    /// The tab's name; omitted: the active tab.
+    #[serde(default)]
+    pub tab: Option<String>,
+    /// A part the tab's features build, by name ("Part 1"). With neither `part` nor
+    /// `instance`: the tab itself as an assembly (its row in a parent's BOM).
+    #[serde(default)]
+    pub part: Option<String>,
+    /// An instance of the tab, by name as get_assembly lists it ("Gearbox <2>"): the part or
+    /// assembly it places, in the configuration the instance shows.
+    #[serde(default)]
+    pub instance: Option<String>,
+    /// Property label → text ("Part number": "KIT-12"; "" clears it): Name, Part number,
+    /// Description, Revision, Vendor, Unit of measure, Category, or a custom property. "Mass":
+    /// a number of kg to use instead of the computed one, or null for the computed one.
+    pub values: BTreeMap<String, serde_json::Value>,
 }
 
 /// Wires a feature's field to an expression of the configuration's inputs (or Variables), as

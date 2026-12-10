@@ -189,8 +189,9 @@ fn parity_orientation_with(shell: &Body, kept: &[super::classify::KeptPolygons])
 pub enum CheckLevel {
     /// What operations check their results with ([`Body::check`]), fast enough to run after
     /// every step: references, coedges meeting end to start in 3D and in (u, v), p-curves on
-    /// their edges at 7 points, edge ends on their vertices, loops not crossing themselves (8
-    /// samples per coedge, confirmed by the full check's test), each edge of a closed shell
+    /// their edges at 7 points, edge ends on their vertices, loops not crossing themselves and
+    /// a face's outer loop counter-clockwise about the outward normal (both by 8 samples per
+    /// coedge, confirmed by the full check's test), each edge of a closed shell
     /// used once each way by that shell's faces, the rules of each body kind, and solids
     /// enclosing a positive volume.
     #[default]
@@ -1166,13 +1167,10 @@ impl Body {
         self.check_parts(CheckLevel::Fast, true, None, Some(from))
     }
 
-    /// Each face's key for [`Body::check_cut_from`]: what the face is made of
-    /// ([`face_check_key`]) and which way it points.
+    /// Each face's key for [`Body::check_cut_from`]: what the face is made of and which way it
+    /// points ([`face_check_key`]).
     pub(crate) fn oriented_face_keys(&self) -> Vec<u128> {
-        self.faces
-            .iter()
-            .map(|f| oriented(face_check_key(self, f), f.sense))
-            .collect()
+        self.faces.iter().map(|f| face_check_key(self, f)).collect()
     }
 
     fn check_parts(
@@ -1327,7 +1325,8 @@ impl Body {
                 // they show stands only if the loop's polyline within LOOP_GAP of its p-curves
                 // crosses itself too (the full check's test), asked only when 64 samples a
                 // coedge still cross (the full check flattens the face's every loop).
-                if let Some((i, j)) = self_crossing(&poly_of(8))
+                let coarse = poly_of(8);
+                if let Some((i, j)) = self_crossing(&coarse)
                     && self_crossing(&poly_of(64)).is_some()
                     && self
                         .check_face_domain(fi)
@@ -1337,6 +1336,16 @@ impl Body {
                     errs.push(format!(
                         "face {fi} loop {li} crosses itself in (u, v) (segments {i} and {j})"
                     ));
+                }
+                // The outer loop runs counter-clockwise about the outward normal (the face is
+                // what it encloses, an area above zero): where the eight samples say it doesn't,
+                // the full check's test says (which reports it itself on the faces it covers).
+                if li == 0
+                    && !fully(fi)
+                    && polygon_area(&coarse) * if f.sense { 1.0 } else { -1.0 } < 0.0
+                    && let Some(e) = self.outer_loop_clockwise(fi)
+                {
+                    errs.push(e);
                 }
             }
         }
@@ -1423,10 +1432,9 @@ impl Body {
                 let faces = self.solid_faces(si);
                 if let Some(from) = from
                     && !again
-                    && faces.iter().any(|&fi| {
-                        keys.get(fi)
-                            .is_some_and(|k| from.contains(&oriented(*k, self.faces[fi].sense)))
-                    })
+                    && faces
+                        .iter()
+                        .any(|&fi| keys.get(fi).is_some_and(|k| from.contains(k)))
                 {
                     continue;
                 }
@@ -2074,6 +2082,15 @@ impl Body {
         errs
     }
 
+    /// The full check's problem with face `fi` when its outer loop runs clockwise about the
+    /// outward normal (the face is then what lies outside its bounds, of an area below zero).
+    pub(crate) fn outer_loop_clockwise(&self, fi: usize) -> Option<String> {
+        let clockwise = format!("face {fi}: its outer loop runs clockwise");
+        self.check_face_domain(fi)
+            .into_iter()
+            .find(|e| e.starts_with(&clockwise))
+    }
+
     /// The domain check's problems with face `fi`'s loops flattened into `rings` (in the scaled
     /// (u, v) `scale`).
     fn domain_errors(&self, fi: usize, rings: &[Ring], (su, sv): (f64, f64)) -> Vec<String> {
@@ -2191,13 +2208,14 @@ impl Body {
     }
 }
 
-/// What [`Body::check`]'s tests of a face on its own depend on, to the bit: its surface, and of
-/// each coedge its p-curve and way round, its edge's curve, range and tolerance, and the
-/// edge's vertices with theirs.
+/// What [`Body::check`]'s tests of a face on its own depend on, to the bit: its surface and the
+/// way it points, and of each coedge its p-curve and way round, its edge's curve, range and
+/// tolerance, and the edge's vertices with theirs.
 fn face_check_key(b: &Body, f: &Face) -> u128 {
     use std::hash::Hasher;
     let mut h = super::fingerprint::Key128::new();
     h.surface(&f.surf);
+    h.write_u8(f.sense as u8);
     h.write_usize(f.loops.len());
     for l in &f.loops {
         h.write_usize(l.len());
@@ -2219,11 +2237,6 @@ fn face_check_key(b: &Body, f: &Face) -> u128 {
         }
     }
     h.key()
-}
-
-/// A face's key ([`face_check_key`]) with the way it points.
-fn oriented(key: u128, sense: bool) -> u128 {
-    if sense { key } else { !key }
 }
 
 /// The faces, by [`face_check_key`], that passed the fast check's tests of a face on its own:
@@ -2812,11 +2825,17 @@ fn flatten_ref(pc: &Curve, t0: f64, t1: f64, scale: (f64, f64), flat: f64, tol: 
 /// The most places in bins the crossing search gives its segments (32 MB of indices).
 const BINNED_MOST: usize = 1 << 22;
 
+/// The most crossings the search meets before it stops: a corrupt file's loops (an edge's range
+/// winding its p-curve round a circle 10¹⁸⁷ times, a million chords) cross at nearly every pair
+/// of segments, which took minutes and then all the memory.
+const CROSSINGS_MOST: usize = 1 << 16;
+
 /// The pairs of loops (a loop with itself for a self-crossing) whose polylines cross properly
 /// by more than their tolerance, each pair once with a point near the crossing. Neighbouring
 /// segments of a loop are never compared. Segments are binned in a grid of about √n × √n cells
 /// over their box, and only segments sharing a cell are compared (a dense p-curve's segments
-/// would make a sweep along one axis quadratic).
+/// would make a sweep along one axis quadratic). Past [`CROSSINGS_MOST`] crossings it stops,
+/// and answers for the pairs of loops met by then.
 fn loop_crossings(rings: &[Ring]) -> Vec<(usize, usize, P2)> {
     struct Seg {
         a: P2,
@@ -2921,7 +2940,7 @@ fn loop_crossings(rings: &[Ring]) -> Vec<(usize, usize, P2)> {
         }
     };
     let mut order: Vec<usize> = Vec::new();
-    for (bi, bin) in bins.enumerate() {
+    'bins: for (bi, bin) in bins.enumerate() {
         // (A bin's segments are in index order: of a pair, the later one is the larger index.)
         let finite = bin
             .iter()
@@ -2932,6 +2951,9 @@ fn loop_crossings(rings: &[Ring]) -> Vec<(usize, usize, P2)> {
                     if !(segs[k].hi.x < segs[j].lo.x || segs[j].hi.x < segs[k].lo.x) {
                         test(bi, j, k, &mut met);
                     }
+                }
+                if met.len() >= CROSSINGS_MOST {
+                    break 'bins;
                 }
             }
             continue;
@@ -2945,6 +2967,9 @@ fn loop_crossings(rings: &[Ring]) -> Vec<(usize, usize, P2)> {
                     break;
                 }
                 test(bi, x.max(y), x.min(y), &mut met);
+            }
+            if met.len() >= CROSSINGS_MOST {
+                break 'bins;
             }
         }
     }

@@ -206,6 +206,7 @@ impl Rebuilder {
             merge_all: x.merge && x.parts.is_empty(),
             scope: &x.parts,
             scope_set: false,
+            skip: &[],
             surface: false,
         };
         let geoms = state.geoms.clone();

@@ -211,12 +211,23 @@ impl SolidRef {
         dir: [f64; 3],
         keep: impl Fn(&crate::solid::SolidFace) -> bool,
     ) -> Option<(usize, f64)> {
+        self.pick_where_from(origin, dir, f64::NEG_INFINITY, keep)
+    }
+
+    /// [`Self::pick_where`] no nearer than `from` along the line ([`Solid::pick_where_from`]).
+    pub fn pick_where_from(
+        &self,
+        origin: [f64; 3],
+        dir: [f64; 3],
+        from: f64,
+        keep: impl Fn(&crate::solid::SolidFace) -> bool,
+    ) -> Option<(usize, f64)> {
         match self.placed_seed() {
             Some((seed, pose)) => {
                 let back = pose.inverse();
-                seed.pick_where(back.apply(origin), back.rotate(dir), keep)
+                seed.pick_where_from(back.apply(origin), back.rotate(dir), from, keep)
             }
-            None => self.as_arc().pick_where(origin, dir, keep),
+            None => self.as_arc().pick_where_from(origin, dir, from, keep),
         }
     }
 
@@ -1179,12 +1190,13 @@ fn regenerate_sketch(
     if links.is_empty() && sk.geometry.broken.is_empty() {
         return built;
     }
-    // Issue #598: the sketches the Derived features above brought in can be used too.
+    // Issue #598: the sketches the Derived features above brought in can be used too, and a
+    // sketch a Transform above moved is where it went (#616).
     let with: Vec<Feature>;
     let before: &[Feature] = if build.derived_sketches.is_empty() {
         before
     } else {
-        with = [&before[..], &build.derived_sketches[..]].concat();
+        with = crate::transform::with_derived(before, &build.derived_sketches);
         &with
     };
     let ctx = crate::links::LinkContext {

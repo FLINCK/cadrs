@@ -435,6 +435,54 @@ fn thread_count_does_not_change_results() {
     same(&one, &four, "1 vs 4 threads");
 }
 
+/// A flat face with vertices along one straight side meshes the same every time, at a fine and a
+/// coarse setting, and on 1 and 4 threads: a prism on a trapezoid, one slanted side in four
+/// pieces. The triangulation's bulk load sets such points aside (they lie on the line of the
+/// hull's side they would join) and took them up again in a hash set's order, another one each
+/// time: the caps' triangles came out in one of two orders. (The kept face meshes are emptied
+/// before each, so that every mesh is made, not one given again.)
+#[test]
+fn face_with_vertices_along_a_side_meshes_the_same_every_time() {
+    let mut k = NativeKernel::new();
+    let mut corners = vec![p(0.0, 0.0), p(40.1, 0.0), p(34.05, 10.0), p(28.0, 20.0)];
+    corners.extend([1.0, 0.8, 0.6, 0.3].map(|t| p(12.3 * t, 20.0 * t)));
+    let n = corners.len();
+    let outer = Loop {
+        curves: (0..n)
+            .map(|i| Curve2::Line {
+                a: corners[i],
+                b: corners[(i + 1) % n],
+                source: None,
+            })
+            .collect(),
+    };
+    let prism = solid(&mut k, Plane::top(), outer, Extent::Blind(10.0));
+    let coarse = Tessellation {
+        deflection: 0.05,
+        angle: 0.5,
+    };
+    for quality in [Tessellation::default(), coarse] {
+        let mesh = |threads: usize| {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap();
+            cadrs_kernel::native::clear_caches();
+            format!(
+                "{:?}",
+                pool.install(|| k.tessellate(prism, quality).unwrap())
+            )
+        };
+        let first = mesh(1);
+        for i in 1..24 {
+            assert!(
+                mesh(1 + 3 * (i % 2)) == first,
+                "{quality:?}: the mesh differs the {i}th time"
+            );
+        }
+    }
+}
+
 /// A STEP file of B-spline faces (OCCT's dataset, when it is there: `$CADRS_OCCT_DATA`, else
 /// beside the checkout) reads to the same bodies on 1 and 4 threads: its faces' p-curves are
 /// fitted in parallel.
@@ -463,4 +511,86 @@ fn step_import_is_the_same_on_any_thread_count() {
             })
     };
     assert!(read(1) == read(4), "the bodies differ");
+}
+
+/// A STEP file of many parts reads to the same model on 1 and 4 threads: its parts are built
+/// in parallel. Each part is a ball cut flat beside its axis and turned a little further than
+/// the last, so that the flats' rims are the same circle on the same sphere to a rounding: one
+/// kept p-curve fit serves them all, whichever part comes to it first.
+#[test]
+fn step_import_of_many_parts_is_the_same_on_any_thread_count() {
+    let mut k = NativeKernel::new();
+    let half_disc = Loop {
+        curves: vec![
+            Curve2::Arc {
+                center: p(0.0, 0.0),
+                radius: 5.0,
+                start_angle: -PI / 2.0,
+                sweep: PI,
+                source: None,
+            },
+            Curve2::Line {
+                a: p(0.0, 5.0),
+                b: p(0.0, -5.0),
+                source: None,
+            },
+        ],
+    };
+    let region = Region {
+        outer: half_disc,
+        holes: vec![],
+        source: None,
+    };
+    let z = Axis {
+        origin: Point3::origin(),
+        dir: Vector3::z_axis(),
+    };
+    let ball = k
+        .revolve(&Profile::new(front(), vec![region]), z, 2.0 * PI)
+        .unwrap()
+        .bodies[0];
+    let side = solid(
+        &mut k,
+        Plane::top(),
+        rect(3.0, -10.0, 10.0, 10.0),
+        Extent::Symmetric(20.0),
+    );
+    let cut = k.boolean(BoolOp::Subtract, ball, &[side]).unwrap().bodies[0];
+    let parts: Vec<(BodyId, String)> = (0..24)
+        .map(|i| {
+            let about = Axis {
+                origin: Point3::new(1.0, 2.0, 3.0),
+                dir: nalgebra::Unit::new_normalize(Vector3::new(1.0, 2.0, 3.0)),
+            };
+            let turned = k
+                .transform_motion(cut, &Motion::rotation(&about, 0.37 * i as f64))
+                .unwrap()
+                .bodies[0];
+            (turned, format!("ball {i}"))
+        })
+        .collect();
+    let step = k
+        .export_model(exchange::ExchangeFormat::Step, "balls", &parts, &[])
+        .unwrap();
+    let read = |n: usize| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(n)
+            .build()
+            .unwrap()
+            .install(|| {
+                let mut k = NativeKernel::new();
+                let m = k
+                    .import_model(exchange::ExchangeFormat::Step, &step)
+                    .unwrap();
+                let parts: Vec<(String, Vec<u8>)> = m
+                    .parts
+                    .iter()
+                    .map(|p| (p.name.clone(), k.write_body(p.body).unwrap()))
+                    .collect();
+                (parts, m.occurrences)
+            })
+    };
+    let one = read(1);
+    assert_eq!(one.0.len(), parts.len());
+    assert!(one == read(4), "the model differs");
 }

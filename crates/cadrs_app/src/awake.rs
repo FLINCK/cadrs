@@ -31,18 +31,27 @@ impl Plugin for AwakePlugin {
 const BEFORE_FADE: f32 = 0.3;
 
 /// What keeps the app awake, in the order [`keep_awake`] checks them.
-const REASONS: [&str; 6] = ["kernel", "view", "animate", "spinner", "fade", "toast"];
+const REASONS: [&str; 7] = [
+    "kernel",
+    "regenerate",
+    "view",
+    "animate",
+    "spinner",
+    "fade",
+    "toast",
+];
 
 /// Frames each reason kept awake since the last log (`CADRS_IDLE_DEBUG`).
 #[derive(Default)]
 struct Tally {
     since: f64,
-    counts: [u32; 6],
+    counts: [u32; 7],
 }
 
 #[allow(clippy::too_many_arguments)]
 fn keep_awake(
     time: Res<Time<Real>>,
+    doc: Option<Res<crate::ActiveDocument>>,
     view: Option<Res<ViewportView>>,
     playback: Option<Res<Playback>>,
     // A spinner in a hidden panel (`Display::None`) is laid out at no size: it isn't showing.
@@ -54,6 +63,8 @@ fn keep_awake(
 ) {
     let reasons = [
         cadrs_core::rebuild::awaited() > 0,
+        // Sketches on parts following a command in the background: taken in a frame (#619).
+        doc.is_some_and(|d| d.is_regenerating()),
         view.is_some_and(|v| v.animation.is_some()),
         playback.is_some_and(|p| p.playing),
         spins

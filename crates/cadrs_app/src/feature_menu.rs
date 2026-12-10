@@ -6,7 +6,7 @@
 //!   pointer when it is over the sketch plane.
 //! - **Show dimensions** / **Hide dimensions**: a sketch that isn't being edited shows its
 //!   dimensions in the view.
-//! - **Show** / **Hide** a sketch (as its row's eye), **Show all sketches** (one undo step).
+//! - **Show** / **Hide** a sketch (a Plane or Form too), **Show all sketches** (one undo step).
 //! - **Zoom to selection**: fits the view to what the feature made (its faces), or to the
 //!   sketch.
 //! - **Dynamic suppression ▸**: suppression driven by a variable (`crate::suppress_variable`)
@@ -169,7 +169,7 @@ pub fn toggle_dimensions(world: &mut World, id: FeatureId) {
     }
 }
 
-/// Show or hide a sketch (one undo step), as its row's eye does.
+/// Show or hide a sketch, a Plane, a Form or a curve feature (one undo step).
 pub fn set_sketch_visible(world: &mut World, id: FeatureId, visible: bool) {
     let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() else {
         return;
@@ -225,15 +225,17 @@ pub fn show_all_sketches(world: &mut World) {
     doc.squash_element_since(mark, element, "Show all sketches");
 }
 
-/// Whether a sketch is shown in the view, or a Plane (by its eye alone, #66).
+/// Whether a sketch is shown in the view, or a Plane or a curve feature (by its own setting
+/// alone, #66, #634).
 pub fn sketch_shown(world: &World, id: FeatureId) -> bool {
     let el = world
         .get_resource::<ActiveDocument>()
         .and_then(|d| d.active_element());
     if let Some(el) = el
-        && el
-            .feature(id)
-            .is_some_and(|f| matches!(f.kind, cadrs_core::FeatureKind::Plane(_)))
+        && el.feature(id).is_some_and(|f| {
+            matches!(f.kind, cadrs_core::FeatureKind::Plane(_))
+                || crate::plane_display::is_curve(&f.kind)
+        })
     {
         return el.sketch_visibility(id) != Some(false);
     }

@@ -2211,7 +2211,7 @@ impl Rebuilder {
                 let above: &[Feature] = if before.derived_sketches.is_empty() {
                     &features[..i]
                 } else {
-                    with = [&features[..i], &before.derived_sketches[..]].concat();
+                    with = crate::transform::with_derived(&features[..i], &before.derived_sketches);
                     &with
                 };
                 let lost = missing_inputs(above, f, &before);
@@ -2326,6 +2326,8 @@ impl Rebuilder {
             .retain(|_, w| w.3 + CONNECTORS_KEPT > generation);
         out.derived = (*state.derived).clone();
         out.derived_sketches = (*state.derived_sketches).clone();
+        let aliases = crate::transform::unused_aliases(features);
+        out.derived_sketches.retain(|f| !aliases.contains(&f.id));
         out.sheet_metal = (*state.sheet_metal).clone();
         out.frames = (*state.frames).clone();
         out.frame_corners = (*state.frame_corners).clone();
@@ -3057,7 +3059,7 @@ impl Rebuilder {
         let before: &[Feature] = if state.derived_sketches.is_empty() {
             before
         } else {
-            with = [before, &state.derived_sketches[..]].concat();
+            with = crate::transform::with_derived(before, &state.derived_sketches);
             &with
         };
         let fail = |why: String| Output {
@@ -3592,6 +3594,8 @@ mod kernel_ops {
         scope: &'a [PartId],
         /// `scope` is the whole scope even when empty (not the parts found by themselves).
         scope_set: bool,
+        /// Parts an Add that finds its parts by itself leaves alone.
+        skip: &'a [PartId],
         surface: bool,
     }
 
@@ -3694,6 +3698,7 @@ mod kernel_ops {
                 merge_all: e.merge_all,
                 scope: &e.merge_scope,
                 scope_set: false,
+                skip: &[],
                 surface: true,
             };
             let geoms = state.geoms.clone();
@@ -3806,6 +3811,7 @@ mod kernel_ops {
                 merge_all: e.merge_all,
                 scope: &e.merge_scope,
                 scope_set: e.merge_scope_set,
+                skip: &e.merge_skip,
                 surface: false,
             };
             let geoms = state.geoms.clone();
@@ -3899,6 +3905,7 @@ mod kernel_ops {
                 merge_all: e.merge_all,
                 scope: &e.merge_scope,
                 scope_set: e.merge_scope_set,
+                skip: &e.merge_skip,
                 surface: false,
             };
             let geoms = state.geoms.clone();
@@ -4168,6 +4175,7 @@ mod kernel_ops {
                 merge_all: e.merge_all,
                 scope: &e.merge_scope,
                 scope_set: e.merge_scope_set,
+                skip: &e.merge_skip,
                 surface: e.body == BodyType::Surface,
             };
             let mut o = self.combine(id, &merge, tool, state, geoms)?;
@@ -4242,7 +4250,7 @@ mod kernel_ops {
             // 265 000-facet mesh, issue #11).
             let wanted = !surface && (e.op != BooleanOp::New || self.stage_for == Some(id));
             let t0 = web_time::Instant::now();
-            let contacts = if wanted {
+            let mut contacts = if wanted {
                 self.contacts(
                     tool.0,
                     state,
@@ -4253,6 +4261,9 @@ mod kernel_ops {
             } else {
                 Contacts::default()
             };
+            if !e.merge_all && !e.scope_set && e.scope.is_empty() {
+                contacts.touches.retain(|p| !e.skip.contains(p));
+            }
             // The dialog's preview of a Remove: the material it takes out of the parts.
             let removed = (self.stage_for == Some(id) && e.op == BooleanOp::Remove && !surface)
                 .then(|| {
@@ -5307,6 +5318,7 @@ mod kernel_ops {
                 merge_all: r.merge_all,
                 scope: &r.merge_scope,
                 scope_set: r.merge_scope_set,
+                skip: &r.merge_skip,
                 surface: r.body == BodyType::Surface,
             };
             self.combine(id, &merge, tool, state, geoms).map(|mut o| {
@@ -5855,7 +5867,13 @@ pub fn sweep_groups_of(
         let i = group(&mut out, r.sketch, plane.frame());
         let stops = curve_stops(&sk.geometry);
         let region = crate::brep::join_runs(&region, &stops);
-        out[i].1.regions.push((r.key(), region));
+        let key = r.key();
+        let others = r.other_keys(sk.geometry.curves.keys());
+        out[i].1.regions.push((key, region));
+        out[i]
+            .1
+            .other_keys
+            .extend(others.into_iter().map(|was| (was, key)));
         out[i].1.spline_stops = Some(stops);
     }
     for &s in e.sketches {
@@ -5872,8 +5890,14 @@ pub fn sweep_groups_of(
             let stops = curve_stops(&sk.geometry);
             out[i].1.spline_stops = Some(stops.clone());
             for r in whole_sketch_regions(&sk.geometry) {
-                let key = RegionRef::new(s, &r).key();
+                let region = RegionRef::new(s, &r);
+                let key = region.key();
                 if !out[i].1.regions.iter().any(|(k, _)| *k == key) {
+                    let others = region.other_keys(sk.geometry.curves.keys());
+                    out[i]
+                        .1
+                        .other_keys
+                        .extend(others.into_iter().map(|was| (was, key)));
                     out[i]
                         .1
                         .regions

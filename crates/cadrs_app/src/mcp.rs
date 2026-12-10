@@ -87,14 +87,15 @@ const SETTLE_LIMIT: u32 = 600;
 /// Starts or stops the server when the preference changes.
 fn sync_server(world: &mut World) {
     let mut mcp = world.resource::<LocalPreferences>().0.mcp;
-    // `CADRS_MCP_PORT=<port>`: this run on that port, whatever the preference (a second
-    // window beside one that has it, or an agent's client on another), not saved.
+    // `CADRS_MCP_PORT=<port>`: this run serves on that port, whatever the preferences (a
+    // second window beside one that has it, or an agent's client on another), not saved.
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(port) = std::env::var("CADRS_MCP_PORT")
         .ok()
         .and_then(|p| p.parse().ok())
     {
         mcp.port = port;
+        mcp.enabled = true;
     }
     if world.resource::<McpServer>().applied == Some(mcp) {
         return;
@@ -267,7 +268,7 @@ fn run_calls(world: &mut World) {
             continue;
         }
         let started = std::time::Instant::now();
-        let result = run(world, &req.call);
+        let result = call(world, &req.call);
         let took = started.elapsed();
         if took > std::time::Duration::from_millis(100) {
             warn!(
@@ -294,6 +295,30 @@ fn run_calls(world: &mut World) {
             }
             (result, _) => req.reply(result),
         }
+    }
+}
+
+/// A client's call ([`run`]), as [`run_calls`] makes it: on the document with its sketches on
+/// parts regenerated, so the client never reads a model half rebuilt (issue #619).
+pub fn call(world: &mut World, call: &Call) -> Result<Value, String> {
+    settled(world, true);
+    let result = run(world, call);
+    settled(world, false);
+    result
+}
+
+/// Puts in the sketches still regenerating after the last command, and has the commands of the
+/// call that follows wait for theirs (`on`).
+fn settled(world: &mut World, on: bool) {
+    let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() else {
+        return;
+    };
+    let regenerating = doc.is_regenerating();
+    let d = doc.bypass_change_detection();
+    d.wait_for_regeneration(on);
+    if regenerating {
+        d.settle_regeneration();
+        doc.set_changed();
     }
 }
 
@@ -420,6 +445,8 @@ pub(crate) fn run(world: &mut World, call: &Call) -> Result<Value, String> {
         Call::SetInstanceConfiguration(p) => {
             crate::mcp_config::set_instance_configuration(world, p)
         }
+        Call::GetBom(p) => crate::mcp_config::get_bom(world, p),
+        Call::SetProperties(p) => crate::mcp_config::set_properties(world, p),
     }
 }
 
@@ -549,7 +576,7 @@ pub(crate) fn describe_assembly(d: &ActiveDocument, element: ElementId) -> Resul
                 v["rotation"] = json!(i.pose.rotation.map(|r| r.map(|x| (x * 1e6).round() / 1e6)));
             }
             if let Some(c) = &i.configuration {
-                v["configuration"] = crate::mcp_config::instance_label(d, c);
+                v["configuration"] = crate::mcp_config::instance_label(d, c, &i.configuration_exprs);
             }
             for (k, on) in [("fixed", i.fixed), ("hidden", i.hidden), ("suppressed", i.suppressed)] {
                 if on {

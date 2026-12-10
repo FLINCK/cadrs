@@ -415,6 +415,18 @@ fn scenario_studio_configure_instance() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_studio_configure_properties() {
+    run_scenario("studio_configure_properties");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_studio_configure_cnc_router() {
+    run_scenario("studio_configure_cnc_router");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_studio_sketch_drag() {
     run_scenario("studio_sketch_drag");
 }
@@ -627,6 +639,12 @@ fn scenario_preferences_scroll() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_curve_feature_pick() {
+    run_scenario("curve_feature_pick");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_cursors_tooltips() {
     run_scenario_images("cursors_tooltips");
 }
@@ -752,6 +770,12 @@ fn scenario_course_ps1_whole_sketch() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_ps2_parts_list() {
     run_scenario("course_ps2_parts_list");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_extrude_add_skips_hidden() {
+    run_scenario("extrude_add_skips_hidden");
 }
 
 // T3: entity tools (one scenario per lesson).
@@ -978,6 +1002,12 @@ fn scenario_sketch_pattern() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sketch_pattern_variable() {
+    run_scenario("sketch_pattern_variable");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_sketch_pattern_centered() {
     run_scenario("sketch_pattern_centered");
 }
@@ -1107,6 +1137,12 @@ fn scenario_course_s17_trim() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_s17_trim_drag() {
     run_scenario("course_s17_trim_drag");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sketch_extrude_shortcut() {
+    run_scenario("sketch_extrude_shortcut");
 }
 
 #[test]
@@ -2053,6 +2089,18 @@ fn scenario_course_asm_bom_template() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_mate_connector_preselect() {
+    run_scenario("mate_connector_preselect");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_mate_connector_preselect_assembly() {
+    run_scenario("mate_connector_preselect_assembly");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_asm_connector_tool_origin() {
     run_scenario("course_asm_connector_tool_origin");
 }
@@ -2320,6 +2368,12 @@ fn scenario_sketch_on_mate_connector() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_sketch_connector_undo() {
     run_scenario("sketch_connector_undo");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_transform_sketch_existing_extrude() {
+    run_scenario("transform_sketch_existing_extrude");
 }
 
 #[test]
@@ -3227,4 +3281,11 @@ fn scenario_p2p_compute_flags() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_public_link() {
     run_scenario("public_link");
+}
+
+/// On a phone's width the Public documents panel takes the documents' place.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_public_documents_phone() {
+    run_scenario("public_documents_phone");
 }

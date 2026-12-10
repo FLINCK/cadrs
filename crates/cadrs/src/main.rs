@@ -251,6 +251,7 @@ fn main() -> AppExit {
 
     let data_dir = opts.resolved_data_dir_for(scenario.as_ref());
     let scripted = scenario.is_some();
+    let toolbar_tabs = scenario.as_ref().is_some_and(|s| s.toolbar_tabs);
     let mut app = App::new();
     // Ctrl+C, SIGTERM and SIGHUP close the app as its window does (and are not taken for
     // crashes, `cadrs_app::crash`). Bevy's own handler is only installed when the signals are
@@ -422,11 +423,9 @@ fn main() -> AppExit {
             eprintln!("cannot seed documents: {e}");
             return AppExit::from_code(2);
         }
+        // (Its steps click the toolbar's tools: all of them shown, unless it asks for tabs.)
+        app.insert_resource(cadrs_ui::ToolbarFlat(!toolbar_tabs));
         // Wait for every rebuild, so screenshots never show parts from before an edit.
-        // (Its steps click the toolbar's tools: all of them shown, as icons.)
-        app.insert_resource(cadrs_app::preferences_ui::RunToolbarStyle(
-            cadrs_core::preferences::ToolbarStyle::Buttons,
-        ));
         app.insert_resource(AppClock::fixed(SCENARIO_NOW))
             .insert_resource(user)
             .insert_resource(cadrs_app::parts::RebuildBudget(None));

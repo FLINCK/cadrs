@@ -297,6 +297,28 @@ impl Properties {
         })
     }
 
+    /// Sets a text property as typed (empty unsets it). Whether it changed.
+    pub(crate) fn set_text(&mut self, key: PropertyKey, text: &str) -> bool {
+        let v = opt(text);
+        if self.text(key) == v.as_deref() {
+            return false;
+        }
+        match key {
+            PropertyKey::Custom(id) => {
+                self.custom.retain(|(d, _)| *d != id);
+                if let Some(v) = v {
+                    self.custom.push((id, v));
+                    self.custom.sort_by_key(|(d, _)| *d);
+                }
+            }
+            k => match self.text_slot(k) {
+                Some(slot) => *slot = v,
+                None => return false,
+            },
+        }
+        true
+    }
+
     pub(crate) fn text(&self, key: PropertyKey) -> Option<&str> {
         match key {
             PropertyKey::PartNumber => self.part_number.as_deref(),
@@ -566,10 +588,10 @@ pub fn typed(
             .unwrap_or_default(),
         PropertyKey::Mass => String::new(),
         PropertyKey::Configuration => match owner {
-            PropertyOwner::Part { element, .. } => {
+            PropertyOwner::Part { element, .. } | PropertyOwner::Assembly { element } => {
                 crate::configuration::describe_element(doc, element)
             }
-            PropertyOwner::Assembly { .. } | PropertyOwner::Item { .. } => String::new(),
+            PropertyOwner::Item { .. } => String::new(),
         },
         PropertyKey::BomBehavior => properties(doc, owner).bom_behavior.label().to_string(),
         PropertyKey::UnitOfMeasure => properties(doc, owner)
@@ -664,11 +686,13 @@ fn reference(
     input(doc, owner, name)
 }
 
-/// Configuration input `name`'s value for a part (none for an assembly or item).
+/// Configuration input `name`'s value for a part or an assembly (none for an item).
 fn input(doc: &Document, owner: PropertyOwner, name: &str) -> Option<String> {
     match owner {
-        PropertyOwner::Part { element, .. } => crate::configuration::input_text(doc, element, name),
-        PropertyOwner::Assembly { .. } | PropertyOwner::Item { .. } => None,
+        PropertyOwner::Part { element, .. } | PropertyOwner::Assembly { element } => {
+            crate::configuration::input_text(doc, element, name)
+        }
+        PropertyOwner::Item { .. } => None,
     }
 }
 
@@ -768,6 +792,9 @@ pub fn part_numbers_in_use(doc: &Document) -> Vec<String> {
                 if let crate::configuration::ParamTarget::Property {
                     key: PropertyKey::PartNumber,
                     ..
+                }
+                | crate::configuration::ParamTarget::AssemblyProperty {
+                    key: PropertyKey::PartNumber,
                 } = p.target
                 {
                     out.extend(
@@ -854,6 +881,38 @@ fn set_configured_cell(
     Ok(true)
 }
 
+/// A configured subassembly (a copy of `studio` in `values`) whose property `key` the studio's
+/// configuration sets: `text` goes in that configuration's cell. Whether it did.
+fn set_assembly_cell(
+    doc: &mut Document,
+    studio: ElementId,
+    values: &crate::configuration::ConfigValues,
+    key: PropertyKey,
+    text: &str,
+) -> bool {
+    let Some(el) = doc.element_mut(studio) else {
+        return false;
+    };
+    let Some((input, row)) = el.configuration.assembly_property_cell(values, key) else {
+        return false;
+    };
+    let target = crate::configuration::ParamTarget::AssemblyProperty { key };
+    if let Some(cell) = el
+        .configuration
+        .input_mut(input)
+        .and_then(|i| i.params.iter_mut().find(|p| p.target == target))
+        .and_then(|p| p.values.get_mut(row))
+    {
+        *cell = crate::configuration::CellValue::Expr(text.trim().to_string());
+    }
+    // The studio shows this configuration: its own properties too, which the cell is read
+    // back from after the command.
+    if el.configuration.complete(values) == el.configuration.active {
+        el.assembly.properties.set_text(key, text);
+    }
+    true
+}
+
 /// The owner's [`PartProps`] entry, made if missing (a part of a Part Studio tab or of a
 /// standard content studio).
 fn part_props_mut(
@@ -924,6 +983,26 @@ pub fn set(
     {
         return Ok(());
     }
+    // A configured subassembly or its item (a copy): the cell of its configuration where the
+    // property is configured, else its studio's own.
+    let owner = match owner {
+        PropertyOwner::Assembly { element } => {
+            if let Some((studio, values)) = crate::configuration::copy_of(doc, element)
+                && let PropertyValue::Text(t) = &value
+                && set_assembly_cell(doc, studio, &values, key, t)
+            {
+                return Ok(());
+            }
+            PropertyOwner::Assembly {
+                element: crate::configuration::tab_of(doc, element),
+            }
+        }
+        PropertyOwner::Item { element, item } => PropertyOwner::Item {
+            element: crate::configuration::tab_of(doc, element),
+            item,
+        },
+        o => o,
+    };
     match (owner, key, &value) {
         (_, PropertyKey::Name, PropertyValue::Text(t)) => {
             let n =

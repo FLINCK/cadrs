@@ -279,6 +279,9 @@ impl Rebuilder {
             PlaneEntity::EdgePoint { edge, t } => {
                 RefGeom::Point(edge_of(state, edge).ok_or_else(lost)?.point_at(*t))
             }
+            PlaneEntity::Curve(f) => {
+                RefGeom::Curve(state.curves.get(f).ok_or_else(lost)?.polyline())
+            }
             PlaneEntity::Edge(r) => {
                 let edge = edge_of(state, r).ok_or_else(lost)?;
                 // The kernel's exact curve where it has one.
@@ -567,6 +570,7 @@ impl Rebuilder {
             merge_all: x.merge_all,
             scope: &x.merge_scope,
             scope_set: false,
+            skip: &[],
             surface: x.body == BodyType::Surface,
         };
         let geoms = state.geoms.clone();
@@ -719,6 +723,7 @@ impl Rebuilder {
             merge_all: x.merge_all,
             scope: &x.merge_scope,
             scope_set: false,
+            skip: &[],
             surface: x.body == BodyType::Surface,
         };
         let geoms = state.geoms.clone();
@@ -771,6 +776,7 @@ impl Rebuilder {
             merge_all: x.merge_all,
             scope: &x.merge_scope,
             scope_set: false,
+            skip: &[],
             surface: true,
         };
         let geoms = state.geoms.clone();
@@ -862,6 +868,7 @@ impl Rebuilder {
             merge_all: x.merge_all,
             scope: &x.merge_scope,
             scope_set: false,
+            skip: &[],
             surface: true,
         };
         let geoms = state.geoms.clone();

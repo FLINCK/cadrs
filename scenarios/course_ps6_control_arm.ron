@@ -203,10 +203,10 @@ Scenario(
         // Step 4: show Sketch 1 again (its eye), Extrude 2, Add, Blind 25.
         Hover(ui("feature-sketch-1")),
         Wait(3),
-        Hover(ui("feature-sketch-1-visibility")),
-        Wait(60),
         Screenshot("06-eye-show-sketch-1"),
-        Click(ui("feature-sketch-1-visibility")),
+        RightClick(ui("feature-sketch-1")),
+        WaitFor("feature-show"),
+        Click(ui("feature-show")),
         Hover(ui_at("viewport-area", 0.873, 0.943)),
         Wait(3),
         Key("Shift+E"),

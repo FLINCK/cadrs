@@ -1086,9 +1086,10 @@ fn the_mates_fixture_is_current_and_its_parts_are_where_they_should_be() {
         fr.origin
     );
     let stored = cadrs_core::Store::load_path(&path).expect("the fixture loads");
-    assert_eq!(
-        stored.document, doc,
-        "fixtures/mates_standin.cadrs is out of date"
+    crate::fixture::assert_current(
+        &stored.document,
+        &doc,
+        "fixtures/mates_standin.cadrs is out of date",
     );
 }
 

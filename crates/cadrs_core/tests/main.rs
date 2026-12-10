@@ -5,6 +5,9 @@
 // Shared by gear and gears_tester.
 mod support_reach;
 
+// Shared by the tests of the committed fixtures.
+mod fixture;
+
 mod applied;
 mod assembly_bom;
 mod assembly_configuration;
@@ -20,6 +23,7 @@ mod board_ops;
 mod bull_nose;
 mod cam_solid_truth;
 mod cnc_machines;
+mod cnc_router;
 mod composite;
 mod configuration;
 mod course_assemblies;

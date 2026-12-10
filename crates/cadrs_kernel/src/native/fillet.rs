@@ -2779,6 +2779,14 @@ fn welds(b: &Body, efs: &mut [EdgeFillet], rim_verts: &[usize]) -> Result<Vec<We
             if ea.v.iter().any(|v| ec.v.contains(v)) {
                 continue;
             }
+            // Joined by a picked edge, they meet its strip at corners, not each other.
+            let joined = efs.iter().any(|f| {
+                let fv = b.edges[f.e].v;
+                ea.v.iter().any(|v| fv.contains(v)) && ec.v.iter().any(|v| fv.contains(v))
+            });
+            if joined {
+                continue;
+            }
             let Some(ka) = (0..2).find(|&k| c.faces.contains(&a.faces[k])) else {
                 continue;
             };
@@ -2990,7 +2998,8 @@ fn rail_exit(
     let mut best: Option<(f64, Exit)> = None;
     for c in b.faces[fi].loops.iter().flatten() {
         let x = &b.edges[c.edge];
-        if c.edge == ef.e || x.degenerate || !wanted(c.edge) {
+        // A rail runs on over its face's seam: no face's edge there.
+        if c.edge == ef.e || x.degenerate || is_seam(b, fi, c.edge) || !wanted(c.edge) {
             continue;
         }
         let bd = Boundary {
@@ -4024,6 +4033,38 @@ fn mitre(
         .or_else(|e| mitre_marching(b, efs, a, bb, v, all, true).map_err(|_| e))
 }
 
+/// Edge `e` from vertex `v` and the edges it runs on into at its far end where a seam of its
+/// faces meets it there (the same two faces either side), in order.
+fn run_on_past_seams(b: &Body, e: usize, v: usize) -> Vec<usize> {
+    let faces = |x: usize| {
+        sides(b, x)
+            .ok()
+            .map(|[(p, _), (q, _)]| [p.min(q), p.max(q)])
+    };
+    let mut out = vec![e];
+    let (mut cur, mut at) = (e, v);
+    for _ in 0..b.edges.len() {
+        let ed = &b.edges[cur];
+        let far = if ed.v[0] == at { ed.v[1] } else { ed.v[0] };
+        let seamed = faces(cur).is_some_and(|fs| {
+            vertex_edges(b, far)
+                .into_iter()
+                .any(|x| fs.iter().any(|&f| is_seam(b, f, x)))
+        });
+        let next = vertex_edges(b, far)
+            .into_iter()
+            .find(|&x| x != cur && !out.contains(&x) && faces(x) == faces(cur));
+        match next {
+            Some(x) if seamed => {
+                out.push(x);
+                (cur, at) = (x, far);
+            }
+            _ => break,
+        }
+    }
+    out
+}
+
 /// [`mitre`] marching along strip 1 towards the vertex (`outward` off) or away from it.
 fn mitre_marching(
     b: &Body,
@@ -4529,10 +4570,19 @@ fn mitre_marching(
     });
     // The strip whose other rail doesn't reach the far end leaves its face across the third
     // edge and is cut by the face beyond, from the far end.
+    // (Where a seam splits the third edge, the rail may cross a piece past it.)
+    let third = run_on_past_seams(b, e3, v);
     let exit_end =
         |s: &EdgeFillet, j: usize, ko: usize, end_ball: &Ball, from: Mark| -> Result<MitreEnd> {
-            let x = rail_exit(b, s, j, ko, end_ball, Which::Edge(e3))?
-                .ok_or_else(|| unsupported("a mitre whose strip doesn't reach the third edge"))?;
+            let mut x = None;
+            for &e in &third {
+                x = rail_exit(b, s, j, ko, end_ball, Which::Edge(e))?;
+                if x.is_some() {
+                    break;
+                }
+            }
+            let x =
+                x.ok_or_else(|| unsupported("a mitre whose strip doesn't reach the third edge"))?;
             if x.into == OPEN {
                 return Err(unsupported(
                     "a mitre whose strip leaves across an open edge",
@@ -8178,6 +8228,9 @@ fn trace_cut(
     None
 }
 
+/// Rounds of stations [`build_strip`] adds before it gives up.
+const MAX_REFINEMENTS: usize = 200;
+
 /// The strip of `ef`: exact where it can be, else a B-spline through sections at stations
 /// covering the spine parameters `cover`, refined to `tol`. The sections at the parameters of
 /// `pinned` are those balls (an end pinched to its vertex: [`pinch`]).
@@ -8258,7 +8311,7 @@ fn build_strip(
     // refinement to the next: a station that was a check point, and the stations and check
     // points the refinement didn't move, aren't solved again.
     let mut known: HashMap<u64, (Ball, Ball)> = HashMap::new();
-    loop {
+    for _ in 0..MAX_REFINEMENTS {
         ts.sort_by(|a, b| a.total_cmp(b));
         let mut keep: Vec<f64> = Vec::new();
         for &t in &ts {
@@ -8339,7 +8392,9 @@ fn build_strip(
         // Stations already as close as they go: the sections kink there (a face's curvature
         // jumps), so the strip is only continuous there; failing that, good enough within a
         // hundred times the tolerance.
-        if ts.len() == stalled {
+        // (No more than before: a station added beside one that then gives way, the count
+        // going back and forth, at a pinch.)
+        if ts.len() <= stalled {
             let fresh: Vec<f64> = bad
                 .iter()
                 .copied()
@@ -8371,6 +8426,10 @@ fn build_strip(
         }
         ts.extend(bad);
     }
+    Err(failed(
+        "surface",
+        "the fillet surface doesn't settle along the edge",
+    ))
 }
 
 /// The ball at end j of `ef` where its faces run on into each other smoothly at the vertex
@@ -14234,8 +14293,20 @@ fn trim(
                     for k in 0..2 {
                         let x = &exits[k];
                         let q = x.ball.q[k].p;
+                        // A welded end's rail is the partner's too: their two fits of it leave
+                        // the face within the fit's error, at the vertex the first one made.
+                        let welded = p
+                            .welds
+                            .iter()
+                            .flat_map(|w| w.sides)
+                            .any(|s| s.i == i && s.end == Some(j) && s.k == k);
+                        let tol = if welded {
+                            tol::fit_cap_fitted(size)
+                        } else {
+                            vtol
+                        };
                         rv[j][k] = match x.ext {
-                            None => vertex_on_boundary(&mut nb, ef.faces[k], &q, vtol).ok_or_else(
+                            None => vertex_on_boundary(&mut nb, ef.faces[k], &q, tol).ok_or_else(
                                 || {
                                     failed(
                                         "end",
@@ -14457,6 +14528,8 @@ fn trim(
                         usize::MAX,
                     ));
                     let mut cuts: Vec<(usize, usize)> = Vec::new(); // (face, cut)
+                    // Each cut's place among the marks' steps (a cut split at a seam: twice).
+                    let mut at: Vec<usize> = Vec::new();
                     for w in marks.windows(2) {
                         let ((ma, va, g), (mz, vz, _)) = (&w[0], &w[1]);
                         // Over a rail: the rail's face is cut by the face the cut is on (their
@@ -14473,8 +14546,19 @@ fn trim(
                             )
                             .ok_or_else(whole)?;
                             let x = add_edge(&mut nb, c, c0, c1, *va, *vz);
-                            out.cuts.entry(*g).or_default().push(x);
+                            // (Across the rail's face's seam, in two there: both pieces of face
+                            // h's cut too.)
+                            let two = split_across_seam(b, &mut nb, *g, x, vtol)?;
+                            match two {
+                                Some(pair) => out.cuts.entry(*g).or_default().extend(pair),
+                                None => out.cuts.entry(*g).or_default().push(x),
+                            }
+                            at.push(at.last().map_or(0, |a| a + 1));
                             cuts.push((h, x));
+                            if let Some([_, x2]) = two {
+                                at.push(at[at.len() - 1]);
+                                cuts.push((h, x2));
+                            }
                             gone[k] = Some(
                                 [(*va, ma), (*vz, mz)]
                                     .map(|(v, m)| (v, st.rail_param(k, &m.p, m.t, m.t))),
@@ -14518,6 +14602,7 @@ fn trim(
                                 add_edge(&mut nb, c, c0, c1, *va, *vz)
                             }
                         };
+                        at.push(at.last().map_or(0, |a| a + 1));
                         cuts.push((*g, ee));
                         across.push(ee);
                     }
@@ -14525,15 +14610,16 @@ fn trim(
                         .iter()
                         .map(|&(g, ee)| inside_face(b, g, &nb.edges[ee]))
                         .collect();
-                    let last = cuts.len() - 1;
+                    let last = at[cuts.len() - 1];
                     // (A face's cut in pieces where it runs over a rail: one cut.)
                     let mut next = 0;
                     for run in cuts.chunk_by(|x, y| x.0 == y.0) {
-                        let (g, i, iz) = (run[0].0, next, next + run.len() - 1);
-                        next = iz + 1;
+                        let (g, ci) = (run[0].0, next);
+                        next += run.len();
+                        let (i, iz) = (at[ci], at[next - 1]);
                         let before = if i > 0 { ext[i - 1] } else { None };
                         let after = if iz < last { ext[iz] } else { None };
-                        if inside[i] {
+                        if inside[ci] {
                             // Inside its face the cut splits it (the faces meeting at the edges
                             // between them, not past the vertex).
                             let cs = out.cuts.entry(g).or_default();

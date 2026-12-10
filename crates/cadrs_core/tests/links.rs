@@ -1723,3 +1723,61 @@ fn a_point_constrained_to_another_sketchs_point_follows_it() {
     assert_eq!(d.g(s2).broken.len(), 1);
     assert!(d.g(s2).pos(own).distance(now) < 1e-6);
 }
+
+/// A sketch that uses a curve of a sketch a Transform above it moved (#616) has the curve where
+/// the Transform put it: the Ø8 circle at (10, 5), 30 mm along X.
+#[test]
+fn a_used_curve_follows_its_sketch_transformed() {
+    use cadrs_core::transform::TransformFeature;
+    let mut d = Doc::new();
+    let s1 = d.sketch(PlaneRef::Top);
+    d.edit(s1, circle(10.0, 5.0, 4.0));
+    let s2 = d.sketch(PlaneRef::Top);
+    let features = d.features();
+    let ctx = cadrs_core::links::LinkContext {
+        curves: None,
+        solids: vec![],
+        features: &features[..1],
+    };
+    let c = d.g(s1).curves.keys().next().unwrap();
+    let link = Link::SketchCurve {
+        feature: s1.0,
+        curve: c,
+    };
+    let item = (ctx.shape(link, &PlaneRef::Top.frame()).unwrap(), link);
+    d.edit(s2, SketchOp::Use { items: vec![item] });
+    let center = |d: &Doc| {
+        let g = d.g(s2);
+        let CurveKind::Circle { center, .. } = g.curves.values().next().unwrap().kind else {
+            panic!("not a circle");
+        };
+        g.points[center].pos
+    };
+    assert!(center(&d).distance(Vec2::new(10.0, 5.0)) < 1e-9);
+    let mut x = TransformFeature::translate_xyz(Vec::new(), [30.0, 0.0, 0.0]);
+    x.sketches = vec![s1];
+    let t = FeatureId::new();
+    d.h.execute(
+        &mut d.d,
+        &cadrs_core::commands::AddFeature {
+            element: d.el,
+            feature: t,
+            base_name: "Transform".into(),
+            kind: cadrs_core::FeatureKind::Transform(x),
+        },
+    )
+    .unwrap();
+    // Below the sketch that uses it: nothing moves for that sketch.
+    assert!(center(&d).distance(Vec2::new(10.0, 5.0)) < 1e-9);
+    d.h.execute(
+        &mut d.d,
+        &cadrs_core::commands::MoveFeature {
+            element: d.el,
+            feature: t,
+            to: 1,
+            label: "Move".into(),
+        },
+    )
+    .unwrap();
+    assert!(center(&d).distance(Vec2::new(40.0, 5.0)) < 1e-9);
+}

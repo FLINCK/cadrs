@@ -123,7 +123,7 @@ fn dist_to_polyline(p: Vec2, pts: &[Vec2]) -> f32 {
 }
 
 /// The parts and features the edited sketch may use: those before it, with the sketches the
-/// Derived features before it brought in (issue #598).
+/// Derived features before it brought in (issue #598) and moved sketches where they went.
 fn before<'a>(
     features: &'a [Feature],
     sketch: FeatureId,
@@ -156,10 +156,30 @@ fn before<'a>(
         })
         .map(|p| (p.feature, &*p.solid))
         .collect();
-    let earlier = if derived.is_empty() {
+    // A sketch the Transforms before it moved (#616) is where the rebuild put it; one a
+    // Transform after it moves too is left as drawn until the edit is applied.
+    let moves = |s: FeatureId| {
+        move |f: &Feature| {
+            matches!(&f.kind, cadrs_core::FeatureKind::Transform(x)
+                if !x.copies() && x.sketches.contains(&s))
+        }
+    };
+    let moved = |f: &Feature| {
+        (earlier.iter().any(moves(f.id)) && !features[i..].iter().any(moves(f.id)))
+            .then(|| cache.derived_sketches.iter().find(|d| d.id == f.id))
+            .flatten()
+    };
+    let earlier = if derived.is_empty() && !earlier.iter().any(|f| moved(f).is_some()) {
         std::borrow::Cow::Borrowed(earlier)
     } else {
-        std::borrow::Cow::Owned(earlier.iter().chain(derived).cloned().collect())
+        std::borrow::Cow::Owned(
+            earlier
+                .iter()
+                .map(|f| moved(f).unwrap_or(f))
+                .chain(derived)
+                .cloned()
+                .collect(),
+        )
     };
     (earlier, solids)
 }

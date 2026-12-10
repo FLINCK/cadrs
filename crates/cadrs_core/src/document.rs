@@ -902,8 +902,6 @@ impl Feature {
             FeatureKind::SheetMetalTool(x) => x.sketch_ids(),
             // P3I.6: a flat pattern extrude's sketches.
             FeatureKind::FlatExtrude(x) => x.sketch_ids(),
-            // A moved sketch shows where it went, not where it was drawn (#616).
-            FeatureKind::Transform(x) if !x.copies() => x.sketches.clone(),
             _ => Vec::new(),
         }
     }
@@ -1585,13 +1583,49 @@ impl RegionRef {
     /// extrude selected, not on the region's place in the extrude's list, so adding, removing
     /// or reordering other regions leaves it alone.
     pub fn key(&self) -> u64 {
+        Self::key_of(self.sketch, &self.curves)
+    }
+
+    fn key_of(sketch: FeatureId, curves: &[CurveId]) -> u64 {
         use slotmap::Key;
-        let mut bytes = self.sketch.0.as_bytes().to_vec();
-        for c in &self.curves {
+        let mut bytes = sketch.0.as_bytes().to_vec();
+        for c in curves {
             bytes.extend_from_slice(&c.data().as_ffi().to_le_bytes());
         }
         cadrs_kernel::naming::stable_hash(&bytes)
     }
+
+    /// The keys ([`Self::key`]) the region would have with one boundary curve fewer, or with
+    /// one more of the sketch's curves (`sketch_curves`): what it was called before a curve
+    /// was drawn across its boundary or taken off it and the region picked again (issue #618).
+    /// None for a region and sketch of more curves than [`Self::OTHER_KEYS`] allows.
+    pub fn other_keys(&self, sketch_curves: impl Iterator<Item = CurveId>) -> Vec<u64> {
+        let more: Vec<CurveId> = sketch_curves
+            .filter(|c| self.curves.binary_search(c).is_err())
+            .collect();
+        let n = self.curves.len();
+        if n * (n + more.len()) > Self::OTHER_KEYS {
+            return Vec::new();
+        }
+        let mut out = Vec::with_capacity(n + more.len());
+        if n > 1 {
+            for i in 0..n {
+                let mut fewer = self.curves.clone();
+                fewer.remove(i);
+                out.push(Self::key_of(self.sketch, &fewer));
+            }
+        }
+        for c in more {
+            let mut with = self.curves.clone();
+            with.push(c);
+            with.sort();
+            out.push(Self::key_of(self.sketch, &with));
+        }
+        out
+    }
+
+    /// The most curve ids [`Self::other_keys`] hashes for one region.
+    const OTHER_KEYS: usize = 1024;
 
     /// The region of `geometry` this refers to: the one with the same boundary curves (the one
     /// around the seed point if several share them, like the two halves of a circle a line
@@ -1939,6 +1973,10 @@ pub struct ExtrudeFeature {
     /// (an Add then makes a new part), and no longer the parts found by themselves.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub merge_scope_set: bool,
+    /// Parts an Add that finds its parts by itself leaves alone: the ones hidden when its
+    /// dialog found the new body touching them (#662).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub merge_skip: Vec<PartId>,
     /// Faces of the result that lie on one surface across an edge are one face, as Fusion 360
     /// makes them: two lines drawn end to end along one line sweep one wall, and arcs of one
     /// circle one cylinder. Off (Onshape's way), each sketch curve keeps its own face. Set by
@@ -2032,6 +2070,7 @@ impl Default for ExtrudeFeature {
             merge_all: false,
             merge_scope: Vec::new(),
             merge_scope_set: false,
+            merge_skip: Vec::new(),
             merge_faces: false,
             end: EndType::Blind,
             depth: DEFAULT_DEPTH,
@@ -2278,6 +2317,9 @@ pub struct RevolveFeature {
     /// As [`ExtrudeFeature::merge_scope_set`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub merge_scope_set: bool,
+    /// As [`ExtrudeFeature::merge_skip`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub merge_skip: Vec<PartId>,
     /// The "Revolve axis" field.
     #[serde(default)]
     pub axis: Option<AxisRef>,
@@ -2317,6 +2359,7 @@ impl Default for RevolveFeature {
             merge_all: false,
             merge_scope: Vec::new(),
             merge_scope_set: false,
+            merge_skip: Vec::new(),
             axis: None,
             kind: RevolveType::Full,
             angle: DEFAULT_REVOLVE_ANGLE,

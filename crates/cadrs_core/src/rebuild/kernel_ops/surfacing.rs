@@ -137,6 +137,7 @@ impl Rebuilder {
             merge_all: x.merge_all,
             scope: &x.merge_scope,
             scope_set: false,
+            skip: &[],
             surface: false,
         };
         let geoms = state.geoms.clone();
@@ -198,6 +199,7 @@ impl Rebuilder {
             merge_all: x.merge_all,
             scope: &x.merge_scope,
             scope_set: false,
+            skip: &[],
             surface: false,
         };
         let geoms = state.geoms.clone();
@@ -464,6 +466,7 @@ impl Rebuilder {
             merge_all: false,
             scope: &[],
             scope_set: false,
+            skip: &[],
             surface: true,
         };
         let geoms = state.geoms.clone();
@@ -712,6 +715,7 @@ impl Rebuilder {
                         merge_all: false,
                         scope: &[],
                         scope_set: false,
+                        skip: &[],
                         surface: false,
                     };
                     let geoms = state.geoms.clone();
@@ -728,6 +732,7 @@ impl Rebuilder {
                     merge_all: false,
                     scope: &scope,
                     scope_set: true,
+                    skip: &[],
                     surface: true,
                 };
                 if let Ok(o) = self.combine(id, &merge, tool.clone(), state, state.geoms.clone())
@@ -742,6 +747,7 @@ impl Rebuilder {
             merge_all: false,
             scope: &[],
             scope_set: false,
+            skip: &[],
             surface: true,
         };
         let geoms = state.geoms.clone();

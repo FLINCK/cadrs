@@ -1,0 +1,42 @@
+// #662: a new extrude's automatic Add leaves a hidden part alone. Part 1 = (0..40) × (0..40),
+// hidden; a second square beside it, (40..80) × (0..40), shares its wall at x = 40. Its extrude
+// stays New (no shown part to join), so it is Part 2 and in the view, not merged into the hidden
+// Part 1. Part 1 shown again and a third square on Part 2's far wall: that one is added to
+// Part 2, the only part it touches.
+Scenario(
+    start: Some("document"),
+    steps: [
+        WaitFor("document-shell"),
+        Custom("sketch top rect 0 0 40 40"),
+        Key("Numpad0"),
+        Key("Shift+E"),
+        WaitFor("extrude-dialog"),
+        Click(xyz(20, 20, 0)),
+        Key("Enter"),
+        ExpectValue("parts", 1),
+        RightClick(ui("part-row-part-1")),
+        WaitFor("part-hide"),
+        Click(ui("part-hide")),
+        Custom("sketch top rect 40 0 80 40"),
+        Key("Shift+E"),
+        WaitFor("extrude-dialog"),
+        Click(xyz(60, 20, 0)),
+        Wait(30),
+        Key("Enter"),
+        ExpectValue("parts", 2),
+        ExpectValue("volume Part 1", 40000),
+        ExpectValue("volume Part 2", 40000),
+        RightClick(ui("part-row-part-1")),
+        WaitFor("part-show"),
+        Click(ui("part-show")),
+        Custom("sketch top rect 80 0 120 40"),
+        Key("Shift+E"),
+        WaitFor("extrude-dialog"),
+        Click(xyz(100, 20, 0)),
+        Wait(30),
+        Key("Enter"),
+        ExpectValue("parts", 2),
+        ExpectValue("volume Part 1", 40000),
+        ExpectValue("volume Part 2", 80000),
+    ],
+)

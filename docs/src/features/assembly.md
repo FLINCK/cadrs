@@ -59,6 +59,19 @@ tab bar's **+** menu makes one with **Create CAD Studio**.
   choose the configuration an instance shows (see [Node view](../concepts/window.md#node-view)).
   Right-click an instance or a constraint and pick **Configure ▸** to add its column to the studio's
   Configuration panel, or wire it in the node view.
+- A studio that places instances has properties of its own, as an assembly: its row in the bill of
+  materials of a studio that uses it. The Configuration panel's **Properties** button gives one of
+  them (Part number, Description, Revision, Vendor, Category, a custom property) a row of the
+  table, with a value for each configuration, so a kit sold in three sizes has three part numbers.
+  A studio that places two configurations of it lists them as two rows, each with its own.
+  Editing such a property in that bill of materials or in the Properties dialog changes the
+  configuration that row shows; a property without a row in the table is the same in every
+  configuration.
+- An input of an instance's studio can also read the assembly's own variable in place of a
+  value (a column's or a Value input's `#name`, as `#Table_Y + 120 mm`), so a rail is as long
+  as the table in every configuration. `fixtures/cnc_router.cadrs` is a worked example: one
+  assembly whose configuration picks the table size, the spindle, a 4th or 5th axis and a tool
+  changer, with a part number and a bill of materials for each.
 - A drawing, a bill of materials, an export and an instance of the studio elsewhere all take the
   parts it builds together with the instances it places.
 - **Insert** lists every other studio. One with a configuration shows its inputs in the dialog,
@@ -370,7 +383,8 @@ A text property can **combine** other values: write another property's name or a
 input's name in braces. A Description of `M{Size}x{Length}-A4` reads `M8x40-A4` for the part
 configured as size 8, length 40, and each configuration of the part reads its own, in the BOM,
 the drawing's BOM table and the title block alike, so a configured fastener needs no per
-configuration column. `{Part number} {Material}` names properties (any case), by their English
+configuration column. An assembly's properties read its own configuration inputs the same way.
+`{Part number} {Material}` names properties (any case), by their English
 names whatever language cadrs is in, so a value reads the same for everyone. A name that is
 neither stays as typed, a checked Checkbox reads as its name (unchecked, nothing), a Value input
 as its number in mm, `{{` and `}}` write braces, and the Properties dialog shows the value as

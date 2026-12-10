@@ -120,6 +120,8 @@ pub enum Call {
     SetConfiguration(SetConfiguration),
     SetActiveConfiguration(SetActiveConfiguration),
     SetInstanceConfiguration(SetInstanceConfiguration),
+    GetBom(GetBom),
+    SetProperties(SetProperties),
 }
 
 /// What the app answers.
@@ -1053,6 +1055,32 @@ impl Cadrs {
         Parameters(p): Parameters<SetInstanceConfiguration>,
     ) -> Result<CallToolResult, ErrorData> {
         self.call(Call::SetInstanceConfiguration(p)).await
+    }
+
+    #[tool(
+        description = "A studio's bill of materials in the configuration it shows: the studio's own properties as an \
+        assembly (its part number, description, configuration), then a row per item with its item number, depth, \
+        quantity and a cell per column. An instance in another configuration of the same studio is a row of its own. \
+        Suppressed instances are left out."
+    )]
+    async fn get_bom(
+        &self,
+        Parameters(p): Parameters<GetBom>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.call(Call::GetBom(p)).await
+    }
+
+    #[tool(
+        description = "Set properties (Part number, Description, Vendor, a custom property…) of a tab as an assembly, \
+        of a part, or of what an instance places (one undo step). A property the configuration table has a column for \
+        is set for the configuration shown (an instance's: the configuration that instance shows); a text may name \
+        other properties and configuration inputs in braces (\"Router {Table}\"). Returns the owner's properties."
+    )]
+    async fn set_properties(
+        &self,
+        Parameters(p): Parameters<SetProperties>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.call(Call::SetProperties(p)).await
     }
 
     #[tool(
