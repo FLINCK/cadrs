@@ -3583,6 +3583,30 @@ fn sweep_solid_at(k: &mut NativeKernel, body: BodyId, motion: &SolidMotion) -> R
     // One slide, turn or screw of any solid: exactly, from its leading faces' sweeps (split
     // where its faces meet the motion); else meshed.
     if let SolidMotion::Rigid { steps } = motion {
+        // (`CADRS_SWEEP_ENVELOPE=first`: the contact set's route before any other, to try it
+        // on sweeps the others solve.)
+        if std::env::var("CADRS_SWEEP_ENVELOPE").as_deref() == Ok("first") {
+            let solid = super::sweep_envelope::swept_body(&b, steps, 0.25)
+                .map_err(|e| KernelError::EmptyResult(format!("sweep by makers: {e}")))?;
+            eprintln!(
+                "sweep by makers: {} faces, problems {:?}",
+                solid.faces.len(),
+                solid.check().iter().take(8).collect::<Vec<_>>()
+            );
+            eprintln!(
+                "sweep by makers: faces' volume terms {:.3?}; loops' coedges {:?}",
+                super::mass::faces_volume_terms(&solid, &V3::zeros()),
+                solid
+                    .faces
+                    .iter()
+                    .map(|f| f.loops.iter().map(|l| l.len()).collect::<Vec<_>>())
+                    .collect::<Vec<_>>()
+            );
+            return Ok(OpResult {
+                bodies: vec![k.insert(solid)],
+                history: History::default(),
+            });
+        }
         if let Some(r) = whole_turn_of_round(k, &b, steps) {
             return r;
         }

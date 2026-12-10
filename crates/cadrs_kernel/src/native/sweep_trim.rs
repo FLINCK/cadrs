@@ -138,20 +138,23 @@ impl Env<'_> {
                 return self.buried(&p);
             };
             let t = t.clamp(0.0, 1.0);
-            // A face's own surface passes over its point of contact just before and after
-            // where the contact folds: its depth there, on the surface itself.
+            // The paper's theta (arXiv 1305.7351, Theorem 39), as a second difference: the
+            // depth of the point under its own face just before and after its contact, less
+            // the depth at it, is negative where the contact has folded into the sweep.
             if let Some(face) = face {
                 let surf = &self.b.faces[face].surf;
-                let depth: f64 = [t - 0.002, t + 0.002]
+                let depth = |t: f64| {
+                    let x = Self::seat(&self.motion.place(t), &p);
+                    let (u, v) = surf.project(&x, None);
+                    (x - surf.eval(u, v)).dot(&self.out(face, P2::new(u, v)))
+                };
+                let at = depth(t);
+                let fold: f64 = [t - 0.002, t + 0.002]
                     .into_iter()
                     .filter(|t| (0.0..=1.0).contains(t))
-                    .map(|t| {
-                        let x = Self::seat(&self.motion.place(t), &p);
-                        let (u, v) = surf.project(&x, None);
-                        (x - surf.eval(u, v)).dot(&self.out(face, P2::new(u, v)))
-                    })
+                    .map(|t| depth(t) - at)
                     .sum();
-                if depth < -fit {
+                if fold < -0.02 * fit {
                     return true;
                 }
             }
@@ -1262,6 +1265,15 @@ impl Env<'_> {
             if cuts.is_empty() {
                 whole += 1;
                 let flags = cover[fi].0.iter().flatten();
+                if debug {
+                    let (c, n) = (flags.clone().filter(|&&u| u).count(), flags.clone().count());
+                    if 10 * c > n && 10 * c < 9 * n {
+                        eprintln!(
+                            "    cell {fi}: uncut with {c} of {n} nodes covered, {} cuts pruned",
+                            cuts_on[fi].len()
+                        );
+                    }
+                }
                 if 2 * flags.clone().filter(|&&u| u).count() < flags.count().max(1) {
                     out.faces.push(as_face(&boundary));
                     made_from.push(fi);

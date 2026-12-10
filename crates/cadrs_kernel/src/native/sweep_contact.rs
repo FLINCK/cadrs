@@ -644,10 +644,55 @@ pub(crate) struct TimeLink {
 impl Env<'_> {
     /// The edge's point of parameter s in the face's (u, v).
     fn uv_on(&self, face: usize, edge: usize, s: f64) -> P2 {
+        // (By the face's own curve along the edge: a projection has no u at a pole.)
+        if let Some(c) = self.b.faces[face]
+            .loops
+            .iter()
+            .flatten()
+            .find(|c| c.edge == edge)
+        {
+            let q = c.pc.point(s);
+            return P2::new(q.x, q.y);
+        }
         let (u, v) = self.b.faces[face]
             .surf
             .project(&self.b.edges[edge].curve.point(s), None);
-        P2::new(u, v)
+        self.in_face(face, P2::new(u, v))
+    }
+
+    /// A point of a face's surface in the turn of its closed parameters that the face lies in.
+    fn in_face(&self, face: usize, q: P2) -> P2 {
+        use std::f64::consts::TAU;
+        let s = &self.b.faces[face].surf;
+        let polys = &self.polys[face];
+        let Some(first) = polys.iter().flatten().next() else {
+            return q;
+        };
+        let (lo, hi) = polys
+            .iter()
+            .flatten()
+            .fold((*first, *first), |(lo, hi), p| (lo.inf(p), hi.sup(p)));
+        let near = |x: f64, lo: f64, hi: f64| {
+            [x - TAU, x, x + TAU]
+                .into_iter()
+                .min_by(|a, z| {
+                    let off = |x: f64| (lo - x).max(x - hi).max(0.0);
+                    off(*a).total_cmp(&off(*z))
+                })
+                .unwrap_or(x)
+        };
+        P2::new(
+            if s.u_periodic() {
+                near(q.x, lo.x, hi.x)
+            } else {
+                q.x
+            },
+            if s.v_periodic() {
+                near(q.y, lo.y, hi.y)
+            } else {
+                q.y
+            },
+        )
     }
 
     /// The face's contact at t followed from a point of the face's boundary over the face
@@ -921,14 +966,41 @@ enum Shared {
     Rim(usize, bool, usize),
     /// A face's contact at the motion's start or end: one of [`Env::time_links`].
     Link(usize),
+    /// A pole of a face at the motion's start or end (true), in a ring of it, after a use.
+    Pole(usize, bool, usize, usize),
 }
 
 /// A cell to fit a sheet to: an edge's loop with its boundary, or a face's contact with its
-/// curves (each: the shared curve, the way round, its points in the face's (u, v) and t).
+/// curves (each: the shared curve, the way round, its points in the face's (u, v) and t, and
+/// for a curve on an edge that edge with the points' (s, t)).
 enum Plan {
     Edge(usize, Vec<Use>),
-    Face(usize, Vec<(usize, bool, Vec<(P2, f64)>)>),
+    Face(usize, Vec<FaceRun>),
 }
+
+type FaceRun = (usize, bool, Vec<(P2, f64)>, Option<(usize, Vec<P2>)>);
+
+/// What a face's contact is fitted over: the face's u (true) or v with t, the face's own
+/// (u, v), or the place along the chord between the contact's ends with t.
+#[derive(Clone, Copy, Debug)]
+enum Over {
+    U(bool),
+    Face,
+    Chord,
+}
+
+/// A face's contact between two runs of its boundary's contact curves ([`Env::chord_of`]):
+/// the instants it spans, a spline through points of it in the body's own place (at instants
+/// across the span, each instant's in equal lengths along the contact), and each of the cell's
+/// curves in the sheet's (how far along, t).
+struct Chord {
+    span: [f64; 2],
+    seed: super::super::nurbs::NurbsSurface,
+    uvs: Vec<Vec<P2>>,
+}
+
+/// How many stretches along the contact and in t [`Chord`]'s grid has.
+const CHORD_GRID: (usize, usize) = (16, 16);
 
 /// A cell's use of a shared curve: which, the way round, and the curve's points in the cell's
 /// own parameters, in the curve's order.
@@ -1003,6 +1075,275 @@ impl Env<'_> {
                 P3::origin()
             }
         };
+        let sheet =
+            super::super::sweep_pipe::fit_patch(&point, ((lo.x, hi.x), (lo.y, hi.y)), (8, 8), fit);
+        if failed.load(std::sync::atomic::Ordering::Relaxed) {
+            return None;
+        }
+        sheet
+    }
+
+    /// A face's contact between two runs of its boundary's contact curves, for a sheet over
+    /// (how far along the contact at t, t): `None` unless the cell's boundary is two such
+    /// runs, each going on in t, joined at their ends.
+    fn chord_of(&self, face: usize, run: &[FaceRun]) -> Option<Chord> {
+        let surf = &self.b.faces[face].surf;
+        // The boundary's points on edges, the way round: (run, (u, v), t).
+        let mut ring: Vec<(usize, P2, f64)> = Vec::new();
+        for (ri, r) in run.iter().enumerate() {
+            if r.3.is_none() {
+                continue;
+            }
+            let mut pts: Vec<(usize, P2, f64)> = r.2.iter().map(|q| (ri, q.0, q.1)).collect();
+            if !r.1 {
+                pts.reverse();
+            }
+            ring.extend(pts);
+        }
+        if ring.len() < 4 {
+            return None;
+        }
+        let low = (0..ring.len()).min_by(|&a, &z| ring[a].2.total_cmp(&ring[z].2))?;
+        ring.rotate_left(low);
+        let high = (0..ring.len())
+            .rev()
+            .max_by(|&a, &z| ring[a].2.total_cmp(&ring[z].2))?;
+        // (The first side runs on from the lowest instant to the highest, the second back.)
+        let mut sides = [ring[..=high].to_vec(), ring[high..].to_vec()];
+        sides[1].reverse();
+        // (Each side keeps to its own runs: the joint's point is the other's.)
+        for k in 0..2 {
+            let other: std::collections::HashSet<usize> =
+                sides[1 - k].iter().skip(1).map(|p| p.0).collect();
+            let side = &mut sides[k];
+            while side.len() > 2 && other.contains(&side[0].0) && side[1].0 != side[0].0 {
+                side.remove(0);
+            }
+            while side.len() > 2
+                && other.contains(&side[side.len() - 1].0)
+                && side[side.len() - 2].0 != side[side.len() - 1].0
+            {
+                side.pop();
+            }
+        }
+        let slack = tol::DIFF_STEP;
+        let rising = |side: &[(usize, P2, f64)]| side.windows(2).all(|w| w[1].2 >= w[0].2 - slack);
+        if sides.iter().any(|s| s.len() < 2 || !rising(s)) {
+            return None;
+        }
+        let span = [
+            sides[0][0].2.max(sides[1][0].2),
+            sides[0][sides[0].len() - 1]
+                .2
+                .min(sides[1][sides[1].len() - 1].2),
+        ];
+        if span[1] - span[0] <= slack {
+            return None;
+        }
+        // A side's point at t, on the contact.
+        let at = |side: &[(usize, P2, f64)], t: f64| {
+            let i = side.partition_point(|p| p.2 < t).clamp(1, side.len() - 1);
+            let (a, z) = (side[i - 1], side[i]);
+            let w = if z.2 > a.2 {
+                ((t - a.2) / (z.2 - a.2)).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            self.onto_contact(face, t, a.1 + (z.1 - a.1) * w)
+        };
+        // The contact at instants across the span, each cut in equal lengths: a seed.
+        let (n, m) = CHORD_GRID;
+        let mut grid: Vec<P3> = Vec::with_capacity((n + 3) * (m + 3));
+        for j in 0..=m {
+            let t = span[0] + (span[1] - span[0]) * j as f64 / m as f64;
+            let (from, to) = (at(&sides[0], t), at(&sides[1], t));
+            let end = surf.eval(to.x, to.y);
+            let mut line: Vec<P3> = self
+                .contact_across(face, t, from)
+                .iter()
+                .map(|q| surf.eval(q.x, q.y))
+                .collect();
+            // (To its end on the other side: where it comes nearest, then that end.)
+            let nearest = (0..line.len())
+                .min_by(|&a, &z| (line[a] - end).norm().total_cmp(&(line[z] - end).norm()))?;
+            line.truncate(nearest + 1);
+            if line.len() > 1
+                && (line[line.len() - 2] - end).dot(&(line[line.len() - 1] - end)) < 0.0
+            {
+                line.pop();
+            }
+            line.push(end);
+            let mut len = vec![0.0];
+            for w in line.windows(2) {
+                len.push(len[len.len() - 1] + (w[1] - w[0]).norm());
+            }
+            let whole = len[len.len() - 1];
+            if whole <= tol::TINY {
+                return None;
+            }
+            for i in 0..=n {
+                let want = whole * i as f64 / n as f64;
+                let k = len.partition_point(|l| *l < want).clamp(1, len.len() - 1);
+                let w = (want - len[k - 1]) / (len[k] - len[k - 1]).max(tol::TINY);
+                grid.push(line[k - 1] + (line[k] - line[k - 1]) * w);
+            }
+        }
+        // The spline through them, on a row and a column past the rim (the last two carried
+        // on) for the sheet's margin.
+        let node = |i: isize, j: isize| -> P3 {
+            let pick = |i: isize, j: isize| grid[j as usize * (n + 1) + i as usize];
+            let fold = |k: isize, top: isize| -> (isize, isize, f64) {
+                if k < 0 {
+                    (0, 1, 1.0)
+                } else if k > top {
+                    (top, top - 1, 1.0)
+                } else {
+                    (k, k, 0.0)
+                }
+            };
+            let (i0, i1, wi) = fold(i, n as isize);
+            let (j0, j1, wj) = fold(j, m as isize);
+            let row = |j: isize| pick(i0, j) + (pick(i0, j) - pick(i1, j)) * wi;
+            row(j0) + (row(j0) - row(j1)) * wj
+        };
+        let sites =
+            |n: usize| -> Vec<f64> { (-1..=n as isize + 1).map(|i| i as f64 / n as f64).collect() };
+        let seed = super::super::sweep_tube::tensor(
+            &|x: f64, y: f64| {
+                node(
+                    (x * n as f64).round() as isize,
+                    (y * m as f64).round() as isize,
+                )
+            },
+            &sites(n),
+            &sites(m),
+        );
+        let mut chord = Chord {
+            span,
+            seed,
+            uvs: Vec::new(),
+        };
+        // Each of the cell's curves where the sheet has its points.
+        for r in run {
+            let mut uv = Vec::with_capacity(r.2.len());
+            for &(q, t) in &r.2 {
+                uv.push(self.chord_place(face, &chord, &surf.eval(q.x, q.y), t)?);
+            }
+            chord.uvs.push(uv);
+        }
+        Some(chord)
+    }
+
+    /// The seed's point at (how far along, t): on the spline through the grid's points.
+    fn chord_seed(chord: &Chord, on: f64, t: f64) -> P3 {
+        chord
+            .seed
+            .point(on, (t - chord.span[0]) / (chord.span[1] - chord.span[0]))
+    }
+
+    /// The face's point in contact at t that the seed's point there is brought to: down its
+    /// lead's slope over the face.
+    fn on_chord(&self, face: usize, chord: &Chord, on: f64, t: f64) -> Option<P2> {
+        let surf = &self.b.faces[face].surf;
+        let onto = |p: &P3, hint: Option<(f64, f64)>| {
+            let (u, v) = surf.project(p, hint);
+            self.in_face(face, P2::new(u, v))
+        };
+        let mut q = onto(&Self::chord_seed(chord, on, t), None);
+        let lead = |q: &P2| {
+            let p = surf.eval(q.x, q.y);
+            self.lead(face, *q, t) / self.speed(t, &p).norm().max(tol::TINY)
+        };
+        let h = tol::DIFF_STEP * self.size;
+        for _ in 0..40 {
+            let p = surf.eval(q.x, q.y);
+            let n = self.out(face, q);
+            let (_, su, sv) = surf.d1(q.x, q.y);
+            let x = (su - n * su.dot(&n))
+                .try_normalize(tol::TINY)
+                .or_else(|| (sv - n * sv.dot(&n)).try_normalize(tol::TINY))?;
+            let y = n.cross(&x);
+            let g = lead(&q);
+            let hint = Some((q.x, q.y));
+            let slope = x * ((lead(&onto(&(p + x * h), hint)) - g) / h)
+                + y * ((lead(&onto(&(p + y * h), hint)) - g) / h);
+            let step = slope * (-g / slope.norm_squared());
+            if !step.x.is_finite() {
+                return None;
+            }
+            q = onto(&(p + step), hint);
+            if step.norm() <= tol::REL * self.size {
+                return Some(q);
+            }
+        }
+        None
+    }
+
+    /// Where the sheet over the seed has the contact's point `x` (in the body's own place) at t.
+    fn chord_place(&self, face: usize, chord: &Chord, x: &P3, t: f64) -> Option<P2> {
+        let surf = &self.b.faces[face].surf;
+        let (n, _) = CHORD_GRID;
+        let at = |on: f64| {
+            self.on_chord(face, chord, on, t)
+                .map(|q| surf.eval(q.x, q.y))
+        };
+        let mut on = (0..=n).map(|i| i as f64 / n as f64).min_by(|a, z| {
+            let off = |on: f64| (Self::chord_seed(chord, on, t) - x).norm();
+            off(*a).total_cmp(&off(*z))
+        })?;
+        let h = tol::DIFF_STEP;
+        for _ in 0..40 {
+            let p = at(on)?;
+            let along = (at(on + h)? - p) / h;
+            let step = (x - p).dot(&along) / along.norm_squared();
+            if !step.is_finite() {
+                return None;
+            }
+            on += step;
+            if (along * step).norm() <= tol::REL * self.size {
+                return Some(P2::new(on, t));
+            }
+        }
+        None
+    }
+
+    /// A face's contact over (how far along it, t): [`Env::chord_of`]'s.
+    fn sheet_by_chord(
+        &self,
+        face: usize,
+        chord: &Chord,
+        lo: P2,
+        hi: P2,
+        fit: f64,
+    ) -> Option<super::super::nurbs::NurbsSurface> {
+        if !(lo.x < hi.x && lo.y < hi.y) {
+            return None;
+        }
+        let surf = &self.b.faces[face].surf;
+        let failed = std::sync::atomic::AtomicBool::new(false);
+        let point = |on: f64, t: f64| match self.on_chord(face, chord, on, t) {
+            Some(q) => self.world(&surf.eval(q.x, q.y), t),
+            None => {
+                failed.store(true, std::sync::atomic::Ordering::Relaxed);
+                P3::origin()
+            }
+        };
+        if std::env::var_os("CADRS_SWEEP_CHORD").is_some() {
+            let span = hi - lo;
+            let mut bad = Vec::new();
+            for i in 0..=8 {
+                for j in 0..=8 {
+                    let (on, t) = (
+                        lo.x + span.x * i as f64 / 8.0,
+                        lo.y + span.y * j as f64 / 8.0,
+                    );
+                    if self.on_chord(face, chord, on, t).is_none() {
+                        bad.push((i, j));
+                    }
+                }
+            }
+            eprintln!("    chord of face {face} over {lo:.3?}..{hi:.3?}: no point at {bad:?}");
+        }
         let sheet =
             super::super::sweep_pipe::fit_patch(&point, ((lo.x, hi.x), (lo.y, hi.y)), (8, 8), fit);
         if failed.load(std::sync::atomic::Ordering::Relaxed) {
@@ -1207,7 +1548,7 @@ impl Env<'_> {
             }
             for cycle in cycles {
                 // Its curves with their points in the face's (u, v) and t.
-                let mut run: Vec<(usize, bool, Vec<(P2, f64)>)> = Vec::new();
+                let mut run: Vec<FaceRun> = Vec::new();
                 for &(i, back) in &cycle {
                     let a = &arcs[i];
                     run.push((
@@ -1222,6 +1563,7 @@ impl Env<'_> {
                             .iter()
                             .map(|q| (self.uv_on(face, a.edge, q.x), q.y))
                             .collect(),
+                        Some((a.edge, a.pts.clone())),
                     ));
                     let far = (i, if back { 0 } else { 1 });
                     if let ArcEnd::Time(end, _) = a.ends[far.1]
@@ -1240,6 +1582,7 @@ impl Env<'_> {
                             }),
                             l.from == far,
                             l.uvs.iter().map(|&q| (q, time_of(end))).collect(),
+                            None,
                         ));
                     }
                 }
@@ -1326,20 +1669,47 @@ impl Env<'_> {
                         }
                         // (Over the face's u or v and t, or over the face: whichever the sheet fits.)
                         let first = self.by_u(&makers);
-                        for over in [Some(first), Some(!first), None] {
+                        let chord = self.chord_of(face, &run);
+                        if std::env::var_os("CADRS_SWEEP_CHORD").is_some() {
+                            eprintln!(
+                                "    face {face}: {} runs ({:?}), a chord {}",
+                                run.len(),
+                                run.iter()
+                                    .map(|r| (
+                                        r.3.as_ref().map(|e| e.0),
+                                        r.2[0].1,
+                                        r.2[r.2.len() - 1].1
+                                    ))
+                                    .collect::<Vec<_>>(),
+                                chord.is_some()
+                            );
+                        }
+                        for over in [Over::U(first), Over::U(!first), Over::Face, Over::Chord] {
                             let on = |q: &(P2, f64)| match over {
-                                Some(true) => P2::new(q.0.x, q.1),
-                                Some(false) => P2::new(q.0.y, q.1),
-                                None => q.0,
+                                Over::U(true) => P2::new(q.0.x, q.1),
+                                Over::U(false) => P2::new(q.0.y, q.1),
+                                Over::Face | Over::Chord => q.0,
                             };
-                            let mut uses: Vec<Use> = run
-                                .iter()
-                                .map(|r| Use {
-                                    curve: r.0,
-                                    fwd: r.1,
-                                    uv: r.2.iter().map(on).collect(),
-                                })
-                                .collect();
+                            let mut uses: Vec<Use> = match (over, &chord) {
+                                (Over::Chord, None) => continue,
+                                (Over::Chord, Some(c)) => run
+                                    .iter()
+                                    .zip(&c.uvs)
+                                    .map(|(r, uv)| Use {
+                                        curve: r.0,
+                                        fwd: r.1,
+                                        uv: uv.clone(),
+                                    })
+                                    .collect(),
+                                _ => run
+                                    .iter()
+                                    .map(|r| Use {
+                                        curve: r.0,
+                                        fwd: r.1,
+                                        uv: r.2.iter().map(on).collect(),
+                                    })
+                                    .collect(),
+                            };
                             // (Anticlockwise in the sheet's parameters: the cycle was followed either way.)
                             let ring: Vec<P2> = uses
                                 .iter()
@@ -1369,20 +1739,26 @@ impl Env<'_> {
                             }
                             let pad = (hi - lo) * 0.01;
                             let sheet = match over {
-                                Some(by_u) => {
+                                Over::U(by_u) => {
                                     self.sheet_over(&makers, by_u, lo - pad, hi + pad, fit)
                                 }
-                                None => {
+                                Over::Face => {
                                     let seeds: Vec<(P2, f64)> =
                                         run.iter().flat_map(|r| r.2.iter().copied()).collect();
                                     self.sheet_by_time(face, &seeds, lo - pad, hi + pad, fit)
                                 }
+                                Over::Chord => chord.as_ref().and_then(|c| {
+                                    self.sheet_by_chord(face, c, lo - pad, hi + pad, fit)
+                                }),
                             };
                             let Some(sheet) = sheet else {
                                 continue;
                             };
                             let surf = Surface::Nurbs(Rc::new(sheet));
-                            let at = on(&run[0].2[run[0].2.len() / 2]);
+                            let at = uses
+                                .iter()
+                                .find(|u| u.curve == run[0].0)
+                                .map_or(P2::origin(), |u| u.uv[u.uv.len() / 2]);
                             let (_, su, sv) = surf.d1(at.x, at.y);
                             let m = makers[run[0].2.len() / 2];
                             return Ok((
@@ -1390,8 +1766,8 @@ impl Env<'_> {
                                 su.cross(&sv).dot(&self.normal(&m)) > 0.0,
                                 vec![uses],
                                 match over {
-                                    Some(_) => Own::Face(face),
-                                    None => Own::Solved {
+                                    Over::U(_) | Over::Chord => Own::Face(face),
+                                    Over::Face => Own::Solved {
                                         face,
                                         seeds: run
                                             .iter()
@@ -1523,6 +1899,32 @@ impl Env<'_> {
                         at = if fwd { z } else { a };
                     }
                     rings.push(ring);
+                }
+                // Where a ring passes a pole of the face (one point, its parameters apart): the
+                // pole's edge, so that the ring closes in the parameters too.
+                for (ri, ring) in rings.iter_mut().enumerate() {
+                    let mut k = 0;
+                    while k < ring.len() && !open {
+                        let ends = |u: &Use| {
+                            let (a, z) = (u.uv[0], u.uv[u.uv.len() - 1]);
+                            if u.fwd { (a, z) } else { (z, a) }
+                        };
+                        let (from, to) = (ends(&ring[k]).1, ends(&ring[(k + 1) % ring.len()]).0);
+                        let (pa, pz) = (f.surf.eval(from.x, from.y), f.surf.eval(to.x, to.y));
+                        if (pa - pz).norm() <= near && (from - to).norm() > tol::ANGULAR_POINT {
+                            let p = self.world(&pa, t);
+                            ring.insert(
+                                k + 1,
+                                Use {
+                                    curve: curve(Shared::Pole(face, end, ri, k), &|| vec![p, p]),
+                                    fwd: true,
+                                    uv: vec![from, to],
+                                },
+                            );
+                            k += 1;
+                        }
+                        k += 1;
+                    }
                 }
                 if open {
                     refused.push(format!(
@@ -1688,12 +2090,19 @@ impl Env<'_> {
                 vertex(&mut out, pts[0]),
                 vertex(&mut out, *pts.last().unwrap()),
             ];
+            // (A pole's: one point, its parameter from 0 to 1.)
+            let degenerate = pts.iter().all(|p| (p - pts[0]).norm() <= near);
+            if degenerate {
+                at = (0..pts.len())
+                    .map(|i| i as f64 / (pts.len() - 1) as f64)
+                    .collect();
+            }
             let c = NurbsCurve::interpolate(pts, &at, 3.min(pts.len() - 1), None, None);
             out.edges.push(Edge {
                 curve: Curve::Nurbs(Rc::new(c)),
                 t: [0.0, at[at.len() - 1]],
                 v,
-                degenerate: false,
+                degenerate,
                 tol: fit,
             });
             params.push(at);

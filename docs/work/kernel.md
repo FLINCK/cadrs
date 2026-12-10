@@ -368,7 +368,30 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
        a face crossing itself is not looked for; a face at the motion's start crossed by
        the sweep of one of its own edges (cells 245 and 58) gives crossings that end a
        hair apart on one edge, and `split_face` returns no piece of it. `CADRS_SWEEP_CELL=<n>` draws a
-       face's cover and lists its seeds, `CADRS_SWEEP_NAMES=1` names the cells. Not handled: a seam, a contact closed within a face, a region with a hole.
+       face's cover and lists its seeds, `CADRS_SWEEP_NAMES=1` names the cells. A crossing leaves a narrow face by the edge the
+       other surface meets nearest (it took the nearest edge, one it ran beside), and where
+       its faces touch it is carried on a few steps by the way it came. A face's fold is
+       the papers' θ (1305.7351, Theorem 39) as a second difference of the point's depth
+       under its own face just before and after. Ten of the thread's sheets are covered in
+       part and get no cut, most on faces that nearly slide in themselves (cell 215, face 0
+       at the start: its cover reads in stripes).
+       *The papers' own cases, first* (the person, 2026-12-10; `CADRS_SWEEP_ENVELOPE=first`
+       takes this route before the others, scratch test `ball_sweep`): a ball of four faces
+       (theirs has no seam) slid along an S gives a closed solid of 12 faces, volume
+       1670.690617 for 1670.690951, and swung a quarter turn 1001.361720 for 1001.361732,
+       each in 11 to 13 s. What they needed: a face's parameters taken in the face's own
+       turn of a closed surface and from its own curve along an edge (a projection has no u
+       at a pole); a contact that turns across its face fitted over (how far along the
+       contact, t), a spline through the contact at 17 instants cut in equal lengths with
+       each point brought down the lead's slope onto the contact (`Env::chord_of`, the
+       papers' Appendix E; a chord between the contact's ends has no slope at them when
+       the contact is half a circle); a pole's edge in a face at the motion's start or end.
+       The ball swung about a line through it (it covers its own contact, 195.761126 by the
+       route in use) leaves 15 of 32 edges with one face: the smallest case of the
+       trimming. Next the papers' capsule along a helix (one trim curve) and cone.
+       Not handled: a seam (an edge with one face on both sides is passed over: a ball of
+       one face gives one cell), a pole in contact throughout (a ball's poles square to a
+       flat motion), a contact closed within a face, a region with a hole.
        The regions' curves are first read on a grid of (s, t), 64 by 256, each point then
        put on its curve: a curve between the grid's nodes would be missed.
      `CADRS_SWEEP_NET=<file>` keeps the mesh's net as each round starts and starts from the
