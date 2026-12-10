@@ -639,6 +639,12 @@ fn scenario_preferences_scroll() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_curve_feature_pick() {
+    run_scenario("curve_feature_pick");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_cursors_tooltips() {
     run_scenario_images("cursors_tooltips");
 }
@@ -2067,6 +2073,18 @@ fn scenario_course_asm_bom() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_asm_bom_template() {
     run_scenario("course_asm_bom_template");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_mate_connector_preselect() {
+    run_scenario("mate_connector_preselect");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_mate_connector_preselect_assembly() {
+    run_scenario("mate_connector_preselect_assembly");
 }
 
 #[test]

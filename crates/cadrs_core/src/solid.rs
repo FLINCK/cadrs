@@ -1074,6 +1074,20 @@ impl Solid {
             .map(|(_, p)| p)
     }
 
+    /// The middle of the face's triangle nearest `p`, and its outward normal there.
+    pub fn face_near(&self, face: usize, p: Vec3) -> Option<(Vec3, Vec3)> {
+        let f = self.faces.get(face)?;
+        (f.first_triangle..f.first_triangle + f.triangle_count)
+            .filter_map(|t| {
+                let [a, b, c] = [0, 1, 2].map(|k| self.positions[self.indices[3 * t + k] as usize]);
+                let n = cross(sub(b, a), sub(c, a));
+                let m = scale(add(add(a, b), c), 1.0 / 3.0);
+                (dot(n, n) > 0.0).then(|| (dot(sub(m, p), sub(m, p)), m, normalize(n)))
+            })
+            .min_by(|x, y| x.0.total_cmp(&y.0))
+            .map(|(_, m, n)| (m, n))
+    }
+
     /// The edge a stored name refers to now: by name, else (re-indexed) the one `distance`
     /// finds nearest where the reference was, else one `distance` puts within 1e-6 mm of it.
     /// `distance` returns `None` where it can't tell.
@@ -1274,6 +1288,18 @@ impl Solid {
         dir: Vec3,
         keep: impl Fn(&SolidFace) -> bool,
     ) -> Option<(usize, f64)> {
+        self.pick_where_from(origin, dir, f64::NEG_INFINITY, keep)
+    }
+
+    /// [`Solid::pick_where`] no nearer than `from` along the line (a section view's pick starts
+    /// where the line leaves what was cut away).
+    pub fn pick_where_from(
+        &self,
+        origin: Vec3,
+        dir: Vec3,
+        from: f64,
+        keep: impl Fn(&SolidFace) -> bool,
+    ) -> Option<(usize, f64)> {
         if !self
             .pick_bounds()
             .is_some_and(|b| line_hits_box(origin, dir, &b))
@@ -1294,6 +1320,7 @@ impl Solid {
                 let [a, b, c] =
                     [0, 1, 2].map(|k| self.positions[self.indices[3 * tri + k] as usize]);
                 if let Some(t) = ray_triangle(origin, dir, a, b, c)
+                    && t >= from
                     && best.is_none_or(|(_, bt)| t < bt)
                 {
                     best = Some((fi, t));

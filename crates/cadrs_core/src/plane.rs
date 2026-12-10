@@ -96,6 +96,8 @@ pub enum PlaneEntity {
     SketchCurve { sketch: FeatureId, curve: CurveId },
     /// The origin.
     Origin,
+    /// A curve feature's curve (a Helix, a Projected curve; #634).
+    Curve(FeatureId),
 }
 
 impl PlaneEntity {
@@ -112,6 +114,7 @@ impl PlaneEntity {
             PlaneEntity::SketchPoint { sketch, .. } | PlaneEntity::SketchCurve { sketch, .. } => {
                 Some(*sketch)
             }
+            PlaneEntity::Curve(f) => Some(*f),
         }
     }
 }

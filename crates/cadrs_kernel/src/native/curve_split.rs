@@ -30,6 +30,8 @@ fn invalid(why: &str) -> KernelError {
 
 /// Samples of each curve of a projection.
 const PROJECT_SAMPLES: usize = 160;
+/// How far off a face, by its size, a split curve's point still counts as on it.
+const ON_FACE: f64 = 1e-4;
 /// Samples of a cut along its curve.
 const CUT_SAMPLES: usize = 200;
 
@@ -342,6 +344,23 @@ pub fn split_faces_by_curves(
             }
         }
     }
+    // A closed curve wholly inside a face: its inside is a face of its own.
+    if !cut && let Ok((ordered, true)) = path_segments(k, curves).and_then(chain) {
+        let whole = match &ordered[..] {
+            [s] => Some((s.c.clone(), s.t0, s.t1)),
+            _ => joined(&ordered).map(|(c, total)| (c, 0.0, total)),
+        };
+        for f in faces {
+            let fi = f.0 as usize;
+            if let Some((c, t0, t1)) = &whole
+                && let Some(new) = split_face_ring(&mut b, fi, c, *t0, *t1)
+            {
+                from.push(fi);
+                debug_assert_eq!(new, from.len() - 1);
+                cut = true;
+            }
+        }
+    }
     if !cut {
         return Err(invalid("The split curve doesn't run across the faces"));
     }
@@ -367,6 +386,137 @@ pub fn split_faces_by_curves(
         bodies: vec![id],
         history,
     })
+}
+
+/// The segments as one curve by chord length, and its length; a single segment as it is.
+fn joined(ordered: &[Seg]) -> Option<(Curve, f64)> {
+    const PER: usize = 32;
+    let mut points: Vec<P3> = Vec::new();
+    for s in ordered {
+        for i in 0..=PER {
+            let w = i as f64 / PER as f64;
+            let t = if s.rev {
+                s.t1 + (s.t0 - s.t1) * w
+            } else {
+                s.t0 + (s.t1 - s.t0) * w
+            };
+            let p = s.c.point(t);
+            if points.last().is_none_or(|q| (q - p).norm() > tol::point()) {
+                points.push(p);
+            }
+        }
+    }
+    if points.len() < 4 {
+        return None;
+    }
+    // (A closed chain ends where it starts, exactly.)
+    let n = points.len();
+    points[n - 1] = points[0];
+    let mut ts = vec![0.0];
+    for w in points.windows(2) {
+        ts.push(ts[ts.len() - 1] + (w[1] - w[0]).norm());
+    }
+    let total = ts[ts.len() - 1];
+    let c = Curve::Nurbs(Arc::new(NurbsCurve::interpolate(
+        &points, &ts, 3, None, None,
+    )));
+    Some((c, total))
+}
+
+/// Face `fi` of `b` split along the closed curve `c` (over [`t0`, `t1`]) lying inside it: the
+/// curve becomes a hole of `fi` and the outer loop of a new face, whose index is returned.
+/// `None`, leaving `b` as it was, when the curve leaves the face or touches its boundary.
+fn split_face_ring(b: &mut Body, fi: usize, c: &Curve, t0: f64, t1: f64) -> Option<usize> {
+    let f = b.faces[fi].clone();
+    let surf = f.surf.clone();
+    let polys = face_polygons(b, &f);
+    let size = b.face_bbox(fi).diagonal().max(tol::point());
+    let on = ON_FACE * size;
+    let m = 2 * CUT_SAMPLES;
+    let ts: Vec<f64> = (0..=m)
+        .map(|i| t0 + (t1 - t0) * i as f64 / m as f64)
+        .collect();
+    let mut hint: Option<(f64, f64)> = None;
+    let mut uv: Vec<P3> = Vec::with_capacity(m + 1);
+    let mut feet: Vec<P3> = Vec::with_capacity(m + 1);
+    let mut stray = 0.0f64;
+    for t in &ts {
+        let p = c.point(*t);
+        let (u, v) = surf.project(&p, hint);
+        hint = Some((u, v));
+        let q = surf.eval(u, v);
+        stray = stray.max((q - p).norm());
+        if in_face(&polys, &surf, P2::new(u, v), on) != InFace::Inside {
+            return None;
+        }
+        uv.push(P3::new(u, v, 0.0));
+        feet.push(q);
+    }
+    if stray >= 0.05 * size {
+        return None;
+    }
+    // (A closed curve's p-curve closes: on a surface closed in u or v the ring would wrap it.)
+    if (uv[m] - uv[0]).norm() > tol::ROUNDOFF_FINE * (1.0 + uv[0].coords.norm()) {
+        return None;
+    }
+    uv[m] = uv[0];
+    feet[m] = feet[0];
+    let curve = if stray > on {
+        Curve::Nurbs(Arc::new(NurbsCurve::interpolate(&feet, &ts, 3, None, None)))
+    } else {
+        c.clone()
+    };
+    let pc = Curve::Nurbs(Arc::new(NurbsCurve::interpolate(&uv, &ts, 3, None, None)));
+    let area = |q: &[P3]| -> f64 {
+        q.windows(2)
+            .map(|w| w[0].x * w[1].y - w[1].x * w[0].y)
+            .sum::<f64>()
+    };
+    let outer: f64 = polys.first().map_or(0.0, |poly| {
+        (0..poly.len())
+            .map(|i| {
+                let (a, z) = (poly[i], poly[(i + 1) % poly.len()]);
+                a.x * z.y - z.x * a.y
+            })
+            .sum()
+    });
+    let ring = area(&uv);
+    if outer == 0.0 || ring == 0.0 {
+        return None;
+    }
+    // The new face's loop runs as `fi`'s outer loop does, the hole it leaves the other way.
+    let along = (outer > 0.0) == (ring > 0.0);
+    b.verts.push(super::topo::Vertex {
+        p: curve.point(t0),
+        tol: super::topo::TOL_MIN,
+    });
+    let v = b.verts.len() - 1;
+    b.edges.push(Edge {
+        curve,
+        t: [t0, t1],
+        v: [v, v],
+        degenerate: false,
+        tol: super::topo::TOL_MIN,
+    });
+    let edge = b.edges.len() - 1;
+    let co = |fwd: bool| super::topo::Coedge {
+        edge,
+        fwd,
+        pc: pc.clone(),
+    };
+    b.faces[fi].loops.push(vec![co(!along)]);
+    b.faces.push(super::topo::Face {
+        surf,
+        sense: f.sense,
+        loops: vec![vec![co(along)]],
+    });
+    let new = b.faces.len() - 1;
+    for s in &mut b.shells {
+        if s.faces.contains(&fi) {
+            s.faces.push(new);
+        }
+    }
+    Some(new)
 }
 
 /// Splits face `fi` of `b` along the stretch of curve `c` (over [t0, t1]) that runs across it,
@@ -415,7 +565,7 @@ fn split_in(
     let polys = face_polygons(b, &f);
     let size = b.face_bbox(fi).diagonal().max(tol::point());
     // (A curve fitted to points on the face, as a blend's rail, strays a little between them.)
-    let on = 1e-4 * size;
+    let on = ON_FACE * size;
     let at = |i: usize| t0 + (t1 - t0) * i as f64 / CUT_SAMPLES as f64;
     // A curve drawn near the face (through points picked on it, straight between them): its
     // feet on the surface are the cut.

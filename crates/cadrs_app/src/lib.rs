@@ -465,6 +465,8 @@ pub struct ActiveDocument {
     /// The sketches on parts the last command left, regenerating in the background
     /// ([`Self::settle_regeneration`]).
     regenerating: Vec<Regenerating>,
+    /// Commands wait for the sketches they leave ([`Self::wait_for_regeneration`]).
+    waits: bool,
 }
 
 /// A Part Studio's sketches on parts a command left as they were
@@ -571,6 +573,7 @@ impl ActiveDocument {
             locked_tabs: Vec::new(),
             lock_refused: None,
             regenerating: Vec::new(),
+            waits: false,
         }
     }
 
@@ -691,7 +694,17 @@ impl ActiveDocument {
         }
         // A quick regeneration (sketches on faces near the end of a list built already) goes
         // in at once, as if the command had waited for it.
-        self.settle_within(std::time::Duration::from_millis(4));
+        self.settle_within(if self.waits {
+            std::time::Duration::MAX
+        } else {
+            std::time::Duration::from_millis(4)
+        });
+    }
+
+    /// Whether commands wait for the sketches on parts they leave, however long their
+    /// regeneration takes: for a caller that reads the document right after (an MCP client).
+    pub fn wait_for_regeneration(&mut self, on: bool) {
+        self.waits = on;
     }
 
     /// Whether `element`'s sketches are regenerating in the background ([`Regenerating`]): its

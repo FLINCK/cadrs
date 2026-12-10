@@ -6059,6 +6059,10 @@ fn on_feature_context_menu(
         .as_ref()
         .and_then(|d| d.active_element()?.feature(row.0))
         .is_some_and(|f| matches!(f.kind, cadrs_core::FeatureKind::Form(_)));
+    let is_curve = doc
+        .as_ref()
+        .and_then(|d| d.active_element()?.feature(row.0))
+        .is_some_and(|f| crate::plane_display::is_curve(&f.kind));
     let appearance = match kind {
         Some((true, _)) => Some(
             MenuItem::new(
@@ -6093,7 +6097,7 @@ fn on_feature_context_menu(
             .is_some_and(|i| el.rollback_index() == i + 1)
     });
     let in_dialog = session.is_some() || extrude.is_some();
-    let shown = if is_plane {
+    let shown = if is_plane || is_curve {
         el.is_some_and(|el| el.sketch_visibility(row.0) != Some(false))
     } else {
         !cache.hidden_sketches.contains(&row.0)
@@ -6268,7 +6272,7 @@ fn on_feature_context_menu(
             tr("shell-doc-add-to-folder"),
         ))
         .separator();
-    if is_sketch || is_plane || is_form {
+    if is_sketch || is_plane || is_form || is_curve {
         menu = menu.item(if shown {
             MenuItem::new("feature-hide", tr("common-hide")).icon("hidden")
         } else {

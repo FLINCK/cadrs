@@ -2812,11 +2812,17 @@ fn flatten_ref(pc: &Curve, t0: f64, t1: f64, scale: (f64, f64), flat: f64, tol: 
 /// The most places in bins the crossing search gives its segments (32 MB of indices).
 const BINNED_MOST: usize = 1 << 22;
 
+/// The most crossings the search meets before it stops: a corrupt file's loops (an edge's range
+/// winding its p-curve round a circle 10¹⁸⁷ times, a million chords) cross at nearly every pair
+/// of segments, which took minutes and then all the memory.
+const CROSSINGS_MOST: usize = 1 << 16;
+
 /// The pairs of loops (a loop with itself for a self-crossing) whose polylines cross properly
 /// by more than their tolerance, each pair once with a point near the crossing. Neighbouring
 /// segments of a loop are never compared. Segments are binned in a grid of about √n × √n cells
 /// over their box, and only segments sharing a cell are compared (a dense p-curve's segments
-/// would make a sweep along one axis quadratic).
+/// would make a sweep along one axis quadratic). Past [`CROSSINGS_MOST`] crossings it stops,
+/// and answers for the pairs of loops met by then.
 fn loop_crossings(rings: &[Ring]) -> Vec<(usize, usize, P2)> {
     struct Seg {
         a: P2,
@@ -2921,7 +2927,7 @@ fn loop_crossings(rings: &[Ring]) -> Vec<(usize, usize, P2)> {
         }
     };
     let mut order: Vec<usize> = Vec::new();
-    for (bi, bin) in bins.enumerate() {
+    'bins: for (bi, bin) in bins.enumerate() {
         // (A bin's segments are in index order: of a pair, the later one is the larger index.)
         let finite = bin
             .iter()
@@ -2932,6 +2938,9 @@ fn loop_crossings(rings: &[Ring]) -> Vec<(usize, usize, P2)> {
                     if !(segs[k].hi.x < segs[j].lo.x || segs[j].hi.x < segs[k].lo.x) {
                         test(bi, j, k, &mut met);
                     }
+                }
+                if met.len() >= CROSSINGS_MOST {
+                    break 'bins;
                 }
             }
             continue;
@@ -2945,6 +2954,9 @@ fn loop_crossings(rings: &[Ring]) -> Vec<(usize, usize, P2)> {
                     break;
                 }
                 test(bi, x.max(y), x.min(y), &mut met);
+            }
+            if met.len() >= CROSSINGS_MOST {
+                break 'bins;
             }
         }
     }

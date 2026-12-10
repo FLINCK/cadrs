@@ -3289,6 +3289,11 @@ fn concave_fillet_across_a_bowls_wall_ends_on_its_spheres() {
 /// tube's, both concave, meet at the vertex where the valley between tube and drum reaches the
 /// plate, and the tube's foot ends 1.9 mm from the plate's side. The body and the two feet.
 fn boss_on_plate_by_a_drum(k: &mut NativeKernel) -> (BodyId, EdgeId, EdgeId) {
+    boss_on_plate_by_a_drum_seamed(k, 0.0)
+}
+
+/// [`boss_on_plate_by_a_drum`] with the tube turned by `turn` about its axis: its seam elsewhere.
+fn boss_on_plate_by_a_drum_seamed(k: &mut NativeKernel, turn: f64) -> (BodyId, EdgeId, EdgeId) {
     use nalgebra::{Point3, Unit, Vector3};
     let mut add = |p: Primitive| k.primitive(&p).unwrap().bodies[0];
     let block = |min: [f64; 3], max: [f64; 3]| Primitive::Box {
@@ -3303,12 +3308,22 @@ fn boss_on_plate_by_a_drum(k: &mut NativeKernel) -> (BodyId, EdgeId, EdgeId) {
         height: 45.0,
     });
     let axis = Unit::new_normalize(Vector3::new(0.4226, 0.8619, 0.2801));
+    let base = Point3::new(9.591, 9.476, 10.096) - 30.0 * axis.into_inner();
     let tube = add(Primitive::Cylinder {
-        base: Point3::new(9.591, 9.476, 10.096) - 30.0 * axis.into_inner(),
+        base,
         axis,
         radius: 10.5,
         height: 70.0,
     });
+    let tube = if turn == 0.0 {
+        tube
+    } else {
+        let about = nalgebra::Translation3::from(base.coords)
+            * nalgebra::UnitQuaternion::from_axis_angle(&axis, turn)
+            * nalgebra::Translation3::from(-base.coords);
+        k.transform(tube, &about).unwrap().bodies[0]
+    };
+    let mut add = |p: Primitive| k.primitive(&p).unwrap().bodies[0];
     let back = add(block([-60.0, -60.0, -60.0], [0.0, 80.0, 60.0]));
     let below = add(block([-60.0, -60.0, -60.0], [80.0, 0.0, 60.0]));
     let all = k
@@ -3397,6 +3412,46 @@ fn a_fillet_that_runs_off_the_plate_s_side_is_cut_by_the_wall() {
         assert_eq!(result.faces.len(), faces + strips, "r {r}");
         let gain = k.mass_properties(out).unwrap().volume - v0;
         assert!((9.5 * r * r..13.0 * r * r).contains(&gain), "r {r}: {gain}");
+    }
+}
+
+/// [`boss_on_plate_by_a_drum`]'s rounds with the tube's seam a quarter turn at a time: the same
+/// wherever it lies. At a half turn the seam runs down to the plate 0.8 mm from the tube's foot's
+/// end, and its rail crossed the seam there: that crossing was taken for its exit (into no face),
+/// the round in seven faces at R1; at R5 the end cut over the rail crossed the seam whole, its
+/// face unsplit, and once split it left the end face's cut a piece short.
+#[test]
+fn boss_and_drum_rounds_are_the_same_wherever_the_tube_s_seam_lies() {
+    let q = std::f64::consts::FRAC_PI_2;
+    let round = |turn: f64, foot: usize, r: f64| {
+        let mut k = NativeKernel::new();
+        let (b, drum, tube) = boss_on_plate_by_a_drum_seamed(&mut k, turn);
+        let faces = k.get(b).unwrap().faces.len();
+        let v0 = k.mass_properties(b).unwrap().volume;
+        let picks = [vec![drum], vec![tube], vec![tube, drum]][foot].clone();
+        let out = k
+            .fillet_with(b, &picks, &FilletSpec::radius(r))
+            .unwrap_or_else(|e| panic!("turn {turn}, foot {foot}, r {r}: {e}"))
+            .bodies[0];
+        let result = k.get(out).unwrap();
+        assert!(result.check().is_empty(), "turn {turn}, foot {foot}, r {r}");
+        (
+            result.faces.len() as isize - faces as isize,
+            k.mass_properties(out).unwrap().volume - v0,
+        )
+    };
+    for foot in 0..3 {
+        for r in [1.0, 2.0, 5.0] {
+            let (added, gain) = round(0.0, foot, r);
+            for turn in [q, 2.0 * q, 3.0 * q] {
+                let (a, g) = round(turn, foot, r);
+                assert_eq!(a, added, "turn {turn}, foot {foot}, r {r}");
+                assert!(
+                    (g - gain).abs() < 1e-6 * gain,
+                    "turn {turn}, foot {foot}, r {r}: {g} vs {gain}"
+                );
+            }
+        }
     }
 }
 
@@ -5239,6 +5294,33 @@ fn fillet_a_valley_whose_sides_both_change_face_in_one_place() {
     let filled = k.mass_properties(r).unwrap().volume - before;
     assert!((filled - 0.3523288244946343).abs() < 1e-6, "{filled}");
 }
+
+/// brep-bench's `integration/benchy`, its deck well's stem: the crease between two rounds of 1
+/// that leave the foredeck there, rounded 0.6. Its ball is on the deck at the crease's foot, and
+/// the search for where it rolls there found that 3e-8 of the span short of the foot on one
+/// side alone.
+#[test]
+fn fillet_a_crease_between_rounds_that_leave_a_floor_at_its_foot() {
+    let mut k = NativeKernel::new();
+    let b = k.insert(
+        bodyio::read(include_bytes!(
+            "data/fillet_crease_of_rounds_on_a_floor.body"
+        ))
+        .unwrap(),
+    );
+    let before = k.mass_properties(b).unwrap().volume;
+    let r = k.fillet(b, &[EdgeId(12)], 0.6).unwrap().bodies[0];
+    assert!(k.get(r).unwrap().check_with(CheckLevel::Full).is_empty());
+    let m = k.mass_properties(r).unwrap();
+    let filled = m.volume - before;
+    assert!((filled - 0.03410340381881305).abs() < 1e-6, "{filled}");
+    assert!(
+        (m.surface_area - 34.67703314264114).abs() < 1e-6,
+        "{}",
+        m.surface_area
+    );
+}
+
 /// The edge whose middle is nearest `p`.
 fn edge_near(k: &NativeKernel, b: BodyId, p: [f64; 3]) -> EdgeId {
     let p = nalgebra::Point3::from(p);
@@ -5308,4 +5390,35 @@ fn rims_rounded_over_the_rounds_ends() {
         "{} faces, {slivers} slivers",
         faces.len()
     );
+}
+
+/// A plate's end face (face 21) whose rim runs round a sphere, a 2.8 mm arc on a cylinder and a
+/// longer one on another: the rounds of the sphere's rim and the longer arc's chain meet on the
+/// end face across the short arc, welded there, at one vertex where their shared rail leaves
+/// it; with the short arc picked too, its strip meets theirs at corners, unwelded.
+#[test]
+fn rim_rounds_either_side_of_a_short_arc() {
+    let mut k = NativeKernel::new();
+    let b = k.insert(bodyio::read(include_bytes!("data/rim_round_a_short_arc.body")).unwrap());
+    let all = [61, 56, 38, 2, 65, 63, 62, 55].map(EdgeId);
+    for (picks, r) in [
+        (&[EdgeId(2), EdgeId(62)][..], 1.0),
+        (&[EdgeId(2), EdgeId(62)], 2.0),
+        (&all, 1.25),
+        (&all, 3.0),
+    ] {
+        let out = k
+            .fillet(b, picks, r)
+            .unwrap_or_else(|e| panic!("{picks:?} r {r}: {e}"))
+            .bodies[0];
+        let issues = k.get(out).unwrap().check_with(topo::CheckLevel::Full);
+        assert!(issues.is_empty(), "{picks:?} r {r}: {issues:?}");
+        let small = k
+            .faces(out)
+            .unwrap()
+            .iter()
+            .filter(|f| f.area < 0.3)
+            .count();
+        assert_eq!(small, 0, "{picks:?} r {r}");
+    }
 }

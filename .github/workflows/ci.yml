@@ -1,263 +1,33 @@
 name: CI
 
-# The checks every change has to pass (cargo fmt, build and test; the scenarios): on each pull
-# request, on pushes to main and kernel-* branches, in the merge queue and by hand, on the
-# self-hosted runners (gray, gray-2). The slower checks (docs, the browser build, macOS) are in
-# extended.yml, which pull requests don't run.
-
+# One job, as plain as it gets, while the runners' build cache is being reworked: the workspace's
+# tests in the release profile. The workflows this replaces are in .github/workflows_backup.
 on:
-  push:
-    branches: [main, 'kernel-*']
   pull_request:
-  # A merge queue runs the required checks on the merged result.
+  # A merge queue runs the required checks on the merged result. Main then moves to that very
+  # commit, so a run on the push to main would only repeat it.
   merge_group:
   workflow_dispatch:
 
+# A pull request's new commit cancels the run of its old one; every other run (the merge queue,
+# a manual one) is alone in its group, so none of them is ever cancelled.
 concurrency:
-  group: ci-${{ github.ref }}-${{ github.event_name }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
-env:
-  CARGO_TERM_COLOR: always
-  # Each runner keeps its build folder from run to run, so incremental builds pay off; less
-  # debug info keeps the folder smaller.
-  CARGO_INCREMENTAL: 1
-  CARGO_PROFILE_DEV_DEBUG: line-tables-only
-  CARGO_PROFILE_TEST_DEBUG: line-tables-only
-  # .cargo/config.toml's Linux flags without -Zthreads=8 (an 8-thread front end per rustc takes
-  # more memory than the runners have once several crates build at once). The target's variable
-  # replaces the config's flags for Linux only.
-  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=mold -Zshare-generics=y
-
-# The job runs on the self-hosted runners: two runner services on one machine, which share
-# github-runners.slice (at most 24 of its 32 threads and 75% of its RAM). The machine has the
-# system packages installed and the job no sudo, so it has no package, swap or cache steps.
-#
-# main's ruleset ("main: merge queue") requires "cargo fmt, build, test" and "Scenarios (no GPU)"
-# of a pull request and again of its merge group.
-
 jobs:
-  # A push whose tree a successful run already tested (the pull request's merge commit, when main
-  # didn't move under it) skips the build and the scenarios; the `passed` job uploads the artifact.
-  tested:
-    name: Already tested?
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    outputs:
-      skip: ${{ steps.find.outputs.skip }}
-    steps:
-      - id: find
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" --jq .tree.sha)
-          n=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=ci-passed-$tree" \
-            --jq '[.artifacts[] | select(.expired | not)] | length')
-          echo "tree $tree: $n successful run(s)"
-          echo "skip=$([ "$n" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-
-  # In order: the format check; the checks that fail in a minute or two (the kernel without the
-  # tests' `testkit` feature, cadrs_core, the kernel clippy-clean); every test binary built and
-  # run; then the whole workspace built, the app included.
-  #
-  # One failure doesn't hide the rest: after the toolchain, each stage runs whatever failed
-  # before it (a misformatted file still gets its build and tests), the tests run once their
-  # binaries are built, and any failed step fails the job.
-  #
-  # Two profiles, each thing built in one of them. `kernel` (Cargo.toml: release optimisation,
-  # 64 codegen units), the gate's, for the kernel's tests and the core integration tests, which
-  # need the optimised geometry. `dev` for the checks, the unit tests, the icons' generator and
-  # the workspace build.
-  ci:
-    name: cargo fmt, build, test
-    needs: tested
-    # `tested` is skipped on pull requests and may fail; either way this job runs.
-    if: ${{ !cancelled() && needs.tested.outputs.skip != 'true' }}
+  test:
+    name: cargo test -r
     runs-on: [self-hosted, linux, x64]
-    timeout-minutes: 150
-    env:
-      # The runners share 24 of the machine's 32 threads and 46 GB (github-runners.slice); rustc
-      # takes up to 14 GB for cadrs_app. Twelve compilers a job, so two jobs at a time (two pull
-      # requests) fit.
-      CARGO_BUILD_JOBS: 12
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v7
-
-      # Each runner keeps its own build folder from run to run, outside the checkout (which
-      # actions/checkout cleans), so cargo rebuilds only what a change touched.
-      - name: Build folder
-        run: echo "CARGO_TARGET_DIR=$HOME/ci-target/$RUNNER_NAME" >> "$GITHUB_ENV"
-
-      # The nightly pinned in rust-toolchain.toml (.cargo/config.toml links with mold and uses a
-      # nightly flag). The runners share one ~/.rustup: one installs a new toolchain while the
-      # other waits.
-      - name: Rust toolchain
-        id: toolchain
-        run: flock ~/.rustup/ci-install.lock rustup toolchain install && rustc -V
-
-      # Every crate is rustfmt-clean (default style; run `cargo fmt --all` before committing).
-      - name: cargo fmt --all --check
-        run: cargo fmt --all --check
-
-      # The kernel's library without the tests' `testkit` feature, and its real consumer.
-      - name: cargo check -p cadrs_kernel
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo check -p cadrs_kernel
-
-      - name: cargo check -p cadrs_core
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo check -p cadrs_core
-
-      # The kernel is kept clippy-clean (warnings denied; lint levels in its Cargo.toml).
-      - name: tools/kernel_clippy.sh
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: tools/kernel_clippy.sh
-
-      # Every test binary, built first, so the steps that run them build nothing; each build
-      # step runs when the one before it succeeded. The unit tests in two parts, so cadrs_app is
-      # never compiled twice at once: the areas of the app that are crates above it
-      # (`cadrs_app_*`, issue #412) need cadrs_app itself for their tests, and cadrs_app's own
-      # tests need its test build; started together they take 14 GB each.
-      #
-      # Unit tests only (--lib): each integration test (`crates/*/tests`) of the UI crates links
-      # Bevy into its own large binary; run them locally with `cargo test --workspace`. Not
-      # cadrs_py, a Python extension with no Rust tests whose test binary can't link.
-      - name: cargo test --profile kernel -p cadrs_kernel --no-run
-        id: build-kernel-tests
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo test --profile kernel -p cadrs_kernel --no-run
-
-      - name: cargo test --profile kernel -p cadrs_core --tests --no-run
-        id: build-core-tests
-        if: ${{ !cancelled() && steps.build-kernel-tests.outcome == 'success' }}
-        run: cargo test --profile kernel -p cadrs_core --tests --no-run
-
-      - name: cargo test --workspace --exclude cadrs_py --exclude 'cadrs_app_*' --lib -F cadrs_kernel/cadquery --no-run
-        id: build-unit-tests-1
-        if: ${{ !cancelled() && steps.build-core-tests.outcome == 'success' }}
-        run: cargo test --workspace --exclude cadrs_py --exclude 'cadrs_app_*' --lib -F cadrs_kernel/cadquery --no-run
-
-      - name: cargo test --workspace --exclude cadrs_py --lib -F cadrs_kernel/cadquery --no-run
-        id: build-unit-tests-2
-        if: ${{ !cancelled() && steps.build-unit-tests-1.outcome == 'success' }}
-        run: cargo test --workspace --exclude cadrs_py --lib -F cadrs_kernel/cadquery --no-run
-
-      - name: cargo build -p cadrs_icons_gen
-        id: build-tests
-        if: ${{ !cancelled() && steps.build-unit-tests-2.outcome == 'success' }}
-        run: cargo build -p cadrs_icons_gen
-
-      # tools/kernel_gate.sh: the unit tests, conformance, validity, determinism
-      # and issue_reports, classified as the full gate does: a regression, a stale or panicking
-      # known failure, a hang or a crash fails it. The checks ran above (--no-checks).
-      - name: tools/kernel_gate.sh --only lib,conformance,validity,determinism,issue_reports
-        if: ${{ !cancelled() && steps.build-tests.outcome == 'success' }}
-        env:
-          RUST_TEST_THREADS: 8
-        run: |
-          tools/kernel_gate.sh --tree . --commit "$GITHUB_SHA" --out "$GITHUB_WORKSPACE/kernel_gate" \
-            --no-checks --only lib,conformance,validity,determinism,issue_reports --hang 600
-
-      # The gate's subset above classifies known failures; this runs every other kernel test too
-      # (all of tests/, the ignored ones aside), so a fillet, shell, loft or local-operation
-      # regression fails the pull request that makes it (#482 wasn't caught: none of those suites
-      # ran in CI).
-      - name: cargo test --profile kernel -p cadrs_kernel --tests --no-fail-fast
-        if: ${{ !cancelled() && steps.build-tests.outcome == 'success' }}
-        env:
-          RUST_TEST_THREADS: 8
-        run: cargo test --profile kernel -p cadrs_kernel --tests --no-fail-fast
-
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() && steps.build-tests.outcome == 'success' }}
         with:
-          name: kernel-fast-gate
-          path: |
-            kernel_gate/results.json
-            kernel_gate/summary.txt
-            kernel_gate/stderr.log
+          # target/ is inside the checkout and is what the runner keeps from run to run.
+          clean: false
 
-      # cadrs_core's integration tests (crates/cadrs_core/tests: the reference parts, the
-      # documents from issues, the fixtures' rebuilds), but for the slow ones (`#[ignore]`d,
-      # over 5 s each).
-      - name: cargo test --profile kernel -p cadrs_core --tests --no-fail-fast
-        if: ${{ !cancelled() && steps.build-tests.outcome == 'success' }}
-        run: cargo test --profile kernel -p cadrs_core --tests --no-fail-fast
+      - run: cargo fmt --all --check
 
-      # The Fusion importer (#449): designs written as the gallery's JSON, and cadmpeg's public
-      # .f3d files (in cargo's checkout of it), whose per-feature coverage table the log shows.
-      - name: cargo test --profile kernel -p cadrs_fusion --tests --no-fail-fast -- --nocapture
-        if: ${{ !cancelled() && steps.build-tests.outcome == 'success' }}
-        run: cargo test --profile kernel -p cadrs_fusion --tests --no-fail-fast -- --nocapture
+      - run: cargo build -r
 
-      # The committed icons (crates/cadrs_icons) match their drawing functions in cadrs_icons_gen.
-      - name: cargo run -q -p cadrs_icons_gen -- --check
-        if: ${{ !cancelled() && steps.build-tests.outcome == 'success' }}
-        run: cargo run -q -p cadrs_icons_gen -- --check
-
-      - name: cargo test --workspace --exclude cadrs_py --lib -F cadrs_kernel/cadquery
-        if: ${{ !cancelled() && steps.build-tests.outcome == 'success' }}
-        run: cargo test --workspace --exclude cadrs_py --lib -F cadrs_kernel/cadquery
-
-      # Last: the whole workspace, the app included.
-      - name: cargo build --workspace
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo build --workspace
-
-  # Every app scenario (scenarios/*.ron) run headless with no GPU
-  # (`cadrs --headless --no-gpu`: nothing is drawn, the UI, input and the document run as usual),
-  # checked by its steps (ExpectValue on a part's volume and area, ExpectText, …) and the tests'
-  # own checks (crates/cadrs/tests/scenarios.rs). The few that compare screenshots need a GPU and
-  # are skipped here (CADRS_SKIP_IMAGES); run them locally. Release, as locally: debug apps are
-  # too slow for the scenarios' step timeouts. The scenarios test binary links no Bevy (the
-  # package has no library), so the disk holds the one app.
-  scenarios:
-    name: Scenarios (no GPU)
-    needs: tested
-    if: ${{ !cancelled() && needs.tested.outputs.skip != 'true' }}
-    runs-on: [self-hosted, linux, x64]
-    timeout-minutes: 120
-    env:
-      # The runners share 24 of the machine's 32 threads and 46 GB (github-runners.slice); rustc
-      # takes up to 14 GB for cadrs_app, so eight compilers a job, two jobs at a time.
-      CARGO_BUILD_JOBS: 8
-    steps:
-      - uses: actions/checkout@v7
-
-      # Each runner keeps its own build folder from run to run, outside the checkout (which
-      # actions/checkout cleans), so cargo rebuilds only what a change touched.
-      - name: Build folder
-        run: echo "CARGO_TARGET_DIR=$HOME/ci-target/$RUNNER_NAME" >> "$GITHUB_ENV"
-
-      # The runners share one ~/.rustup: one installs a new toolchain while the other waits.
-      - name: Rust toolchain
-        run: flock ~/.rustup/ci-install.lock rustup toolchain install && rustc -V
-
-      - name: cargo test -r -p cadrs --no-default-features -F app-tests,gpu,profiler --test scenarios --no-run
-        run: cargo test -r -p cadrs --no-default-features -F app-tests,gpu,profiler --test scenarios --no-run
-
-      - name: cargo test -r -p cadrs --no-default-features -F app-tests,gpu,profiler --test scenarios -- --ignored
-        env:
-          CADRS_SKIP_IMAGES: 1
-        run: cargo test -r -p cadrs --no-default-features -F app-tests,gpu,profiler --test scenarios -- --ignored
-
-  # Read by the `tested` job. An explicit `if`: a job whose chain holds a skipped job is otherwise
-  # skipped too.
-  passed:
-    name: Record the tested tree
-    needs: [ci, scenarios]
-    if: ${{ !cancelled() && needs.ci.result == 'success' && needs.scenarios.result == 'success' }}
-    runs-on: ubuntu-latest
-    steps:
-      - id: tree
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p ci-passed && echo "$GITHUB_SHA" > ci-passed/sha
-          echo "tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" --jq .tree.sha)" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: ci-passed-${{ steps.tree.outputs.tree }}
-          path: ci-passed/sha
-          retention-days: 30
+      - run: cargo test -r

@@ -1,0 +1,35 @@
+// #587: Ctrl+M with a selection makes the mate connector from it. A 10 mm block
+// (`blocks 1`: x, y and z 0..10).
+// - its top face selected, Ctrl+M, ✓: "Mate connector 1" at the face's middle (5, 5, 10);
+// - two opposite edges of the top selected, Ctrl+M, ✓: "Mate connector 2" between them, at the
+//   same place.
+Scenario(
+    start: Some("document"),
+    steps: [
+        WaitFor("document-shell"),
+        Custom("blocks 1"),
+        Wait(10),
+        ExpectValue("parts", 1),
+        Click(xyz(5, 5, 10)),
+        ExpectValue("selected", 1),
+        Key("Ctrl+M"),
+        WaitFor("mate-connector-dialog"),
+        Click(ui("mate-connector-dialog-accept")),
+        Wait(5),
+        ExpectValue("connector-x Mate connector 1", 5),
+        ExpectValue("connector-y Mate connector 1", 5),
+        ExpectValue("connector-z Mate connector 1", 10),
+        Key("Escape"),
+        ExpectValue("selected", 0),
+        Click(xyz(5, 0, 10)),
+        Click(xyz(5, 10, 10)),
+        ExpectValue("selected", 2),
+        Key("Ctrl+M"),
+        WaitFor("mate-connector-dialog"),
+        Click(ui("mate-connector-dialog-accept")),
+        Wait(5),
+        ExpectValue("connector-x Mate connector 2", 5),
+        ExpectValue("connector-y Mate connector 2", 5),
+        ExpectValue("connector-z Mate connector 2", 10),
+    ],
+)
