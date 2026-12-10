@@ -13,3 +13,15 @@ icons in two rows, with no tabs or groups. People only have the toolbar with tab
   group's menu names its items `toolbar-group-menu-<place in the group>`, not by tool.
 - **Open:** whether a `Click(ui("draft"))` step should find the tool's tab and menu itself
   (default: yes, in the harness, so the scenarios stay as they are).
+
+### ☐ A studio's toolbar tab is forgotten when the document closes
+A studio left on Surface opens on Model after the document is closed and opened again (#627
+keeps the tab only while the document is open).
+
+- **Wanted:** each studio opens on the toolbar tab it was last left on, also in a later run.
+- **Done when:** a scenario leaves a studio on Surface, reopens the document and reads
+  `ExpectValue("toolbar-tab", 1)`.
+- **Known:** the tabs are in `cadrs_app::document::ToolbarTab` (`left`, by element), in memory
+  alone, like the feature list's split (`FeatureSplit`).
+- **Open:** whether it is saved in the document (it then syncs to collaborators) or beside the
+  preferences, as the tabs' arrangement is (default: beside the preferences).
