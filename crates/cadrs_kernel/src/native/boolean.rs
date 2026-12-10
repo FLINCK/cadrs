@@ -965,6 +965,33 @@ fn edge_on_surface_tol(e: &WEdge, s: &Surface, ftol: f64, tol: f64) -> bool {
     })
 }
 
+/// The edges of `own` (a face's) through `p` noted as lying on face `fi` of the other body, for
+/// the imprint of their pieces inside it: an intersection curve left out as one of them found
+/// again is a cut of `fi` all the same where the edge lies on its surface for a stretch only.
+fn lend_edges(
+    on_face: &mut [Vec<usize>],
+    pool: &Pool,
+    own: &[usize],
+    theirs: &[usize],
+    fi: usize,
+    p: &P3,
+    tol: f64,
+) {
+    for &e in own {
+        let ed = &pool.edges[e];
+        if !ed.degenerate
+            && !theirs.contains(&e)
+            && !on_face[fi].contains(&e)
+            && on_curve(&ed.curve, ed.t[0], ed.t[1], p, tol.max(ed.tol)).is_some()
+        {
+            if super::env_flag!("CADRS_BOOL_DEBUG") {
+                eprintln!("edge {e} lent to face {fi} at {p:?}");
+            }
+            on_face[fi].push(e);
+        }
+    }
+}
+
 /// In-face test of a model point (projected onto the face's surface).
 fn point_in_face(f: &WFace, p: &P3, tol: f64) -> InFace {
     let (mut u, mut v) = f.surf.project(p, Some((f.uv_center.x, f.uv_center.y)));
@@ -5531,6 +5558,14 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                             == InFace::Boundary
                     })
                 };
+                // (The edge of one face a left-out interval runs along, inside the other face.)
+                let lend = |on_face: &mut [Vec<usize>], pool: &Pool| {
+                    for (f, g, at_f, at_g) in [(fa, fb, ia, ib), (fb, fa, ib, ia)] {
+                        if at_f == InFace::Boundary && at_g == InFace::Inside {
+                            lend_edges(on_face, pool, &face_edges[f], &face_edges[g], g, &pm, tf);
+                        }
+                    }
+                };
                 let tangent_at = |p: &P3| {
                     let (sa, sb) = (&faces[fa].surf, &faces[fb].surf);
                     let ((ua, va_), (ub, vb_)) = (sa.project(p, None), sb.project(p, None));
@@ -5542,6 +5577,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                     || (ib == InFace::Boundary && along_edge(fb)))
                     && (edge_on_other || tangent_at(&pm))
                 {
+                    lend(&mut on_face, &pool);
                     continue;
                 }
                 // The line two surfaces touch along is placed only as well as the band they stay
@@ -5567,6 +5603,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                     tb,
                     tf,
                 ) {
+                    lend(&mut on_face, &pool);
                     continue;
                 }
                 // Where a traced curve (of surfaces with no closed-form intersection) runs along
@@ -5614,6 +5651,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                                 run_tol,
                             )))
                 {
+                    lend(&mut on_face, &pool);
                     continue;
                 }
                 let va = va.unwrap_or_else(|| pool.vertex_tol(ic.c.point(ta), ft));

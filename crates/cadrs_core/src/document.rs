@@ -1583,13 +1583,49 @@ impl RegionRef {
     /// extrude selected, not on the region's place in the extrude's list, so adding, removing
     /// or reordering other regions leaves it alone.
     pub fn key(&self) -> u64 {
+        Self::key_of(self.sketch, &self.curves)
+    }
+
+    fn key_of(sketch: FeatureId, curves: &[CurveId]) -> u64 {
         use slotmap::Key;
-        let mut bytes = self.sketch.0.as_bytes().to_vec();
-        for c in &self.curves {
+        let mut bytes = sketch.0.as_bytes().to_vec();
+        for c in curves {
             bytes.extend_from_slice(&c.data().as_ffi().to_le_bytes());
         }
         cadrs_kernel::naming::stable_hash(&bytes)
     }
+
+    /// The keys ([`Self::key`]) the region would have with one boundary curve fewer, or with
+    /// one more of the sketch's curves (`sketch_curves`): what it was called before a curve
+    /// was drawn across its boundary or taken off it and the region picked again (issue #618).
+    /// None for a region and sketch of more curves than [`Self::OTHER_KEYS`] allows.
+    pub fn other_keys(&self, sketch_curves: impl Iterator<Item = CurveId>) -> Vec<u64> {
+        let more: Vec<CurveId> = sketch_curves
+            .filter(|c| self.curves.binary_search(c).is_err())
+            .collect();
+        let n = self.curves.len();
+        if n * (n + more.len()) > Self::OTHER_KEYS {
+            return Vec::new();
+        }
+        let mut out = Vec::with_capacity(n + more.len());
+        if n > 1 {
+            for i in 0..n {
+                let mut fewer = self.curves.clone();
+                fewer.remove(i);
+                out.push(Self::key_of(self.sketch, &fewer));
+            }
+        }
+        for c in more {
+            let mut with = self.curves.clone();
+            with.push(c);
+            with.sort();
+            out.push(Self::key_of(self.sketch, &with));
+        }
+        out
+    }
+
+    /// The most curve ids [`Self::other_keys`] hashes for one region.
+    const OTHER_KEYS: usize = 1024;
 
     /// The region of `geometry` this refers to: the one with the same boundary curves (the one
     /// around the seed point if several share them, like the two halves of a circle a line

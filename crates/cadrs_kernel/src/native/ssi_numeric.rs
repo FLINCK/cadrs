@@ -715,7 +715,19 @@ fn edge_seeds(
     let mut hint = oc.uv.mid();
     let mut sm: Vec<(f64, f64, (f64, f64), P3)> = Vec::with_capacity(K + 1);
     for (t, p) in ts.into_iter().zip(ps) {
-        let (g, foot) = sdist(o, &p, hint);
+        let (mut g, mut foot) = sdist(o, &p, hint);
+        // A foot carried from a sample far from the other cell can stay at the surface's border.
+        let r = oc.uv;
+        if foot.0 < r.u.0 - r.du()
+            || foot.0 > r.u.1 + r.du()
+            || foot.1 < r.v.0 - r.dv()
+            || foot.1 > r.v.1 + r.dv()
+        {
+            let (g2, foot2) = sdist(o, &p, r.mid());
+            if g2.abs() < g.abs() {
+                (g, foot) = (g2, foot2);
+            }
+        }
         hint = foot;
         sm.push((t, g, foot, p));
     }

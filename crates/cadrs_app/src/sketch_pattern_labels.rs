@@ -36,7 +36,7 @@ use bevy::picking::hover::HoverMap;
 use bevy::picking::pointer::{PointerAction, PointerButton, PointerId, PointerInput};
 use bevy::prelude::*;
 use cadrs_sketch::pattern::{PatternField, PatternKind, set_field};
-use cadrs_sketch::units::{Quantity, eval, format_with_unit};
+use cadrs_sketch::units::{Quantity, format_with_unit};
 use cadrs_sketch::{PatternId, Sketch, SketchEntity, SketchOp};
 use cadrs_ui::i18n::tr;
 use cadrs_ui::prelude::*;
@@ -140,9 +140,13 @@ pub fn field_text(kind: &PatternKind, field: PatternField) -> Option<String> {
 }
 
 /// A pattern number as its editor opens on it, all selected: typing replaces the unit too, so
-/// "1in" typed over "10 mm" reads as an inch, not "1in mm".
-fn editor_text(kind: &PatternKind, field: PatternField) -> Option<String> {
+/// "1in" typed over "10 mm" reads as an inch, not "1in mm". A number typed as a formula that
+/// names a variable (`expr`) opens on the formula.
+fn editor_text(kind: &PatternKind, field: PatternField, expr: Option<&str>) -> Option<String> {
     let v = kind.value(field)?;
+    if let Some(e) = expr {
+        return Some(e.to_string());
+    }
     Some(match field {
         PatternField::Count { .. } => v.to_string(),
         PatternField::Spacing { .. } => format_with_unit(v, Quantity::Length),
@@ -150,46 +154,49 @@ fn editor_text(kind: &PatternKind, field: PatternField) -> Option<String> {
     })
 }
 
-/// A count as typed: a whole number of instances, at least 1 (as the pattern dialog reads it).
-pub fn parse_count(text: &str) -> Option<u32> {
-    eval(text, Quantity::Count)
-        .ok()
-        .filter(|v| v.is_finite() && *v >= 1.0)
-        .map(|v| (v.round() as u32).min(cadrs_sketch::pattern::MAX_INSTANCES as u32))
+/// What was typed as the value to use: "#pitch mm" (a variable typed over the number of
+/// "10 mm") without the unit left after it, which it couldn't take.
+pub fn value_text(text: &str) -> String {
+    cadrs_sketch::units::without_unit_after_variable(text).unwrap_or_else(|| text.to_string())
 }
 
 /// The value typed for a field, read as the pattern dialog reads its fields (a count, a
-/// length, an angle), or why it is none.
-pub fn parse_field(field: PatternField, text: &str) -> Result<f64, String> {
-    let said = |e: cadrs_sketch::units::ParseError| e.to_string();
-    match field {
-        PatternField::Count { .. } => match parse_count(text) {
-            Some(n) => Ok(n as f64),
-            None => Err(match eval(text, Quantity::Count) {
-                Err(e) => said(e),
-                Ok(_) => "a pattern needs at least one instance".into(),
-            }),
-        },
-        PatternField::Spacing { .. } => eval(text, Quantity::Length).map_err(said),
-        PatternField::Angle => eval(text, Quantity::Angle).map_err(said),
-    }
-    .and_then(|v| {
-        if v.is_finite() {
-            Ok(v)
-        } else {
-            Err("not a number".into())
-        }
-    })
+/// length, an angle; `#names` from `vars`), or why it is none.
+pub fn parse_field(
+    field: PatternField,
+    text: &str,
+    vars: &[(String, cadrs_sketch::units::VarValue)],
+) -> Result<f64, String> {
+    cadrs_sketch::pattern::eval_field(field, &value_text(text), &vars)
 }
 
-/// The edit that typing `text` for `field` of pattern `id` makes, or why it makes none.
+/// The edit that typing `text` for `field` of pattern `id` makes, or why it makes none: the
+/// number set, and a formula that names a variable kept with it (#643).
 pub fn typed_op(
     s: &Sketch,
     id: PatternId,
     field: PatternField,
     text: &str,
+    vars: &[(String, cadrs_sketch::units::VarValue)],
 ) -> Result<SketchOp, String> {
-    set_field(s, id, field, parse_field(field, text)?)
+    let op = set_field(s, id, field, parse_field(field, text, vars)?)?;
+    let text = value_text(text);
+    if matches!(op, SketchOp::DeletePattern { .. }) || !cadrs_sketch::units::names_variable(&text) {
+        return Ok(op);
+    }
+    let expr = SketchOp::SetPatternExpr {
+        id,
+        field,
+        expr: Some(text.trim().to_string()),
+    };
+    Ok(match op {
+        // (Its formula dropped with the number: the new one is set after.)
+        SketchOp::Batch(mut ops) => {
+            ops.push(expr);
+            SketchOp::Batch(ops)
+        }
+        op => SketchOp::Batch(vec![op, expr]),
+    })
 }
 
 /// An error as the editor shows it: its first letter up.
@@ -304,7 +311,17 @@ fn kind_of(world: &World, owner: Option<PatternId>) -> Option<PatternKind> {
 /// Opens the editor on a pattern number (closing any other).
 pub fn open_editor(world: &mut World, owner: Option<PatternId>, field: PatternField) {
     close_editor(world, false);
-    let Some(text) = kind_of(world, owner).and_then(|k| editor_text(&k, field)) else {
+    let expr = match owner {
+        Some(id) => world_sketch(world)
+            .and_then(|s| s.patterns.get(id))
+            .and_then(|p| p.expression(field).map(str::to_string)),
+        None => {
+            let draft = world.resource::<PatternTool>().draft.as_ref();
+            draft.and_then(|d| d.expression(field).map(str::to_string))
+        }
+    };
+    let Some(text) = kind_of(world, owner).and_then(|k| editor_text(&k, field, expr.as_deref()))
+    else {
         return;
     };
     let theme = world.resource::<Theme>().clone();
@@ -334,12 +351,19 @@ pub fn open_editor(world: &mut World, owner: Option<PatternId>, field: PatternFi
 
 /// Sets what was typed. An error (shown in the editor) for what the pattern cannot have.
 fn set_typed(world: &mut World, open: OpenValue, text: &str) -> Result<(), String> {
+    let vars = crate::sketch_dimension::sketch_variables(world);
     match open.owner {
         Some(id) => {
             let s = world_sketch(world).ok_or("the sketch is gone")?;
-            let op = typed_op(s, id, open.field, text)?;
+            let op = typed_op(s, id, open.field, text, &vars)?;
             // The same value: nothing to undo.
             if matches!(&op, SketchOp::EditPattern { kind, .. } if s.patterns.get(id).is_some_and(|p| p.kind == *kind))
+            {
+                return Ok(());
+            }
+            // The same formula giving the same value: nothing either.
+            let mut after = s.clone();
+            if op.clone().apply(&mut after).is_ok() && after.patterns.get(id) == s.patterns.get(id)
             {
                 return Ok(());
             }
@@ -347,11 +371,11 @@ fn set_typed(world: &mut World, open: OpenValue, text: &str) -> Result<(), Strin
             Ok(())
         }
         None => {
-            let v = parse_field(open.field, text)?;
+            let v = parse_field(open.field, text, &vars)?;
             let s = world_sketch(world).ok_or("the sketch is gone")?;
             let draft = world.resource::<PatternTool>().draft.clone();
             let mut draft = draft.ok_or("the pattern dialog is closed")?;
-            draft.set_field(open.field, v);
+            draft.set_typed(open.field, v, &value_text(text));
             draft.kind().validate(s)?;
             world.resource_mut::<PatternTool>().draft = Some(draft);
             Ok(())
@@ -611,8 +635,8 @@ mod tests {
             "sketch-pattern-draft-angle"
         );
         // The editor opens on the value with its unit, all of it selected.
-        assert_eq!(editor_text(&kind, count).unwrap(), "4");
-        assert_eq!(editor_text(&kind, spacing2).unwrap(), "10 mm");
+        assert_eq!(editor_text(&kind, count, None).unwrap(), "4");
+        assert_eq!(editor_text(&kind, spacing2, None).unwrap(), "10 mm");
     }
 
     /// #346: a number typed on the sketch edits the pattern as its dialog does: a count makes
@@ -624,22 +648,25 @@ mod tests {
         let count = PatternField::Count { second: false };
         let spacing = PatternField::Spacing { second: false };
         assert_eq!(s.curves.len(), 4);
-        typed_op(&s, id, count, "6").unwrap().apply(&mut s).unwrap();
+        typed_op(&s, id, count, "6", &[])
+            .unwrap()
+            .apply(&mut s)
+            .unwrap();
         assert_eq!(s.curves.len(), 6);
         // A formula, and a unit.
-        typed_op(&s, id, count, "2+1")
+        typed_op(&s, id, count, "2+1", &[])
             .unwrap()
             .apply(&mut s)
             .unwrap();
         assert_eq!(s.curves.len(), 3);
-        typed_op(&s, id, spacing, "2 cm")
+        typed_op(&s, id, spacing, "2 cm", &[])
             .unwrap()
             .apply(&mut s)
             .unwrap();
         let far = s.points.values().map(|p| p.pos.x).fold(f64::MIN, f64::max);
         assert!((far - 40.0).abs() < 1e-9, "{far}");
         // Back through the seed: the copies on the other side.
-        typed_op(&s, id, spacing, "-15")
+        typed_op(&s, id, spacing, "-15", &[])
             .unwrap()
             .apply(&mut s)
             .unwrap();
@@ -648,14 +675,67 @@ mod tests {
         // Refused: no count, none at all, no distance, not a number.
         let before = s.clone();
         for (field, text) in [(count, "0"), (count, "abc"), (spacing, "0"), (spacing, "")] {
-            assert!(typed_op(&s, id, field, text).is_err(), "{field:?} {text:?}");
+            assert!(
+                typed_op(&s, id, field, text, &[]).is_err(),
+                "{field:?} {text:?}"
+            );
         }
         assert!(s == before);
         // One instance: the pattern goes, the seed stays.
-        let op = typed_op(&s, id, count, "1").unwrap();
+        let op = typed_op(&s, id, count, "1", &[]).unwrap();
         assert_eq!(op, SketchOp::DeletePattern { id });
         op.apply(&mut s).unwrap();
         assert!(s.patterns.is_empty());
         assert_eq!(s.curves.len(), 1);
+    }
+
+    /// #643: a number typed as a formula naming a variable takes its value and keeps the
+    /// formula (without a unit left after the variable); a plain number typed over it drops
+    /// the formula, and an unknown variable is refused.
+    #[test]
+    fn a_typed_variable_is_kept_with_the_pattern() {
+        use cadrs_sketch::units::VarValue;
+        let (mut s, id) = pattern(4, None);
+        let count = PatternField::Count { second: false };
+        let spacing = PatternField::Spacing { second: false };
+        let var = |name: &str, value, quantity| (name.to_string(), VarValue { value, quantity });
+        let vars = [
+            var("n", 6.0, Quantity::Count),
+            var("pitch", 15.0, Quantity::Length),
+        ];
+        typed_op(&s, id, count, "#n", &vars)
+            .unwrap()
+            .apply(&mut s)
+            .unwrap();
+        typed_op(&s, id, spacing, "#pitch mm", &vars)
+            .unwrap()
+            .apply(&mut s)
+            .unwrap();
+        let p = &s.patterns[id];
+        assert_eq!(
+            (p.kind.value(count), p.kind.value(spacing)),
+            (Some(6.0), Some(15.0))
+        );
+        assert_eq!(
+            (p.expression(count), p.expression(spacing)),
+            (Some("#n"), Some("#pitch"))
+        );
+        assert_eq!(
+            editor_text(&p.kind, count, p.expression(count)).as_deref(),
+            Some("#n")
+        );
+        // The label still shows the value.
+        assert_eq!(field_text(&p.kind, count).as_deref(), Some("6×"));
+        typed_op(&s, id, count, "3", &vars)
+            .unwrap()
+            .apply(&mut s)
+            .unwrap();
+        assert_eq!(s.patterns[id].expression(count), None);
+        assert_eq!(s.patterns[id].expression(spacing), Some("#pitch"));
+        assert!(typed_op(&s, id, count, "#nowhere", &vars).is_err());
+        assert!(
+            typed_op(&s, id, count, "#pitch", &vars).is_err(),
+            "a length is no count"
+        );
     }
 }

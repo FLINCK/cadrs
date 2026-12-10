@@ -5294,6 +5294,33 @@ fn fillet_a_valley_whose_sides_both_change_face_in_one_place() {
     let filled = k.mass_properties(r).unwrap().volume - before;
     assert!((filled - 0.3523288244946343).abs() < 1e-6, "{filled}");
 }
+
+/// brep-bench's `integration/benchy`, its deck well's stem: the crease between two rounds of 1
+/// that leave the foredeck there, rounded 0.6. Its ball is on the deck at the crease's foot, and
+/// the search for where it rolls there found that 3e-8 of the span short of the foot on one
+/// side alone.
+#[test]
+fn fillet_a_crease_between_rounds_that_leave_a_floor_at_its_foot() {
+    let mut k = NativeKernel::new();
+    let b = k.insert(
+        bodyio::read(include_bytes!(
+            "data/fillet_crease_of_rounds_on_a_floor.body"
+        ))
+        .unwrap(),
+    );
+    let before = k.mass_properties(b).unwrap().volume;
+    let r = k.fillet(b, &[EdgeId(12)], 0.6).unwrap().bodies[0];
+    assert!(k.get(r).unwrap().check_with(CheckLevel::Full).is_empty());
+    let m = k.mass_properties(r).unwrap();
+    let filled = m.volume - before;
+    assert!((filled - 0.03410340381881305).abs() < 1e-6, "{filled}");
+    assert!(
+        (m.surface_area - 34.67703314264114).abs() < 1e-6,
+        "{}",
+        m.surface_area
+    );
+}
+
 /// The edge whose middle is nearest `p`.
 fn edge_near(k: &NativeKernel, b: BodyId, p: [f64; 3]) -> EdgeId {
     let p = nalgebra::Point3::from(p);

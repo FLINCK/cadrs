@@ -441,3 +441,130 @@ fn a_variable_turns_an_angle_past_180_and_a_zero_length_is_reported() {
     assert_eq!(errors[0].0, sketch);
     assert!(errors[0].1.contains("a distance cannot be 0"), "{errors:?}");
 }
+
+/// #643: a sketch pattern's count and spacing typed as `#n` and `#pitch` follow the variables,
+/// a count from a division of lengths is rounded, and one undo step puts each change back.
+#[test]
+fn a_sketch_pattern_follows_its_variables() {
+    use cadrs_core::document::SketchFeature;
+    use cadrs_sketch::constraint::CurveRef;
+    use cadrs_sketch::pattern::{Direction, PatternField, PatternKind};
+    use cadrs_sketch::{Sketch, Vec2};
+    let d = Document::new("Pattern");
+    let el = d.elements[0].id;
+    let mut d = Doc {
+        d,
+        h: History::default(),
+        el,
+    };
+    let (n, pitch, sketch) = (FeatureId::new(), FeatureId::new(), FeatureId::new());
+    // A 2 mm line up from the origin, patterned along X.
+    let mut g = Sketch::new();
+    let seed = g.add_line(Vec2::new(0.0, 0.0), Vec2::new(0.0, 2.0));
+    let adds = [
+        AddFeature::variable(
+            el,
+            n,
+            VariableFeature::typed(VariableType::Number, "n", "3"),
+        ),
+        AddFeature::variable(el, pitch, VariableFeature::length("pitch", "10 mm")),
+        AddFeature {
+            element: el,
+            feature: sketch,
+            base_name: "Sketch".into(),
+            kind: FeatureKind::Sketch(SketchFeature {
+                geometry: g,
+                ..Default::default()
+            }),
+        },
+    ];
+    for add in &adds {
+        d.h.execute(&mut d.d, add).unwrap();
+    }
+    let edit = |d: &mut Doc, op: SketchOp| {
+        d.h.execute(
+            &mut d.d,
+            &EditSketch {
+                element: el,
+                feature: sketch,
+                op,
+            },
+        )
+        .unwrap();
+    };
+    edit(
+        &mut d,
+        SketchOp::AddPattern {
+            kind: PatternKind::Linear {
+                first: Direction {
+                    axis: CurveRef::XAxis,
+                    spacing: 10.0,
+                    count: 3,
+                    centered: false,
+                },
+                second: None,
+            },
+            curves: vec![seed],
+            points: vec![],
+            expressions: vec![],
+        },
+    );
+    let pattern = |d: &Doc| {
+        let g = &d.d.element(el).unwrap().feature(sketch).unwrap().sketch();
+        let g = &g.unwrap().geometry;
+        let (id, p) = g.patterns.iter().next().unwrap();
+        // How far along X the last copy's line starts.
+        let far = p
+            .copies()
+            .filter_map(|c| g.curve_ends(c))
+            .map(|(a, _)| g.pos(a).x)
+            .fold(0.0, f64::max);
+        (id, p.kind, p.instances.len(), far)
+    };
+    let id = pattern(&d).0;
+    let count = PatternField::Count { second: false };
+    let spacing = PatternField::Spacing { second: false };
+    let expr = |field, e: &str| SketchOp::SetPatternExpr {
+        id,
+        field,
+        expr: Some(e.into()),
+    };
+    edit(
+        &mut d,
+        SketchOp::Batch(vec![expr(count, "#n"), expr(spacing, "#pitch")]),
+    );
+    let (_, kind, copies, far) = pattern(&d);
+    assert_eq!(kind.value(count), Some(3.0));
+    assert_eq!((copies, far), (2, 20.0));
+    assert!(variables::check(&d.features(), &Default::default()).is_empty());
+    // #n = 5: four copies, the last 4 × 10 mm along.
+    d.set_variable(n, "5");
+    let (_, kind, copies, far) = pattern(&d);
+    assert_eq!(kind.value(count), Some(5.0), "the count follows #n");
+    assert_eq!(copies, 4);
+    rel(far, 40.0, 1e-9);
+    // #pitch = 15 mm: the last copy 4 × 15 mm along.
+    d.set_variable(pitch, "15 mm");
+    let (_, kind, _, far) = pattern(&d);
+    assert_eq!(
+        kind.value(spacing),
+        Some(15.0),
+        "the spacing follows #pitch"
+    );
+    rel(far, 60.0, 1e-9);
+    // Undo: the pitch back to 10 mm, then the count back to 3.
+    d.h.undo(&mut d.d).unwrap();
+    rel(pattern(&d).3, 40.0, 1e-9);
+    d.h.undo(&mut d.d).unwrap();
+    assert_eq!(pattern(&d).2, 2);
+    // The issue's formula: 48 mm / #pitch = 4.8, rounded to 5 instances.
+    edit(&mut d, expr(count, "48 mm / #pitch"));
+    let (_, kind, copies, _) = pattern(&d);
+    assert_eq!((kind.value(count), copies), (Some(5.0), 4));
+    // A count below 1 is reported and the pattern keeps the count it had.
+    d.set_variable(pitch, "200 mm");
+    assert_eq!(pattern(&d).2, 4);
+    let errors = variables::check(&d.features(), &Default::default());
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].0, sketch);
+}

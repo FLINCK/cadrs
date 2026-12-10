@@ -938,6 +938,13 @@ fn motion_text(m: &SolidMotion) -> String {
                     from.x, from.y, from.z, to.x, to.y, to.z
                 );
             }
+            cadrs_kernel::RigidStep::Glide { poles } => {
+                out += "glide";
+                for p in poles {
+                    out += &format!(" {:e} {:e} {:e}", p.x, p.y, p.z);
+                }
+                out += "\n";
+            }
         }
     }
     out

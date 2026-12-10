@@ -121,33 +121,28 @@ Part Studio (`cadrs_core::import::AddImport`) has parts of 47100785.505 mm³ and
 (2026-12-09) against 47106816.176 and 2480623.935; `import_step` alone reads 3.8e-6 high (above).
 
 ### ☐ Steps of the benchy's construction the kernel refuses
-`integration/benchy` passes (15550.877 mm³ against 15550.9999, 9432.427 mm² against 9432.404)
-by a runner that goes round these (`kernels/cadrs/src/shared/benchy` in the bench checkout, not
-committed there); none is a test of the kernel's yet.
+`integration/benchy` passes (15550.876 mm³ against 15550.9999, 9432.403 mm² against 9432.404)
+by a runner that goes round these (`kernels/cadrs/src/shared/benchy` in the bench checkout);
+none is a test of the kernel's yet.
 
 - **Wanted:** each built, or refused for a reason a person can act on.
 - **Known:** `BENCHY_STAGE=<stage> BENCHY_DEBUG=1 brep-bench-cadrs integration/benchy out.stl`
   builds one part (stages in `shared/benchy/mod.rs`).
-  - Fore rail: single edges at 0.2 between the top plane and the cylinders of radius 41.01 and
-    79.2 or the bow's loft: "a fillet end that doesn't cross an edge round its vertex".
-  - The band's section prism in common with the bow's loft: "the boolean left an open shell",
-    either way round.
+  - A rim of the rail's band rounded alone at 0.2 (any one of its edges; stage `band`): "a
+    fillet end that doesn't cross an edge round its vertex". The rim runs on smoothly into the
+    next edge at both ends, and a Fillet has no end partway along a smooth chain.
   - The well's creases at 1, running over rounds of 1 (stage `open_round`): "the fillet is too
     large for the faces at the edge"; at 0.8 the fillet end's refusal; 0.5 is built. The runner
     leaves that corner sharp and rounds it in the same Fillet.
-  - A hawse bridge with its bore united with the well's tool, or cut from the hull: "edge 30 is
-    used by 3 faces" to port, an open shell to starboard; the bridge's floor strip, 1 wide, lies
-    on the foredeck's plane. The runner cuts the bore and the bridge one after the other,
-    without the strip.
-  - The well's upright corners at 0.6 after its rims are rounded 0.2: the corner's crease runs
-    on over the rim's round as an edge 0.013 long, convex at one end: "a fillet along an edge
-    that is convex in part". The runner rounds the corners first.
+  - The well's upright corners at 0.6 after its rims are rounded 0.2: "a fillet along an edge
+    that is convex in part". Where two rims' rounds meet in the well's concave corner the rim
+    Fillet leaves a pinched patch (its normal swings 170° along an edge 0.0138 long) where the
+    part has a mitre, so the corner's crease runs on over it; it is the mitre below. The runner
+    rounds the corners first.
   - A round's fill (the rounded body less the sharp one, a sliver lying on the hull's faces)
-    united with the hull: "the boolean left an open shell". The runner rounds the hull itself.
-  - `split_faces` by a closed curve inside one face (a hawse pad's outline): "The split curve
-    doesn't run across the faces". The runner splits by the curve extruded to a tube.
-  - `sew_solid` of the wheelhouse's 48 B-spline faces and 2 fills (stage `roof_lower`): "face 10
-    loop 0 coedge 0 (edge 56): p-curve off the edge by 1.397e-6" in the full check.
+    united with the hull: "the boolean left an open shell". The fill has a lens of the round's
+    strip between its rail and the imprint of the hull's edge, 4.4e-4 apart, inside the band
+    where the strip and the hull's cylinder are tangent. The runner rounds the hull itself.
 
 ### ☐ A fillet has no mitred corner
 Where fills along two edges meet at a sharp corner the Fillet rolls round it as a torus; the
@@ -174,11 +169,128 @@ to nothing", then "the fillet's trimming leaks into faces it doesn't touch"
   (the local chamfer: "the local fillet doesn't close: edge 0 used (0, 1) times").
 - `offset/blind-bored-block-grown` with a bore 2e-5 across: "the boolean left an open shell".
 
-### ☐ 16 cases are "built", not passed, and one has no runner
-14 swept cases, `offset/elliptic-cylinder-shrunk-past-its-curvature` and
+### ☐ 17 cases are "built", not passed
+15 swept cases, `offset/elliptic-cylinder-shrunk-past-its-curvature` and
 `fillet/drafted-cross-inside-corners-run-into-its-rounds` (292043.602 mm³; the bench has no
-answer for it yet, `settled = false`). `swept/tumbling-benchy` is refused by its runner, which
-does not sweep the boat yet.
+answer for it yet, `settled = false`).
+
+### ☐ Two swept solids of the bench are faceted stand-ins
+`swept/tapered-thread-turned-once-in-mesh` (two turns about skew axes: 136381 planar faces, a
+STEP of 157 MB that the bench neither keeps nor draws, so its page shows no solid) and
+`swept/tumbling-benchy` (three turns and a glide: 335918.682 mm³ in 61782 faces on a grid of
+3.2 mm). `CADRS_SWEEP_DEBUG=1` says why each exact way declined.
+
+- **Wanted:** the envelope's sheets as faces, trimmed where the solid covers them, as the
+  tumbling torus and the hobbed gears have them. The tumbling benchy is to be a clean exact
+  B-rep (decided 2026-12-09): the faceted solid does not count as done.
+- **Needed:** `sweep_faces` knows a leading piece of a face only for a slide, a turn or a screw,
+  where it stays leading; under a motion whose screw axis moves, a face's contact curve moves
+  over it, so each face sweeps its envelope (the contact curves' locus, fitted) between the
+  solids of its leading pieces, and the boat's 1385 faces' sheets have to be united where they
+  pass through one another.
+- **Known:** `sweep_faces::by_faces` takes a slide, a turn or a screw only. A ball glided along
+  a cubic is meshed as well: `ball_along`'s pipe united with its end balls fails the check
+  ("degenerate edge 5: p-curve strays 1.500e-6 from its point").
+- **Known:** neither exact back end there is takes the benchy's motion even for a convex
+  polyhedron (an icosahedron stretched to 60 × 30 × 48 mm, tumbled as the boat is: 134 chunks,
+  2028 candidate faces). `sweep_moving::polyhedron` refuses with "no face covers" at five
+  places: a contact line's sheet is the tangent developable of its plane's motion, and where
+  its regression curve runs near a polygon's edge the faces are slivers (0.3 × 0.4 mm) that
+  meet their neighbours at 1e-3 to 1e-2 rad, so the judged change from outside to inside lies
+  2e-4 mm from any candidate's crossing and Newton from there runs off to the chunk's corner.
+  Uniting the chunks' pieces by the boolean fails at the first ("a face that doesn't close").
+- **Open:** the way to build it. Cutting candidate faces along traced crossings is what fails
+  above; the other is to take the topology from the meshed sweep and the geometry from the
+  body: each point of the swept boundary has what made it (a face's contact at an instant, an
+  edge's point at an instant, a face of the body at the start or the end), the regions of one
+  maker are the faces (its sheet fitted over the region), and the curves between two makers
+  are the edges, each point of them refined on both makers. Begun: `sweep_envelope::Env::maker`
+  names a boundary point's maker and moves the point onto its sheet (tested on a turned
+  block), and `sweep_envelope::survey` gives every corner of the meshed sweep its maker
+  (`CADRS_SWEEP_SURVEY=1` prints it before the sweep is meshed): a block of 10 × 6 × 4 turned
+  about two skew axes, which `sweep_moving::polyhedron` refuses ("face 17's piece 0 is both"),
+  has all 59772 corners made, in 50 regions (6 of the start's faces, 5 of the end's, 11
+  contacts' sheets, 28 edges' sweeps), 19 of them strips narrower than the grid. The boat
+  tumbled: 31117 of 31650 corners made (533 have no maker within a grid step of 3.2 mm, and
+  the farthest a made one moved is 2.6 mm), 1979 regions (145, 169, 1351, 314), 1381 of them
+  under four corners, in 66 s (2048 distances a corner: the lattice's bounds that the meshed
+  sweep prunes instants by are not used here yet).
+- **Needed**, in order (`sweep_envelope`):
+  1. *Judging* (done): of the sheets passing a point, the nearest whose point no instant
+     covers (`Env::buried`: the mesh's distance over the motion, and within the mesh's error
+     the nearest face's own surface); a sheet one of the seeds is of is taken first, and sheets
+     lying on one another in a fixed order. Two makers are of one sheet when the point midway
+     between their parameters lies near midway between their points (`Env::one_sheet`: an edge
+     sliding along itself changes its parameters fifty times faster than its point, and its
+     normal by a third of a radian between neighbours).
+  2. *Refining* (`Net::refine`, slow to end): a triangle's side whose ends lie on different
+     sheets is halved, its middle (or a point nearer an end, where a ridge is sharper than a
+     right angle) given its maker from the ends' own. The skew-turned block (59772 corners):
+     at a quarter of the grid's step 93735 corners, 52 regions, 23 of them under four corners,
+     43 sides left long after 14 rounds, 9 s; at 0.06 of it 292288 corners, 54 regions, 21
+     small, 1469 left long, 30 s. Open: the sides left long are between two passes of one edge
+     (edges 4 and 5); the small regions are corners of the first mesh on a curve between two
+     regions that took a third sheet passing there (an edge's end on a vertex's path), to be
+     given a neighbour's sheet where one passes; and the time
+     (`CADRS_SWEEP_FINE=<part of the step> CADRS_SWEEP_SURVEY=1 CADRS_SWEEP_DEBUG=1` prints
+     the pairs left long and the small regions by what surrounds them).
+  3. *Curves.* The combinatorics are done (`Net::chains`): a triangle of three regions is a
+     junction, the sides between two regions chain from junction to junction; the skew-turned
+     block gives 48 regions, 138 chains and 92 junctions, vertices less edges plus faces 2.
+     `Env::crossing` moves a side's middle onto both its sheets (each sheet's nearest point,
+     then the point of both tangent planes, again until the two meet), and `Env::border`
+     finds it where the curve is by construction (a contact running off its face's edge, the
+     contact at an end, an edge at an end, a vertex's path): of the block's 27130 sides
+     between regions at a quarter of the step, 27010 are found, 8 of them farther off than
+     twice the side. Open: the 120 others (edge 5 and the start's face 5, 30; edges 2 and 9,
+     25; edges 8 and 9, 22; edge 9 and the end's face 2, 19: `CADRS_SWEEP_DEBUG=1` lists them),
+     each junction's point on its three sheets, and the points put in order as the edge's
+     curve.
+  4. *Sheets* (`Env::sheet`, done for the block). A start's or end's face keeps the body's
+     surface, placed. An edge's sweep is Place(t) · e(s), fitted over the region's (s, t) box.
+     A contact's sheet is fitted over (w, t), w the face's u or v (the one the contact curve
+     runs along less steeply) and the other found where g = 0 then: over (u, v) with t found,
+     a region's box holds points no instant touches. All of the block's regions of more than a
+     corner fit to 1e-7 of the size (4 contacts' sheets, 22 edges' sweeps) in under 0.1 s.
+     Open: a sheet whose box holds its regression curve or a contact curve turning back in w.
+     `Net::absorb` gives a small region's corner a neighbouring region's sheet where one
+     passes it on the boundary: the block at a quarter of the step is then 33 regions (5, 5, 7
+     contacts' sheets, 16 edges' sweeps), 93 chains, 62 junctions, vertices less edges plus
+     faces 2, with 3 contacts' regions of one corner left (face 4 between edge 10's sweep and
+     the end's face 4; face 5 by the start's face 5), not looked at.
+  5. *The body* (`sweep_envelope::swept_body`, `CADRS_SWEEP_ENVELOPE=1` tries it before the
+     sweep is meshed and prints its check and tolerances). Junctions are vertices, chains
+     edges (a cubic through their points, with a p-curve on each hand from the makers' own
+     parameters), regions faces; shells assembled, tolerances fitted. Two blocks come out
+     sound (tests `a_skew_turned_block_by_makers`, `a_block_turned_about_two_skew_axes_by_makers`):
+     turned 1.2 rad about one skew axis, 17 faces, 841.126801 mm³ for the sweep by faces'
+     841.126844 (5e-8 of it), 4.6 s; turned about two skew axes in turn (which both other
+     sweeps refuse), 27 faces, nothing in its check, 849.928 mm³ (the meshed sweep: 849.400),
+     8.2 s. What the second needed, all in `swept_body`:
+     - A side is cut where its corners are on two passes (`Env::one_sheet`: the one found
+       from the other's parameters), also within one region: an edge's sweep crosses itself
+       along a curve that ends where the sweep pinches (`Env::pinch`: the edge runs along
+       its own motion, a Whitney umbrella's point), so a chain may have one region on both
+       hands and end at a triangle of one cut side. Makers are kept by hand of the chain,
+       loops joined at the junction triangles' corners.
+     - A junction not on its three sheets has the sides about it halved further; one that
+       stays off (sheets that glance) is put at the point nearest all three.
+     - A chain is its sheets' tangent join or their crossing, whichever its sides lie nearer,
+       throughout; points past its end junction, lobes out of a vertex and back, and chains
+       between two dangling ends are dropped; junctions within a tenth of a side are one
+       vertex; a p-curve off its edge between two points gets a point more there.
+     Open: the tolerances it leaves (edges' median 4e-7 mm, but five of 3e-3 to 8e-3 and a
+     vertex of 6e-3: the glancing junction, vertices merged from near junctions, the
+     stretches next to a pinch, where the double curve closes like a square root; 48
+     stretches still off their edge by more than 2e-6 after three rounds); a contact's sheet
+     crossing itself has no pinch (its curve ends at the sheet's regression curve), and
+     such chains are dropped; a volume to compare with that is not a mesh's; then the boat.
+- **Known:** on the boat's meshed sweep (31322 vertices on a 3.2 mm grid) 239 of its 1454
+  faces make the boundary. Vertices joined where the maker is the same and the instant within
+  0.02 fall into about 2500 regions (115 of the start's faces, 116 of the end's, 1465 of
+  faces' contacts, 835 of edges with an edge taken as within 0.07 mm), of which 641 have four
+  vertices or more: the rest are features under the grid, so the grid has to be refined where
+  makers change before the regions are the faces.
 
 ## Results that are valid but not exact
 
@@ -350,8 +462,7 @@ From the review at `ee6876a7`.
 `<kernel test binary> --ignored --skip histories_of`, unchanged since 2026-12-08 (at `cfe671f8`).
 
 ### ☐ The Fusion replay and the ratings are from an older kernel; brep-bench stands at 595 of 612
-- **Known:** brep-bench 595 of 612 on 2026-12-09 (52.4 s), with 16 built and
-  `swept/tumbling-benchy` refused by its runner. Fusion replay 8267 of 8625 on 2026-12-08.
+- **Known:** brep-bench 595 of 612 on 2026-12-09 (59.7 s), with 17 built. Fusion replay 8267 of 8625 on 2026-12-08.
   Independent ratings at `ee6876a7`: kernel 6.3, rolling ball 8.1.
 
 ## Structure (from the review at `ee6876a7`)

@@ -34,6 +34,9 @@ fn motion(text: &str) -> SolidMotion {
                 Vector3::new(v[0], v[1], v[2]),
                 Vector3::new(v[3], v[4], v[5]),
             ),
+            "glide" => RigidStep::glide(std::array::from_fn(|i| {
+                Vector3::new(v[3 * i], v[3 * i + 1], v[3 * i + 2])
+            })),
             k => panic!("unknown step {k}"),
         });
     }

@@ -6410,7 +6410,15 @@ fn first_roll(
                 }
                 // (Not the crossing the strip starts at, found again a hair off: where the rail
                 // runs nearly along the edge it rolled over, its contact hardly moved.)
+                // (Nor one a hair short of the edge's own end, which is that end: a crease
+                // between two rounds that leave a floor there rolled onto the floor 3e-8 of
+                // its span from it on one side and not at all on the other.)
+                let at_end = b.edges[ef.e].t.iter().any(|&end| {
+                    (end - t1).abs() < tol::REL * whole
+                        && (t - end).abs() * ed_len(b, ef.e) < HAIR * (1.0 + ef.r()) * whole
+                });
                 if !(t > lo + tol::REL * span && t < hi - tol::REL * span)
+                    || at_end
                     || (t - t0).abs() < tol::REL_POINT * whole
                     || (ball.q[k].p - from.q[k].p).norm() < HAIR * (1.0 + ef.r())
                 {
