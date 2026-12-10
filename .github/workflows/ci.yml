@@ -3,15 +3,14 @@ name: CI
 # One job, as plain as it gets, while the runners' build cache is being reworked: the workspace's
 # tests in the release profile. The workflows this replaces are in .github/workflows_backup.
 on:
-  push:
-    branches: [main]
   pull_request:
-  # A merge queue runs the required checks on the merged result.
+  # A merge queue runs the required checks on the merged result. Main then moves to that very
+  # commit, so a run on the push to main would only repeat it.
   merge_group:
   workflow_dispatch:
 
-# A pull request's new commit cancels the run of its old one; every other run (main, the merge
-# queue, a manual one) is alone in its group, so none of them is ever cancelled.
+# A pull request's new commit cancels the run of its old one; every other run (the merge queue,
+# a manual one) is alone in its group, so none of them is ever cancelled.
 concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
