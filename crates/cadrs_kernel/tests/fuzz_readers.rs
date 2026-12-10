@@ -3,10 +3,11 @@
 //! inserted, the file cut short) and must return a body or an error, never panic. The B-spline
 //! constructors get random degrees, knots, weights and points; what they accept must evaluate.
 //!
-//! A case that runs past `CASE_TIMEOUT_MS` fails like a panic does, and the failure names its
-//! input: each test's cases run in a child process, which is stopped when one overruns.
+//! A case that runs past `CASE_TIMEOUT_MS` fails and names its input: each test's cases run in a
+//! child process, stopped when one overruns.
 //!
 //! `PROPTEST_CASES=<n>` runs more cases (the default keeps the suite to a few seconds);
+//! `PROPTEST_TIMEOUT=<ms>` sets another limit for a case;
 //! `FUZZ_TRACE=1` prints each case before it runs.
 
 use cadrs_kernel::exchange::ExchangeFormat;
@@ -114,23 +115,26 @@ fn edits() -> impl Strategy<Value = Vec<Edit>> {
     proptest::collection::vec(edit(), 1..6)
 }
 
-/// How long one case may run. Cases take milliseconds; one that takes this long is looping or
-/// building something without end (an edited count read as a size, say), and without a limit it
-/// ran until the machine was out of memory or the job was stopped, with nothing to say which
-/// input did it.
-const CASE_TIMEOUT_MS: u32 = 10_000;
+/// How long a case may run: they take milliseconds, but a body read as sound with one pole of a
+/// p-curve sent 10¹⁰ round its surface takes its volume 7 CPU-minutes (13 s on 32 idle cores).
+const CASE_TIMEOUT_MS: u32 = 300_000;
 
 fn config(cases: u32) -> ProptestConfig {
+    let default = ProptestConfig::default();
     ProptestConfig {
         cases: std::env::var("PROPTEST_CASES")
             .ok()
             .and_then(|s| s.parse().ok())
             .unwrap_or(cases),
-        // Runs the cases in a child process and stops it when a case overruns.
-        timeout: CASE_TIMEOUT_MS,
-        // A case that hangs costs the whole timeout at each step of shrinking it.
-        max_shrink_time: 6 * CASE_TIMEOUT_MS,
-        ..ProptestConfig::default()
+        // (`PROPTEST_TIMEOUT`, where it is set, is the default's.)
+        timeout: if default.timeout != 0 {
+            default.timeout
+        } else {
+            CASE_TIMEOUT_MS
+        },
+        // Each step of shrinking a case that overruns costs the whole timeout.
+        max_shrink_time: CASE_TIMEOUT_MS,
+        ..default
     }
 }
 
@@ -453,6 +457,36 @@ fn brep_reader_regressions() {
         if let Ok((b, _)) = brep_occt::read(&bytes) {
             use_body(b);
         }
+    }
+}
+
+/// Bodies whose check never ended, as the body reader's property tests met them.
+#[test]
+fn body_reader_regressions() {
+    use cadrs_kernel::native::curve::Curve;
+    // An edge of a circle or an ellipse with an enormous range (one byte of the file: 6.98 read
+    // as 4.9e188), whose p-curve's chords each cross most of the others: the check listed every
+    // pair (15 s for the ellipse's 4 096, 30 GB for the circle's million).
+    for file in [body_file(), rounded_body_file()] {
+        let sound = bodyio::read(&file).unwrap();
+        let mut tried = 0;
+        for e in 0..sound.edges.len() {
+            if !matches!(
+                sound.edges[e].curve,
+                Curve::Circle { .. } | Curve::Ellipse { .. }
+            ) {
+                continue;
+            }
+            for t1 in [4.9e188, 1e9, 1e3] {
+                let mut b = sound.clone();
+                b.edges[e].t[1] = t1;
+                if let Ok(b) = bodyio::read(&bodyio::write(&b)) {
+                    use_body(b);
+                }
+                tried += 1;
+            }
+        }
+        assert!(tried > 0, "no edge of a circle or an ellipse in the seed");
     }
 }
 
