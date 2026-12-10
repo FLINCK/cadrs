@@ -386,6 +386,7 @@ impl Env<'_> {
         let mut traces: Vec<Trace> = Vec::new();
         let mut on_face: Vec<Vec<(usize, usize)>> = vec![Vec::new(); nf];
         let (mut seeds, mut lost, mut open) = (0, 0, 0);
+        let mut hugging = 0;
         let why = std::cell::RefCell::new(std::collections::BTreeMap::<&str, usize>::new());
         let mut lost_on = vec![0usize; nf];
         for fi in (0..nf).filter(|&fi| live[fi]) {
@@ -606,8 +607,19 @@ impl Env<'_> {
                                     };
                                     let out = [!within(&polys[fa], &nq), !within(&polys[g], &ng)];
                                     if out[0] || out[1] {
+                                        // (Past both at one step: the face it leaves first,
+                                        // the one whose boundary it meets nearer.)
+                                        let first = if out[0] && out[1] {
+                                            let far = |x: usize, y: usize, qy: P2| {
+                                                leave(x, y, &np, qy)
+                                                    .map_or(f64::INFINITY, |e| (e.0 - p).norm())
+                                            };
+                                            far(fa, g, ng) <= far(g, fa, nq)
+                                        } else {
+                                            out[0]
+                                        };
                                         let (x, y, qy) =
-                                            if out[0] { (fa, g, ng) } else { (g, fa, nq) };
+                                            if first { (fa, g, ng) } else { (g, fa, nq) };
                                         end = leave(x, y, &np, qy).map(|(p, at, qx, qy)| {
                                             // (On across the edge: the face beyond it there.)
                                             if shown == Some(x) || shown == Some(y) {
@@ -641,7 +653,7 @@ impl Env<'_> {
                                                     p,
                                                 ));
                                             }
-                                            let (ef, eg) = if out[0] { (qx, qy) } else { (qy, qx) };
+                                            let (ef, eg) = if first { (qx, qy) } else { (qy, qx) };
                                             (ef, eg, p, at)
                                         });
                                         break;
@@ -702,6 +714,28 @@ impl Env<'_> {
                             if all.len() < 2 {
                                 continue;
                             }
+                            // (Along the boundaries of both its faces it is where their
+                            // edges run together, no crossing.)
+                            let hugs = |face: usize| {
+                                let inner = &all[1..all.len() - 1];
+                                let on = inner
+                                    .iter()
+                                    .filter(|a| {
+                                        face_edges[face].iter().any(|&e| {
+                                            let e = &shell.edges[e];
+                                            !e.degenerate && {
+                                                let s = e.curve.closest(&a.2, e.t[0], e.t[1]);
+                                                (e.curve.point(s) - a.2).norm() <= 4.0 * vtol
+                                            }
+                                        })
+                                    })
+                                    .count();
+                                2 * on > inner.len()
+                            };
+                            if hugs(fa) && hugs(g) {
+                                hugging += 1;
+                                continue;
+                            }
                             on_face[fa].push((traces.len(), 0));
                             on_face[g].push((traces.len(), 1));
                             traces.push(Trace {
@@ -730,7 +764,7 @@ impl Env<'_> {
                     .collect::<Vec<_>>()
             );
             eprintln!(
-                "  crossings: {} traced from {seeds} seeds ({lost} with no crossing found, {open} ends within a face){}, by {:.1} s",
+                "  crossings: {} traced from {seeds} seeds ({lost} with no crossing found, {open} ends within a face, {hugging} along both faces' edges){}, by {:.1} s",
                 traces.len(),
                 "",
                 t0.elapsed().as_secs_f64()
