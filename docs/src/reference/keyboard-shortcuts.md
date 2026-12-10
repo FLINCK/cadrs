@@ -108,6 +108,7 @@ In cadrs, **Shift+/** (or the app menu's **Keyboard shortcuts**) opens this list
 | <kbd>Shift</kbd>+<kbd>G</kbd> | Pierce |
 | <kbd>Shift</kbd>+<kbd>Q</kbd> | Symmetric |
 | <kbd>Shift</kbd>+<kbd>J</kbd> | Fix |
+| <kbd>Shift</kbd>+<kbd>E</kbd> | Extrude |
 | <kbd>Shift</kbd> | Hold to turn off inferencing |
 
 ## Drawing

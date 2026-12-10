@@ -684,10 +684,11 @@ pub struct Preferences {
     /// On unless the user turns it off.
     #[serde(default = "default_true")]
     pub orbit_about_pointer: bool,
-    /// Turn the view normal to the sketch plane when a sketch starts (once it has its plane) and
-    /// when one is opened for editing, as `N` does (issue #265, like SolidWorks's "Auto-rotate
-    /// view normal to sketch plane"). Off, the view stays where it is, as in Onshape.
-    #[serde(default)]
+    /// Turn the view normal to the sketch plane, the sketch's axes along the screen's, when a
+    /// sketch starts (once it has its plane) and when one is opened for editing, as `N` does
+    /// (issues #265, #673). Off, the view stays where it is, as in Onshape.
+    // Not stored as `sketch_view_normal`: files saved while it was off by default hold `false`.
+    #[serde(default = "default_true", rename = "sketch_view_turns")]
     pub sketch_view_normal: bool,
     /// Invert the wheel's zoom: rolling the wheel toward you zooms in. Off (the default),
     /// rolling it away from you zooms in. Every view the wheel zooms follows it.
@@ -1053,7 +1054,7 @@ impl Default for Preferences {
             last_slicer: None,
             keep_camera_up: false,
             orbit_about_pointer: true,
-            sketch_view_normal: false,
+            sketch_view_normal: true,
             invert_wheel_zoom: false,
             touchpad_swipe: TouchpadSwipe::default(),
             scroll_device: ScrollDevice::default(),

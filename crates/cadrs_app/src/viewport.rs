@@ -2319,7 +2319,8 @@ pub fn isometric_and_fit(world: &mut World) {
     }
 }
 
-/// View normal to the sketch plane (the dimension menu; N while sketching).
+/// View normal to the sketch plane, the sketch's axes along the screen's (the dimension menu; N
+/// while sketching).
 pub fn normal_to_sketch(world: &mut World) {
     let plane = crate::sketch_tools::session_plane(
         world.get_resource::<crate::sketch::SketchSession>(),
@@ -2327,9 +2328,17 @@ pub fn normal_to_sketch(world: &mut World) {
     );
     if let Some(p) = plane {
         let mut view = world.resource_mut::<ViewportView>();
-        let to = view.target().normal_to(plane_normal(p));
+        let to = square_to_plane(view.target(), p);
         view.animate_to(to);
     }
+}
+
+/// `view` turned square to sketch plane `p`, the sketch's axes along the screen's
+/// ([`ViewState::square_to`]).
+pub fn square_to_plane(view: ViewState, p: PlaneRef) -> ViewState {
+    let f = p.frame();
+    let v3 = |a: [f64; 3]| Vec3::new(a[0] as f32, a[1] as f32, a[2] as f32);
+    view.square_to(v3(f.u), v3(f.v))
 }
 
 /// Turns the view square to sketch `feature`'s plane and fits the sketch in it: its curves, its
@@ -2354,7 +2363,7 @@ pub fn frame_sketch(world: &mut World, feature: FeatureId) {
     let size = world.resource::<ViewportRect>().0.size();
     let inset = world.resource::<DialogInset>().0;
     let mut view = world.resource_mut::<ViewportView>();
-    let square = view.target().normal_to(plane_normal(plane));
+    let square = square_to_plane(view.target(), plane);
     let mut pts = sketch_points(&g, &frame);
     // The dimensions stand off the curves by so many pixels: where they are at the zoom the
     // curves alone would get, near enough.

@@ -461,6 +461,30 @@ impl ViewState {
         self.seen_from(n)
     }
 
+    /// The orientation looking straight at a sketch plane with axes `u` and `v`, from whichever
+    /// side faces the viewer (the front, seen edge-on), the sketch's axes along the screen's:
+    /// of the four such views the one the least turn from this one, and of those as near
+    /// ([`SQUARE_TIE`]) the one nearest the upright view of the plane ([`Self::seen_from`]).
+    pub fn square_to(self, u: Vec3, v: Vec3) -> Self {
+        let n = u.cross(v).normalize();
+        let back = if self.back().dot(n) < -EDGE_ON { -n } else { n };
+        let turn = |a: &Self, b: &Self| Turn::between(a.rotation(), b.rotation()).angle.abs();
+        let views = [u, v, -u, -v].map(|right| {
+            let right = right.normalize();
+            let q = Quat::from_mat3(&Mat3::from_cols(right, back.cross(right), back));
+            let view = self.with_rotation(q);
+            (turn(&self, &view), view)
+        });
+        let least = views.iter().map(|(t, _)| *t).fold(f32::MAX, f32::min);
+        let upright = self.seen_from(back);
+        views
+            .into_iter()
+            .filter(|(t, _)| *t <= least + SQUARE_TIE)
+            .map(|(_, view)| (turn(&upright, &view), view))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map_or(upright, |(_, view)| view)
+    }
+
     /// The orientation looking straight at a plane from the side its normal `n` points to.
     pub fn seen_from(self, n: Vec3) -> Self {
         let n = n.normalize();
@@ -627,6 +651,13 @@ impl ViewState {
         }
     }
 }
+
+/// [`ViewState::square_to`]: views whose turns from the current one differ by less (radians)
+/// are as near as each other.
+const SQUARE_TIE: f32 = 0.175;
+
+/// [`ViewState::square_to`]: the cosine to the plane's normal under which the view is edge-on.
+const EDGE_ON: f32 = 0.05;
 
 /// Wraps an angle in degrees into -180..180.
 pub fn wrap_degrees(a: f32) -> f32 {
@@ -984,6 +1015,50 @@ mod tests {
         // All three axes are foreshortened equally.
         let l = |a: Vec3| iso.project_vector(a).length();
         assert!((l(Vec3::X) - l(Vec3::Y)).abs() < 1e-3 && (l(Vec3::X) - l(Vec3::Z)).abs() < 1e-3);
+    }
+
+    /// #673, #646: square to a sketch plane, the sketch's axes lie along the screen's, the view
+    /// the least turn from where it was; a tie goes to the upright view.
+    #[test]
+    fn square_to_keeps_the_sketch_axes_on_the_screens() {
+        let close = |a: Vec3, b: Vec3| a.distance(b) < 1e-4;
+        let iso = ViewState::standard(StandardView::Isometric);
+        // Top from the isometric view: X right or Y right are as near, and X right is upright.
+        let top = iso.square_to(Vec3::X, Vec3::Y);
+        assert!(close(top.back(), Vec3::Z) && close(top.right(), Vec3::X));
+        // From the right of the part, Y is nearer the screen's right.
+        let side = ViewState {
+            azimuth: 80.0,
+            elevation: 30.0,
+            ..iso
+        };
+        let top = side.square_to(Vec3::X, Vec3::Y);
+        assert!(close(top.back(), Vec3::Z) && close(top.right(), Vec3::Y));
+        assert!(close(top.up(), -Vec3::X));
+        // From below, the plane is seen from behind.
+        let below = ViewState {
+            elevation: -40.0,
+            azimuth: 10.0,
+            ..iso
+        };
+        let bottom = below.square_to(Vec3::X, Vec3::Y);
+        assert!(close(bottom.back(), -Vec3::Z) && close(bottom.right(), Vec3::X));
+        // Edge-on, from its front.
+        let level = ViewState::standard(StandardView::Front).square_to(Vec3::X, Vec3::Y);
+        assert!(close(level.back(), Vec3::Z) && close(level.right(), Vec3::X));
+        // #646: a plane turned 30° about Z (a mate connector's) is seen with its own axes level.
+        let (s, c) = 30f32.to_radians().sin_cos();
+        let (u, v) = (Vec3::new(c, s, 0.0), Vec3::new(-s, c, 0.0));
+        let turned = iso.square_to(u, v);
+        assert!(close(turned.back(), Vec3::Z));
+        assert!(close(turned.right(), u) && close(turned.up(), v));
+        // A sideways plane with slanted axes: still its axes, the one nearest up kept up.
+        let (u, v) = (Vec3::new(c, 0.0, s), Vec3::new(-s, 0.0, c));
+        let front = iso.square_to(u, v);
+        assert!(close(front.back(), -Vec3::Y));
+        assert!(close(front.right(), u) && close(front.up(), v));
+        // Already square: nothing turns.
+        assert!(front.square_to(u, v).approx_eq(&front));
     }
 
     #[test]

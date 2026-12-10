@@ -523,6 +523,13 @@ fn scenario_sketch_create_on_front() {
     run_scenario("sketch_create_on_front");
 }
 
+/// #673: the view turns square to a sketch's plane when it gets one or is opened again.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sketch_view_square() {
+    run_scenario("sketch_view_square");
+}
+
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_sketch_edit_existing() {
