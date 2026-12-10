@@ -48,6 +48,49 @@ pub(crate) struct EdgeLoop {
 /// The nodes along s and t the leads' signs are first read at.
 const GRID: (usize, usize) = (64, 256);
 
+/// `xs` with points put between its neighbours (`mid`, on the true curve) until the cubic
+/// through their points in space (`at`) passes within `within` of every point between.
+fn refined<X: Clone>(
+    mut xs: Vec<X>,
+    mid: &dyn Fn(&X, &X) -> X,
+    at: &dyn Fn(&X) -> P3,
+    within: f64,
+) -> Vec<X> {
+    use super::super::nurbs::NurbsCurve;
+    for _ in 0..6 {
+        if xs.len() < 2 {
+            break;
+        }
+        let pts: Vec<P3> = xs.iter().map(at).collect();
+        let mut params = vec![0.0];
+        for w in pts.windows(2) {
+            params.push(params[params.len() - 1] + (w[1] - w[0]).norm().max(tol::TINY));
+        }
+        let curve = NurbsCurve::interpolate(&pts, &params, 3.min(pts.len() - 1), None, None);
+        let mut next: Vec<X> = Vec::with_capacity(2 * xs.len());
+        let mut off = false;
+        for k in 0..xs.len() - 1 {
+            next.push(xs[k].clone());
+            let m = mid(&xs[k], &xs[k + 1]);
+            // (Across the chord: along it the cubic's parameter and the true one differ.)
+            let d = at(&m) - curve.point(0.5 * (params[k] + params[k + 1]));
+            let along = (pts[k + 1] - pts[k])
+                .try_normalize(tol::TINY)
+                .unwrap_or(V3::zeros());
+            if (d - along * d.dot(&along)).norm() > within {
+                off = true;
+            }
+            next.push(m);
+        }
+        next.push(xs[xs.len() - 1].clone());
+        if !off {
+            break;
+        }
+        xs = next;
+    }
+    xs
+}
+
 impl Env<'_> {
     /// The lead of the edge's k-th face at the edge's point of parameter s, at t.
     fn edge_lead(&self, edge: usize, k: usize, s: f64, t: f64) -> f64 {
@@ -223,20 +266,25 @@ impl Env<'_> {
                 ring.push(next);
                 (before, here) = (here, next);
             }
-            let pts: Vec<(Bound, P2)> = ring
+            let mut pts: Vec<(Bound, P2)> = ring
                 .iter()
                 .map(|&s| {
                     let (a, z) = nodes(s);
                     crossing(a, z)
                 })
                 .collect();
-            let area = 0.5
+            let mut area = 0.5
                 * (0..pts.len())
                     .map(|k| {
                         let (p, q) = (pts[k].1, pts[(k + 1) % pts.len()].1);
                         p.x * q.y - q.x * p.y
                     })
                     .sum::<f64>();
+            // (Anticlockwise: a ring is followed either way round.)
+            if area < 0.0 {
+                pts.reverse();
+                area = -area;
+            }
             // Its arcs: the stretches on one bound, from a change of bound round to it.
             let first = (0..pts.len())
                 .find(|&k| pts[k].0 != pts[(k + pts.len() - 1) % pts.len()].0)
@@ -262,6 +310,43 @@ impl Env<'_> {
                     arcs[k].pts.push(node);
                     arcs[z].pts.insert(0, node);
                 }
+            }
+            // Each lead's curve as closely as its cubic must follow it.
+            for a in &mut arcs {
+                let Bound::Lead(face) = a.bound else {
+                    continue;
+                };
+                let k = faces.iter().position(|&f| f == face).unwrap_or(0);
+                let span = V2::new(e.t[1] - e.t[0], 1.0);
+                let g = |q: &P2| self.edge_lead(edge, k, q.x, q.y);
+                let mid = |p: &P2, q: &P2| {
+                    let mut m = nalgebra::center(p, q);
+                    for _ in 0..4 {
+                        let h = tol::DIFF_STEP;
+                        let d = V2::new(
+                            (g(&P2::new(m.x + h * span.x, m.y))
+                                - g(&P2::new(m.x - h * span.x, m.y)))
+                                / (2.0 * h),
+                            (g(&P2::new(m.x, m.y + h * span.y))
+                                - g(&P2::new(m.x, m.y - h * span.y)))
+                                / (2.0 * h),
+                        );
+                        let n = d.norm_squared();
+                        if n <= f64::MIN_POSITIVE {
+                            break;
+                        }
+                        let step = -d * (g(&m) / n);
+                        m = P2::new(m.x + step.x * span.x, m.y + step.y * span.y);
+                    }
+                    m
+                };
+                let at = |q: &P2| self.world(&e.curve.point(q.x), q.y);
+                a.pts = refined(
+                    std::mem::take(&mut a.pts),
+                    &mid,
+                    &at,
+                    0.25 * tol::REL_CONFUSION * self.size,
+                );
             }
             out.push(EdgeLoop {
                 edge,
@@ -398,13 +483,15 @@ pub(crate) struct LeadArc {
     pub faces: Vec<usize>,
     pub pts: Vec<P2>,
     pub ends: [ArcEnd; 2],
+    /// The edge's loop it is an arc of, and which.
+    pub source: (usize, usize),
 }
 
 impl Env<'_> {
     /// Every face's contact curves on its edges, from the edges' loops.
     pub(crate) fn lead_arcs(&self, loops: &[EdgeLoop]) -> Vec<LeadArc> {
         let mut out = Vec::new();
-        for l in loops {
+        for (li, l) in loops.iter().enumerate() {
             let e = &self.b.edges[l.edge];
             let n = l.arcs.len();
             for (k, a) in l.arcs.iter().enumerate() {
@@ -435,6 +522,7 @@ impl Env<'_> {
                     },
                     pts: a.pts.clone(),
                     ends,
+                    source: (li, k),
                 });
             }
         }
@@ -628,6 +716,32 @@ impl Env<'_> {
         out
     }
 
+    /// A point of the face's (u, v) moved onto its contact at t, across the contact.
+    fn onto_contact(&self, face: usize, t: f64, mut q: P2) -> P2 {
+        let (mut lo, mut hi) = (q, q);
+        for p in self.polys[face].iter().flatten() {
+            (lo, hi) = (lo.inf(p), hi.sup(p));
+        }
+        let span = (hi - lo).map(|x| x.max(tol::TINY));
+        let g = |q: &P2| self.lead(face, *q, t);
+        for _ in 0..4 {
+            let h = tol::DIFF_STEP;
+            let d = V2::new(
+                (g(&P2::new(q.x + h * span.x, q.y)) - g(&P2::new(q.x - h * span.x, q.y)))
+                    / (2.0 * h),
+                (g(&P2::new(q.x, q.y + h * span.y)) - g(&P2::new(q.x, q.y - h * span.y)))
+                    / (2.0 * h),
+            );
+            let n = d.norm_squared();
+            if n <= f64::MIN_POSITIVE {
+                break;
+            }
+            let step = -d * (g(&q) / n);
+            q = P2::new(q.x + step.x * span.x, q.y + step.y * span.y);
+        }
+        q
+    }
+
     /// The faces' contacts at the motion's start and end between the ends of their curves
     /// there.
     pub(crate) fn time_links(&self, arcs: &[LeadArc]) -> Vec<TimeLink> {
@@ -652,6 +766,7 @@ impl Env<'_> {
                 }
                 let t = if end { 1.0 } else { 0.0 };
                 let mut uvs = self.contact_across(face, t, self.uv_on(face, arcs[i].edge, s));
+                let _ = &mut uvs;
                 let surf = &self.b.faces[face].surf;
                 let last = *uvs.last().unwrap();
                 let reach = if uvs.len() > 1 {
@@ -680,6 +795,12 @@ impl Env<'_> {
                 if let Some((_, _, uv)) = to {
                     uvs.push(uv);
                 }
+                let uvs = refined(
+                    uvs,
+                    &|p, q| self.onto_contact(face, t, nalgebra::center(p, q)),
+                    &|q| self.world(&surf.eval(q.x, q.y), t),
+                    0.25 * tol::REL_CONFUSION * self.size,
+                );
                 out.push(TimeLink {
                     face,
                     end,
@@ -767,5 +888,554 @@ impl Env<'_> {
             }
         }
         (cycles, loose)
+    }
+}
+
+/// A curve of the contact set that its cells share.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Shared {
+    /// A face's contact running off an edge: a curve of [`Env::lead_arcs`].
+    Lead(usize),
+    /// A vertex's path between two of its instants (the i-th and the next).
+    Path(usize, usize),
+    /// An edge at the motion's start or end (true), between two of its points.
+    Rim(usize, bool, usize),
+    /// A face's contact at the motion's start or end: one of [`Env::time_links`].
+    Link(usize),
+}
+
+/// A cell's use of a shared curve: which, the way round, and the curve's points in the cell's
+/// own parameters, in the curve's order.
+struct Use {
+    curve: usize,
+    fwd: bool,
+    uv: Vec<P2>,
+}
+
+/// The points a shared curve is sampled at between two of its events.
+const SAMPLES_BETWEEN: usize = 9;
+
+impl Env<'_> {
+    /// A point of the body's frame in the world at t.
+    fn world(&self, p: &P3, t: f64) -> P3 {
+        let pl = self.motion.place(t);
+        P3::from(pl.0 * p.coords + pl.1)
+    }
+
+    /// The contact set as a body: a face for every cell (each sharp edge's parts, each
+    /// face's, and the faces where the motion starts and ends that trail or lead), joined
+    /// along the curves they share. It crosses itself wherever the sweep does: the envelope
+    /// is the part of it no place of the body covers.
+    pub(crate) fn contact_body(&self) -> Result<Body, String> {
+        use super::super::curve::Curve;
+        use super::super::nurbs::NurbsCurve;
+        use super::super::surface::Surface;
+        use super::super::topo::{Coedge, Edge, Face};
+        use std::sync::Arc as Rc;
+        let loops = self.edges_loops();
+        let arcs = self.lead_arcs(&loops);
+        let links = self.time_links(&arcs);
+        let fit = tol::REL_CONFUSION * self.size;
+        let near = tol::REL_POINT * self.size;
+        // Each vertex's instants and each edge's points at the motion's ends where the
+        // cells about it change.
+        let merged = |mut xs: Vec<f64>, within: f64| {
+            xs.sort_by(f64::total_cmp);
+            xs.dedup_by(|a, z| (*a - *z).abs() <= within);
+            xs
+        };
+        let mut instants: Vec<Vec<f64>> = vec![vec![0.0, 1.0]; self.b.verts.len()];
+        let mut stops: std::collections::HashMap<(usize, bool), Vec<f64>> = Default::default();
+        for (i, e) in self.b.edges.iter().enumerate() {
+            for end in [false, true] {
+                stops.insert((i, end), vec![e.t[0], e.t[1]]);
+            }
+        }
+        for a in &arcs {
+            for end in a.ends {
+                match end {
+                    ArcEnd::Vertex(v, t) => instants[v].push(t),
+                    ArcEnd::Time(at_end, s) => stops.get_mut(&(a.edge, at_end)).unwrap().push(s),
+                    _ => {}
+                }
+            }
+        }
+        let instants: Vec<Vec<f64>> = instants
+            .into_iter()
+            .map(|ts| merged(ts, tol::DIFF_STEP))
+            .collect();
+        let stops: std::collections::HashMap<(usize, bool), Vec<f64>> = stops
+            .into_iter()
+            .map(|(k, ss)| {
+                let e = &self.b.edges[k.0];
+                (k, merged(ss, tol::DIFF_STEP * (e.t[1] - e.t[0])))
+            })
+            .collect();
+        let between = |a: f64, z: f64| -> Vec<f64> {
+            (0..SAMPLES_BETWEEN)
+                .map(|k| a + (z - a) * k as f64 / (SAMPLES_BETWEEN - 1) as f64)
+                .collect()
+        };
+        let nearest = |xs: &[f64], x: f64| {
+            (0..xs.len())
+                .min_by(|&a, &z| (xs[a] - x).abs().total_cmp(&(xs[z] - x).abs()))
+                .unwrap_or(0)
+        };
+        // The shared curves, each made when first used: its points in the world.
+        let mut ids: std::collections::HashMap<Shared, usize> = Default::default();
+        let mut curves: Vec<Vec<P3>> = Vec::new();
+        let mut curve = |key: Shared, pts: &dyn Fn() -> Vec<P3>| -> usize {
+            *ids.entry(key).or_insert_with(|| {
+                curves.push(pts());
+                curves.len() - 1
+            })
+        };
+        let time_of = |end: bool| if end { 1.0 } else { 0.0 };
+        // A vertex's path from one instant to another, as uses by its pieces: `uv` gives a
+        // piece's point at t in the cell's parameters.
+        let path = |curve: &mut dyn FnMut(Shared, &dyn Fn() -> Vec<P3>) -> usize,
+                    v: usize,
+                    from: f64,
+                    to: f64,
+                    uv: &dyn Fn(f64) -> P2|
+         -> Vec<Use> {
+            let ts = &instants[v];
+            let (a, z) = (nearest(ts, from), nearest(ts, to));
+            let p = self.b.verts[v].p;
+            let mut out: Vec<Use> = (a.min(z)..a.max(z))
+                .map(|i| {
+                    let at = refined(
+                        between(ts[i], ts[i + 1]),
+                        &|a, z| 0.5 * (a + z),
+                        &|&t| self.world(&p, t),
+                        0.25 * fit,
+                    );
+                    Use {
+                        curve: curve(Shared::Path(v, i), &|| {
+                            at.iter().map(|&t| self.world(&p, t)).collect()
+                        }),
+                        fwd: a < z,
+                        uv: at.iter().map(|&t| uv(t)).collect(),
+                    }
+                })
+                .collect();
+            if a > z {
+                out.reverse();
+            }
+            out
+        };
+        // Each cell: its surface, its facing, its boundaries, and whether they already run
+        // as the facing asks (else anticlockwise in the surface's parameters).
+        let mut cells: Vec<(Surface, bool, Vec<Vec<Use>>, bool)> = Vec::new();
+        let mut refused: Vec<String> = Vec::new();
+        // An edge at the motion's start or end from one of its points to another, by pieces.
+        let rim = |curve: &mut dyn FnMut(Shared, &dyn Fn() -> Vec<P3>) -> usize,
+                   edge: usize,
+                   end: bool,
+                   from: f64,
+                   to: f64,
+                   uv: &dyn Fn(f64) -> P2|
+         -> Vec<Use> {
+            let ss = &stops[&(edge, end)];
+            let (a, z) = (nearest(ss, from), nearest(ss, to));
+            let e = &self.b.edges[edge];
+            let mut out: Vec<Use> = (a.min(z)..a.max(z))
+                .map(|i| {
+                    let at = refined(
+                        between(ss[i], ss[i + 1]),
+                        &|a, z| 0.5 * (a + z),
+                        &|&s| self.world(&e.curve.point(s), time_of(end)),
+                        0.25 * fit,
+                    );
+                    Use {
+                        curve: curve(Shared::Rim(edge, end, i), &|| {
+                            at.iter()
+                                .map(|&s| self.world(&e.curve.point(s), time_of(end)))
+                                .collect()
+                        }),
+                        fwd: a < z,
+                        uv: at.iter().map(|&s| uv(s)).collect(),
+                    }
+                })
+                .collect();
+            if a > z {
+                out.reverse();
+            }
+            out
+        };
+        // The edges' cells: over (s, t).
+        for (li, l) in loops.iter().enumerate().filter(|l| l.1.sharp) {
+            let e = &self.b.edges[l.edge];
+            let mut uses: Vec<Use> = Vec::new();
+            for (k, a) in l.arcs.iter().enumerate() {
+                let (first, last) = (a.pts[0], *a.pts.last().unwrap());
+                match a.bound {
+                    Bound::Lead(_) => {
+                        let Some(i) = arcs.iter().position(|x| x.source == (li, k)) else {
+                            continue;
+                        };
+                        uses.push(Use {
+                            curve: curve(Shared::Lead(i), &|| {
+                                a.pts
+                                    .iter()
+                                    .map(|q| self.world(&e.curve.point(q.x), q.y))
+                                    .collect()
+                            }),
+                            fwd: true,
+                            uv: a.pts.clone(),
+                        });
+                    }
+                    Bound::Low => uses.extend(path(&mut curve, e.v[0], first.y, last.y, &|t| {
+                        P2::new(e.t[0], t)
+                    })),
+                    Bound::High => uses.extend(path(&mut curve, e.v[1], first.y, last.y, &|t| {
+                        P2::new(e.t[1], t)
+                    })),
+                    Bound::Start => {
+                        uses.extend(rim(&mut curve, l.edge, false, first.x, last.x, &|s| {
+                            P2::new(s, 0.0)
+                        }))
+                    }
+                    Bound::End => {
+                        uses.extend(rim(&mut curve, l.edge, true, first.x, last.x, &|s| {
+                            P2::new(s, 1.0)
+                        }))
+                    }
+                }
+            }
+            let (mut lo, mut hi) = (l.arcs[0].pts[0], l.arcs[0].pts[0]);
+            for p in l.arcs.iter().flat_map(|a| &a.pts) {
+                (lo, hi) = (lo.inf(p), hi.sup(p));
+            }
+            let pad = (hi - lo) * 0.01;
+            let seed = Maker::Edge {
+                edge: l.edge,
+                s: lo.x,
+                t: lo.y,
+            };
+            let Some(sheet) = self.sheet_over(&[seed], true, lo - pad, hi + pad, fit) else {
+                refused.push(format!(
+                    "the sweep of edge {} over {lo:?}..{hi:?} won't fit",
+                    l.edge
+                ));
+                continue;
+            };
+            let surf = Surface::Nurbs(Rc::new(sheet));
+            // Facing as the body does there: between the edge's faces' normals.
+            let mid = l
+                .arcs
+                .iter()
+                .flat_map(|a| &a.pts)
+                .fold(V2::zeros(), |sum, p| sum + p.coords)
+                / l.arcs.iter().map(|a| a.pts.len()).sum::<usize>() as f64;
+            let pe = e.curve.point(mid.x);
+            let outward = self.motion.place(mid.y).0
+                * self.edge_faces[l.edge]
+                    .iter()
+                    .map(|&f| {
+                        let (u, v) = self.b.faces[f].surf.project(&pe, None);
+                        self.out(f, P2::new(u, v))
+                    })
+                    .sum::<V3>();
+            let (_, su, sv) = surf.d1(mid.x, mid.y);
+            cells.push((surf, su.cross(&sv).dot(&outward) > 0.0, vec![uses], false));
+        }
+        // The faces' cells: over (u or v, t).
+        for face in 0..self.b.faces.len() {
+            let (cycles, loose) = self.face_cycles(face, &arcs, &links);
+            if loose > 0 {
+                refused.push(format!(
+                    "face {face}'s contact has {loose} curves that don't close"
+                ));
+            }
+            for cycle in cycles {
+                // Its curves with their points in the face's (u, v) and t.
+                let mut run: Vec<(usize, bool, Vec<(P2, f64)>)> = Vec::new();
+                for &(i, back) in &cycle {
+                    let a = &arcs[i];
+                    run.push((
+                        curve(Shared::Lead(i), &|| {
+                            a.pts
+                                .iter()
+                                .map(|q| self.world(&self.b.edges[a.edge].curve.point(q.x), q.y))
+                                .collect()
+                        }),
+                        !back,
+                        a.pts
+                            .iter()
+                            .map(|q| (self.uv_on(face, a.edge, q.x), q.y))
+                            .collect(),
+                    ));
+                    let far = (i, if back { 0 } else { 1 });
+                    if let ArcEnd::Time(end, _) = a.ends[far.1]
+                        && let Some((li, l)) = links
+                            .iter()
+                            .enumerate()
+                            .find(|(_, l)| l.face == face && (l.from == far || l.to == Some(far)))
+                    {
+                        let surf = &self.b.faces[face].surf;
+                        run.push((
+                            curve(Shared::Link(li), &|| {
+                                l.uvs
+                                    .iter()
+                                    .map(|q| self.world(&surf.eval(q.x, q.y), time_of(end)))
+                                    .collect()
+                            }),
+                            l.from == far,
+                            l.uvs.iter().map(|&q| (q, time_of(end))).collect(),
+                        ));
+                    }
+                }
+                let makers: Vec<Maker> = run
+                    .iter()
+                    .flat_map(|r| &r.2)
+                    .map(|&(uv, t)| Maker::Face { face, uv, t })
+                    .collect();
+                let by_u = self.by_u(&makers);
+                let on = |q: &(P2, f64)| P2::new(if by_u { q.0.x } else { q.0.y }, q.1);
+                let mut uses: Vec<Use> = run
+                    .iter()
+                    .map(|r| Use {
+                        curve: r.0,
+                        fwd: r.1,
+                        uv: r.2.iter().map(on).collect(),
+                    })
+                    .collect();
+                // (Anticlockwise in the sheet's parameters: the cycle was followed either way.)
+                let ring: Vec<P2> = uses
+                    .iter()
+                    .flat_map(|u| {
+                        let mut q = u.uv.clone();
+                        if !u.fwd {
+                            q.reverse();
+                        }
+                        q
+                    })
+                    .collect();
+                let area: f64 = (0..ring.len())
+                    .map(|k| {
+                        let (p, q) = (ring[k], ring[(k + 1) % ring.len()]);
+                        p.x * q.y - q.x * p.y
+                    })
+                    .sum();
+                if area < 0.0 {
+                    uses.reverse();
+                    for u in &mut uses {
+                        u.fwd = !u.fwd;
+                    }
+                }
+                let (mut lo, mut hi) = (ring[0], ring[0]);
+                for p in &ring {
+                    (lo, hi) = (lo.inf(p), hi.sup(p));
+                }
+                let pad = (hi - lo) * 0.01;
+                let Some(sheet) = self.sheet_over(&makers, by_u, lo - pad, hi + pad, fit) else {
+                    refused.push(format!(
+                        "a contact of face {face} over {lo:?}..{hi:?} won't fit"
+                    ));
+                    continue;
+                };
+                let surf = Surface::Nurbs(Rc::new(sheet));
+                let at = on(&run[0].2[run[0].2.len() / 2]);
+                let (_, su, sv) = surf.d1(at.x, at.y);
+                let m = makers[run[0].2.len() / 2];
+                cells.push((
+                    surf,
+                    su.cross(&sv).dot(&self.normal(&m)) > 0.0,
+                    vec![uses],
+                    false,
+                ));
+            }
+        }
+        // The faces where the motion starts and ends: the parts that trail and that lead.
+        for face in 0..self.b.faces.len() {
+            for end in [false, true] {
+                let t = time_of(end);
+                let f = &self.b.faces[face];
+                let kept = |g: f64| if end { g > 0.0 } else { g < 0.0 };
+                // The kept pieces of its edges, the way its loops run, each with its ends.
+                let mut pieces: Vec<(Use, P3, P3)> = Vec::new();
+                for c in f.loops.iter().flatten() {
+                    let e = &self.b.edges[c.edge];
+                    if e.degenerate {
+                        continue;
+                    }
+                    let ss = &stops[&(c.edge, end)];
+                    let mut of: Vec<(Use, P3, P3)> = Vec::new();
+                    for i in 0..ss.len() - 1 {
+                        let mid = self.uv_on(face, c.edge, 0.5 * (ss[i] + ss[i + 1]));
+                        if !kept(self.lead(face, mid, t)) {
+                            continue;
+                        }
+                        let (a, z) = if c.fwd {
+                            (ss[i], ss[i + 1])
+                        } else {
+                            (ss[i + 1], ss[i])
+                        };
+                        for u in rim(&mut curve, c.edge, end, a, z, &|s| {
+                            self.uv_on(face, c.edge, s)
+                        }) {
+                            of.push((
+                                u,
+                                self.world(&e.curve.point(a), t),
+                                self.world(&e.curve.point(z), t),
+                            ));
+                        }
+                    }
+                    if !c.fwd {
+                        of.reverse();
+                    }
+                    pieces.extend(of);
+                }
+                if pieces.is_empty() {
+                    continue;
+                }
+                // Its contact then, either way along.
+                let across: Vec<(usize, P3, P3)> = links
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, l)| l.face == face && l.end == end && l.to.is_some())
+                    .map(|(li, l)| {
+                        let at = |q: &P2| self.world(&f.surf.eval(q.x, q.y), t);
+                        (li, at(&l.uvs[0]), at(l.uvs.last().unwrap()))
+                    })
+                    .collect();
+                let mut left: Vec<bool> = vec![true; pieces.len()];
+                let mut crossed: Vec<bool> = vec![false; across.len()];
+                let mut rings: Vec<Vec<Use>> = Vec::new();
+                let mut open = false;
+                let mut pieces: Vec<Option<(Use, P3, P3)>> = pieces.into_iter().map(Some).collect();
+                while let Some(first) = left.iter().position(|&l| l) {
+                    left[first] = false;
+                    let (u, start, mut at) = pieces[first].take().unwrap();
+                    let mut ring = vec![u];
+                    for _ in 0..4 * left.len() + 8 {
+                        if (at - start).norm() <= near {
+                            break;
+                        }
+                        let next = (0..left.len()).find(|&k| {
+                            left[k]
+                                && pieces[k]
+                                    .as_ref()
+                                    .is_some_and(|p| (p.1 - at).norm() <= near)
+                        });
+                        if let Some(k) = next {
+                            left[k] = false;
+                            let (u, _, z) = pieces[k].take().unwrap();
+                            ring.push(u);
+                            at = z;
+                            continue;
+                        }
+                        let over = (0..across.len()).find(|&k| {
+                            !crossed[k]
+                                && ((across[k].1 - at).norm() <= near
+                                    || (across[k].2 - at).norm() <= near)
+                        });
+                        let Some(k) = over else {
+                            open = true;
+                            break;
+                        };
+                        crossed[k] = true;
+                        let (li, a, z) = across[k];
+                        let fwd = (a - at).norm() <= near;
+                        let l = &links[li];
+                        ring.push(Use {
+                            curve: curve(Shared::Link(li), &|| {
+                                l.uvs
+                                    .iter()
+                                    .map(|q| self.world(&f.surf.eval(q.x, q.y), t))
+                                    .collect()
+                            }),
+                            fwd,
+                            uv: l.uvs.clone(),
+                        });
+                        at = if fwd { z } else { a };
+                    }
+                    rings.push(ring);
+                }
+                if open {
+                    refused.push(format!(
+                        "face {face} at the motion's {} has a boundary that doesn't close",
+                        if end { "end" } else { "start" }
+                    ));
+                    continue;
+                }
+                let pl = self.motion.place(t);
+                cells.push((
+                    f.surf.transformed(&Affine { m: pl.0, t: pl.1 }),
+                    f.sense,
+                    rings,
+                    true,
+                ));
+            }
+        }
+        if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+            eprintln!(
+                "  contact set: {} cells, {} shared curves; refused: {refused:?}",
+                cells.len(),
+                curves.len()
+            );
+        }
+        // The body: a vertex where curves end, an edge a curve, a face a cell.
+        let mut out = Body::default();
+        let vertex = |out: &mut Body, p: P3| -> usize {
+            match out.verts.iter().position(|v| (v.p - p).norm() <= near) {
+                Some(i) => i,
+                None => out.add_vertex(p),
+            }
+        };
+        let mut params: Vec<Vec<f64>> = Vec::with_capacity(curves.len());
+        for pts in &curves {
+            let mut at = vec![0.0];
+            for w in pts.windows(2) {
+                at.push(at[at.len() - 1] + (w[1] - w[0]).norm().max(tol::TINY));
+            }
+            let v = [
+                vertex(&mut out, pts[0]),
+                vertex(&mut out, *pts.last().unwrap()),
+            ];
+            let c = NurbsCurve::interpolate(pts, &at, 3.min(pts.len() - 1), None, None);
+            out.edges.push(Edge {
+                curve: Curve::Nurbs(Rc::new(c)),
+                t: [0.0, at[at.len() - 1]],
+                v,
+                degenerate: false,
+                tol: fit,
+            });
+            params.push(at);
+        }
+        for (surf, sense, rings, as_faced) in cells {
+            let mut loops = Vec::new();
+            for mut ring in rings {
+                // (Clockwise in its parameters for a face that looks the other way.)
+                if !sense && !as_faced {
+                    ring.reverse();
+                    for u in &mut ring {
+                        u.fwd = !u.fwd;
+                    }
+                }
+                loops.push(
+                    ring.into_iter()
+                        .map(|u| {
+                            let at = &params[u.curve];
+                            let uv: Vec<P3> = u.uv.iter().map(|q| P3::new(q.x, q.y, 0.0)).collect();
+                            Coedge {
+                                edge: u.curve,
+                                fwd: u.fwd,
+                                pc: Curve::Nurbs(Rc::new(NurbsCurve::interpolate(
+                                    &uv,
+                                    at,
+                                    3.min(uv.len() - 1),
+                                    None,
+                                    None,
+                                ))),
+                            }
+                        })
+                        .collect(),
+                );
+            }
+            out.faces.push(Face { surf, sense, loops });
+        }
+        Ok(out)
     }
 }

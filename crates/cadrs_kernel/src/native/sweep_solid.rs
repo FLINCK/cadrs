@@ -3688,6 +3688,12 @@ fn sweep_solid_at(k: &mut NativeKernel, body: BodyId, motion: &SolidMotion) -> R
             Some(Err(e)) => exact = exact.or(Some(e)),
             None => {}
         }
+        // `CADRS_SWEEP_DUMP=<file>` writes the body there and prints the steps, to sweep it
+        // again from a test.
+        if let Ok(file) = std::env::var("CADRS_SWEEP_DUMP") {
+            let _ = std::fs::write(&file, super::bodyio::write(&b));
+            eprintln!("CADRS_SWEEP_DUMP steps: {steps:?}");
+        }
         if crate::native::env_flag!("CADRS_SWEEP_ENVELOPE") {
             let t0 = web_time::Instant::now();
             let fine = std::env::var("CADRS_SWEEP_FINE")
@@ -3713,6 +3719,13 @@ fn sweep_solid_at(k: &mut NativeKernel, body: BodyId, motion: &SolidMotion) -> R
                         t0.elapsed().as_secs_f64(),
                         problems.iter().take(30).collect::<Vec<_>>()
                     );
+                    // (`CADRS_SWEEP_USE=1`: that body is the sweep's result, to look at.)
+                    if crate::native::env_flag!("CADRS_SWEEP_USE") {
+                        return Ok(OpResult {
+                            bodies: vec![k.insert(solid)],
+                            history: History::default(),
+                        });
+                    }
                 }
                 Err(e) => eprintln!(
                     "sweep by makers: refused in {:.1} s: {e}",

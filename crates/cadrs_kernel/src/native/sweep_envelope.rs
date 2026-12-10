@@ -2513,6 +2513,9 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
         return Err("probed".into());
     }
     if crate::native::env_flag!("CADRS_SWEEP_CONTACT") {
+        if std::env::var("CADRS_SWEEP_CONTACT").as_deref() == Ok("body") {
+            return env.contact_body();
+        }
         env.report_contact();
         return Err("the contact set reported".into());
     }

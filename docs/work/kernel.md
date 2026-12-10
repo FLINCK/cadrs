@@ -337,11 +337,15 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
        (`Env::lead_arcs`), which meet in pairs at the body's vertices, and by its contact
        at the motion's start and end across the face (`Env::time_links`): every one of the
        thread's 264 curves' ends has its partner, and each face's close into two or three
-       boundaries (`Env::face_cycles`). Open: the caps, the vertices' paths and the edges
-       at the motion's ends cut where the cells change, the cells' surfaces and the body of
-       them all, then the trimming where the set crosses itself (the papers build simple
-       sweeps only and leave it to surface intersection and the test of a point's inverse
-       path). Not handled: a seam, a contact closed within a face, a region with a hole.
+       boundaries (`Env::face_cycles`). `Env::contact_body` makes the whole set a body
+       (`CADRS_SWEEP_CONTACT=body`, with `CADRS_SWEEP_USE=1` the sweep's result): a face for
+       each cell (the faces at the motion's ends that trail and lead too), joined along the
+       curves they share, each refined until its cubic follows it: the thread's 268 faces
+       on 574 curves in 28 s, three contacts refused ("a contact of face 3 … won't fit",
+       faces 7 and 11 too) and three p-curves 4e-6 to 1e-5 off their edges. It crosses
+       itself. Open: those refusals, whether every curve has its two faces, then the
+       trimming where the set crosses itself (the papers build simple sweeps only and leave
+       it to surface intersection and the test of a point's inverse path). Not handled: a seam, a contact closed within a face, a region with a hole.
        The regions' curves are first read on a grid of (s, t), 64 by 256, each point then
        put on its curve: a curve between the grid's nodes would be missed.
      `CADRS_SWEEP_NET=<file>` keeps the mesh's net as each round starts and starts from the
