@@ -3289,6 +3289,11 @@ fn concave_fillet_across_a_bowls_wall_ends_on_its_spheres() {
 /// tube's, both concave, meet at the vertex where the valley between tube and drum reaches the
 /// plate, and the tube's foot ends 1.9 mm from the plate's side. The body and the two feet.
 fn boss_on_plate_by_a_drum(k: &mut NativeKernel) -> (BodyId, EdgeId, EdgeId) {
+    boss_on_plate_by_a_drum_seamed(k, 0.0)
+}
+
+/// [`boss_on_plate_by_a_drum`] with the tube turned by `turn` about its axis: its seam elsewhere.
+fn boss_on_plate_by_a_drum_seamed(k: &mut NativeKernel, turn: f64) -> (BodyId, EdgeId, EdgeId) {
     use nalgebra::{Point3, Unit, Vector3};
     let mut add = |p: Primitive| k.primitive(&p).unwrap().bodies[0];
     let block = |min: [f64; 3], max: [f64; 3]| Primitive::Box {
@@ -3303,12 +3308,22 @@ fn boss_on_plate_by_a_drum(k: &mut NativeKernel) -> (BodyId, EdgeId, EdgeId) {
         height: 45.0,
     });
     let axis = Unit::new_normalize(Vector3::new(0.4226, 0.8619, 0.2801));
+    let base = Point3::new(9.591, 9.476, 10.096) - 30.0 * axis.into_inner();
     let tube = add(Primitive::Cylinder {
-        base: Point3::new(9.591, 9.476, 10.096) - 30.0 * axis.into_inner(),
+        base,
         axis,
         radius: 10.5,
         height: 70.0,
     });
+    let tube = if turn == 0.0 {
+        tube
+    } else {
+        let about = nalgebra::Translation3::from(base.coords)
+            * nalgebra::UnitQuaternion::from_axis_angle(&axis, turn)
+            * nalgebra::Translation3::from(-base.coords);
+        k.transform(tube, &about).unwrap().bodies[0]
+    };
+    let mut add = |p: Primitive| k.primitive(&p).unwrap().bodies[0];
     let back = add(block([-60.0, -60.0, -60.0], [0.0, 80.0, 60.0]));
     let below = add(block([-60.0, -60.0, -60.0], [80.0, 0.0, 60.0]));
     let all = k
@@ -3397,6 +3412,46 @@ fn a_fillet_that_runs_off_the_plate_s_side_is_cut_by_the_wall() {
         assert_eq!(result.faces.len(), faces + strips, "r {r}");
         let gain = k.mass_properties(out).unwrap().volume - v0;
         assert!((9.5 * r * r..13.0 * r * r).contains(&gain), "r {r}: {gain}");
+    }
+}
+
+/// [`boss_on_plate_by_a_drum`]'s rounds with the tube's seam a quarter turn at a time: the same
+/// wherever it lies. At a half turn the seam runs down to the plate 0.8 mm from the tube's foot's
+/// end, and its rail crossed the seam there: that crossing was taken for its exit (into no face),
+/// the round in seven faces at R1; at R5 the end cut over the rail crossed the seam whole, its
+/// face unsplit, and once split it left the end face's cut a piece short.
+#[test]
+fn boss_and_drum_rounds_are_the_same_wherever_the_tube_s_seam_lies() {
+    let q = std::f64::consts::FRAC_PI_2;
+    let round = |turn: f64, foot: usize, r: f64| {
+        let mut k = NativeKernel::new();
+        let (b, drum, tube) = boss_on_plate_by_a_drum_seamed(&mut k, turn);
+        let faces = k.get(b).unwrap().faces.len();
+        let v0 = k.mass_properties(b).unwrap().volume;
+        let picks = [vec![drum], vec![tube], vec![tube, drum]][foot].clone();
+        let out = k
+            .fillet_with(b, &picks, &FilletSpec::radius(r))
+            .unwrap_or_else(|e| panic!("turn {turn}, foot {foot}, r {r}: {e}"))
+            .bodies[0];
+        let result = k.get(out).unwrap();
+        assert!(result.check().is_empty(), "turn {turn}, foot {foot}, r {r}");
+        (
+            result.faces.len() as isize - faces as isize,
+            k.mass_properties(out).unwrap().volume - v0,
+        )
+    };
+    for foot in 0..3 {
+        for r in [1.0, 2.0, 5.0] {
+            let (added, gain) = round(0.0, foot, r);
+            for turn in [q, 2.0 * q, 3.0 * q] {
+                let (a, g) = round(turn, foot, r);
+                assert_eq!(a, added, "turn {turn}, foot {foot}, r {r}");
+                assert!(
+                    (g - gain).abs() < 1e-6 * gain,
+                    "turn {turn}, foot {foot}, r {r}: {g} vs {gain}"
+                );
+            }
+        }
     }
 }
 
