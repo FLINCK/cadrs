@@ -83,3 +83,20 @@ An earlier cadrs in the session drops the studio content it doesn't know; `cadrs
 
 - **Known:** a file with the new content is written as version 6, which an earlier cadrs refuses
   to open.
+
+### ☐ A picked Plane feature is placed with the suppressed features built
+`cadrs_core::parts::plane_feature_ref` rebuilds the list it is handed, and four dialogs hand it
+`Element::features()`, suppressed and rolled-back features included.
+
+- **Wanted:** the plane's frame as the view's rebuild made it (`PartCache::planes`, or
+  `Element::active_part_features`).
+- **Done when:** a test like `a_face_made_after_a_suppressed_feature_gives_a_sketch_plane` for a
+  Plane feature on a face, picked as a mirror plane.
+- **Known:** the callers are `pattern::plane_of` (directions, mirror planes), `advanced::plane_of`
+  (Plane entities, Split tools, sweep directions), `frame_ui`'s trim planes and
+  `sheetmetal_features_ui::target_of`. It only shows for a plane made from parts (a face, an edge,
+  a point) below a suppressed feature that changes them. `pattern`'s `mate::frame` call takes the
+  raw list too, unchecked. `Element::part_features` itself leaves suppressed features out since
+  the sketch-on-face fix, and the sketch, extrude, image and MCP `add_sketch` plane lookups build
+  `active_part_features`.
+- **Open:** a pick whose plane lookup fails is dropped without a word (`sketch::pick_plane`).

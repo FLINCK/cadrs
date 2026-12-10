@@ -522,7 +522,7 @@ pub fn begin_sketch(world: &mut World) {
     // Or a selected Plane feature (P3.7).
     let feature_plane = selection.feature().and_then(|f| {
         let el = world.get_resource::<ActiveDocument>()?.active_element()?;
-        cadrs_core::parts::plane_feature_ref(&el.part_features(), f)
+        cadrs_core::parts::plane_feature_ref(&el.active_part_features(), f)
     });
     let plane = selection
         .plane()
@@ -1247,7 +1247,7 @@ fn plane_of_pick(world: &mut World, pick: Pick) -> Option<PlaneRef> {
     match pick {
         Pick::Plane(k) => Some(k.plane_ref()),
         Pick::Feature(f) => {
-            let features = el.part_features();
+            let features = el.active_part_features();
             if crate::pattern::is_connector(&features, f) {
                 connector_plane(world, f)
             } else {
