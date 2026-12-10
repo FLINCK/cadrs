@@ -1,7 +1,10 @@
-//! Property tests: no input panics a reader or a B-spline constructor. Each reader gets valid
-//! files with random edits (numbers swapped for extreme ones, bytes flipped, deleted, inserted,
-//! the file cut short) and must return a body or an error, never panic. The B-spline
+//! Property tests: no input panics or hangs a reader or a B-spline constructor. Each reader gets
+//! valid files with random edits (numbers swapped for extreme ones, bytes flipped, deleted,
+//! inserted, the file cut short) and must return a body or an error, never panic. The B-spline
 //! constructors get random degrees, knots, weights and points; what they accept must evaluate.
+//!
+//! A case that runs past `CASE_TIMEOUT_MS` fails like a panic does, and the failure names its
+//! input: each test's cases run in a child process, which is stopped when one overruns.
 //!
 //! `PROPTEST_CASES=<n>` runs more cases (the default keeps the suite to a few seconds);
 //! `FUZZ_TRACE=1` prints each case before it runs.
@@ -111,12 +114,22 @@ fn edits() -> impl Strategy<Value = Vec<Edit>> {
     proptest::collection::vec(edit(), 1..6)
 }
 
+/// How long one case may run. Cases take milliseconds; one that takes this long is looping or
+/// building something without end (an edited count read as a size, say), and without a limit it
+/// ran until the machine was out of memory or the job was stopped, with nothing to say which
+/// input did it.
+const CASE_TIMEOUT_MS: u32 = 10_000;
+
 fn config(cases: u32) -> ProptestConfig {
     ProptestConfig {
         cases: std::env::var("PROPTEST_CASES")
             .ok()
             .and_then(|s| s.parse().ok())
             .unwrap_or(cases),
+        // Runs the cases in a child process and stops it when a case overruns.
+        timeout: CASE_TIMEOUT_MS,
+        // A case that hangs costs the whole timeout at each step of shrinking it.
+        max_shrink_time: 6 * CASE_TIMEOUT_MS,
         ..ProptestConfig::default()
     }
 }
