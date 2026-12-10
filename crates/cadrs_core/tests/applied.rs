@@ -1209,3 +1209,176 @@ fn shell_after_a_draft_and_fillets() {
         "{wall} of {before}, skin {skin}"
     );
 }
+
+#[test]
+fn a_fillet_follows_its_edge_after_the_extrudes_regions_are_picked_again() {
+    // Issue #618. A 100 × 60 × 20 plate; on it a block from a rectangle (−20, −10)…(20, 10)
+    // whose left corners are fixed and whose width is dimensioned, added 30 high; R3 in the
+    // corner between the block's side at x = 20 and the plate's top. A circle r6 at (−20, 0)
+    // then cuts the rectangle's left side, and the extrude's regions are picked again (the
+    // rectangle less the half disc, and the disc's two halves).
+    // R2 on the block's top edge above it as well: a side and a cap of the same region.
+    // V = 100·60·20 + w·20·10 (the block above the plate) + π·6²/2·10 (the half disc outside
+    // the rectangle, above the plate) + (1 − π/4)·(3² − 2²)·20 (the rounds) = 120 586.95 + 200·w.
+    use cadrs_sketch::constraint::{ConstraintOf, PointRef, rectangle_constraints};
+    use cadrs_sketch::{Dimension, DimensionKind};
+    let v = Vec2::new;
+    let mut d = Doc::new();
+    d.block(-50.0, -30.0, 50.0, 30.0, 20.0);
+    let corners = [
+        v(-20.0, -10.0),
+        v(20.0, -10.0),
+        v(20.0, 10.0),
+        v(-20.0, 10.0),
+    ];
+    let s2 = d.sketch(
+        PlaneRef::Top,
+        vec![
+            rect(-20.0, -10.0, 20.0, 10.0),
+            SketchOp::AddConstraints(rectangle_constraints(corners)),
+        ],
+    );
+    let edit = |d: &mut Doc, op: SketchOp| {
+        d.h.execute(
+            &mut d.d,
+            &EditSketch {
+                element: d.el,
+                feature: s2,
+                op,
+            },
+        )
+        .unwrap();
+    };
+    let geometry = |d: &Doc| {
+        let el = d.d.element(d.el).unwrap();
+        el.feature(s2).unwrap().sketch().unwrap().geometry.clone()
+    };
+    let g = geometry(&d);
+    let p = corners.map(|c| g.point_at(c, 1e-6).unwrap());
+    edit(
+        &mut d,
+        SketchOp::AddConstraint {
+            constraints: vec![
+                ConstraintOf::FixPoint(PointRef::Point(p[0])),
+                ConstraintOf::FixPoint(PointRef::Point(p[3])),
+            ],
+            label: "Fix",
+        },
+    );
+    edit(
+        &mut d,
+        SketchOp::SetDimension {
+            dimension: Dimension::new(DimensionKind::Horizontal { a: p[0], b: p[1] }, 40.0, 8.0),
+            moves: vec![],
+            radii: vec![],
+        },
+    );
+    let width = geometry(&d).dimensions.iter().next().unwrap().0;
+    let set_width = |d: &mut Doc, value: f64| {
+        edit(d, SketchOp::SetDimensionValue { id: width, value });
+    };
+    let set_regions = |d: &mut Doc, e2: FeatureId, seeds: &[Vec2]| {
+        let regions = samples::region_refs(s2, &geometry(d), seeds);
+        assert_eq!(regions.len(), seeds.len());
+        d.h.execute(
+            &mut d.d,
+            &SetExtrude {
+                element: d.el,
+                feature: e2,
+                extrude: ExtrudeFeature {
+                    op: BooleanOp::Add,
+                    ..samples::extrude_of(regions, 30.0)
+                },
+                label: "Extrude".into(),
+            },
+        )
+        .unwrap();
+    };
+    let e2 = d.extrude(s2, v(0.0, 0.0), 30.0);
+    set_regions(&mut d, e2, &[v(0.0, 0.0)]);
+    let part = d.parts()[0].clone();
+    let fillet = |d: &mut Doc, at: [f64; 3], size: f64| {
+        d.add(AddFeature::fillet(
+            d.el,
+            FeatureId::new(),
+            FilletFeature {
+                entities: vec![EdgeOrFace::Edge(edge_at(&part, at))],
+                size,
+                size_expr: format!("{size} mm"),
+                ..FilletFeature::default()
+            },
+        ))
+    };
+    let foot = fillet(&mut d, [20.0, 0.0, 20.0], 3.0);
+    let top = fillet(&mut d, [20.0, 0.0, 30.0], 2.0);
+    let round = (1.0 - PI / 4.0) * (9.0 - 4.0) * 20.0;
+    close(d.volume(), 120_000.0 + 200.0 * 40.0 + round, 1e-3);
+    // The round follows the edge while its name stands.
+    set_width(&mut d, 50.0);
+    close(d.volume(), 120_000.0 + 200.0 * 50.0 + round, 1e-3);
+    set_width(&mut d, 40.0);
+
+    edit(
+        &mut d,
+        SketchOp::AddCircle {
+            center: v(-20.0, 0.0),
+            radius: 6.0,
+            construction: false,
+        },
+    );
+    set_regions(&mut d, e2, &[v(0.0, 0.0), v(-17.0, 0.0), v(-23.0, 0.0)]);
+    let whole = 120_000.0 + PI * 18.0 * 10.0 + round;
+    close(d.volume(), whole + 200.0 * 40.0, 1e-3);
+    // The side's and the cap's names have a new region in them; the rounds are still theirs.
+    set_width(&mut d, 50.0);
+    let b = d.build();
+    assert!(b.errors.is_empty(), "rebuild errors: {:?}", b.errors);
+    assert_eq!((b.warning(foot), b.warning(top)), (None, None));
+    close(d.volume(), whole + 200.0 * 50.0, 1e-3);
+}
+
+#[test]
+fn a_regions_other_keys_are_its_keys_a_curve_fewer_or_more() {
+    use cadrs_core::document::RegionRef;
+    let mut d = Doc::new();
+    let s = d.sketch(
+        PlaneRef::Top,
+        vec![
+            rect(0.0, 0.0, 40.0, 20.0),
+            SketchOp::AddCircle {
+                center: Vec2::new(0.0, 10.0),
+                radius: 6.0,
+                construction: false,
+            },
+        ],
+    );
+    let el = d.d.element(d.el).unwrap();
+    let g = &el.feature(s).unwrap().sketch().unwrap().geometry;
+    // The rectangle less the half disc: its four lines and the circle.
+    let with = samples::region_refs(s, g, &[Vec2::new(20.0, 10.0)]).remove(0);
+    assert_eq!(with.curves.len(), 5);
+    let circle = g
+        .curves
+        .iter()
+        .find_map(|(id, c)| matches!(c.kind, cadrs_sketch::CurveKind::Circle { .. }).then_some(id))
+        .unwrap();
+    let plain = RegionRef {
+        curves: with
+            .curves
+            .iter()
+            .copied()
+            .filter(|c| *c != circle)
+            .collect(),
+        ..with.clone()
+    };
+    assert_ne!(plain.key(), with.key());
+    assert!(with.other_keys(g.curves.keys()).contains(&plain.key()));
+    assert!(plain.other_keys(g.curves.keys()).contains(&with.key()));
+    // Not its own, and not a region two curves away.
+    assert!(!with.other_keys(g.curves.keys()).contains(&with.key()));
+    let two_fewer = RegionRef {
+        curves: plain.curves[1..].to_vec(),
+        ..plain.clone()
+    };
+    assert!(!with.other_keys(g.curves.keys()).contains(&two_fewer.key()));
+}

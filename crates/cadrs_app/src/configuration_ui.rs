@@ -22,6 +22,10 @@
 //!   Name, Part number, Description, Revision, Vendor, Category and custom properties (not
 //!   Mass, Unit of measure, Material or Appearance), each a text column "Part 1 · Part number"
 //!   (an empty cell: not set). The Properties dialog then edits the configuration shown.
+//! - **Properties** in the panel of a studio that places instances ([`on_button`]): the
+//!   studio's own Part number, Description, Revision, Vendor, Category and custom properties
+//!   as an assembly, each a text column "Gearbox · Part number": what its row in a parent's
+//!   BOM reads in each configuration.
 //! - **Assembly instances**: the instance menu's **Configuration ▸** ([`instance_menu_item`])
 //!   picks each input's value for the selected instances of the same Part Studio (a List's
 //!   rows, a Checkbox). Instances inserted from a
@@ -31,7 +35,8 @@
 //!   node view at its cell, outlined red in both, the panel's focused to be typed in.
 //!
 //! Names: the panel `configuration-panel` (`configuration-panel-close`), `configuration-add-input`
-//! (its menu's `configuration-add-list`, `-checkbox`), the scrolled tables
+//! (its menu's `configuration-add-list`, `-checkbox`), `configuration-properties` (its menu's
+//! `configuration-property-configure-<p>`), the scrolled tables
 //! `configuration-scroll`, each input's title `configuration-input-<k>`, its table's controls
 //! `configuration-config-<input>-…` and `configuration-output-<name>-…`
 //! ([`crate::config_table`]), the name editor `configuration-name`.
@@ -95,6 +100,8 @@ struct InputTitle(ConfigInputId);
 #[derive(Component, Debug, Clone, Copy)]
 enum PanelMenu {
     AddInput,
+    /// The studio's own properties as an assembly.
+    Properties,
     Input(ConfigInputId),
 }
 
@@ -332,6 +339,24 @@ pub(crate) fn target_label(world: &World, el: &Element, target: &ParamTarget) ->
     target.label(el.features(), &settings, &name)
 }
 
+/// The headings of an input's columns: a target's own label, and an instance's input by its
+/// instance ("Spindle <1> · Power").
+pub(crate) fn column_labels(world: &World, element: ElementId, input: &ConfigInput) -> Vec<String> {
+    let doc = &world.resource::<ActiveDocument>().doc;
+    let Some(el) = doc.element(element) else {
+        return Vec::new();
+    };
+    let none = |_: cadrs_core::PartId| String::new();
+    input
+        .params
+        .iter()
+        .map(|p| match p.target {
+            ParamTarget::InstanceInput { .. } => cfg::label_in(&p.target, doc, el, &none),
+            _ => p.target.label(el.features(), &doc.properties, &none),
+        })
+        .collect()
+}
+
 fn rebuild(world: &mut World) {
     let Some((element, el)) = studio(world) else {
         return;
@@ -343,17 +368,24 @@ fn rebuild(world: &mut World) {
     let theme_key = format!("{:?}", world.resource::<Theme>().background);
     // (A custom property's column is headed by its name: #494, "(deleted property)" before.)
     let settings = world.resource::<ActiveDocument>().doc.properties.clone();
+    let labels: Vec<Vec<String>> = c
+        .inputs
+        .iter()
+        .map(|i| column_labels(world, element, i))
+        .collect();
     // (An output's kind and label follow the feature it configures.)
-    let outputs: Vec<(cfg::ColumnKind, String)> = c
+    let outputs: Vec<(cfg::ColumnKind, &String)> = c
         .inputs
         .iter()
         .flat_map(|i| &i.params)
-        .map(|p| {
-            let label = p.target.label(el.features(), &settings, &|_| String::new());
-            (p.kind(el.features()), label)
-        })
+        .zip(labels.iter().flatten())
+        .map(|(p, label)| (p.kind(el.features()), label))
         .collect();
-    let key = PanelKey(format!("{c:?}{units:?}{problem:?}{theme_key}{outputs:?}"));
+    let own = cfg::assembly_targets::configurable_own(&el, &settings);
+    let key = PanelKey(format!(
+        "{c:?}{units:?}{problem:?}{theme_key}{outputs:?}{}",
+        own.len()
+    ));
     let mut q = world.query_filtered::<(Entity, &PanelKey), With<ConfigurationPanel>>();
     let panels: Vec<(Entity, PanelKey)> = q.iter(world).map(|(e, k)| (e, k.clone())).collect();
     if panels.iter().any(|(_, k)| *k == key) {
@@ -406,6 +438,7 @@ fn rebuild(world: &mut World) {
         side_panel_header(p, &t, &tr("config-title"), "configuration-panel-close");
         p.spawn(Node {
             padding: UiRect::new(Val::Px(8.0), Val::Px(8.0), Val::Px(6.0), Val::Px(6.0)),
+            column_gap: Val::Px(6.0),
             ..default()
         })
         .with_children(|r| {
@@ -417,6 +450,16 @@ fn rebuild(world: &mut World) {
                     .build(&t),
             )
             .insert(Tooltip::new(tr("config-add-input-tooltip")));
+            if !own.is_empty() {
+                r.spawn(
+                    cadrs_ui::Button::new("configuration-properties")
+                        .label(tr("config-properties"))
+                        .icon("configure-properties")
+                        .small()
+                        .build(&t),
+                )
+                .insert(Tooltip::new(tr("config-properties-tooltip")));
+            }
         });
         if c.inputs.is_empty() {
             p.spawn((
@@ -465,6 +508,7 @@ fn rebuild(world: &mut World) {
                         resolved: *r,
                         features: &features,
                         settings: &settings,
+                        labels: &labels[k],
                         units,
                         problem,
                         link: config_table::ColumnsLink {
@@ -693,10 +737,34 @@ fn move_input(c: &mut Configuration, input: ConfigInputId, by: isize) -> bool {
 
 fn on_button(a: On<Activate>, q: Query<&Name>, mut commands: Commands) {
     let Ok(n) = q.get(a.entity) else { return };
+    let e = a.entity;
+    if n.as_str() == "configuration-properties" {
+        commands.queue(move |world: &mut World| {
+            let Some((_, el)) = studio(world) else {
+                return;
+            };
+            let at = below(world, e).unwrap_or_default();
+            let doc = &world.resource::<ActiveDocument>().doc;
+            let targets = cfg::assembly_targets::configurable_own(&el, &doc.properties);
+            let mut menu = Menu::new("configuration-properties-menu")
+                .min_width(160.0)
+                .item_height(22.0);
+            for (p, t) in targets.iter().enumerate() {
+                menu = menu.item(
+                    MenuItem::new(
+                        format!("configuration-property-configure-{p}"),
+                        t.label(el.features(), &doc.properties, &|_| String::new()),
+                    )
+                    .checked(el.configuration.param(t).is_some()),
+                );
+            }
+            open_menu_at(world, at, menu, PanelMenu::Properties);
+        });
+        return;
+    }
     if n.as_str() != "configuration-add-input" {
         return;
     }
-    let e = a.entity;
     commands.queue(move |world: &mut World| {
         let at = below(world, e).unwrap_or_default();
         let menu = Menu::new("configuration-add-input-menu")
@@ -812,6 +880,14 @@ fn menu_action(world: &mut World, what: PanelMenu, item: &str) {
         }
         (PanelMenu::AddInput, "configuration-add-checkbox") => {
             add_input(world, "checkbox");
+        }
+        (PanelMenu::Properties, item) => {
+            let Some((_, el)) = studio(world) else {
+                return;
+            };
+            let settings = world.resource::<ActiveDocument>().doc.properties.clone();
+            let targets = cfg::assembly_targets::configurable_own(&el, &settings);
+            configure_assembly_action(world, &targets, item);
         }
         (PanelMenu::Input(id), "configuration-input-rename") => {
             let name = studio(world)

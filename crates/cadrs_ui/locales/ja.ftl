@@ -4875,3 +4875,5 @@ cam-datum-note = プログラムが機械で選択するワークオフセット
 cam-fixed-z = Z 高さ固定
 cam-side-on-no-kerf = 線上(カーフ補正なし)
 cam-machine-limits = 制限
+config-properties = プロパティ
+config-properties-tooltip = アセンブリに構成ごとの部品番号、説明、その他のプロパティを設定します

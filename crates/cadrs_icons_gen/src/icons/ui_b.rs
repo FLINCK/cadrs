@@ -42,6 +42,12 @@ pub fn icons() -> Vec<Def> {
         def("variables", Line, "Variables", variables),
         def("appearance", Line, "Appearances", appearance),
         def("properties", Line, "Properties", properties),
+        def(
+            "configure-properties",
+            Line,
+            "Configure properties",
+            configure_properties,
+        ),
         def("comments", Line, "Comments", comments),
         def("chat", Line, "Chat", chat),
         def("find", Line, "Find in document", find),
@@ -480,6 +486,19 @@ fn properties() -> Vec<String> {
             "",
             ""
         ),
+    ]
+}
+
+/// The properties sheet, each row's value a knob at its own setting.
+fn configure_properties() -> Vec<String> {
+    let knobs: Vec<String> = [(8.5, 13.5), (12.0, 16.0), (15.5, 14.5)]
+        .iter()
+        .map(|&(y, x)| acc(circle(x, y, 1.25, "", "")))
+        .collect();
+    els![
+        rect(3.5, 3.5, 17.0, 17.0, R, "", ""),
+        path("M7.5 8.5 H9.5 M7.5 12 H9.5 M7.5 15.5 H9.5", "", ""),
+        knobs,
     ]
 }
 
