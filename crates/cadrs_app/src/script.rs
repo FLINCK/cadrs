@@ -171,6 +171,8 @@ impl Plugin for ScriptPlugin {
 ///   `features`: how many features it has; `thread-textures`: how many cosmetic threads'
 ///   textures are on its parts (one a thread and part, `crate::threads_ui`; #493);
 /// - `selected`: how many things are selected; `undo-steps`: how many steps Ctrl+Z has to go;
+/// - `curves-shown`: how many curve features (a Helix, a package's edges) the view draws;
+///   `curves-selected`: how many of them are selected (#634);
 /// - `tools-without-detail`: how many of the toolbar buttons on screen have no detail for their
 ///   tooltip's card (`cadrs_app::tool_details`); it logs their names, and with
 ///   `CADRS_TOOL_DUMP` set prints every button with its tooltip;
@@ -255,6 +257,24 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
     // `selected`, how many things are selected; `undo-steps`, how many steps Ctrl+Z has to go.
     if what == "selected" {
         return Ok(world.resource::<crate::viewport::Selection>().0.len() as f64);
+    }
+    // `curves-shown`, the curve features (a Helix, a package's edges) the view draws;
+    // `curves-selected`, how many of them are selected.
+    if what == "curves-shown" || what == "curves-selected" {
+        let cache = world.resource::<crate::parts::PartCache>();
+        let shown = world
+            .get_resource::<crate::ActiveDocument>()
+            .and_then(|d| d.active_element())
+            .map(|el| crate::plane_display::shown_curves(el, cache))
+            .unwrap_or_default();
+        if what == "curves-shown" {
+            return Ok(shown.len() as f64);
+        }
+        let selected = &world.resource::<crate::viewport::Selection>().0;
+        return Ok(shown
+            .iter()
+            .filter(|id| selected.contains(&crate::viewport::Pick::Feature(**id)))
+            .count() as f64);
     }
     // What a big scene draws and holds: `batched`, the parts drawn in batches
     // ([`crate::part_batches`]); `display-levels`, the batches' seeds that have their coarser

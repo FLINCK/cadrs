@@ -1,0 +1,6 @@
+Before the fix (the failing scenario alone):
+$ CADRS_SKIP_IMAGES=1 cargo test -r -j2 -p cadrs -F app-tests --test scenarios -- --ignored scenario_curve_feature_pick
+[2m2026-12-10T01:28:16.356360Z[0m [31mERROR[0m [2mcadrs_harness::runner[0m[2m:[0m scenario failed: ExpectValue("curves-selected", 1.0): got 0 (off by -1e0)
+scenario failed: ExpectValue("curves-selected", 1.0): got 0 (off by -1e0)
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 431 filtered out; finished in 3.33s
+test scenario_curve_feature_pick ... FAILED

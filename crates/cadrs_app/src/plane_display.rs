@@ -336,26 +336,7 @@ fn draw_curve_features(
     let Some(el) = doc.as_deref().and_then(|d| d.active_element()) else {
         return;
     };
-    // The curve features', a package's edges (issue #456), and the packages' curves that
-    // Derived features brought in (under their own ids).
-    let own = el.features().iter().filter_map(|f| {
-        (matches!(
-            f.kind,
-            cadrs_core::FeatureKind::Helix(_)
-                | cadrs_core::FeatureKind::ProjectCurve(_)
-                | cadrs_core::FeatureKind::Sketch3d(_)
-                | cadrs_core::FeatureKind::Publish(_)
-        ) && el.sketch_visibility(f.id) != Some(false))
-        .then_some(f.id)
-    });
-    let derived = el
-        .features()
-        .iter()
-        .filter(|f| el.sketch_visibility(f.id) != Some(false))
-        .filter_map(|f| cache.derived.get(&f.id))
-        .flat_map(|o| o.curves.iter().map(|(id, _)| *id))
-        .filter(|id| el.sketch_visibility(*id) != Some(false));
-    let ids: Vec<cadrs_core::FeatureId> = own.chain(derived).collect();
+    let ids = shown_curves(el, &cache);
     for id in ids {
         let Some(g) = cache.curves.get(&id) else {
             continue;
@@ -378,6 +359,38 @@ fn draw_curve_features(
             }
         }
     }
+}
+
+/// The curves the view draws: the curve features', a package's edges (issue #456), and the
+/// packages' curves that Derived features brought in (under their own ids), unless hidden.
+pub fn shown_curves(el: &cadrs_core::Element, cache: &PartCache) -> Vec<cadrs_core::FeatureId> {
+    let shown = |id: cadrs_core::FeatureId| el.sketch_visibility(id) != Some(false);
+    let own = el
+        .features()
+        .iter()
+        .filter(|f| is_curve(&f.kind) && shown(f.id))
+        .map(|f| f.id);
+    let derived = el
+        .features()
+        .iter()
+        .filter(|f| shown(f.id))
+        .filter_map(|f| cache.derived.get(&f.id))
+        .flat_map(|o| o.curves.iter().map(|(id, _)| *id))
+        .filter(|id| shown(*id));
+    own.chain(derived)
+        .filter(|id| cache.curves.contains_key(id))
+        .collect()
+}
+
+/// Whether a feature makes a curve of its own (not a part, not a sketch).
+pub fn is_curve(kind: &cadrs_core::FeatureKind) -> bool {
+    matches!(
+        kind,
+        cadrs_core::FeatureKind::Helix(_)
+            | cadrs_core::FeatureKind::ProjectCurve(_)
+            | cadrs_core::FeatureKind::Sketch3d(_)
+            | cadrs_core::FeatureKind::Publish(_)
+    )
 }
 
 /// A mesh in world coordinates that hides a plane label behind it: sketch region fills and the
