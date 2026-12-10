@@ -102,6 +102,8 @@ struct Trace {
     ends: [usize; 2],
     /// The nodes along it: after which point, how far to the next, the node.
     cuts: Vec<(usize, f64, usize, [P2; 2])>,
+    /// No crossing after all: kept so that it is not traced again.
+    dead: bool,
 }
 
 impl Env<'_> {
@@ -387,6 +389,7 @@ impl Env<'_> {
         let mut on_face: Vec<Vec<(usize, usize)>> = vec![Vec::new(); nf];
         let (mut seeds, mut lost, mut open) = (0, 0, 0);
         let mut hugging = 0;
+        let mut short = 0;
         let why = std::cell::RefCell::new(std::collections::BTreeMap::<&str, usize>::new());
         let mut lost_on = vec![0usize; nf];
         for fi in (0..nf).filter(|&fi| live[fi]) {
@@ -732,9 +735,15 @@ impl Env<'_> {
                                     .count();
                                 2 * on > inner.len()
                             };
-                            if hugs(fa) && hugs(g) {
+                            // (Kept either way, so that it is not traced again.)
+                            let mut dead = hugs(fa) && hugs(g);
+                            if dead {
                                 hugging += 1;
-                                continue;
+                            }
+                            // (Out from a vertex and back to it: a corner's sliver.)
+                            if !closed && ends[0] == ends[1] {
+                                short += 1;
+                                dead = true;
                             }
                             on_face[fa].push((traces.len(), 0));
                             on_face[g].push((traces.len(), 1));
@@ -747,6 +756,7 @@ impl Env<'_> {
                                 p: all.iter().map(|a| a.2).collect(),
                                 ends,
                                 cuts: Vec::new(),
+                                dead,
                             });
                         }
                     }
@@ -764,7 +774,7 @@ impl Env<'_> {
                     .collect::<Vec<_>>()
             );
             eprintln!(
-                "  crossings: {} traced from {seeds} seeds ({lost} with no crossing found, {open} ends within a face, {hugging} along both faces' edges){}, by {:.1} s",
+                "  crossings: {} traced from {seeds} seeds ({lost} with no crossing found, {open} ends within a face, {hugging} along both faces' edges, {short} back to their vertex){}, by {:.1} s",
                 traces.len(),
                 "",
                 t0.elapsed().as_secs_f64()
@@ -803,6 +813,9 @@ impl Env<'_> {
             for a in 0..on_face[fi].len() {
                 for z in a + 1..on_face[fi].len() {
                     let ((ta, sa), (tz, sz)) = (on_face[fi][a], on_face[fi][z]);
+                    if traces[ta].dead || traces[tz].dead {
+                        continue;
+                    }
                     let mut found: Vec<(usize, f64, usize, f64)> = Vec::new();
                     for (i, w) in traces[ta].q[sa].windows(2).enumerate() {
                         for (j, x) in traces[tz].q[sz].windows(2).enumerate() {
@@ -926,7 +939,7 @@ impl Env<'_> {
         let mut parts: HashMap<(usize, usize), usize> = HashMap::new();
         // Per face: its cuts as (edge, its curve in the face, its nodes, the edge's range).
         let mut cuts_on: Vec<Vec<(usize, Curve, [usize; 2], [f64; 2])>> = vec![Vec::new(); nf];
-        for tr in &mut traces {
+        for tr in traces.iter_mut().filter(|t| !t.dead) {
             tr.cuts
                 .sort_by(|a, z| (a.0 as f64 + a.1).total_cmp(&(z.0 as f64 + z.1)));
             let mut runs: Vec<(Vec<(P2, P2, P3)>, [usize; 2])> = Vec::new();
