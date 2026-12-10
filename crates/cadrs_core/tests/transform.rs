@@ -915,7 +915,7 @@ fn sketch_scaled_about_its_centre() {
     x.scale = 2.0;
     x.scale_expr = "2".into();
     x.scale_centroid = true;
-    let t = d.transform(x);
+    d.transform(x);
     let moved = s;
     extrude_built(&mut d, moved, Vec2::new(10.0, 5.0));
     let parts = d.parts();
@@ -956,7 +956,7 @@ fn sketch_transformed_twice_and_on_a_face() {
     let s = d.sketch(plane, vec![rect(0.0, 0.0, 4.0, 4.0)]);
     let mut x = TransformFeature::translate_xyz(Vec::new(), [0.0, 0.0, 10.0]);
     x.sketches = vec![s];
-    let t = d.transform(x);
+    d.transform(x);
     let moved = s;
     let b = d.build();
     let frame = b

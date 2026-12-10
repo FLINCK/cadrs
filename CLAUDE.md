@@ -168,4 +168,5 @@ Onshape-style CAD in Rust + Bevy (main, 0.21-dev). Notes in `docs/` (tracked): t
   `.github/images/pr/<topic>/`, and link each by its raw URL at the commit
   (`https://github.com/netrondev/cadrs/raw/<sha>/…`), which outlives the branch. With no GPU
   (a cloud session) say in the description that the screenshots are missing, and why.
-- End commit messages with `Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>`.
+- End commit messages with `Co-Authored-By: Claude {model} {version} {effort} <noreply@anthropic.com>`,
+  filled in with the model, its version and the effort level that wrote the commit.
