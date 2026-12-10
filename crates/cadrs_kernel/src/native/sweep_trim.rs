@@ -1175,6 +1175,12 @@ impl Env<'_> {
                         let mut end = None;
                         let mut touching = 0;
                         let mut pinch: Option<(usize, P2, P2)> = None;
+                        // (A step as long as the crossing's turning allows, to an eighth of
+                        // the smaller cell: at one length a glyph's crossings of a
+                        // hundred times its size ended at their four thousandth point.)
+                        let longest = (0.125 * cover[fa].1.diagonal().min(cover[g].1.diagonal()))
+                            .clamp(h, 64.0 * h);
+                        let mut stride = h;
                         for n in 0..4000 {
                             pinch = touch.iter().copied().find(|t| {
                                 let to = shell.verts[t.0].p - p;
@@ -1184,26 +1190,33 @@ impl Env<'_> {
                                 break;
                             }
                             let mut tried = None;
-                            let mut len = h;
-                            for _ in 0..6 {
+                            let mut len = if touch.is_empty() { stride } else { h };
+                            for _ in 0..12 {
+                                if len < 0.03 * h {
+                                    break;
+                                }
                                 let (Some(df), Some(dg)) =
                                     (step_of(sf, &qf, &dir), step_of(sg, &qg, &dir))
                                 else {
                                     break;
                                 };
                                 let (mut nf_, mut ng) = (qf + df * len, qg + dg * len);
+                                // (A longer step is brought no farther onto the crossing
+                                // than a quarter of itself: past that it may be another
+                                // stretch of it.)
+                                let aimed = (len > h).then(|| {
+                                    nalgebra::center(&sf.eval(nf_.x, nf_.y), &sg.eval(ng.x, ng.y))
+                                });
                                 if let Some(np) = onto(sf, sg, &mut nf_, &mut ng, close)
                                     && (np - p).norm() <= 2.0 * len
                                     && (np - p).dot(&dir) > 0.0
+                                    && aimed.is_none_or(|a| (np - a).norm() <= 0.25 * len)
                                 {
                                     tried = Some((nf_, ng, np));
                                     break;
                                 }
                                 len *= 0.5;
                             }
-                            let Some((mut nq, mut ng, mut np)) = tried else {
-                                break;
-                            };
                             // (Beside the edge it came in by, the face's polygon
                             // can't tell which side a point is on; back the way it
                             // came it is out of the face.)
@@ -1222,7 +1235,32 @@ impl Env<'_> {
                                     !within(&polys[g], ng),
                                 ]
                             };
-                            let mut out = outside(&nq, &ng);
+                            // (No point of both a step on, within a step of a face's
+                            // edge: the crossing has come to that edge, along which the
+                            // two touch or the face's sheet has no way across.)
+                            let mut fell = None;
+                            if tried.is_none() {
+                                let near = |x: usize| {
+                                    face_edges[x].iter().any(|&e| {
+                                        let e = &shell.edges[e];
+                                        !e.degenerate
+                                            && (e.curve.point(e.curve.closest(&p, e.t[0], e.t[1]))
+                                                - p)
+                                                .norm()
+                                                <= h
+                                    })
+                                };
+                                fell = Some([near(fa), near(g)]).filter(|o| o[0] || o[1]);
+                            }
+                            let Some((mut nq, mut ng, mut np)) =
+                                tried.or(fell.map(|_| (qf, qg, p)))
+                            else {
+                                break;
+                            };
+                            if fell.is_some() {
+                                len = 0.0;
+                            }
+                            let mut out = fell.unwrap_or_else(|| outside(&nq, &ng));
                             if out[0] || out[1] {
                                 // The step halved down to where it leaves: an edge that
                                 // lies in the other surface gives the solve no point
@@ -1335,16 +1373,35 @@ impl Env<'_> {
                                         });
                                 break;
                             }
-                            if n > 2 && (np - p0).norm() <= 0.75 * len && way > 0.0 {
+                            // (Back at its start: within a step's three quarters of this
+                            // step's chord.)
+                            let back = {
+                                let chord = np - p;
+                                let s = ((p0 - p).dot(&chord)
+                                    / chord.norm_squared().max(tol::TINY))
+                                .clamp(0.0, 1.0);
+                                (p + chord * s - p0).norm() <= 0.75 * len.min(h)
+                            };
+                            if n > 2 && back && way > 0.0 {
                                 closed = true;
                                 break;
                             }
                             // (Where the faces touch the crossing has no direction of
                             // its own: the one it came by carries it a few steps.)
                             if let Some(t) = along(sf, sg, &nq, &ng) {
-                                dir = if t.dot(&dir) < 0.0 { -t } else { t };
+                                let next = if t.dot(&dir) < 0.0 { -t } else { t };
+                                let turn = next.cross(&dir).norm();
+                                stride = if turn <= 0.02 {
+                                    (1.5 * len).min(longest)
+                                } else if turn > 0.08 {
+                                    (0.5 * len).max(h)
+                                } else {
+                                    len
+                                };
+                                dir = next;
                                 touching = 0;
                             } else {
+                                stride = h;
                                 dir = (np - p).normalize();
                                 touching += 1;
                                 if touching > TOUCHING {
@@ -2486,6 +2543,69 @@ impl Env<'_> {
                 .map(|(s, (under, inside))| s.unwrap_or(2 * under < inside.len().max(1)))
                 .collect()
         };
+        let keep: Vec<bool> = keep;
+        if debug {
+            // Why each edge of the kept pieces that only one of them has is open.
+            let mut users: HashMap<usize, Vec<usize>> = HashMap::new();
+            for (k, m) in made.iter().enumerate() {
+                for a in m.1.iter().flatten().filter(|a| !a.deg) {
+                    users.entry(a.edge).or_default().push(k);
+                }
+            }
+            let of_shell: HashMap<usize, usize> = parts.iter().map(|(k, v)| (*v, k.0)).collect();
+            let mut shell_faces: HashMap<usize, Vec<usize>> = HashMap::new();
+            for (fi, f) in shell.faces.iter().enumerate() {
+                for c in f.loops.iter().flatten() {
+                    shell_faces.entry(c.edge).or_default().push(fi);
+                }
+            }
+            let mut why: std::collections::BTreeMap<&str, usize> = Default::default();
+            let mut cells: std::collections::BTreeMap<&str, Vec<usize>> = Default::default();
+            for (e, ks) in &users {
+                let kept: Vec<usize> = ks.iter().copied().filter(|&k| keep[k]).collect();
+                if kept.len() != 1 {
+                    if kept.len() > 2 {
+                        *why.entry("more than two kept pieces").or_default() += 1;
+                    }
+                    continue;
+                }
+                let cut = made[kept[0]]
+                    .1
+                    .iter()
+                    .flatten()
+                    .any(|a| a.edge == *e && a.cut);
+                let reason = if ks.len() > 1 {
+                    if cut {
+                        "a crossing, the piece across it dropped"
+                    } else {
+                        "a cell's edge, the piece across it dropped"
+                    }
+                } else if cut {
+                    "a crossing no other piece has"
+                } else {
+                    match of_shell.get(e).and_then(|se| shell_faces.get(se)) {
+                        Some(fs) if fs.len() < 2 => "a cell's edge with no other cell (a refusal)",
+                        Some(fs) if fs.iter().any(|&f| !live[f]) => {
+                            "a cell's edge, the other cell not trimmed"
+                        }
+                        Some(_) => "a cell's edge, the other cell's piece without it",
+                        None => "an edge of no cell",
+                    }
+                };
+                *why.entry(reason).or_default() += 1;
+                cells.entry(reason).or_default().push(made[kept[0]].0);
+            }
+            eprintln!("  crossings: edges with one kept piece, by why: {why:?}");
+            for (reason, mut at) in cells {
+                at.sort_unstable();
+                at.dedup();
+                eprintln!(
+                    "    {reason}: {} cells, the first {:?}",
+                    at.len(),
+                    &at[..at.len().min(12)]
+                );
+            }
+        }
         for (((((fi, loops, _, uncut), (under, inside)), keep), width), behind) in made
             .into_iter()
             .zip(votes)

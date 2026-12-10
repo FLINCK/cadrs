@@ -512,18 +512,14 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        bored one, the well's half, the stern limit (142225.080121 and 156058.137681;
        meshed 142185.640320 and 156025.193540), the hull (39748.720401 and 43195.373666;
        39649.443676 and 43088.497038) and the sharp one, the opened hull, the rail's band (178 faces, 2.0 s, 3223.175194 at 1°; 3209.634527) and
-       the raw rail. The opened sharp hull passed at 5° (26525.106447) until the
-       sheets' seeds were filled from their neighbours, and now its volume is no number:
-       a boundary of face 36's contact passes a fold of the sheet (its two directions
-       parallel to 2e-8 at (16.072, 0.021) of its parameters, 3e-3 all along there),
-       where the sheet lies twice over itself; the points its p-curve is given are on
-       one layer up to 5.10665 of the edge's 5.151313 and on the other from 5.115178, so
-       no curve in the parameters follows them, `curve_on` halves on the jump until its
-       steps are 1e-6 and the cubic through them runs to 3e3. A contact cut along its
-       fold has no such boundary. The bow support passes at 1° and has 3 edges with one face at 5° (a
-       crossing ends within a face). Edges left with one face, at 1° and at 5°: the
-       stern's glyph 10 and 34 (2 refusals), the wheelhouse 14 and 47 (0 and 3 refusals;
-       12 and 17 edges of two faces that run the same way in both); none takes over 6 s. (The opened hull's side, fitted smooth round its chine with knots 2e-4 mm
+       the raw rail, the opened sharp hull at 5° (26525.106433) and the bow support
+       (9046.156075 and 10854.337566). The last two closed once a crossing that finds
+       no point of both cells a step on, within a step of an edge of one, ends on that
+       edge: the cells touch along it, or the cell's sheet folds there (face 36's
+       contact of the opened sharp hull has its two directions parallel to 2e-8 at
+       (16.072, 0.021) of its parameters, and lies twice over itself beside that).
+       Edges left with one face, at 1° and at 5°: the stern's glyph 13 and 24, the
+       wheelhouse 24 and 55 (an edge's end 6e-6 from its vertex); none takes over 3 s. (The opened hull's side, fitted smooth round its chine with knots 2e-4 mm
        apart, has a contact that bends there within a thousandth of the sheet's width: a
        fit goes on past twelve rounds while every three more halve its worst miss, 16
        here, 1.3 s for the 8 s it took to fail.) Through the whole tumble the keel's glyph
@@ -531,12 +527,19 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        116.130240 at 90°, 279.568188 at half the tumble); of 3000 points each way, one of
        the body at an instant read outside it and three within it are in the body at no
        instant, not traced. The others don't: the stern limit (8 faces) 33 of its 201
-       edges with one face and nothing refused, 1.0 s (it closes to 90°: 364479.190665);
-       a hawse bridge 12 of 749, its volume 0, 8.8 s (it closes to 30°: 245.445248); a
-       wall's glyph 235 of 727 with 67 that run the same way in both faces, 30 s, 20 of
-       them cutting pieces along crossings of 4000 steps that never leave their faces
-       (31802 seeds for 277 crossings); the wheelhouse 626 of 1697 with 175 refusals when
-       last measured, before the folds below were told apart. 19 of the stern limit's
+       edges with one face and nothing refused, 0.6 s (it closes to 90°: 364479.190665);
+       a hawse bridge 8 of 746, its volume 0, 5.4 s (it closes to 30°: 245.445248); a
+       wall's glyph 161 of 606 with 8 that run the same way in both faces, 2.7 s (30 s
+       while its crossings, a hundred times the glyph long, were stepped at one length
+       and ended at their 4000th point: a step now grows by half, to 64 of the first
+       or an eighth of the smaller cell, while the crossing turns under 0.02 a step and
+       halves over 0.08; 124 crossings from 22710 seeds); the wheelhouse 626 of 1697
+       with 175 refusals when
+       last measured, before the folds below were told apart. Why an edge has one kept
+       piece is counted in the debug output (`edges with one kept piece, by why`): of
+       the wall's glyph's, 85 are a cell's edge whose other cell was left out as within
+       the sweep (the piece beside such a cell should be dropped too: a crossing is
+       missing from it), 73 have the piece across them dropped. 12 of the stern limit's
        crossings end within a face, two from either side a few thousandths apart, where a
        sheet folds back (the papers' theta = 0: the crossing turns a cusp in space where it
        runs on in the sheet's parameters, and the tracer's step, taken in space, has
@@ -611,14 +614,18 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        derivatives); a node held that deep is rare, the hull being a shell 2 mm thick,
        and leaving such nodes out of the grids saved nothing. So above 2000 cells
        (`BY_PAIRS`) only the cells with a node of their grid that no instant covers
-       are trimmed, 3010 of them: the boat goes through in 282 s (the contact set 45,
-       the cover 65, the passings 142, 6851 crossings traced from 870,576 seeds in 3,
-       10540 pieces cut in 4, sewn in 17) and is no solid: 2622 faces on 8427 edges,
-       2850 of them with one face, 45 run the same way in both of theirs, and a
-       p-curve gap of 2.7e-4 in face 133's loop. A piece of the boundary too small to
-       hold a node is missed by that choice of cells; how many of the open edges are
-       such, how many the 182 refusals' and how many crossings that end within a face
-       (208) is not counted. The parts that close and the thread
+       are trimmed, 3010 of them: the boat goes through in 281 s (the contact set 45,
+       the cover 64, the passings 144, 6881 crossings traced from 870,576 seeds in 2,
+       10556 pieces cut in 3, sewn in 17) and is no solid: 2634 faces on 8458 edges,
+       2857 of them with one face, 45 run the same way in both of theirs, and a
+       p-curve gap of 2.7e-4 in face 135's loop. Of the edges with one kept piece, 766
+       (of 390 cells) are a cell's edge with no other cell (a sheet refused or left
+       out), 448 (201 cells) a cell's edge whose other cell that choice left
+       untrimmed, 751 a cell's edge and 868 a crossing with the piece across dropped,
+       24 others; 18 crossings end within a face. 829 pieces are dropped with some of
+       their points uncovered (164 of them with under half covered, for lying behind a
+       crossing) and 348 uncut cells have points both ways: a piece that holds both
+       has a crossing missing. The parts that close and the thread
        are the same solids with and without the sheets left out
        (`CADRS_SWEEP_HOLLOW=1` keeps them); an L-shaped block along five screws too. What that took (the same run
        was 55 s and 153 s, 870 of the fits' 1070 core-seconds on ones that fail): the
