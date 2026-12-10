@@ -3594,6 +3594,8 @@ mod kernel_ops {
         scope: &'a [PartId],
         /// `scope` is the whole scope even when empty (not the parts found by themselves).
         scope_set: bool,
+        /// Parts an Add that finds its parts by itself leaves alone.
+        skip: &'a [PartId],
         surface: bool,
     }
 
@@ -3696,6 +3698,7 @@ mod kernel_ops {
                 merge_all: e.merge_all,
                 scope: &e.merge_scope,
                 scope_set: false,
+                skip: &[],
                 surface: true,
             };
             let geoms = state.geoms.clone();
@@ -3808,6 +3811,7 @@ mod kernel_ops {
                 merge_all: e.merge_all,
                 scope: &e.merge_scope,
                 scope_set: e.merge_scope_set,
+                skip: &e.merge_skip,
                 surface: false,
             };
             let geoms = state.geoms.clone();
@@ -3901,6 +3905,7 @@ mod kernel_ops {
                 merge_all: e.merge_all,
                 scope: &e.merge_scope,
                 scope_set: e.merge_scope_set,
+                skip: &e.merge_skip,
                 surface: false,
             };
             let geoms = state.geoms.clone();
@@ -4170,6 +4175,7 @@ mod kernel_ops {
                 merge_all: e.merge_all,
                 scope: &e.merge_scope,
                 scope_set: e.merge_scope_set,
+                skip: &e.merge_skip,
                 surface: e.body == BodyType::Surface,
             };
             let mut o = self.combine(id, &merge, tool, state, geoms)?;
@@ -4244,7 +4250,7 @@ mod kernel_ops {
             // 265 000-facet mesh, issue #11).
             let wanted = !surface && (e.op != BooleanOp::New || self.stage_for == Some(id));
             let t0 = web_time::Instant::now();
-            let contacts = if wanted {
+            let mut contacts = if wanted {
                 self.contacts(
                     tool.0,
                     state,
@@ -4255,6 +4261,9 @@ mod kernel_ops {
             } else {
                 Contacts::default()
             };
+            if !e.merge_all && !e.scope_set && e.scope.is_empty() {
+                contacts.touches.retain(|p| !e.skip.contains(p));
+            }
             // The dialog's preview of a Remove: the material it takes out of the parts.
             let removed = (self.stage_for == Some(id) && e.op == BooleanOp::Remove && !surface)
                 .then(|| {
@@ -5309,6 +5318,7 @@ mod kernel_ops {
                 merge_all: r.merge_all,
                 scope: &r.merge_scope,
                 scope_set: r.merge_scope_set,
+                skip: &r.merge_skip,
                 surface: r.body == BodyType::Surface,
             };
             self.combine(id, &merge, tool, state, geoms).map(|mut o| {

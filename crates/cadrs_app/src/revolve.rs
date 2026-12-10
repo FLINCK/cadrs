@@ -61,7 +61,7 @@ impl Plugin for RevolvePlugin {
             .add_systems(
                 Update,
                 (
-                    automatic_operation,
+                    (skip_unseen_parts, automatic_operation).chain(),
                     show_references,
                     draw_sketch_curve_picks,
                 )
@@ -384,6 +384,31 @@ fn take_pick(world: &mut World, field: ExtrudeField, pick: Pick) -> Option<()> {
     Some(())
 }
 
+/// A new revolve's Add leaves the parts out of sight alone (#662), as an extrude's does.
+fn skip_unseen_parts(
+    session: Option<Res<ExtrudeSession>>,
+    cache: Res<PartCache>,
+    mut commands: Commands,
+) {
+    let Some(s) = session else { return };
+    let unseen = crate::extrude::unseen_touches(&s, &cache);
+    if unseen.is_empty() {
+        return;
+    }
+    commands.queue(move |world: &mut World| {
+        let Some(mut r) = rparams(world) else { return };
+        let before = r.merge_skip.len();
+        for p in unseen {
+            if !r.merge_skip.contains(&p) {
+                r.merge_skip.push(p);
+            }
+        }
+        if r.merge_skip.len() != before {
+            set_rparams(world, r, "Leave hidden parts alone");
+        }
+    });
+}
+
 /// A new revolve picks New or Add by itself (PS5.2, PS7.5), as an extrude does.
 fn automatic_operation(
     session: Option<Res<ExtrudeSession>>,
@@ -399,7 +424,7 @@ fn automatic_operation(
     let touches = cache
         .contacts
         .get(&s.feature)
-        .is_some_and(|c| !c.touches.is_empty());
+        .is_some_and(|c| c.touches.iter().any(|p| !cache.is_out_of_sight(*p)));
     let feature = s.feature;
     commands.queue(move |world: &mut World| {
         let Some(mut r) = rparams(world) else { return };

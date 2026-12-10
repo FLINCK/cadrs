@@ -13,6 +13,16 @@ A feature acts on the studio's own parts only.
   kept as that instance's override of its source part.
 - **Known:** #376 is open; its case is a hole drilled through two parts after they are welded.
 
+### ☐ Hidden parts are still taken by the other automatic scopes (#662)
+A new extrude's or revolve's Add leaves a hidden part alone (`merge_skip`); its Remove and
+Intersect still cut one they overlap, and a sweep, loft, rib or pattern Add still joins one.
+
+- **Known:** the rebuild can't read visibility (showing a part again would change the model), so
+  the dialog records the hidden parts in the feature (`extrude::skip_unseen_parts`); the other
+  features have no such field.
+- **Open:** whether a Remove through a hidden part should cut it (Onshape's does). Default: it
+  does.
+
 ### ☐ Sketch and construction planes as mate references (#434)
 A mate dialog takes the three default planes only (`mate_dialog.rs`: `Pick::Plane(PlaneKind)` →
 `connector_tool::plane_connector`, a connector on the Origin).

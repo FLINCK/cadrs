@@ -148,6 +148,7 @@ impl Rebuilder {
             merge_all: false,
             scope: &scope,
             scope_set: true,
+            skip: &[],
             surface: false,
         };
         let geoms = state.geoms.clone();

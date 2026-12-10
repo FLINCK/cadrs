@@ -77,7 +77,11 @@ impl Plugin for ExtrudePlugin {
             .add_plugins(crate::extrude_dialog::ExtrudeDialogPlugin)
             .add_systems(
                 Update,
-                (automatic_operation, flip_if_behind, show_references)
+                (
+                    (skip_unseen_parts, automatic_operation).chain(),
+                    flip_if_behind,
+                    show_references,
+                )
                     .after(crate::parts::PartsSet)
                     .run_if(in_state(AppState::Document)),
             );
@@ -1087,6 +1091,51 @@ fn flip_if_behind(
     });
 }
 
+/// The parts out of sight that the body of the session's new feature touches: an Add that finds
+/// its parts by itself leaves them alone (#662), as the rebuild does once they are in the
+/// feature's `merge_skip`.
+pub(crate) fn unseen_touches(session: &ExtrudeSession, cache: &PartCache) -> Vec<PartId> {
+    if !session.is_new || cache.rebuilding {
+        return Vec::new();
+    }
+    cache
+        .contacts
+        .get(&session.feature)
+        .map(|c| {
+            c.touches
+                .iter()
+                .copied()
+                .filter(|p| cache.is_out_of_sight(*p))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// A new extrude's Add leaves the parts out of sight alone (#662).
+fn skip_unseen_parts(
+    session: Option<Res<ExtrudeSession>>,
+    cache: Res<PartCache>,
+    mut commands: Commands,
+) {
+    let Some(s) = session else { return };
+    let unseen = unseen_touches(&s, &cache);
+    if unseen.is_empty() {
+        return;
+    }
+    commands.queue(move |world: &mut World| {
+        let Some(mut e) = params(world) else { return };
+        let before = e.merge_skip.len();
+        for p in unseen {
+            if !e.merge_skip.contains(&p) {
+                e.merge_skip.push(p);
+            }
+        }
+        if e.merge_skip.len() != before {
+            set_params(world, e, "Leave hidden parts alone");
+        }
+    });
+}
+
 /// A new extrude picks New or Add by itself (PS5.2): Add once its body touches a part, New
 /// while it doesn't (until a tab is clicked).
 fn automatic_operation(
@@ -1103,7 +1152,7 @@ fn automatic_operation(
     let touches = cache
         .contacts
         .get(&s.feature)
-        .is_some_and(|c| !c.touches.is_empty());
+        .is_some_and(|c| c.touches.iter().any(|p| !cache.is_out_of_sight(*p)));
     let feature = s.feature;
     commands.queue(move |world: &mut World| {
         let Some(mut e) = params(world) else { return };
