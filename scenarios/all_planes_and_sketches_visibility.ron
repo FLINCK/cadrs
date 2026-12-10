@@ -80,5 +80,14 @@ Scenario(
         Key("Enter"),
         Wait(5),
         ExpectValue("sketches-shown", 2),
+        // A default plane's row has the menu too.
+        RightClick(ui("feature-front")),
+        WaitFor("plane-context-menu"),
+        Click(ui("plane-hide")),
+        ExpectValue("plane-shown Front", 0),
+        RightClick(ui("feature-front")),
+        WaitFor("plane-context-menu"),
+        Click(ui("plane-show-all")),
+        ExpectValue("planes-shown", 3),
     ],
 )

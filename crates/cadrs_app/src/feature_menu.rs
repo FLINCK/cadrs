@@ -233,28 +233,45 @@ pub fn set_all_sketches_visible(world: &mut World, visible: bool) {
     doc.squash_element_since(mark, element, label);
 }
 
-/// The Plane features of a Part Studio above the rollback bar, each with whether it is shown.
-pub fn plane_features(el: &cadrs_core::Element) -> Vec<(FeatureId, bool)> {
+/// The Plane features of a Part Studio above the rollback bar and the planes its Derived
+/// features brought in (`cache`, drawn as they are: `plane_display`), each with whether it is
+/// shown.
+pub fn plane_features(
+    el: &cadrs_core::Element,
+    cache: &crate::parts::PartCache,
+) -> Vec<(FeatureId, bool)> {
     let bar = el.rollback_index();
     let off = el.all_suppressed();
-    el.features()
+    let live = |i: usize, f: &cadrs_core::Feature| i < bar && !off.contains(&f.id);
+    let own = el
+        .features()
         .iter()
         .enumerate()
-        .filter(|(i, f)| {
-            matches!(f.kind, cadrs_core::FeatureKind::Plane(_)) && *i < bar && !off.contains(&f.id)
-        })
-        .map(|(_, f)| (f.id, el.sketch_visibility(f.id) != Some(false)))
+        .filter(|(i, f)| matches!(f.kind, cadrs_core::FeatureKind::Plane(_)) && live(*i, f))
+        .map(|(_, f)| f.id);
+    let derived = el
+        .features()
+        .iter()
+        .enumerate()
+        .filter(|(i, f)| live(*i, f))
+        .filter_map(|(_, f)| cache.derived.get(&f.id))
+        .flat_map(|d| d.planes.iter().map(|(id, _)| *id));
+    own.chain(derived)
+        .map(|id| (id, el.sketch_visibility(id) != Some(false)))
         .collect()
 }
 
 /// Whether any plane of a Part Studio is shown, and whether any is hidden: its default planes
-/// and its Plane features (#216).
-pub fn planes_shown_hidden(el: &cadrs_core::Element) -> (bool, bool) {
+/// and its Plane features, Derived ones too (#216).
+pub fn planes_shown_hidden(
+    el: &cadrs_core::Element,
+    cache: &crate::parts::PartCache,
+) -> (bool, bool) {
     let shown: Vec<bool> = el
         .hidden_planes()
         .iter()
         .map(|h| !h)
-        .chain(plane_features(el).iter().map(|f| f.1))
+        .chain(plane_features(el, cache).iter().map(|f| f.1))
         .collect();
     (shown.iter().any(|v| *v), shown.iter().any(|v| !v))
 }
@@ -265,7 +282,7 @@ pub fn set_all_planes_visible(world: &mut World, visible: bool) {
     let features = world
         .get_resource::<ActiveDocument>()
         .and_then(|d| d.active_element())
-        .map(plane_features)
+        .map(|el| plane_features(el, world.resource::<crate::parts::PartCache>()))
         .unwrap_or_default();
     let shown = crate::viewport::PlanesVisible([visible; 3]);
     let defaults_change = *world.resource::<crate::viewport::PlanesVisible>() != shown;

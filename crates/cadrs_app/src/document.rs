@@ -140,6 +140,8 @@ impl Plugin for DocumentPlugin {
             .add_observer(on_derived_toggle)
             .add_observer(on_feature_double_click)
             .add_observer(on_feature_context_menu)
+            .add_observer(on_plane_context_menu)
+            .add_observer(on_plane_menu_action)
             .add_observer(on_error_icon_click)
             .add_observer(on_feature_menu_action)
             .add_systems(Update, sync_root_row.run_if(in_state(AppState::Document)))
@@ -3247,6 +3249,7 @@ fn studio_panel(
                                             )
                                             .build(t),
                                             PickRow(Pick::Plane(k)),
+                                            ContextMenuTarget,
                                         ));
                                     }
                                 });
@@ -5990,6 +5993,67 @@ pub fn edit_feature(world: &mut World, id: FeatureId) {
     }
 }
 
+/// The default plane a row's context menu is open for.
+#[derive(Component)]
+struct PlaneMenuFor(PlaneKind);
+
+/// A default plane's row right-clicked (#216): Hide or Show it, Show all planes, Hide all
+/// planes.
+fn on_plane_context_menu(
+    ev: On<ContextMenuRequested>,
+    q: Query<&PickRow>,
+    planes: Res<crate::viewport::PlanesVisible>,
+    doc: Option<Res<ActiveDocument>>,
+    cache: Res<crate::parts::PartCache>,
+    theme: Res<Theme>,
+    mut commands: Commands,
+) {
+    let Ok(PickRow(Pick::Plane(k))) = q.get(ev.entity) else {
+        return;
+    };
+    let (shown, hidden) = doc
+        .as_deref()
+        .and_then(|d| d.active_element())
+        .map_or((false, false), |el| {
+            crate::feature_menu::planes_shown_hidden(el, &cache)
+        });
+    let menu = Menu::new("plane-context-menu")
+        .min_width(160.0)
+        .item_height(22.0)
+        .icon_size(14.0)
+        .item(if planes.shows(*k) {
+            MenuItem::new("plane-hide", tr("common-hide")).icon("hidden")
+        } else {
+            MenuItem::new("plane-show", tr("common-show")).icon("visible")
+        })
+        .item(MenuItem::new("plane-show-all", tr("view-ctx-show-all-planes")).disabled(!hidden))
+        .item(MenuItem::new("plane-hide-all", tr("view-ctx-hide-all-planes")).disabled(!shown));
+    let anchor = open_context_menu(&mut commands, ev.position, menu.build(&theme));
+    commands
+        .entity(anchor)
+        .insert((PlaneMenuFor(*k), DespawnOnExit(AppState::Document)));
+}
+
+fn on_plane_menu_action(
+    ev: On<MenuAction>,
+    q_anchor: Query<&PlaneMenuFor, With<ContextMenuAnchor>>,
+    mut planes: ResMut<crate::viewport::PlanesVisible>,
+    mut commands: Commands,
+) {
+    let Ok(PlaneMenuFor(k)) = q_anchor.get(ev.entity) else {
+        return;
+    };
+    match ev.item.as_str() {
+        "plane-show" => planes.set(*k, true),
+        "plane-hide" => planes.set(*k, false),
+        "plane-show-all" => commands
+            .queue(|world: &mut World| crate::feature_menu::set_all_planes_visible(world, true)),
+        "plane-hide-all" => commands
+            .queue(|world: &mut World| crate::feature_menu::set_all_planes_visible(world, false)),
+        _ => {}
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn on_feature_context_menu(
     ev: On<ContextMenuRequested>,
@@ -6096,8 +6160,9 @@ fn on_feature_context_menu(
             .position(|f| f.id == row.0)
             .is_some_and(|i| el.rollback_index() == i + 1)
     });
-    let (planes_shown, planes_hidden) =
-        el.map_or((false, false), crate::feature_menu::planes_shown_hidden);
+    let (planes_shown, planes_hidden) = el.map_or((false, false), |el| {
+        crate::feature_menu::planes_shown_hidden(el, &cache)
+    });
     let in_dialog = session.is_some() || extrude.is_some();
     let shown = if is_plane || is_curve {
         el.is_some_and(|el| el.sketch_visibility(row.0) != Some(false))

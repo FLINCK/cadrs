@@ -491,7 +491,7 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
             .and_then(|d| d.active_element())
             .ok_or("no Part Studio is shown")?;
         return Ok(if what == "plane-features-shown" {
-            crate::feature_menu::plane_features(el)
+            crate::feature_menu::plane_features(el, world.resource::<crate::parts::PartCache>())
                 .iter()
                 .filter(|f| f.1)
                 .count()

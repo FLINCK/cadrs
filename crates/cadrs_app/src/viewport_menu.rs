@@ -135,7 +135,12 @@ pub fn open_modeling_menu(world: &mut World, at: Vec2, pick: Option<Pick>) {
     let all_planes = world
         .get_resource::<crate::ActiveDocument>()
         .and_then(|d| d.active_element())
-        .map_or((false, false), crate::feature_menu::planes_shown_hidden);
+        .map_or((false, false), |el| {
+            crate::feature_menu::planes_shown_hidden(
+                el,
+                world.resource::<crate::parts::PartCache>(),
+            )
+        });
     // A shortcut for the bottom-right Section view tool (Exit section view while one is on).
     let section = MenuItem::new(
         "viewport-section-view",
