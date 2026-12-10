@@ -216,7 +216,8 @@ fn axis_of(what: &str) -> usize {
 /// - `inside search-tools toolbar`: 1 while the shown UI node of the first name is somewhere in
 ///   one of the second name, else 0 (#537);
 /// - `planes-shown`: how many of the default planes are shown; `plane-shown Front`: 1 if that
-///   one (`Top`, `Front`, `Right`) is, else 0 (#204).
+///   one (`Top`, `Front`, `Right`) is, else 0 (#204); `plane-features-shown`, `sketches-shown`:
+///   how many of the shown studio's Plane features and sketches are shown (#216).
 /// - `dialogs-folded`: how many feature dialogs are folded to their title bar (#545);
 /// - `menus-open`: how many menus are open (a submenu counts); `menu-typed`: how many
 ///   characters are typed into an open menu to narrow it (#229); `menu-rows-shown`: how many
@@ -483,6 +484,24 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
         } else {
             f64::from(no_match)
         });
+    }
+    if let "plane-features-shown" | "sketches-shown" = what {
+        let el = world
+            .get_resource::<crate::ActiveDocument>()
+            .and_then(|d| d.active_element())
+            .ok_or("no Part Studio is shown")?;
+        return Ok(if what == "plane-features-shown" {
+            crate::feature_menu::plane_features(el)
+                .iter()
+                .filter(|f| f.1)
+                .count()
+        } else {
+            let hidden = &world.resource::<crate::parts::PartCache>().hidden_sketches;
+            el.features()
+                .iter()
+                .filter(|f| f.sketch().is_some() && !hidden.contains(&f.id))
+                .count()
+        } as f64);
     }
     if let "planes-shown" | "plane-shown" = what {
         let planes = world.resource::<crate::viewport::PlanesVisible>();

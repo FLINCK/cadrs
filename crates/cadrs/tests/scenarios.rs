@@ -1601,6 +1601,13 @@ fn scenario_course_insp_suppress_by_variable() {
     run_scenario("course_insp_suppress_by_variable");
 }
 
+// #216: Show all planes, Hide all planes, Hide all sketches.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_all_planes_and_sketches_visibility() {
+    run_scenario("all_planes_and_sketches_visibility");
+}
+
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_insp_profile_inspector() {

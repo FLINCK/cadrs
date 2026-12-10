@@ -1404,6 +1404,7 @@ shell-doc-flat-sketch = New sketch on flat pattern
 shell-doc-flat-export = Export DXF/DWG of flat pattern…
 shell-doc-add-to-folder = Add selection to folder…
 shell-doc-show-all-sketches = Show all sketches
+shell-doc-hide-all-sketches = Hide all sketches
 shell-doc-section-view-ellipsis = Section view…
 # Suppression that follows a variable or a configuration.
 shell-doc-dynamic-suppression = Dynamic suppression
@@ -2173,6 +2174,9 @@ view-ctx-sketch-appearance = Edit sketch appearance…
 view-ctx-curve-appearance = Edit curve appearance…
 view-ctx-hide-planes = Hide planes
 view-ctx-show-planes = Show planes
+# Every plane of the Part Studio: its three default planes and its Plane features.
+view-ctx-show-all-planes = Show all planes
+view-ctx-hide-all-planes = Hide all planes
 # The sketch's context menu while it is edited; { $name } is the sketch's name.
 sketch-menu-confirm-named = Confirm { $name }
 sketch-menu-copy = Copy sketch

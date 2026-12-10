@@ -2,6 +2,17 @@
 
 Checked against `8b5a9793` (2026-12-09). "Journey N" is `docs/user-journeys.md`'s.
 
+### ☐ Hide does not hide a sketch made after a Plane feature (headless)
+A scenario makes Plane 1 in its dialog, then a sketch (drawn, or `Custom("sketch …")`), then
+picks the sketch's Hide: `ExpectValue("sketches-shown", …)` still counts it.
+
+- **Wanted:** the sketch is hidden in the view, as one made before the Plane is.
+- **Done when:** `all_planes_and_sketches_visibility` passes with its sketches made after its
+  planes.
+- **Known:** the document has it hidden (`Element::sketch_visibility` is `Some(false)`) and
+  `PartCache::visibility` follows, but `PartCache::hidden_sketches` stays empty, with no rebuild
+  pending (2026-12-10, on `25b59ab` with #216's change). Not looked at in a windowed run.
+
 ### ◐ A guided first sketch, and hints offered unasked
 The Profile inspector lists loose ends and the Constraint manager marks errors
 (`sketch_diagnostics.rs`), both behind the sketch dialog's diagnostics icon; nothing guides a

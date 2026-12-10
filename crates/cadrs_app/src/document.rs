@@ -6096,6 +6096,8 @@ fn on_feature_context_menu(
             .position(|f| f.id == row.0)
             .is_some_and(|i| el.rollback_index() == i + 1)
     });
+    let (planes_shown, planes_hidden) =
+        el.map_or((false, false), crate::feature_menu::planes_shown_hidden);
     let in_dialog = session.is_some() || extrude.is_some();
     let shown = if is_plane || is_curve {
         el.is_some_and(|el| el.sketch_visibility(row.0) != Some(false))
@@ -6284,6 +6286,22 @@ fn on_feature_context_menu(
             "feature-show-all-sketches",
             tr("shell-doc-show-all-sketches"),
         ))
+        .item(MenuItem::new(
+            "feature-hide-all-sketches",
+            tr("shell-doc-hide-all-sketches"),
+        ));
+    if is_plane {
+        menu = menu
+            .item(
+                MenuItem::new("feature-show-all-planes", tr("view-ctx-show-all-planes"))
+                    .disabled(!planes_hidden),
+            )
+            .item(
+                MenuItem::new("feature-hide-all-planes", tr("view-ctx-hide-all-planes"))
+                    .disabled(!planes_shown),
+            );
+    }
+    menu = menu
         .separator()
         .item(
             MenuItem::new(
@@ -6391,6 +6409,7 @@ fn on_feature_context_menu(
         menu = menu.without(&[
             "feature-edit-healthy",
             "feature-show-all-sketches",
+            "feature-hide-all-sketches",
             "feature-section-view",
             "feature-dynamic-suppression",
             "feature-add-comment",
@@ -6484,7 +6503,14 @@ fn on_feature_menu_action(
         "feature-hide" => commands.queue(move |world: &mut World| {
             crate::feature_menu::set_sketch_visible(world, id, false)
         }),
-        "feature-show-all-sketches" => commands.queue(crate::feature_menu::show_all_sketches),
+        "feature-show-all-sketches" => commands
+            .queue(|world: &mut World| crate::feature_menu::set_all_sketches_visible(world, true)),
+        "feature-hide-all-sketches" => commands
+            .queue(|world: &mut World| crate::feature_menu::set_all_sketches_visible(world, false)),
+        "feature-show-all-planes" => commands
+            .queue(|world: &mut World| crate::feature_menu::set_all_planes_visible(world, true)),
+        "feature-hide-all-planes" => commands
+            .queue(|world: &mut World| crate::feature_menu::set_all_planes_visible(world, false)),
         "feature-zoom-to" => {
             commands.queue(move |world: &mut World| crate::feature_menu::zoom_to_feature(world, id))
         }

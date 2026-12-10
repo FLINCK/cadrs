@@ -1,5 +1,5 @@
 // #229: typing in an open menu narrows it, the arrows move a highlight, Enter chooses.
-// 01 The Top plane's menu, as it opens. 02 "hid" typed: the text shows in a row at the menu's
+// 01 The Top plane's menu, as it opens. 02 "top" typed: the text shows in a row at the menu's
 // top and only "Hide Top plane" is left, highlighted, with no separator lines around it. Enter
 // chooses it: the menu closes and the Top plane is hidden, as a click on the item does.
 // 03 The empty space's menu with "p" typed: P is the app's shortcut for the planes, and they
@@ -26,17 +26,17 @@ Scenario(
         WaitFor("viewport-context-menu"),
         WaitFor("viewport-hide-plane"),
         ExpectValue("menus-open", 1),
-        ExpectValue("menu-rows-shown", 5),
+        ExpectValue("menu-rows-shown", 7),
         ExpectValue("menu-no-match-shown", 0),
         Screenshot("01-top-plane-menu"),
-        Type("hid"),
-        ExpectText("menu-filter", "hid"),
+        Type("top"),
+        ExpectText("menu-filter", "top"),
         ExpectValue("menu-typed", 3),
         ExpectValue("menu-rows-shown", 1),
         ExpectValue("menu-no-match-shown", 0),
         ExpectText("viewport-context-menu", "Hide Top plane"),
         ExpectValue("hover-look viewport-hide-plane", 1),
-        Screenshot("02-typed-hid-narrows-to-hide-top-plane"),
+        Screenshot("02-typed-top-narrows-to-hide-top-plane"),
         Key("Enter"),
         ExpectValue("menus-open", 0),
         ExpectValue("plane-shown Top", 0),
