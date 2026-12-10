@@ -3006,6 +3006,9 @@ const OUTLINES: [usize; 3] = [EXACT, FINE_SLICES, COARSE_SLICES];
 const FINE_SLICES: usize = 1280;
 /// The slices of an outline whose finer trace builds no solid, or one a boolean can't take.
 const COARSE_SLICES: usize = 160;
+/// The most faces of a body whose sweep is tried from its contact set before it is meshed:
+/// the boat's 1454 take minutes there and don't close.
+const EXACT_FACES: usize = 100;
 
 thread_local! {
     static OUTLINE_SLICES: std::cell::Cell<usize> = const { std::cell::Cell::new(COARSE_SLICES) };
@@ -3584,10 +3587,14 @@ fn sweep_solid_at(k: &mut NativeKernel, body: BodyId, motion: &SolidMotion) -> R
     // where its faces meet the motion); else meshed.
     if let SolidMotion::Rigid { steps } = motion {
         // (`CADRS_SWEEP_ENVELOPE=first`: the contact set's route before any other, to try it
-        // on sweeps the others solve.)
+        // on sweeps the others solve; with `CADRS_SWEEP_CONTACT` a stage of it, unchecked.)
         if std::env::var("CADRS_SWEEP_ENVELOPE").as_deref() == Ok("first") {
-            let solid = super::sweep_envelope::swept_body(&b, steps, 0.25)
-                .map_err(|e| KernelError::EmptyResult(format!("sweep by makers: {e}")))?;
+            let solid = if crate::native::env_flag!("CADRS_SWEEP_CONTACT") {
+                super::sweep_envelope::swept_body(&b, steps, 0.25)
+            } else {
+                super::sweep_envelope::swept_exact(&b, steps)
+            }
+            .map_err(|e| KernelError::EmptyResult(format!("sweep by makers: {e}")))?;
             eprintln!(
                 "sweep by makers: {} faces, problems {:?}",
                 solid.faces.len(),
@@ -3717,6 +3724,19 @@ fn sweep_solid_at(k: &mut NativeKernel, body: BodyId, motion: &SolidMotion) -> R
         if let Ok(file) = std::env::var("CADRS_SWEEP_DUMP") {
             let _ = std::fs::write(&file, super::bodyio::write(&b));
             eprintln!("CADRS_SWEEP_DUMP steps: {steps:?}");
+        }
+        // Any other body of few faces: exactly, its contact set trimmed by its own crossings
+        // (`CADRS_SWEEP_MESHED=1`: not tried, to compare the meshed sweep with it).
+        if b.faces.len() <= EXACT_FACES && !crate::native::env_flag!("CADRS_SWEEP_MESHED") {
+            match super::sweep_envelope::swept_exact(&b, steps) {
+                Ok(solid) => {
+                    return Ok(OpResult {
+                        bodies: vec![k.insert(solid)],
+                        history: History::default(),
+                    });
+                }
+                Err(e) => declined(format!("its contact set trimmed by its crossings: {e}")),
+            }
         }
         if crate::native::env_flag!("CADRS_SWEEP_ENVELOPE") {
             let t0 = web_time::Instant::now();

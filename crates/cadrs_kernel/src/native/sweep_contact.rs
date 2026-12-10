@@ -94,6 +94,59 @@ fn refined<X: Clone>(
     xs
 }
 
+/// A curve's own in a surface it lies on: through `uv` at `at`, and through the feet of more
+/// of the curve's points between them until the surface there is within `within` of the
+/// curve (a cubic in the surface's parameters is no cubic in space).
+pub(super) fn curve_on(
+    surf: &super::super::surface::Surface,
+    curve: &super::super::curve::Curve,
+    at: &[f64],
+    uv: Vec<P3>,
+    within: f64,
+) -> super::super::nurbs::NurbsCurve {
+    use super::super::nurbs::NurbsCurve;
+    let through =
+        |uv: &[P3], at: &[f64]| NurbsCurve::interpolate(uv, at, 3.min(uv.len() - 1), None, None);
+    let (mut at, mut uv) = (at.to_vec(), uv);
+    // (A point whose foot is itself farther than `within`: the surface is, not the curve.)
+    let mut far = vec![false; at.len()];
+    let mut pc = through(&uv, &at);
+    for _ in 0..8 {
+        let mut more: Vec<(usize, f64, P3, bool)> = Vec::new();
+        for k in 0..at.len() - 1 {
+            if far[k] || far[k + 1] {
+                continue;
+            }
+            let strays = [0.25, 0.5, 0.75].into_iter().any(|s| {
+                let t = at[k] + (at[k + 1] - at[k]) * s;
+                let q = pc.point(t);
+                (surf.eval(q.x, q.y) - curve.point(t)).norm() > within
+            });
+            if strays {
+                let t = 0.5 * (at[k] + at[k + 1]);
+                let (q, p) = (pc.point(t), curve.point(t));
+                let (u, v) = surf.project(&p, Some((q.x, q.y)));
+                more.push((
+                    k + 1,
+                    t,
+                    P3::new(u, v, 0.0),
+                    (surf.eval(u, v) - p).norm() > within,
+                ));
+            }
+        }
+        if more.is_empty() {
+            break;
+        }
+        for (k, t, q, off) in more.into_iter().rev() {
+            at.insert(k, t);
+            uv.insert(k, q);
+            far.insert(k, off);
+        }
+        pc = through(&uv, &at);
+    }
+    pc
+}
+
 impl Env<'_> {
     /// The lead of the edge's k-th face at the edge's point of parameter s, at t.
     fn edge_lead(&self, edge: usize, k: usize, s: f64, t: f64) -> f64 {
@@ -2567,16 +2620,21 @@ impl Env<'_> {
                                 .iter()
                                 .map(|&i| P3::new(u.uv[i].x, u.uv[i].y, 0.0))
                                 .collect();
+                            let e = &out.edges[u.curve];
                             Coedge {
                                 edge: u.curve,
                                 fwd: u.fwd,
-                                pc: Curve::Nurbs(Rc::new(NurbsCurve::interpolate(
-                                    &uv,
-                                    at,
-                                    3.min(uv.len() - 1),
-                                    None,
-                                    None,
-                                ))),
+                                pc: Curve::Nurbs(Rc::new(if e.degenerate {
+                                    NurbsCurve::interpolate(
+                                        &uv,
+                                        at,
+                                        3.min(uv.len() - 1),
+                                        None,
+                                        None,
+                                    )
+                                } else {
+                                    curve_on(&surf, &e.curve, at, uv, fit)
+                                })),
                             }
                         })
                         .collect(),

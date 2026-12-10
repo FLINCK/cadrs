@@ -16,6 +16,7 @@ use super::mesh_distance::MeshDistance;
 use super::sweep_tube::Motion;
 use super::tol;
 use super::topo::Body;
+use std::f64::consts::TAU;
 
 #[path = "sweep_contact.rs"]
 mod contact;
@@ -49,6 +50,62 @@ fn spent(k: usize, since: web_time::Instant) {
     );
 }
 
+/// How near a face's boundary a foot is not told within the face by its polygon (mm): twice
+/// what [`Env`]'s polygons keep to their loops.
+const RIM: f64 = 0.002;
+
+/// The faces about a vertex in their tangent planes there: the body near it, to first order.
+#[derive(Default)]
+struct Fan {
+    /// Each face's outward normal, the way out of the vertex along the edge its loop leaves
+    /// by, and the angle from there across the face to the edge its loop comes in by.
+    sectors: Vec<(V3, V3, f64)>,
+    /// Each edge's way out of the vertex, the edge and its parameter there.
+    rays: Vec<(V3, usize, f64)>,
+    /// The normals summed, each by its angle: the side of a point nearest the vertex itself
+    /// (Bærentzen and Aanæs, "Signed distance computation using the angle weighted
+    /// pseudonormal", 2005).
+    apex: V3,
+}
+
+/// Every vertex's [`Fan`].
+fn fans(b: &Body) -> Vec<Fan> {
+    let mut fans: Vec<Fan> = (0..b.verts.len()).map(|_| Fan::default()).collect();
+    for f in &b.faces {
+        for l in &f.loops {
+            for (i, c) in l.iter().enumerate() {
+                let prev = &l[(i + l.len() - 1) % l.len()];
+                let (e, before) = (&b.edges[c.edge], &b.edges[prev.edge]);
+                if e.degenerate || before.degenerate {
+                    continue;
+                }
+                let (v, s) = if c.fwd {
+                    (e.v[0], e.t[0])
+                } else {
+                    (e.v[1], e.t[1])
+                };
+                let came = if prev.fwd { before.t[1] } else { before.t[0] };
+                let way = |edge: &super::topo::Edge, at: f64, fwd: bool| {
+                    (edge.curve.d1(at).1 * if fwd { 1.0 } else { -1.0 }).try_normalize(tol::TINY)
+                };
+                let (Some(out), Some(back)) = (way(e, s, c.fwd), way(before, came, !prev.fwd))
+                else {
+                    continue;
+                };
+                let q = c.pc.point(s);
+                let n = f.surf.normal(q.x, q.y) * if f.sense { 1.0 } else { -1.0 };
+                let angle = out.cross(&back).dot(&n).atan2(out.dot(&back));
+                let angle = if angle <= 0.0 { angle + TAU } else { angle };
+                let fan = &mut fans[v];
+                fan.sectors.push((n, out, angle));
+                fan.rays.push((out, c.edge, s));
+                fan.apex += n * angle;
+            }
+        }
+    }
+    fans
+}
+
 /// A body and its motion, prepared for [`Env::maker`].
 pub(crate) struct Env<'a> {
     b: &'a Body,
@@ -69,6 +126,7 @@ pub(crate) struct Env<'a> {
     polys: Vec<Vec<Vec<P2>>>,
     /// Each edge's box, grown by the longest of 32 chords along it.
     edge_boxes: Vec<Bbox>,
+    fans: Vec<Fan>,
 }
 
 impl<'a> Env<'a> {
@@ -102,6 +160,7 @@ impl<'a> Env<'a> {
             stride,
             places,
             edge_faces: b.edge_faces(),
+            fans: fans(b),
             polys: b
                 .faces
                 .iter()
@@ -926,6 +985,64 @@ impl<'a> Env<'a> {
         best
     }
 
+    /// How far a point `off` from the edge's point at s is out of the wedge of its two faces'
+    /// tangent planes there (negative within it).
+    fn wedge(&self, edge: usize, s: f64, off: &V3) -> Option<f64> {
+        let along = self.b.edges[edge].curve.d1(s).1.try_normalize(tol::TINY)?;
+        let mut sides = self.edge_faces[edge].iter().filter_map(|&f| {
+            let o = self.b.faces[f]
+                .loops
+                .iter()
+                .flatten()
+                .find(|o| o.edge == edge)?;
+            let q = o.pc.point(s);
+            Some((self.out(f, P2::new(q.x, q.y)), o.fwd))
+        });
+        let ((na, fwd), (nb, _)) = (sides.next()?, sides.next()?);
+        // (As `fillet::edge_convexity`: negative where the edge is convex.)
+        let (first, second) = if fwd { (na, nb) } else { (nb, na) };
+        let turn = (-second.cross(&along)).dot(&first);
+        let (a, z) = (off.dot(&na), off.dot(&nb));
+        Some(if turn.abs() <= tol::ANGULAR {
+            0.5 * (a + z)
+        } else if turn < 0.0 {
+            a.max(z)
+        } else {
+            a.min(z)
+        })
+    }
+
+    /// How far a point `off` from vertex `v` is out of the body by its faces' tangent planes
+    /// there: by the nearest of those faces, of their edges' lines and of the vertex itself.
+    fn about_vertex(&self, v: usize, off: &V3) -> Option<f64> {
+        let fan = &self.fans[v];
+        if fan.sectors.is_empty() {
+            return None;
+        }
+        let far = off.norm();
+        let mut best = (far, far.copysign(off.dot(&fan.apex)));
+        for (n, out, angle) in &fan.sectors {
+            let height = off.dot(n);
+            let foot = off - n * height;
+            let turn = out.cross(&foot).dot(n).atan2(out.dot(&foot));
+            let turn = if turn < 0.0 { turn + TAU } else { turn };
+            if turn <= *angle && height.abs() < best.0 {
+                best = (height.abs(), height);
+            }
+        }
+        for (way, edge, s) in &fan.rays {
+            let along = off.dot(way);
+            let apart = (off - way * along).norm();
+            if along > 0.0
+                && apart < best.0
+                && let Some(out) = self.wedge(*edge, *s, off)
+            {
+                best = (apart, out);
+            }
+        }
+        Some(best.1)
+    }
+
     /// How far w lies outside the body at t (negative inside): by its mesh's distance, or
     /// within the mesh's error of its boundary by the nearest face's own surface.
     fn outside(&self, t: f64, w: &P3) -> f64 {
@@ -962,6 +1079,9 @@ impl<'a> Env<'a> {
         }
         let mut best = own.0.then_some(own.1);
         let mut to_edge = f64::INFINITY;
+        // The nearest edge: how far, and how far the point is out of the body by that edge's
+        // faces' tangent planes (near an end of it, by all the faces' about the vertex).
+        let mut ridge: Option<(f64, f64)> = None;
         for c in self.b.faces[face].loops.iter().flatten() {
             let e = &self.b.edges[c.edge];
             if e.degenerate {
@@ -978,6 +1098,19 @@ impl<'a> Env<'a> {
             if apart > 8.0 * self.defl {
                 continue;
             }
+            if ridge.is_none_or(|r| apart < r.0) {
+                let foot = e.curve.point(s);
+                let reach = (2.0 * apart).max(RIM);
+                let out =
+                    e.v.iter()
+                        .copied()
+                        .find(|&v| (self.b.verts[v].p - foot).norm() <= reach)
+                        .and_then(|v| self.about_vertex(v, &(p - self.b.verts[v].p)))
+                        .or_else(|| self.wedge(c.edge, s, &(p - foot)));
+                if let Some(out) = out {
+                    ridge = Some((apart, out));
+                }
+            }
             for &other in self.edge_faces[c.edge].iter().filter(|&&f| f != face) {
                 let (within, dist) = at(other);
                 if within && best.is_none_or(|b: f64| dist.abs() < b.abs()) {
@@ -985,9 +1118,15 @@ impl<'a> Env<'a> {
                 }
             }
         }
-        // (A foot within none of them: the point is past an edge they turn away at, outside
-        // by its distance from the edge.)
-        best.unwrap_or(if to_edge.is_finite() { to_edge } else { d })
+        // Nearer an edge than a face's polygon tells a foot within it, or than any face the
+        // point is over, the planes about the edge say: just past a sharp end's edge the
+        // point is over a third face, under it, and outside.
+        match (best, ridge) {
+            (_, Some((apart, out))) if apart <= RIM || best.is_none_or(|b| apart < b.abs()) => out,
+            (Some(b), _) => b,
+            (None, _) if to_edge.is_finite() => to_edge,
+            (None, _) => d,
+        }
     }
 
     /// Whether the body covers w at some instant: w is inside the sweep, not on its boundary.
@@ -2478,6 +2617,129 @@ fn junction_of_sheets(
     ((x, ms), on)
 }
 
+/// The body with no face closed on itself and each face's normal turning continuously in its
+/// surface's parameters: a face's contact is followed over such a face only.
+fn conditioned(b: &Body) -> Body {
+    let mut cut = b.clone();
+    let began = web_time::Instant::now();
+    let closed = super::heal_split::split_closed(&mut cut).is_ok();
+    let smooth = closed && super::heal_split::split_curvature(&mut cut).is_ok();
+    super::heal_split::unit_speed(&mut cut);
+    if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+        eprintln!(
+            "  contact set: the body's {} faces and {} edges cut into {} and {} (closed faces {closed}, curvature breaks {smooth}) in {:.1} s",
+            b.faces.len(),
+            b.edges.len(),
+            cut.faces.len(),
+            cut.edges.len(),
+            began.elapsed().as_secs_f64()
+        );
+    }
+    if smooth {
+        cut
+    } else {
+        let mut whole = b.clone();
+        super::heal_split::unit_speed(&mut whole);
+        whole
+    }
+}
+
+/// The swept solid of `b` by `steps`, exactly: its contact set ([`Env::contact_body`])
+/// trimmed by its own crossings ([`Env::cut_by_crossings`]); an error says what could not
+/// be made, or how what was made is not the sweep ([`Env::is_sweep`]).
+pub(crate) fn swept_exact(b: &Body, steps: &[crate::RigidStep]) -> Result<Body, String> {
+    let motion = Motion::Steps(steps);
+    let cut = conditioned(b);
+    let env = Env::new(&cut, &motion).ok_or("the body's mesh doesn't close")?;
+    let (shell, own) = env.contact_body()?;
+    let solid = env.cut_by_crossings(&shell, &own)?;
+    env.is_sweep(&solid)?;
+    Ok(solid)
+}
+
+impl Env<'_> {
+    /// Whether `solid` is the sweep as far as is checked: a valid solid no smaller than the
+    /// body, with no face under the sweep (of the points just out of a face's own, the body
+    /// covers no more than half at any instant).
+    fn is_sweep(&self, solid: &Body) -> Result<(), String> {
+        use rayon::prelude::*;
+        if let Some(problem) = solid.check().first() {
+            return Err(format!("its faces make no valid solid: {problem}"));
+        }
+        let (volume, least) = (
+            super::mass::body_volume(solid),
+            super::mass::body_volume(self.b),
+        );
+        if !(volume >= least * (1.0 - tol::REL_POINT)) {
+            return Err(format!("its volume {volume} is under the body's {least}"));
+        }
+        // (A curve that leaves its face between two of its points makes any volume.)
+        let mut reach = Bbox::empty();
+        let home = self.b.bbox();
+        for place in &self.places {
+            for k in 0..8 {
+                let pick = |i: usize, lo: f64, hi: f64| if k >> i & 1 == 0 { lo } else { hi };
+                let corner = P3::new(
+                    pick(0, home.min.x, home.max.x),
+                    pick(1, home.min.y, home.max.y),
+                    pick(2, home.min.z, home.max.z),
+                );
+                reach.add(&P3::from(place.0 * corner.coords + place.1));
+            }
+        }
+        let most = (reach.max - reach.min).iter().product::<f64>();
+        if !(volume <= most) {
+            return Err(format!("its volume {volume} is over its box's {most}"));
+        }
+        let off = 4.0 * tol::REL_CONFUSION * self.size;
+        let debug = crate::native::env_flag!("CADRS_SWEEP_DEBUG");
+        let under: Vec<usize> = solid
+            .faces
+            .par_iter()
+            .enumerate()
+            .filter_map(|(fi, f)| {
+                let polys = super::classify::face_polygons_coarse(solid, f, 100.0);
+                let points = super::boolean::interior_points_of_polys(&polys);
+                let out_of = |q: &P2| {
+                    let n = f.surf.normal(q.x, q.y);
+                    f.surf.eval(q.x, q.y) + if f.sense { n } else { -n } * off
+                };
+                let covered = points
+                    .iter()
+                    .take(5)
+                    .filter(|q| self.buried(&out_of(q)))
+                    .count();
+                let is = 2 * covered > points.len().min(5);
+                if is && debug {
+                    let w = out_of(&points[0]);
+                    let reach = 4.0 * self.defl;
+                    eprintln!(
+                        "  the sweep's face {fi}: {covered} of {} points just out of it are covered; the first, {:.6} {:.6} {:.6}, dips by the mesh, at, by the faces: {:?}",
+                        points.len().min(5),
+                        w.x,
+                        w.y,
+                        w.z,
+                        self.dips_in(&w, reach, &self.scan(&w, reach, None))
+                            .iter()
+                            .map(|d| {
+                                format!("{:.2e} {:.5} {:.2e}", d.0, d.1, self.outside(d.1, &w))
+                            })
+                            .collect::<Vec<_>>()
+                    );
+                }
+                is.then_some(fi)
+            })
+            .collect();
+        match under.first() {
+            Some(fi) => Err(format!(
+                "its face {fi} lies under the sweep ({} do)",
+                under.len()
+            )),
+            None => Ok(()),
+        }
+    }
+}
+
 /// The swept solid of `b` by `steps` from its makers' regions (the module's docs), the sides
 /// between sheets halved down to `fine` of the meshed sweep's step; an error says what
 /// could not be made.
@@ -2489,32 +2751,7 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
     use rayon::prelude::*;
     use std::sync::Arc;
     let motion = Motion::Steps(steps);
-    // The body with no face closed on itself and each face's normal turning continuously in
-    // its surface's parameters: a face's contact is followed over such a face only.
-    let cut = {
-        let mut cut = b.clone();
-        let began = web_time::Instant::now();
-        let closed = super::heal_split::split_closed(&mut cut).is_ok();
-        let smooth = closed && super::heal_split::split_curvature(&mut cut).is_ok();
-        super::heal_split::unit_speed(&mut cut);
-        if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
-            eprintln!(
-                "  contact set: the body's {} faces and {} edges cut into {} and {} (closed faces {closed}, curvature breaks {smooth}) in {:.1} s",
-                b.faces.len(),
-                b.edges.len(),
-                cut.faces.len(),
-                cut.edges.len(),
-                began.elapsed().as_secs_f64()
-            );
-        }
-        if smooth {
-            cut
-        } else {
-            let mut whole = b.clone();
-            super::heal_split::unit_speed(&mut whole);
-            whole
-        }
-    };
+    let cut = conditioned(b);
     let b = &cut;
     let env = Env::new(b, &motion).ok_or("the body's mesh doesn't close")?;
     let place = |t: f64| super::sweep_solid::rigid_at(steps, t);

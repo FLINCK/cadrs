@@ -176,6 +176,129 @@ fn onto(sf: &Surface, sg: &Surface, qf: &mut P2, qg: &mut P2, close: f64) -> Opt
     None
 }
 
+/// [`onto`] in the plane through `m` square to `across`: the crossing's point there.
+fn onto_in(
+    sf: &Surface,
+    sg: &Surface,
+    qf: &mut P2,
+    qg: &mut P2,
+    (m, across): (&P3, &V3),
+    close: f64,
+) -> Option<P3> {
+    for _ in 0..24 {
+        let (pf, fu, fv) = sf.d1(qf.x, qf.y);
+        let (pg, gu, gv) = sg.d1(qg.x, qg.y);
+        let (r, mid) = (pf - pg, nalgebra::center(&pf, &pg));
+        let off = (mid - m).dot(across);
+        if r.norm() <= close && off.abs() <= close {
+            return Some(mid);
+        }
+        let row = |k: usize| nalgebra::RowVector4::new(fu[k], fv[k], -gu[k], -gv[k]);
+        let half = |v: &V3| 0.5 * v.dot(across);
+        let plane = nalgebra::RowVector4::new(half(&fu), half(&fv), half(&gu), half(&gv));
+        let j = nalgebra::Matrix4::from_rows(&[row(0), row(1), row(2), plane]);
+        let step = j.try_inverse()? * nalgebra::Vector4::new(r.x, r.y, r.z, off);
+        *qf -= V2::new(step[0], step[1]);
+        *qg -= V2::new(step[2], step[3]);
+        if !(qf.x.is_finite() && qg.x.is_finite()) {
+            return None;
+        }
+    }
+    None
+}
+
+/// A crossing's points (in each face and in space) with more between them, until its cubic
+/// and its curves in the two faces lie within `tol` of one another between every two.
+fn refine(sf: &Surface, sg: &Surface, run: &mut Vec<(P2, P2, P3)>, tol: f64, close: f64) {
+    let curve = |pts: Vec<P3>, at: &[f64]| {
+        NurbsCurve::interpolate(&pts, at, 3.min(at.len() - 1), None, None)
+    };
+    for _ in 0..8 {
+        let mut at = vec![0.0];
+        for w in run.windows(2) {
+            at.push(at[at.len() - 1] + (w[1].2 - w[0].2).norm().max(tol::TINY));
+        }
+        let in_space = curve(run.iter().map(|r| r.2).collect(), &at);
+        let in_f = curve(
+            run.iter().map(|r| P3::new(r.0.x, r.0.y, 0.0)).collect(),
+            &at,
+        );
+        let in_g = curve(
+            run.iter().map(|r| P3::new(r.1.x, r.1.y, 0.0)).collect(),
+            &at,
+        );
+        let mut more: Vec<(usize, (P2, P2, P3))> = Vec::new();
+        for k in 0..run.len() - 1 {
+            let (pa, pz) = (run[k].2, run[k + 1].2);
+            let d = pz - pa;
+            let strays = [0.25, 0.5, 0.75].into_iter().any(|s| {
+                let t = at[k] + (at[k + 1] - at[k]) * s;
+                let (p, qf, qg) = (in_space.point(t), in_f.point(t), in_g.point(t));
+                (sf.eval(qf.x, qf.y) - p)
+                    .norm()
+                    .max((sg.eval(qg.x, qg.y) - p).norm())
+                    > tol
+            });
+            if !strays {
+                continue;
+            }
+            // A point between the span's ends in space and in each face: one on another
+            // fold of a face is near in space only.
+            let (mid_f, mid_g) = (
+                nalgebra::center(&run[k].0, &run[k + 1].0),
+                nalgebra::center(&run[k].1, &run[k + 1].1),
+            );
+            let (span_f, span_g) = (
+                (run[k + 1].0 - run[k].0).norm(),
+                (run[k + 1].1 - run[k].1).norm(),
+            );
+            let between = |(qf, qg, p): &(P2, P2, P3)| {
+                let s = (p - pa).dot(&d) / d.norm_squared().max(tol::TINY);
+                (0.1..=0.9).contains(&s)
+                    && (p - pa - d * s).norm() <= d.norm()
+                    && (qf - mid_f).norm() <= span_f
+                    && (qg - mid_g).norm() <= span_g
+            };
+            let (mut qf, mut qg) = (mid_f, mid_g);
+            let crossed = d
+                .try_normalize(tol::TINY)
+                .and_then(|along| {
+                    let m = nalgebra::center(&pa, &pz);
+                    onto_in(sf, sg, &mut qf, &mut qg, (&m, &along), close)
+                })
+                .map(|p| (qf, qg, p))
+                .filter(between);
+            // Where the faces all but touch that plane's point is lost: the cubic's foot
+            // in one face, where the other is within `tol` of it.
+            let found = crossed.or_else(|| {
+                let (u, v) = sf.project(
+                    &in_space.point(0.5 * (at[k] + at[k + 1])),
+                    Some((mid_f.x, mid_f.y)),
+                );
+                let p = sf.eval(u, v);
+                let (a, b) = sg.project(&p, Some((mid_g.x, mid_g.y)));
+                Some((P2::new(u, v), P2::new(a, b), p))
+                    .filter(|r| (sg.eval(a, b) - r.2).norm() <= tol)
+                    .filter(between)
+            });
+            if found.is_none() && crate::native::env_flag!("CADRS_SWEEP_REFINE") {
+                eprintln!(
+                    "      refine: span {k} of {} ({:.3e} long) strays and no point of both faces is found between its ends",
+                    run.len() - 1,
+                    d.norm()
+                );
+            }
+            more.extend(found.map(|r| (k + 1, r)));
+        }
+        if more.is_empty() {
+            break;
+        }
+        for (k, r) in more.into_iter().rev() {
+            run.insert(k, r);
+        }
+    }
+}
+
 /// A vector of a surface's tangent plane at q as a step of its parameters.
 fn step_of(s: &Surface, q: &P2, along: &V3) -> Option<V2> {
     let (_, su, sv) = s.d1(q.x, q.y);
@@ -1540,10 +1663,6 @@ impl Env<'_> {
                 if run.len() < 2 || (run.len() == 2 && (run[0].2 - run[1].2).norm() <= vtol) {
                     continue;
                 }
-                let mut at = vec![0.0];
-                for w in run.windows(2) {
-                    at.push(at[at.len() - 1] + (w[1].2 - w[0].2).norm().max(tol::TINY));
-                }
                 // A crossing along an edge of one of its faces is that edge, a cut of the
                 // other face only.
                 let lies_on = (0..2).find_map(|slot| {
@@ -1614,7 +1733,13 @@ impl Env<'_> {
                     };
                     cuts_on[other].push((
                         edge,
-                        Curve::Nurbs(Rc::new(NurbsCurve::interpolate(&uv, &ts, 3, None, None))),
+                        Curve::Nurbs(Rc::new(contact::curve_on(
+                            so,
+                            &ed.curve,
+                            &ts,
+                            uv,
+                            0.25 * vtol,
+                        ))),
                         on_nodes,
                         ed.t,
                     ));
@@ -1629,13 +1754,39 @@ impl Env<'_> {
                     along_edges += 1;
                     continue;
                 }
+                refine(
+                    &shell.faces[tr.f[0]].surf,
+                    &shell.faces[tr.f[1]].surf,
+                    &mut run,
+                    0.25 * vtol,
+                    close,
+                );
+                let mut at = vec![0.0];
+                for w in run.windows(2) {
+                    at.push(at[at.len() - 1] + (w[1].2 - w[0].2).norm().max(tol::TINY));
+                }
+                if crate::native::env_flag!("CADRS_SWEEP_REFINE") {
+                    eprintln!(
+                        "      refine: the crossing of cells {:?}, {:.4} long, through {} points: at {:?}; in the first {:?}; in the second {:?}",
+                        tr.f,
+                        at[at.len() - 1],
+                        run.len(),
+                        at.iter().map(|t| format!("{t:.6}")).collect::<Vec<_>>(),
+                        run.iter()
+                            .map(|r| format!("{:.5} {:.5}", r.0.x, r.0.y))
+                            .collect::<Vec<_>>(),
+                        run.iter()
+                            .map(|r| format!("{:.5} {:.5}", r.1.x, r.1.y))
+                            .collect::<Vec<_>>()
+                    );
+                }
                 let deg = 3.min(run.len() - 1);
                 let pts: Vec<P3> = run.iter().map(|r| r.2).collect();
                 let v = ends.map(|n| verts.node(&mut out, shell, &nodes, n, vtol));
+                let curve =
+                    Curve::Nurbs(Rc::new(NurbsCurve::interpolate(&pts, &at, deg, None, None)));
                 out.edges.push(Edge {
-                    curve: Curve::Nurbs(Rc::new(NurbsCurve::interpolate(
-                        &pts, &at, deg, None, None,
-                    ))),
+                    curve: curve.clone(),
                     t: [0.0, at[at.len() - 1]],
                     v,
                     degenerate: false,
@@ -1649,12 +1800,66 @@ impl Env<'_> {
                             P3::new(q.x, q.y, 0.0)
                         })
                         .collect();
+                    // (Where the faces all but touch no point of both is found between two
+                    // of the crossing's: its cubic's own feet in each face are.)
                     cuts_on[tr.f[slot]].push((
                         out.edges.len() - 1,
-                        Curve::Nurbs(Rc::new(NurbsCurve::interpolate(&uv, &at, deg, None, None))),
+                        Curve::Nurbs(Rc::new(contact::curve_on(
+                            &shell.faces[tr.f[slot]].surf,
+                            &curve,
+                            &at,
+                            uv,
+                            0.25 * vtol,
+                        ))),
                         ends,
                         [0.0, at[at.len() - 1]],
                     ));
+                }
+            }
+        }
+        if debug {
+            let strays = |curve: &Curve, pc: &Curve, surf: &Surface, t: [f64; 2]| {
+                (0..=32)
+                    .map(|k| {
+                        let s = k as f64 / 32.0;
+                        let at = t[0] + (t[1] - t[0]) * s;
+                        let q = pc.point(at);
+                        ((surf.eval(q.x, q.y) - curve.point(at)).norm(), s)
+                    })
+                    .max_by(|a, z| a.0.total_cmp(&z.0))
+                    .unwrap_or((0.0, 0.0))
+            };
+            for (fi, cuts) in cuts_on.iter().enumerate() {
+                for (edge, pc, _, range) in cuts {
+                    let e = &out.edges[*edge];
+                    let (gap, at) = strays(&e.curve, pc, &shell.faces[fi].surf, *range);
+                    if gap > e.tol {
+                        eprintln!(
+                            "    cell {fi}: its curve along cut {edge} ({}, {:.3} long) strays {gap:.2e} at {at:.2} (tolerance {:.2e})",
+                            if laid_on.contains_key(edge) {
+                                "an edge laid in it"
+                            } else {
+                                "a crossing"
+                            },
+                            range[1] - range[0],
+                            e.tol
+                        );
+                    }
+                }
+            }
+            for (fi, f) in shell.faces.iter().enumerate() {
+                for c in f.loops.iter().flatten() {
+                    let e = &shell.edges[c.edge];
+                    if e.degenerate {
+                        continue;
+                    }
+                    let (gap, at) = strays(&e.curve, &c.pc, &f.surf, e.t);
+                    if gap > e.tol {
+                        eprintln!(
+                            "    cell {fi}: its curve along its own edge {} strays {gap:.2e} at {at:.2} (tolerance {:.2e})",
+                            c.edge, e.tol
+                        );
+                    }
                 }
             }
         }
@@ -2137,6 +2342,22 @@ impl Env<'_> {
                             .map(|q| (format!("{:.3} {:.3}", q.x, q.y), covered(fi, q)))
                             .collect::<Vec<_>>()
                     );
+                    if let Some(q) = inside.first() {
+                        let p = f.surf.eval(q.x, q.y);
+                        eprintln!(
+                            "      its first point is {:.6} {:.6} {:.6}; out of the body at instants about {:.5}: {:?}",
+                            p.x,
+                            p.y,
+                            p.z,
+                            q.y,
+                            (-8..=8)
+                                .map(|k| {
+                                    let t = q.y + k as f64 / 2048.0;
+                                    format!("{:.2e}", self.outside(t.clamp(0.0, 1.0), &p))
+                                })
+                                .collect::<Vec<_>>()
+                        );
+                    }
                 }
                 if debug && !keep && under < inside.len() {
                     eprintln!(
@@ -2271,6 +2492,90 @@ impl Env<'_> {
         }
         let all: Vec<usize> = (0..out.faces.len()).collect();
         let mut out = contact::faces_of(&out, &all);
+        if debug {
+            for (fi, f) in out.faces.iter().enumerate() {
+                for c in f.loops.iter().flatten() {
+                    let e = &out.edges[c.edge];
+                    let far = (0..=4096)
+                        .map(|k| c.pc.point(e.t[0] + (e.t[1] - e.t[0]) * k as f64 / 4096.0))
+                        .map(|q| q.x.abs().max(q.y.abs()))
+                        .fold(0.0, f64::max);
+                    let (lo, hi) = f.surf.param_box();
+                    if !(far
+                        < 2.0 * (lo.0.abs().max(lo.1.abs()).max(hi.0.abs()).max(hi.1.abs()) + 1.0))
+                    {
+                        eprintln!(
+                            "  crossings: face {fi} (of cell {}) has a curve along edge {} that runs to {far:.3e} in its parameters (the edge's range {:?}, its curve from {:?} to {:?})",
+                            made_from[fi],
+                            c.edge,
+                            e.t,
+                            c.pc.point(e.t[0]),
+                            c.pc.point(e.t[1])
+                        );
+                    }
+                }
+            }
+        }
+        // (`CADRS_SWEEP_FACE=<n>`: that face of the result, its curves and its edges.)
+        if let Some(fi) = std::env::var("CADRS_SWEEP_FACE")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|&fi| fi < out.faces.len())
+        {
+            let f = &out.faces[fi];
+            eprintln!(
+                "  face {fi} of cell {} ({:?}, sense {}, parameters {:?}):",
+                made_from[fi],
+                f.surf.kind(),
+                f.sense,
+                f.surf.param_box()
+            );
+            for (li, l) in f.loops.iter().enumerate() {
+                for c in l {
+                    let e = &out.edges[c.edge];
+                    let at = |k: usize| e.t[0] + (e.t[1] - e.t[0]) * k as f64 / 8.0;
+                    eprintln!(
+                        "    loop {li} edge {} fwd {} over {:?}, tolerance {:.2e}: in the face {:?}; off the edge {:?}",
+                        c.edge,
+                        c.fwd,
+                        e.t,
+                        e.tol,
+                        (0..=8)
+                            .map(|k| {
+                                let q = c.pc.point(at(k));
+                                format!("{:.4} {:.4}", q.x, q.y)
+                            })
+                            .collect::<Vec<_>>(),
+                        (0..=8)
+                            .map(|k| {
+                                let q = c.pc.point(at(k));
+                                format!(
+                                    "{:.1e}",
+                                    (f.surf.eval(q.x, q.y) - e.curve.point(at(k))).norm()
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                    );
+                }
+            }
+        }
+        // An edge's tolerance covers its faces' curves along it: a sheet and a curve each
+        // within the fit's tolerance of the contact are up to twice that apart.
+        let mut strays = vec![0.0f64; out.edges.len()];
+        for f in &out.faces {
+            for c in f.loops.iter().flatten() {
+                let e = &out.edges[c.edge];
+                if !e.degenerate {
+                    strays[c.edge] =
+                        strays[c.edge].max(super::super::topo::pcurve_gap(e, &c.pc, &f.surf));
+                }
+            }
+        }
+        for (e, stray) in out.edges.iter_mut().zip(strays) {
+            if stray <= vtol {
+                e.tol = e.tol.max(stray);
+            }
+        }
         let mut used = vec![0usize; out.edges.len()];
         for c in out.faces.iter().flat_map(|f| f.loops.iter().flatten()) {
             used[c.edge] += 1;
@@ -2279,7 +2584,10 @@ impl Env<'_> {
             eprintln!(
                 "  crossings: {triples} points of three faces, {along_edges} crossings along an edge; {pieces} pieces ({whole} faces uncut), {kept} kept on {} edges, {} of them without two faces, by {:.1} s",
                 out.edges.len(),
-                used.iter().filter(|&&u| u != 2).count(),
+                used.iter()
+                    .zip(&out.edges)
+                    .filter(|(u, e)| **u != 2 && !e.degenerate)
+                    .count(),
                 t0.elapsed().as_secs_f64()
             );
         }

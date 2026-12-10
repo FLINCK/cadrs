@@ -180,15 +180,19 @@ to nothing", then "the fillet's trimming leaks into faces it doesn't touch"
 `fillet/drafted-cross-inside-corners-run-into-its-rounds` (292043.602 mm³; the bench has no
 answer for it yet, `settled = false`).
 
-### ☐ Two swept solids of the bench are faceted stand-ins
-`swept/tapered-thread-turned-once-in-mesh` (two turns about skew axes: 136381 planar faces, a
-STEP of 157 MB that the bench neither keeps nor draws, so its page shows no solid) and
-`swept/tumbling-benchy` (three turns and a glide: 335918.682 mm³ in 61782 faces on a grid of
-3.2 mm). `CADRS_SWEEP_DEBUG=1` says why each exact way declined.
+### ☐ The bench's tumbling benchy is a faceted stand-in
+`swept/tumbling-benchy` (three turns and a glide): 335918.682 mm³ in 61782 faces on a grid of
+3.2 mm by `benchy_complete`'s kernel; on this branch the runner's boat is not built (the steps
+of its construction, above). `CADRS_SWEEP_DEBUG=1` says why each exact way declined.
 
 - **Wanted:** the envelope's sheets as faces, trimmed where the solid covers them, as the
   tumbling torus and the hobbed gears have them. The tumbling benchy is to be a clean exact
   B-rep (decided 2026-12-09): the faceted solid does not count as done.
+- **Known:** the bench's other stand-in, `swept/tapered-thread-turned-once-in-mesh` (two turns
+  about skew axes: 136381 planes, a STEP of 157 MB the bench neither kept nor drew), is exact
+  by the contact set's route below: 241 faces (239 B-spline, 2 planes) on 568 edges,
+  4167.161 mm³ by the bench's measure of its STEP (4.5 MB, kept and drawn), 2.5 s in the
+  bench's runner.
 - **Needed:** `sweep_faces` knows a leading piece of a face only for a slide, a turn or a screw,
   where it stays leading; under a motion whose screw axis moves, a face's contact curve moves
   over it, so each face sweeps its envelope (the contact curves' locus, fitted) between the
@@ -439,9 +443,39 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
        back over it 7e-3 mm wide, the next cell starting along the fold's far edge), the
        piece on that edge's own cell's side dropped as lying under it, and into the cells
        round the corner that cross the other cell there.
-       Left on the thread: `Body::check` names 20 p-curves off their edges (most 6e-5 to
-       4e-4 mm, two 3.3e-3 and 1.8e-2), and `sweep_solid` takes the route only with
-       `CADRS_SWEEP_ENVELOPE` set.
+       *The route is the sweep's own* (`sweep_envelope::swept_exact`): `sweep_solid` takes
+       it for a rigid body of up to 100 faces (`EXACT_FACES`: the boat's 1454 take minutes
+       and don't close) once the closed-form routes decline, and keeps its solid only as
+       far as `Env::is_sweep` passes it: nothing in `Body::check`, a volume from the body's
+       up to that of the box the body's own box sweeps, and no face with more than half of
+       five points just out of it covered by the body at some instant; else the sweep is
+       meshed as before (`CADRS_SWEEP_MESHED=1` goes straight there). The thread by it: 241
+       faces, 4167.161035 mm³ in 4.2 s, nothing in its check. The case's own inequalities
+       counted on an octree (a cell in or out whole by its centre's slack and the slack's
+       steepest slope, else cut in eight, the last cells decided by their centres):
+       4167.345 at cells of 0.1 mm, 4167.197 at 0.05, 4167.167 at 0.025, 4167.162 at 0.0125.
+       What the check's 20 p-curves off their edges (6e-5 to 1.8e-2 mm) needed: a crossing's
+       points put closer until its cubic and its curves in both faces agree to a quarter of
+       the vertex tolerance between every two (`refine`; a new point is the two surfaces'
+       in the plane through the span's middle, `onto_in`, kept where it lies between its
+       neighbours in space and in each face's parameters: the surfaces' nearest common
+       point slides along the crossing out of the span, and a point on another fold of a
+       funnel sent a face's curve 13 units off in its parameters, a volume of 1e26 that
+       `Body::check` let by, hence the box's bound); a face's curve along an edge fitted
+       through the feet of the edge's own curve (`contact::curve_on`: a cubic in (u, v) is
+       no cubic in space, and the contact set's own curves were up to 8e-3 mm off near
+       their ends on the hull); an edge's tolerance raised to its faces' curves' measured
+       strays, up to the vertex tolerance (a sheet and a curve each within the fit of the
+       contact are up to twice that apart).
+       `Env::outside` by an edge: the faces' polygons (1e-3 mm) don't tell a foot within a
+       face that near its boundary, and a point just past a sharp end's edge is over a
+       third face, under it, and outside (the thread's tip cone, end plane and flank: a
+       kept face read as 3e-2 mm deep in the body). Within 0.002 mm of the nearest edge
+       (`RIM`), or nearer it than any face the point is over, the side is the wedge's of
+       the edge's two faces' tangent planes (the greater height at a convex edge, the
+       lesser at a concave one), and within reach of an end of the edge that of the
+       nearest of the vertex's faces' sectors, its edges' rays and the vertex itself, by
+       the angle-weighted normal (`Fan`, `about_vertex`).
        *The body is cut first* (`swept_body`): faces closed on themselves in two
        (`heal_split::split_closed`), faces and edges where a B-spline's second derivative
        breaks (`heal_split::split_curvature`, each piece's surface restricted to its
@@ -455,18 +489,18 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
        *The boat by its parts* (the person, 2026-12-10: turn parts off, sweep a degree;
        scratch test `benchy_sweep`, a part written by the bench's runner with
        `BENCHY_STAGE=<part> BREP_BODY=<file>`, `CADRS_UNTIL=0.002778` for 1° of the
-       tumble, `0.013889` for 5°). Closed solids at both, each within 0.5% of the route in
-       use and all but a hawse bridge above it (its mesh lies within the curved faces): the
-       keel's glyph (12 faces in 0.13 s, 2.361544 mm³ at 1°; the route in use 2.360917 with
-       55,760 facets in 1.4 s), a wall's glyph, a hawse bridge and the bored one, the
-       well's half, the stern limit (142225.083786 and 156058.131509; 142185.640320 and
-       156025.193540), the hull (39748.710757 and 43195.372287; 39649.443676 and
-       43088.497038) and the sharp one, the opened sharp hull, the rail's band (178 faces,
-       1.4 s, 3223.175354 at 1°; 3209.634527) and the raw rail. Edges left with one face,
-       at 1° and at 5°: the other bridge 4 and 0, the bow support 0 and 3, the opened hull
-       4 and 4, the stern's glyph 10 and 24 (2 refusals), the wheelhouse 17 and 50 (0 and
-       3 refusals; 12 and 17 edges of two faces that run the same way in both); none takes
-       over 6 s. (The opened hull's side, fitted smooth round its chine with knots 2e-4 mm
+       tumble, `0.013889` for 5°). Solids that pass `Env::is_sweep` at both, each within
+       0.5% of the meshed sweep and all but a hawse bridge above it (its mesh lies within
+       the curved faces): the keel's glyph (12 faces in 0.2 s, 2.361544 mm³ at 1°; meshed
+       2.360917 with 55,760 facets in 1.4 s), a wall's glyph, both hawse bridges and the
+       bored one, the well's half, the stern limit (142225.080121 and 156058.137681;
+       meshed 142185.640320 and 156025.193540), the hull (39748.720401 and 43195.373666;
+       39649.443676 and 43088.497038) and the sharp one, the opened hull and the opened
+       sharp one, the rail's band (178 faces, 2.0 s, 3223.175194 at 1°; 3209.634527) and
+       the raw rail. The bow support passes at 1° and has 3 edges with one face at 5° (a
+       crossing ends within a face). Edges left with one face, at 1° and at 5°: the
+       stern's glyph 10 and 34 (2 refusals), the wheelhouse 14 and 47 (0 and 3 refusals;
+       12 and 17 edges of two faces that run the same way in both); none takes over 6 s. (The opened hull's side, fitted smooth round its chine with knots 2e-4 mm
        apart, has a contact that bends there within a thousandth of the sheet's width: a
        fit goes on past twelve rounds while every three more halve its worst miss, 16
        here, 1.3 s for the 8 s it took to fail.) Through the whole tumble none closes, each
@@ -739,5 +773,6 @@ in `native::tol`.
 ## Housekeeping
 
 ### ☐ Work that exists only on this machine
-`claude/rolling-ball-surface` is not pushed. In `~/work/brep-bench` two new cadrs cases and a
-`Cargo.toml` path are uncommitted.
+`swept_exact` is not pushed, nor `benchy_complete`'s commits after `38c3e7dc` (the person,
+2026-12-10: no more pushes there). In `~/work/brep-bench` the last commits are not pushed, and
+the runner's `Cargo.toml` path to this checkout and `kernels/cadrs/examples/` are uncommitted.
