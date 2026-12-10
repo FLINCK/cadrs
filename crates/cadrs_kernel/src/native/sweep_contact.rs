@@ -158,7 +158,14 @@ impl Env<'_> {
         let feet: Vec<[(P3, V3); 2]> = (0..=n)
             .map(|i| {
                 let first = self.edge_foot(edge, 0, s_at(i));
-                [first, if sharp { self.edge_foot(edge, 1, s_at(i)) } else { first }]
+                [
+                    first,
+                    if sharp {
+                        self.edge_foot(edge, 1, s_at(i))
+                    } else {
+                        first
+                    },
+                ]
             })
             .collect();
         let jets: Vec<_> = (0..=m).map(|j| self.motion.jet(t_at(j))).collect();
@@ -682,6 +689,36 @@ impl Env<'_> {
         self.in_face(face, P2::new(u, v))
     }
 
+    /// (`CADRS_SWEEP_DEBUG`: a face's kind of surface and the size of its box in (u, v), for
+    /// a refusal's message.)
+    fn face_over(&self, face: usize) -> String {
+        if !crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+            return String::new();
+        }
+        use crate::native::Surface;
+        let surf = &self.b.faces[face].surf;
+        let kind = match surf {
+            Surface::Nurbs(_) => "B-spline".to_string(),
+            Surface::Extrusion { .. } => "extrusion".to_string(),
+            Surface::Revolution { .. } => "revolution".to_string(),
+            Surface::RollingBall(_) => "rolling ball".to_string(),
+            other => format!("{:?}", other.kind()).to_lowercase(),
+        };
+        let mut pts = self.polys[face].iter().flatten();
+        let Some(first) = pts.next() else {
+            return format!(" ({kind})");
+        };
+        let (lo, hi) = pts.fold((*first, *first), |(lo, hi), p| (lo.inf(p), hi.sup(p)));
+        let mid = nalgebra::center(&lo, &hi);
+        format!(
+            " ({kind} over {:.1e} by {:.1e}, {:.1e} mm by {:.1e} mm)",
+            hi.x - lo.x,
+            hi.y - lo.y,
+            (surf.eval(hi.x, mid.y) - surf.eval(lo.x, mid.y)).norm(),
+            (surf.eval(mid.x, hi.y) - surf.eval(mid.x, lo.y)).norm()
+        )
+    }
+
     /// A point of a face's surface in the turn of its closed parameters that the face lies in.
     fn in_face(&self, face: usize, q: P2) -> P2 {
         use std::f64::consts::TAU;
@@ -774,6 +811,10 @@ impl Env<'_> {
             if !inside(&next) {
                 break;
             }
+            // (Brought back to where it was: the contact turns too sharply here to follow.)
+            if ((next.x - q.x) / span.x).hypot((next.y - q.y) / span.y) < 0.25 * STEP {
+                break;
+            }
             let Some(mut ahead) = along(&next) else {
                 break;
             };
@@ -782,6 +823,17 @@ impl Env<'_> {
             }
             (q, way) = (next, ahead);
             out.push(q);
+        }
+        if out.len() > 4000 && crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+            eprintln!(
+                "  contact at t {t} across face {face}: never left; box {lo:.3?}..{hi:.3?}, closed in u {} v {}, at every 250th step {:?}",
+                surf.u_periodic(),
+                surf.v_periodic(),
+                out.iter()
+                    .step_by(250)
+                    .map(|q| format!("({:.3} {:.3} lead {:.1e})", q.x, q.y, g(q)))
+                    .collect::<Vec<_>>()
+            );
         }
         out
     }
@@ -815,18 +867,28 @@ impl Env<'_> {
     /// The faces' contacts at the motion's start and end between the ends of their curves
     /// there.
     pub(crate) fn time_links(&self, arcs: &[LeadArc]) -> Vec<TimeLink> {
-        // Every curve's end at the motion's start or end: (curve, which end, at the end, uv
-        // by face).
-        let mut ends: Vec<(usize, usize, bool, f64)> = Vec::new();
+        // Every curve's end at the motion's start or end: (curve, which end, at the end, the
+        // edge's s there, the vertex it is at). At a vertex where the motion starts or ends
+        // with the contact through that very corner.
+        let mut ends: Vec<(usize, usize, bool, f64, Option<usize>)> = Vec::new();
         for (i, a) in arcs.iter().enumerate() {
             for (k, end) in a.ends.iter().enumerate() {
-                if let ArcEnd::Time(at_end, s) = *end {
-                    ends.push((i, k, at_end, s));
+                match *end {
+                    ArcEnd::Time(at_end, s) => ends.push((i, k, at_end, s, None)),
+                    ArcEnd::Vertex(v, t) if t.abs().min((t - 1.0).abs()) <= tol::DIFF_STEP => {
+                        let s = if k == 0 {
+                            a.pts[0].x
+                        } else {
+                            a.pts[a.pts.len() - 1].x
+                        };
+                        ends.push((i, k, t > 0.5, s, Some(v)));
+                    }
+                    _ => {}
                 }
             }
         }
         let mut out: Vec<TimeLink> = Vec::new();
-        for &(i, k, end, s) in &ends {
+        for &(i, k, end, s, corner) in &ends {
             for &face in &arcs[i].faces {
                 if out
                     .iter()
@@ -834,9 +896,21 @@ impl Env<'_> {
                 {
                     continue;
                 }
+                // (At a corner the face's next edge may take the contact on: no link then.)
+                if let Some(v) = corner
+                    && ends.iter().any(|e| {
+                        (e.0, e.1) != (i, k)
+                            && e.4 == Some(v)
+                            && e.2 == end
+                            && arcs[e.0].faces.contains(&face)
+                    })
+                {
+                    continue;
+                }
                 let t = if end { 1.0 } else { 0.0 };
+                let began = web_time::Instant::now();
                 let mut uvs = self.contact_across(face, t, self.uv_on(face, arcs[i].edge, s));
-                let _ = &mut uvs;
+                let (stepped, across) = (uvs.len(), began.elapsed().as_secs_f64());
                 let surf = &self.b.faces[face].surf;
                 let last = *uvs.last().unwrap();
                 let reach = if uvs.len() > 1 {
@@ -871,6 +945,17 @@ impl Env<'_> {
                     &|q| self.world(&surf.eval(q.x, q.y), t),
                     0.25 * tol::REL_CONFUSION * self.size,
                 );
+                if crate::native::env_flag!("CADRS_SWEEP_DEBUG")
+                    && began.elapsed().as_secs_f64() > 0.2
+                {
+                    eprintln!(
+                        "  contact at t {t} across face {face} ({}): {stepped} steps in {across:.2} s, {} points after {:.2} s, joined {}",
+                        format!("{:?}", surf.kind()),
+                        uvs.len(),
+                        began.elapsed().as_secs_f64(),
+                        to.is_some()
+                    );
+                }
                 out.push(TimeLink {
                     face,
                     end,
@@ -895,6 +980,18 @@ impl Env<'_> {
         let mine: Vec<usize> = (0..arcs.len())
             .filter(|&i| arcs[i].faces.contains(&face))
             .collect();
+        // The end a contact at the motion's start or end joins an end to.
+        let linked = |i: usize, k: usize| {
+            links.iter().filter(|l| l.face == face).find_map(|l| {
+                if l.from == (i, k) {
+                    l.to
+                } else if l.to == Some((i, k)) {
+                    Some(l.from)
+                } else {
+                    None
+                }
+            })
+        };
         // The end another end is joined to.
         let partner = |i: usize, k: usize| -> Option<(usize, usize)> {
             match arcs[i].ends[k] {
@@ -905,7 +1002,8 @@ impl Env<'_> {
                     .filter(|&(j, e)| (j, e) != (i, k))
                     .find(|&(j, e)| {
                         matches!(arcs[j].ends[e], ArcEnd::Vertex(w, at) if w == v && (at - t).abs() <= tol::DIFF_STEP)
-                    }),
+                    })
+                    .or_else(|| linked(i, k)),
                 ArcEnd::Crossing(p) => mine
                     .iter()
                     .flat_map(|&j| [(j, 0), (j, 1)])
@@ -913,15 +1011,7 @@ impl Env<'_> {
                     .find(|&(j, e)| {
                         matches!(arcs[j].ends[e], ArcEnd::Crossing(q) if (q - p).norm() <= tol::DIFF_STEP)
                     }),
-                ArcEnd::Time(..) => links.iter().filter(|l| l.face == face).find_map(|l| {
-                    if l.from == (i, k) {
-                        l.to
-                    } else if l.to == Some((i, k)) {
-                        Some(l.from)
-                    } else {
-                        None
-                    }
-                }),
+                ArcEnd::Time(..) => linked(i, k),
             }
         };
         let mut used: std::collections::HashSet<usize> = Default::default();
@@ -955,6 +1045,55 @@ impl Env<'_> {
                 cycles.push(cycle);
             } else {
                 loose += 1;
+            }
+        }
+        if loose > 0
+            && std::env::var("CADRS_SWEEP_CELL")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                == Some(face)
+        {
+            for &i in &mine {
+                let a = &arcs[i];
+                eprintln!(
+                    "    face {face}: curve {i} on edge {} (faces {:?}), {} points from {:.5?} to {:.5?}; ends {:?}, joined to {:?} and {:?}",
+                    a.edge,
+                    a.faces,
+                    a.pts.len(),
+                    a.pts[0],
+                    a.pts[a.pts.len() - 1],
+                    a.ends,
+                    partner(i, 0),
+                    partner(i, 1)
+                );
+            }
+            for l in links.iter().filter(|l| l.face == face) {
+                eprintln!(
+                    "    face {face}: link at the motion's {} from {:?} to {:?}, {} points from {:.4?} to {:.4?}",
+                    if l.end { "end" } else { "start" },
+                    l.from,
+                    l.to,
+                    l.uvs.len(),
+                    l.uvs[0],
+                    l.uvs[l.uvs.len() - 1]
+                );
+            }
+            let f = &self.b.faces[face];
+            for c in f.loops.iter().flatten() {
+                let e = &self.b.edges[c.edge];
+                eprintln!(
+                    "    face {face}: edge {} over {:.4?} fwd {}, from {:.4?} to {:.4?}; sharp {}, leads at its ends at t 0 {:.3e} {:.3e}, at t 1 {:.3e} {:.3e}",
+                    c.edge,
+                    e.t,
+                    c.fwd,
+                    self.uv_on(face, c.edge, e.t[0]),
+                    self.uv_on(face, c.edge, e.t[1]),
+                    self.sharp(c.edge),
+                    self.lead(face, self.uv_on(face, c.edge, e.t[0]), 0.0),
+                    self.lead(face, self.uv_on(face, c.edge, e.t[1]), 0.0),
+                    self.lead(face, self.uv_on(face, c.edge, e.t[0]), 1.0),
+                    self.lead(face, self.uv_on(face, c.edge, e.t[1]), 1.0)
+                );
             }
         }
         (cycles, loose)
@@ -1097,8 +1236,13 @@ impl Env<'_> {
                 P3::origin()
             }
         };
-        let sheet =
-            super::super::sweep_pipe::fit_patch(&point, ((lo.x, hi.x), (lo.y, hi.y)), (8, 8), fit);
+        let sheet = super::super::sweep_pipe::fit_patch_while(
+            &point,
+            ((lo.x, hi.x), (lo.y, hi.y)),
+            (8, 8),
+            fit,
+            &|| !failed.load(std::sync::atomic::Ordering::Relaxed),
+        );
         if failed.load(std::sync::atomic::Ordering::Relaxed) {
             return None;
         }
@@ -1366,8 +1510,13 @@ impl Env<'_> {
             }
             eprintln!("    chord of face {face} over {lo:.3?}..{hi:.3?}: no point at {bad:?}");
         }
-        let sheet =
-            super::super::sweep_pipe::fit_patch(&point, ((lo.x, hi.x), (lo.y, hi.y)), (8, 8), fit);
+        let sheet = super::super::sweep_pipe::fit_patch_while(
+            &point,
+            ((lo.x, hi.x), (lo.y, hi.y)),
+            (8, 8),
+            fit,
+            &|| !failed.load(std::sync::atomic::Ordering::Relaxed),
+        );
         if failed.load(std::sync::atomic::Ordering::Relaxed) {
             return None;
         }
@@ -1580,7 +1729,8 @@ impl Env<'_> {
             let (cycles, loose) = self.face_cycles(face, &arcs, &links);
             if loose > 0 {
                 refused.push(format!(
-                    "face {face}'s contact has {loose} curves that don't close"
+                    "face {face}{}'s contact has {loose} curves that don't close",
+                    self.face_over(face)
                 ));
             }
             for cycle in cycles {
@@ -1640,6 +1790,8 @@ impl Env<'_> {
         if std::env::var("CADRS_SWEEP_COUNT").is_ok() {
             return Err("counted only".into());
         }
+        // (`CADRS_SWEEP_DEBUG`: what each try at a sheet cost.)
+        let tries: std::sync::Mutex<Vec<(String, bool, f64)>> = Default::default();
         // Each cell's sheet, all at once: the fitting is most of the work.
         let fitted: Vec<Result<(Surface, bool, Vec<Vec<Use>>, Own, String), String>> = {
             use rayon::prelude::*;
@@ -1789,6 +1941,7 @@ impl Env<'_> {
                                 (lo, hi) = (lo.inf(p), hi.sup(p));
                             }
                             let pad = (hi - lo) * 0.01;
+                            let began = web_time::Instant::now();
                             let sheet = match over {
                                 Over::U(by_u) => {
                                     self.sheet_over(&makers, by_u, lo - pad, hi + pad, fit)
@@ -1802,6 +1955,13 @@ impl Env<'_> {
                                     self.sheet_by_chord(face, c, lo - pad, hi + pad, fit)
                                 }),
                             };
+                            if told {
+                                tries.lock().unwrap().push((
+                                    format!("{over:?}"),
+                                    sheet.is_some(),
+                                    began.elapsed().as_secs_f64(),
+                                ));
+                            }
                             let Some(sheet) = sheet else {
                                 continue;
                             };
@@ -1846,6 +2006,20 @@ impl Env<'_> {
             }
         }
         stage("the sheets fitted");
+        if told {
+            let tries = tries.into_inner().unwrap();
+            let mut by: std::collections::BTreeMap<(String, bool), (usize, f64, f64)> =
+                Default::default();
+            for (over, ok, s) in &tries {
+                let e = by.entry((over.clone(), *ok)).or_default();
+                *e = (e.0 + 1, e.1 + s, e.2.max(*s));
+            }
+            for ((over, ok), (n, sum, most)) in by {
+                eprintln!(
+                    "  contact set: {n} tries over {over} (fitted {ok}) took {sum:.1} s of one core, the longest {most:.2} s"
+                );
+            }
+        }
         // The faces where the motion starts and ends: the parts that trail and that lead.
         for face in 0..self.b.faces.len() {
             for end in [false, true] {
@@ -1980,7 +2154,8 @@ impl Env<'_> {
                 }
                 if open {
                     refused.push(format!(
-                        "face {face} at the motion's {} has a boundary that doesn't close",
+                        "face {face}{} at the motion's {} has a boundary that doesn't close",
+                        self.face_over(face),
                         if end { "end" } else { "start" }
                     ));
                     continue;
@@ -2024,7 +2199,9 @@ impl Env<'_> {
                 eprintln!("    {key:?} is used {} times", count[i]);
             }
         }
-        if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+        // (`CADRS_SWEEP_MAPS=<n>`: how much of each cell the sweep covers, and n of them drawn;
+        // eight milliseconds a point.)
+        if std::env::var_os("CADRS_SWEEP_MAPS").is_some() {
             use rayon::prelude::*;
             let t0 = web_time::Instant::now();
             let found: Vec<(usize, usize)> = cells

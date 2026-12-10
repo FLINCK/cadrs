@@ -143,6 +143,12 @@ none is a test of the kernel's yet.
     united with the hull: "the boolean left an open shell". The fill has a lens of the round's
     strip between its rail and the imprint of the hull's edge, 4.4e-4 apart, inside the band
     where the strip and the hull's cylinder are tangent. The runner rounds the hull itself.
+  - On `swept_exact` (2026-12-10, over `benchy_complete`) the runner's boat is refused: stage
+    `shell` at "hull rail shoulder: … the boolean's result is invalid: face 0 loop 0: coedge 5
+    doesn't meet the next (after the local fillet: the fillet's ball is lost along the edge)",
+    the whole boat at "after-port lower rims: … the boolean left an open shell (after the
+    local fillet: …)". Not traced; the sweep's work reads the boat from the last bench run's
+    STEP (`results/meshes/cadrs/integration/benchy.step.gz`).
 
 ### ☐ A fillet has no mitred corner
 Where fills along two edges meet at a sharp corner the Fillet rolls round it as a torus; the
@@ -405,20 +411,59 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
        every other whose box holds one of its grid's nodes, where the other's surface
        passes between two nodes, and an uncut cell is kept or dropped by points within it
        (Rossignac et al., CAD 39, 2007, steps 6 and 7), in place of a grid of cover tests
-       and seeds where it changed: the thread's trim fell from 21 s to 5.6 s (after 21 s
-       for the contact set), the ladder's volumes unchanged. Left on the thread: 21 of 573
-       edges with one face, three sheets partly covered with no crossing found (cells
-       191, 201, 268: maybe bounded by a fold, theta = 0, which is no crossing of two
-       sheets), and two cuts that end loose (cells 92, 107).
-       A face closed on itself is not handled: brep-bench's tumbling torus (25.275073 by
-       the route in use, 0.25 s) is one cell and no solid by the contact set, since its
-       contact curves close round the torus and reach no edge. With a seam taken as an
-       edge its face is smooth across (`edge_loops` passes seams over) the contact is cut
-       there but "has 2 curves that don't close": a curve that leaves by the seam at one
-       side of the face's parameters has to go on from the other. The kernel can't cut the
-       torus into four seam-free faces for it (`split_faces` by a plane through the axis
-       refuses, the cut lying along the seam). Any body with a whole cylinder or cone
-       face needs this (the benchy's holes).
+       and seeds where it changed, the ladder's volumes unchanged. The thread takes 3.9 s
+       in all (38 s before), by: an edge's leads read from its own curve in each face, one
+       foot a column of the (s, t) grid and one velocity a row (the edges' regions 2.3 s to
+       0.9 s, the boat's 131 s to 5 s); a sheet's fit given up at the first point with no
+       contact (three tries that fail took 50 core-seconds of the sheets' 19 s, now 1.7 s);
+       a passing looked for only where a node is within three steps of the other face's
+       own points (`Reach`, a grid of cells about them) and its foot within that face,
+       each node's foot sought from its neighbour's, the starts brought onto their
+       crossings side by side (2.4 s to 0.4 s, the boat's 182 s to 20 s); the pieces'
+       points asked side by side (the trim 5.4 s to 1.0 s). The contact set's edges and
+       p-curves are fitted without points crowding their ends (a point 3.5e-4 from a corner
+       and 5.7e-6 off it made a hook that `split_face` read as a cut on the wrong side).
+       Left on the thread: 12 of 575 edges with one face, three sheets partly covered with
+       no crossing found (cells 191, 201, 268: maybe bounded by a fold, theta = 0, which is
+       no crossing of two sheets), and three cuts that end loose (cells 92, 107, 250).
+       *The body is cut first* (`swept_body`): faces closed on themselves in two
+       (`heal_split::split_closed`), faces and edges where a B-spline's second derivative
+       breaks (`heal_split::split_curvature`, each piece's surface restricted to its
+       stretch, so that it runs on past the piece as it is there), and B-spline curves and
+       surfaces reparametrised to about a millimetre a unit (`heal_split::unit_speed`).
+       Why: across a knot where only the tangent is continuous the lead's slope breaks, so
+       the contact turns a corner there (the march stood still on the boat's hull, 18 s,
+       and a sheet over the knot never fits, its miss halving a round); a glyph's outline
+       runs a metre a unit, and the kernel's bands in (u, v) (a face's boundary, 1e-3)
+       swallow a face 10 µm wide.
+       *The boat by its parts* (the person, 2026-12-10: turn parts off, sweep a degree;
+       scratch test `benchy_sweep`, a part written by the bench's runner with
+       `BENCHY_STAGE=<part> BREP_BODY=<file>`, `CADRS_UNTIL=0.002778` for 1° of the
+       tumble). Closed solids: the keel's glyph (12 faces in 0.13 s, 2.361544 mm³; the
+       route in use 2.360917 with 55,760 facets in 1.4 s), a wall's glyph (59, 0.4 s), a
+       hawse bridge (170, 0.3 s), the rail's band (178, 1.4 s, 3223.175392; the route in
+       use 3209.634527, not reconciled) and the raw rail (180). Edges left with one face:
+       well half 2, bridge bore 3, the other bridge and the bow support 4 each, stern
+       limit 8, opened sharp hull 9, opened hull 15 (one sheet won't fit, 4 s), hull 17,
+       sharp hull 19, stern's glyph 59 (12 refusals), wheelhouse 73 (32 refusals); none
+       takes over 5 s. The whole boat (1454 faces cut into 2448) runs through in 93 s at
+       1°: 2967 faces on 9272 edges, 2637 with one face, 255 refusals (171 faces at the
+       motion's ends whose boundary doesn't close, 84 contacts whose curves don't close,
+       counted before `unit_speed`), one edge with a knot that is no number. By stage: the
+       edges' regions 5 s, the contacts at the ends 3 s, the sheets 10 s (9 s of it one fit
+       that fails), the passings 20 s, the pieces' points 47 s (a point's cover is scanned
+       at all 2048 samples when the whole motion moves the body a millimetre: the cost of
+       so short a motion, not of the boat). The whole motion asks for 8407 sheets (705
+       refusals before fitting, 131 s of edges' regions before they were cheapened) and
+       has not been run to the end. A contact through a corner of its face at the motion's
+       very start or end ends on that vertex (`time_links`; the stern limit's plane, whose
+       lead is exactly zero at a corner at t = 0).
+       A torus whole (one face closed both ways; brep-bench's tumbling torus is 25.275073
+       by the route in use, 0.25 s) is cut into four: along a helix its contact set is 16
+       cells with nothing refused, and the trim leaves 17 edges with one face (237.409441
+       by the route in use); slid along an S or swung, its quarters' contacts "have curves
+       that don't close" (not traced). Any body with a whole cylinder or cone face goes
+       this way (the benchy's holes).
        Not closing: the ball swung about a line through it (the point of it on the axis
        never moves, so its sheets are pinched to a point there for all t and the crossing
        has no length; 195.761126 by the route in use); a box turned about z (its top and

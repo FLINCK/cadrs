@@ -1549,7 +1549,13 @@ impl Env<'_> {
                     let pl = self.motion.place(t);
                     P3::from(pl.0 * surf.eval(uv.x, uv.y).coords + pl.1)
                 };
-                super::sweep_pipe::fit_patch(&point, ((lo.x, hi.x), (lo.y, hi.y)), (8, 8), fit)
+                super::sweep_pipe::fit_patch_while(
+                    &point,
+                    ((lo.x, hi.x), (lo.y, hi.y)),
+                    (8, 8),
+                    fit,
+                    &|| !failed.load(std::sync::atomic::Ordering::Relaxed),
+                )
             }
             _ => None,
         };
@@ -2483,6 +2489,33 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
     use rayon::prelude::*;
     use std::sync::Arc;
     let motion = Motion::Steps(steps);
+    // The body with no face closed on itself and each face's normal turning continuously in
+    // its surface's parameters: a face's contact is followed over such a face only.
+    let cut = {
+        let mut cut = b.clone();
+        let began = web_time::Instant::now();
+        let closed = super::heal_split::split_closed(&mut cut).is_ok();
+        let smooth = closed && super::heal_split::split_curvature(&mut cut).is_ok();
+        super::heal_split::unit_speed(&mut cut);
+        if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+            eprintln!(
+                "  contact set: the body's {} faces and {} edges cut into {} and {} (closed faces {closed}, curvature breaks {smooth}) in {:.1} s",
+                b.faces.len(),
+                b.edges.len(),
+                cut.faces.len(),
+                cut.edges.len(),
+                began.elapsed().as_secs_f64()
+            );
+        }
+        if smooth {
+            cut
+        } else {
+            let mut whole = b.clone();
+            super::heal_split::unit_speed(&mut whole);
+            whole
+        }
+    };
+    let b = &cut;
     let env = Env::new(b, &motion).ok_or("the body's mesh doesn't close")?;
     let place = |t: f64| super::sweep_solid::rigid_at(steps, t);
     if let Ok(v) = std::env::var("CADRS_SWEEP_PROBE") {
