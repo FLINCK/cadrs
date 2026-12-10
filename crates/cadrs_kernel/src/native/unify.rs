@@ -341,7 +341,7 @@ pub(crate) fn merge_faces(
         // B-splines and extrusions: the merged face takes the first's surface and
         // parametrization, so two different ones (coinciding by a sampled test, perhaps over
         // part of their extents) merge only when each one's boundary lies on the other.
-        let sampled = |s: &Surface| matches!(s, Surface::Nurbs(_) | Surface::Extrusion { .. });
+        let sampled = |s: &Surface| s.is_sampled();
         // (Which takes, first, the middle of one of each face's other edges lying on the other's
         // surface: one projection each, where the sampled comparison of the two surfaces takes
         // eighty-odd; adjacent pieces of different surfaces mostly fail it.)
@@ -428,10 +428,12 @@ pub(crate) fn merge_faces(
         }
         // (First as they lie, where they are on one chart of the surface, their own seams kept:
         // a dome holed all round has no line clear of the holes for a new seam.)
-        let crosses = |b: &Body| {
-            b.check_face_domain(g[0])
-                .iter()
-                .any(|e| e.contains("cross"))
+        let unfit = |b: &Body| {
+            let why = b.check_face_domain(g[0]);
+            if crate::native::env_flag!("CADRS_BOOL_DEBUG") && !why.is_empty() {
+                eprintln!("merge group {g:?} left apart: {why:?}");
+            }
+            !why.is_empty()
         };
         let mut merged = false;
         for attempt in 0..2 {
@@ -441,11 +443,11 @@ pub(crate) fn merge_faces(
                 merge_group(b, &g)
             };
             let Some(face) = face else { continue };
-            // A merged face whose loops cross in (u, v) is no face: the pieces stay apart. (A
+            // A merged face that fails its domain's check is no face: the pieces stay apart. (A
             // region wrapping a cylinder more than once, as the faces round a helical thread
             // joined to it: every iso-u seam from its bottom to its top crosses the thread.)
             let piece = std::mem::replace(&mut b.faces[g[0]], face);
-            if crosses(b) {
+            if unfit(b) {
                 b.faces[g[0]] = piece;
                 continue;
             }
@@ -1440,16 +1442,63 @@ fn merge_group(b: &mut Body, g: &[usize]) -> Option<Face> {
         let ok_at = |ch: &[Coedge], k: usize| {
             !along_iso(&ch[k]) && !along_iso(&ch[(k + ch.len() - 1) % ch.len()])
         };
-        let good = |ch: &[Coedge]| {
+        // A chain's points (u, v) along its p-curves, and its top in v.
+        let sampled = |ch: &[Coedge]| -> Vec<P2> {
+            ch.iter()
+                .flat_map(|c| {
+                    let (t0, t1) = co_range(&b.edges[c.edge], c.fwd);
+                    (0..32).map(move |i| {
+                        let q = c.pc.point(t0 + (t1 - t0) * i as f64 / 32.0);
+                        P2::new(q.x, q.y)
+                    })
+                })
+                .collect()
+        };
+        let top = |pts: &[P2]| pts.iter().fold(f64::NEG_INFINITY, |m, q| m.max(q.y));
+        // A chain turning back in u meets a vertex's iso-u line again: a seam from the vertex
+        // to the other chain is free where none of those meetings lies between the two (the
+        // chains, each once round and apart, lie one above the other in v).
+        let free = |ch: &[Coedge], other: &[Coedge], k: usize| {
+            if surf.v_periodic() {
+                return true;
+            }
+            let pts = sampled(ch);
+            let up = if top(&sampled(other)) > top(&pts) {
+                1.0
+            } else {
+                -1.0
+            };
+            let at = co_uv(b, &ch[k], false);
+            let du = |q: &P2| {
+                let d = (q.x - at.x) / TAU;
+                (d - d.round()) * TAU
+            };
+            (0..pts.len()).all(|i| {
+                let (p, q) = (&pts[i], &pts[(i + 1) % pts.len()]);
+                let (a, z) = (du(p), du(q));
+                if a * z > 0.0 || (a - z).abs() > 0.5 * TAU {
+                    return true;
+                }
+                let v = if a == z {
+                    p.y
+                } else {
+                    p.y + (q.y - p.y) * a / (a - z)
+                };
+                (v - at.y) * up * mv < tol::point()
+            })
+        };
+        let good = |ch: &[Coedge], other: &[Coedge]| {
+            let fit = |k: &usize| ok_at(ch, *k) && clear(co_uv(b, &ch[*k], false).x);
             (0..ch.len())
-                .find(|&k| ok_at(ch, k) && clear(co_uv(b, &ch[k], false).x))
+                .find(|k| fit(k) && free(ch, other, *k))
+                .or_else(|| (0..ch.len()).find(fit))
                 .or_else(|| (0..ch.len()).find(|&k| ok_at(ch, k)))
         };
         // (From the other chain when every vertex of the first has such an edge.)
-        if good(&chains[i1]).is_none() && good(&chains[i2]).is_some() {
+        if good(&chains[i1], &chains[i2]).is_none() && good(&chains[i2], &chains[i1]).is_some() {
             std::mem::swap(&mut i1, &mut i2);
         }
-        if let Some(k) = good(&chains[i1]) {
+        if let Some(k) = good(&chains[i1], &chains[i2]) {
             chains[i1].rotate_left(k);
         }
         // No vertex of chain 1 clear of the holes: one made on it where it is.
@@ -1627,9 +1676,42 @@ fn merge_group(b: &mut Body, g: &[usize]) -> Option<Face> {
                 break;
             }
         }
-        loops.push(found?);
-        for (i, ch) in chains.into_iter().enumerate() {
+        let outer = found?;
+        // A hole lies where its chain was first laid, whole turns from the outer loop where
+        // that, laid again from its seam, left that chart: moved to the turn nearest it.
+        let middle = |b: &Body, ch: &[Coedge]| {
+            let mut bb = Bbox::empty();
+            for c in ch {
+                let e = &b.edges[c.edge];
+                for i in 0..=8 {
+                    let q = c.pc.point(e.t[0] + (e.t[1] - e.t[0]) * i as f64 / 8.0);
+                    bb.add(&P3::new(q.x, q.y, 0.0));
+                }
+            }
+            bb.center()
+        };
+        let at = middle(b, &outer);
+        loops.push(outer);
+        for (i, mut ch) in chains.into_iter().enumerate() {
             if i != i1 && i != i2 {
+                let m = middle(b, &ch);
+                let turns = |d: f64, periodic: bool| {
+                    if periodic {
+                        (d / TAU).round() * TAU
+                    } else {
+                        0.0
+                    }
+                };
+                let by = V3::new(
+                    turns(at.x - m.x, true),
+                    turns(at.y - m.y, surf.v_periodic()),
+                    0.0,
+                );
+                if by != V3::zeros() {
+                    for c in &mut ch {
+                        c.pc = c.pc.transformed(&Affine::translation(by));
+                    }
+                }
                 holes.push(ch);
             }
         }

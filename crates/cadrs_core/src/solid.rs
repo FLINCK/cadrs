@@ -1074,6 +1074,20 @@ impl Solid {
             .map(|(_, p)| p)
     }
 
+    /// The middle of the face's triangle nearest `p`, and its outward normal there.
+    pub fn face_near(&self, face: usize, p: Vec3) -> Option<(Vec3, Vec3)> {
+        let f = self.faces.get(face)?;
+        (f.first_triangle..f.first_triangle + f.triangle_count)
+            .filter_map(|t| {
+                let [a, b, c] = [0, 1, 2].map(|k| self.positions[self.indices[3 * t + k] as usize]);
+                let n = cross(sub(b, a), sub(c, a));
+                let m = scale(add(add(a, b), c), 1.0 / 3.0);
+                (dot(n, n) > 0.0).then(|| (dot(sub(m, p), sub(m, p)), m, normalize(n)))
+            })
+            .min_by(|x, y| x.0.total_cmp(&y.0))
+            .map(|(_, m, n)| (m, n))
+    }
+
     /// The edge a stored name refers to now: by name, else (re-indexed) the one `distance`
     /// finds nearest where the reference was, else one `distance` puts within 1e-6 mm of it.
     /// `distance` returns `None` where it can't tell.

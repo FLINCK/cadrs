@@ -176,6 +176,20 @@ pub fn iso_curve(s: &Surface, dir: Dir, c: f64) -> Option<Curve> {
         (Surface::Extrusion { c: base, d }, Dir::V) => {
             base.transformed(&Affine::translation(d * c))
         }
+        // Its edges on the faces in closed form; a section and any line between, fitted by
+        // the other parameter.
+        (Surface::RollingBall(_), Dir::V) if c == 0.0 || c == 1.0 => s.iso_v(c)?,
+        (Surface::RollingBall(b), Dir::U) => Curve::Nurbs(std::sync::Arc::new(
+            super::sweep_pipe::fit_curve(&|v| b.point(c, v), (0.0, 1.0), 16, tol::REL * b.r())?,
+        )),
+        (Surface::RollingBall(b), Dir::V) => {
+            Curve::Nurbs(std::sync::Arc::new(super::sweep_pipe::fit_curve(
+                &|u| b.point(u, c),
+                (0.0, TAU),
+                16,
+                tol::REL * (b.r() + (b.point(0.0, c) - b.point(PI, c)).norm()),
+            )?))
+        }
         (Surface::Nurbs(n), Dir::U) => {
             let cps: Vec<H> = (0..n.cps[0].len())
                 .map(|j| {

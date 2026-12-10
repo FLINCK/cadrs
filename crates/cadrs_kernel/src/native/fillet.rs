@@ -100,35 +100,165 @@ fn debug(what: impl FnOnce() -> String) {
 /// much is reported, never left running. Counted, not timed, so the same input always gets the
 /// same answer whatever the machine's load.
 #[derive(Clone, Debug)]
-struct Budget(std::sync::Arc<std::sync::atomic::AtomicU64>);
+struct Budget {
+    /// Solves left.
+    left: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    /// How the fillet's rounds are made.
+    rounds: Rounds,
+}
+
+#[cfg(feature = "testkit")]
+thread_local! {
+    /// Rounds asked for on this thread get fitted strips only ([`fitted_rounds`]).
+    static FITTED_ROUNDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `f` with the rounds it asks for made of fitted B-spline strips where they would be rolling
+/// balls' surfaces (`CADRS_FITTED_ROUNDS` does so for a whole run): to compare the two.
+#[cfg(feature = "testkit")]
+pub fn fitted_rounds<R>(f: impl FnOnce() -> R) -> R {
+    /// Puts the flag back, also when `f` panics and the panic is caught.
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            FITTED_ROUNDS.set(self.0);
+        }
+    }
+    let _restore = Restore(FITTED_ROUNDS.replace(true));
+    f()
+}
+
+/// How one fillet's rounds are made, and which edges' were rolling balls' surfaces.
+#[derive(Clone, Debug, Default)]
+pub struct Rounds {
+    fitted: bool,
+    /// An edge whose round is fitted all the same.
+    skip: Option<usize>,
+    rolled: std::sync::Arc<std::sync::Mutex<Vec<usize>>>,
+}
+
+impl Rounds {
+    /// Rolling balls' surfaces where they apply, unless a run switches them off
+    /// (`CADRS_FITTED_ROUNDS`).
+    pub fn asked() -> Rounds {
+        #[cfg(feature = "testkit")]
+        let off = FITTED_ROUNDS.get();
+        #[cfg(not(feature = "testkit"))]
+        let off = false;
+        Rounds {
+            fitted: off || crate::native::env_flag!("CADRS_FITTED_ROUNDS"),
+            ..Rounds::default()
+        }
+    }
+
+    /// Fitted strips only.
+    pub fn fitted() -> Rounds {
+        Rounds {
+            fitted: true,
+            ..Rounds::default()
+        }
+    }
+
+    /// Whether a strip of the fillet was a rolling ball's surface.
+    pub fn rolled(&self) -> bool {
+        !self.edges().is_empty()
+    }
+
+    /// Whether edge e's round may be a rolling ball's surface.
+    fn rolls(&self, e: usize) -> bool {
+        !self.fitted && self.skip != Some(e)
+    }
+
+    /// Edge e's round is a rolling ball's surface.
+    fn rolled_at(&self, e: usize) {
+        self.rolled
+            .lock()
+            .unwrap_or_else(|l| l.into_inner())
+            .push(e);
+    }
+
+    /// The edges whose rounds were rolling balls' surfaces, each once, in order.
+    fn edges(&self) -> Vec<usize> {
+        let mut edges = self
+            .rolled
+            .lock()
+            .unwrap_or_else(|l| l.into_inner())
+            .clone();
+        edges.sort_unstable();
+        edges.dedup();
+        edges
+    }
+}
+
+/// The most rolling balls' surfaces of a failed fillet that are each tried fitted alone.
+const ROLLED_APART: usize = 4;
+
+/// What `make` makes with rolling balls' surfaces where they apply; when that fails with
+/// several made, with each of a few fitted in turn, so the others stay exact; then with
+/// fitted strips.
+pub(super) fn rolling_or_fitted<T>(make: impl Fn(&Rounds) -> Result<T>) -> Result<T> {
+    let rounds = Rounds::asked();
+    // (A refusal of the request, or a budget spent, is no strip's doing.)
+    let first = match make(&rounds) {
+        Err(e @ (KernelError::BlendFailed { .. } | KernelError::InvalidResult { .. }))
+            if rounds.rolled() =>
+        {
+            e
+        }
+        made => return made,
+    };
+    let rolled = rounds.edges();
+    debug(|| format!("a fillet with rolling balls' surfaces on edges {rolled:?}: {first}"));
+    if (2..=ROLLED_APART).contains(&rolled.len()) {
+        for &e in &rolled {
+            let without = Rounds {
+                skip: Some(e),
+                ..Rounds::default()
+            };
+            if let Ok(made) = make(&without) {
+                debug(|| format!("made with edge {e}'s round fitted"));
+                return Ok(made);
+            }
+        }
+    }
+    make(&Rounds::fitted())
+}
 
 /// Ball solves a fillet may take: seven times the most a fillet that's built takes (1.4·10⁵,
 /// OCCT blend complex_g1).
 const BALL_SOLVES: u64 = 1_000_000;
 
 impl Budget {
-    fn new(solves: u64) -> Budget {
-        Budget(std::sync::Arc::new(std::sync::atomic::AtomicU64::new(
-            solves,
-        )))
+    fn new(solves: u64, rounds: &Rounds) -> Budget {
+        Budget {
+            left: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(solves)),
+            rounds: rounds.clone(),
+        }
+    }
+    /// A budget of its own for the same fillet.
+    fn apart(&self, solves: u64) -> Budget {
+        Budget {
+            left: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(solves)),
+            rounds: self.rounds.clone(),
+        }
     }
     /// Takes one solve; false when none are left. (Shared by the strips planned in parallel: a
     /// load and a store, not an exchange, as a cap on the work it needn't count every solve of
     /// two threads exactly.)
     fn spend(&self) -> bool {
         use std::sync::atomic::Ordering::Relaxed;
-        let left = self.0.load(Relaxed);
+        let left = self.left.load(Relaxed);
         if left == 0 {
             return false;
         }
-        self.0.store(left - 1, Relaxed);
+        self.left.store(left - 1, Relaxed);
         true
     }
     fn spent(&self) -> bool {
         self.left() == 0
     }
     fn left(&self) -> u64 {
-        self.0.load(std::sync::atomic::Ordering::Relaxed)
+        self.left.load(std::sync::atomic::Ordering::Relaxed)
     }
 }
 
@@ -177,6 +307,16 @@ pub(crate) const NO_BALL: &str = "the fillet is too large for the faces at the e
 /// Why a fillet fails whose ball's centre runs back along its edge ([`folded_centres`]): the
 /// rolling ball's surface folds through itself, and the blend tool, built from the same
 /// sections, would too (minutes of intersecting the fold), so it isn't tried either.
+/// How far a contact's normal may turn in one step of a ball's march (radians) before the
+/// step is halved ([`EdgeFillet::ball_from`]): steps follow the spine, which turns a quarter
+/// radian a step at most where it is tighter than the ball and under one where it isn't.
+const MARCH_TURN: f64 = 1.0;
+
+/// Why a fillet fails that runs along a face bending towards its ball tighter than the ball
+/// ([`tighter_face`]): no ball of that radius touches the face without passing through it.
+pub(crate) const TIGHT: &str = "the fillet is too large for the face it rolls on: the face \
+     curves tighter than the radius where the edge (or one it runs on into smoothly) bounds it";
+
 pub(crate) const FOLDED: &str = "the fillet's radius is larger than the edge's curve where it \
      bends toward the ball: its surface would fold through itself";
 
@@ -340,6 +480,8 @@ struct EdgeFillet {
     /// otherwise the ball rolls on from one face onto a smoothly joined one there and the next
     /// strip of the edge carries on.
     at_vertex: [bool; 2],
+    /// The stretch of the spine it rounds: to the edge's ends, or to the rolls it ends at.
+    span: [f64; 2],
     /// The fillet's work budget (shared by all its strips).
     budget: Budget,
     /// How far a contact may lie from the spine (farther is a far branch of a curved face):
@@ -488,6 +630,47 @@ impl EdgeFillet {
         (facing && ball.q.iter().all(|q| (q.p - p).norm() <= self.reach)).then_some(ball)
     }
 
+    /// The parameter and ball whose section holds `x`, a point on or by the strip, from one
+    /// near: a section lies square to its centre's path, which the spine's parameter nearest
+    /// `x` only starts the search for (the two agree along a line or a circle).
+    fn section_through(&self, b: &Body, x: &P3, from: &(f64, Ball)) -> Option<(f64, Ball)> {
+        let t = self.spine.param_of(x, from.0);
+        let ball = self.ball_from(b, &from.1, from.0, t)?;
+        // How far `x` is ahead of a ball's section, the way the spine runs.
+        let ahead = |t: f64, ball: &Ball| -> Option<f64> {
+            let m = (ball.q[0].p - ball.c)
+                .cross(&(ball.q[1].p - ball.c))
+                .try_normalize(tol::DEGENERATE)?;
+            Some((x - ball.c).dot(&m) * m.dot(&self.spine.at(t).1).signum())
+        };
+        let speed = self.spine.curve.d2(self.spine.on_curve(t)).1.norm();
+        let (false, Some(g)) = (self.flat || speed < tol::TINY, ahead(t, &ball)) else {
+            return Some((t, ball));
+        };
+        // By secants, keeping the nearest so far: a step that finds no ball or comes no
+        // nearer ends it there.
+        let near = tol::REL * (1.0 + self.r());
+        let (mut best, mut last, mut next) = ((t, ball, g), (t, g), t + g / speed);
+        for _ in 0..8 {
+            if best.2.abs() <= near || !next.is_finite() {
+                break;
+            }
+            let Some(ball) = self.ball_from(b, &best.1, best.0, next) else {
+                break;
+            };
+            let Some(g) = ahead(next, &ball) else {
+                break;
+            };
+            let slope = (g - last.1) / (next - last.0);
+            if g.abs() >= best.2.abs() {
+                break;
+            }
+            best = (next, ball, g);
+            (last, next) = ((next, g), next - g / slope);
+        }
+        Some((best.0, best.1))
+    }
+
     /// The ball at t marched from `start` (at t0) in steps no longer than the radius, nor
     /// turning the spine more than a quarter radian (round a spine tighter than the ball, a
     /// longer step lands the ball on the spine's far side).
@@ -501,9 +684,23 @@ impl EdgeFillet {
         let by_turn = if tight { (turn / 0.25).ceil() } else { 0.0 };
         let n = ((len / self.r()).ceil().max(by_turn) as usize).clamp(1, 400);
         let mut cur = *start;
-        for i in 1..=n {
-            let ti = t0 + (t - t0) * i as f64 / n as f64;
-            cur = self.ball(b, ti, Some([cur.q[0].uv, cur.q[1].uv]))?;
+        let (mut at, mut step, mut left) = (t0, (t - t0) / n as f64, n);
+        // A section plane can hold two balls where the centres' path is much tighter than the
+        // spine (a round just under an earlier one it runs along): a contact turning this far
+        // in one step may be the other ball's, so the step is halved.
+        let mut halvings = 0;
+        while left > 0 {
+            let ti = if left == 1 { t } else { at + step };
+            let next = self.ball(b, ti, Some([cur.q[0].uv, cur.q[1].uv]))?;
+            if halvings < 4
+                && !self.flat
+                && (0..2).any(|k| cur.q[k].n.dot(&next.q[k].n) < MARCH_TURN.cos())
+            {
+                halvings += 1;
+                (step, left) = (step * 0.5, left * 2);
+                continue;
+            }
+            (cur, at, left) = (next, ti, left - 1);
         }
         Some(cur)
     }
@@ -931,6 +1128,7 @@ fn edge_fillet(
         tm,
         closed: ed.closed(),
         at_vertex: [true, true],
+        span: ed.t,
         budget: budget.clone(),
         reach: 4.0 * rr + tol::ROUNDOFF,
         welded: false,
@@ -973,18 +1171,53 @@ fn edge_fillet(
     }
     // (A round's ball: a chamfer's flat section sweeps no tube to fold. Its balls solved on a
     // budget of their own, so the fillet's work after is as it was.)
-    let shared = std::mem::replace(&mut ef.budget, Budget::new(256));
+    let shared = {
+        let apart = ef.budget.apart(256);
+        std::mem::replace(&mut ef.budget, apart)
+    };
     let folded = if ef.flat {
         None
     } else {
         folded_centres(b, &ef)
     };
     ef.budget = shared;
-    if let Some(at) = folded {
-        debug(|| format!("edge {e}: the ball's centre runs back along the edge at {at:?}"));
-        return Err(too_large(FOLDED));
+    match folded {
+        Some(Folded::Back(at)) => {
+            debug(|| format!("edge {e}: the ball's centre runs back along the edge at {at:?}"));
+            return Err(too_large(FOLDED));
+        }
+        Some(Folded::Tight(face)) => {
+            debug(|| format!("edge {e}: face {face} bends towards the ball tighter than it"));
+            return Err(too_large(TIGHT));
+        }
+        None => {}
     }
     Ok(ef)
+}
+
+/// Why no ball rolls along an edge ([`folded_centres`]).
+enum Folded {
+    /// The centre runs back along the edge at this point of it.
+    Back(P3),
+    /// This face bends towards the ball tighter than the ball does.
+    Tight(usize),
+}
+
+/// The face of `ef` that bends towards `ball` tighter than the ball's own surface where it
+/// touches it, if any: the ball would pass through that face round its contact (a round
+/// larger than an earlier one it runs along).
+fn tighter_face(b: &Body, ef: &EdgeFillet, ball: &Ball) -> Option<usize> {
+    (0..2).find_map(|k| {
+        let surf = &b.faces[ef.faces[k]].surf;
+        if matches!(surf, Surface::Plane { .. }) {
+            return None;
+        }
+        let q = &ball.q[k];
+        let [k1, k2] = super::measure::principal_curvatures(surf, q.uv.x, q.uv.y)?;
+        // Curvature towards the centre times the radius: over 1, the face is inside the ball.
+        let side = surf.normal(q.uv.x, q.uv.y).dot(&(ball.c - q.p));
+        ((k1 * side).max(k2 * side) > 1.0 + tol::REL_POINT).then_some(ef.faces[k])
+    })
 }
 
 /// Where the ball's centre runs back against the edge's direction as it rolls (a point of it),
@@ -992,7 +1225,7 @@ fn edge_fillet(
 /// bends towards the ball tighter than the radius the offset turns back on itself (a
 /// swallowtail), so the rolling ball's surface folds through itself and no fillet is there to
 /// build. (The balls rolled from the middle each way, each from the last one's contacts.)
-fn folded_centres(b: &Body, ef: &EdgeFillet) -> Option<P3> {
+fn folded_centres(b: &Body, ef: &EdgeFillet) -> Option<Folded> {
     let ed = &b.edges[ef.e];
     let (t0, t1) = (ed.t[0], ed.t[1]);
     let n = 64usize;
@@ -1010,6 +1243,9 @@ fn folded_centres(b: &Body, ef: &EdgeFillet) -> Option<P3> {
             let Some(ball) = ef.ball(b, t, Some([last.q[0].uv, last.q[1].uv])) else {
                 break;
             };
+            if let Some(face) = tighter_face(b, ef, &ball) {
+                return Some(Folded::Tight(face));
+            }
             centres[i as usize] = Some((t, ball.c));
             last = ball;
             i += dir;
@@ -1064,7 +1300,7 @@ fn folded_centres(b: &Body, ef: &EdgeFillet) -> Option<P3> {
             if (1..=m).any(|k| {
                 bend(ta + (tb - ta) * k as f64 / m as f64).is_some_and(|kn| kn.dot(&off) > 1.0)
             }) {
-                return Some(ca);
+                return Some(Folded::Back(ca));
             }
         }
     }
@@ -1096,7 +1332,7 @@ fn folded_centres(b: &Body, ef: &EdgeFillet) -> Option<P3> {
             kn.dot(&off) > 1.0
         });
         if tight {
-            return Some(ca + step * 0.5);
+            return Some(Folded::Back(ca + step * 0.5));
         }
     }
     None
@@ -1244,6 +1480,14 @@ enum MitreEnd {
         k: usize,
         pts: Vec<(f64, P3)>,
     },
+}
+
+/// Whether strips of radius `r` turning through `turn` (radians) round a concave edge's end
+/// mitre rather than meet in a three-sided corner ([`TriCorner`]): where the mitre stays within
+/// r (1 − cos(turn / 2)) of the ball's swing, less than the gaps a fitted body's edges keep
+/// ([`tol::fit_cap_fitted`]). That corner is then a sliver r × the turn wide.
+pub(crate) fn mitres_within_fit(r: f64, turn: f64, size: f64) -> bool {
+    r * (1.0 - (0.5 * turn).cos()) <= tol::fit_cap_fitted(size)
 }
 
 /// Where two picked edges meet at an angle at a vertex of three edges, the third left as it is:
@@ -2367,7 +2611,21 @@ fn weld_law(b: &Body, ef: &EdgeFillet, wall: usize) -> Result<Option<WeldLaw>> {
     let [t0, t1] = ef.spine.t;
     // Past the edge's ends as far as a rail may run on to its exit.
     let speed = |t: f64| ef.spine.at_d(t).2.norm().max(tol::TINY);
-    let (lo, hi) = (t0 - 2.0 * r / speed(t0), t1 + 2.0 * r / speed(t1));
+    // A strip between rolls only as far as them: past a roll its faces' surfaces run on
+    // without the body, and may meet the wall where no face is.
+    let lo = if ef.at_vertex[0] {
+        t0 - 2.0 * r / speed(t0)
+    } else {
+        ef.span[0]
+    };
+    let hi = if ef.at_vertex[1] {
+        t1 + 2.0 * r / speed(t1)
+    } else {
+        ef.span[1]
+    };
+    if !(hi > lo) {
+        return Ok(None);
+    }
     let n = 32;
     let ts: Vec<f64> = (0..=n)
         .map(|i| lo + (hi - lo) * i as f64 / n as f64)
@@ -2960,6 +3218,33 @@ fn first_contact(b: &Body, ef: &EdgeFillet, k: usize, x: Exit) -> Exit {
     }
 }
 
+/// Whether face `f`'s boundary runs on tangent from its edge `e` at e's end away from vertex `v`.
+fn boundary_runs_on(b: &Body, f: usize, e: usize, v: usize) -> bool {
+    let ed = &b.edges[e];
+    let at = if ed.v[0] == v { 1 } else { 0 };
+    let w = ed.v[at];
+    let Some(l) = b.faces[f]
+        .loops
+        .iter()
+        .find(|l| l.iter().any(|c| c.edge == e))
+    else {
+        return false;
+    };
+    let Some(i) = l.iter().position(|c| c.edge == e) else {
+        return false;
+    };
+    let n = l.len();
+    let next = [&l[(i + 1) % n], &l[(i + n - 1) % n]]
+        .into_iter()
+        .find(|c| c.edge != e && b.edges[c.edge].v.contains(&w) && !b.edges[c.edge].degenerate);
+    let Some(c) = next else { return false };
+    let o = &b.edges[c.edge];
+    let to = o.curve.d2(o.t[if o.v[0] == w { 0 } else { 1 }]).1;
+    let te = ed.curve.d2(ed.t[at]).1;
+    let (to, te) = (to.normalize(), te.normalize());
+    to.dot(&te).abs() > crate::TANGENT_ANGLE.cos()
+}
+
 /// The free end j of fillet `ef`: where each rail leaves its face (across an edge at the
 /// vertex there, else the nearest other edge of the face).
 fn free_end(b: &Body, ef: &EdgeFillet, j: usize) -> Result<[Exit; 2]> {
@@ -2995,6 +3280,11 @@ fn free_end(b: &Body, ef: &EdgeFillet, j: usize) -> Result<[Exit; 2]> {
                 continue;
             }
             if beyond(b, c.edge, fk) != Some(into) {
+                continue;
+            }
+            // Past the far end the face's boundary may run on tangent to the edge (a round
+            // after a wall): the rail leaves over that next edge, not on this one's extension.
+            if far_end && boundary_runs_on(b, fk, c.edge, v) {
                 continue;
             }
             // The edge's curve run on past the vertex.
@@ -3801,10 +4091,8 @@ fn mitre_marching(
     let frac = |bl: &Ball, ks: usize, x: &P3| -> f64 { bl.frac(ks, x) };
     // How far a point is from strip 2 (outside its ball, signed) and its fraction there.
     let on2 = |x: &P3, st: &mut (f64, Ball)| -> Option<(f64, f64)> {
-        let t = s2.spine.param_of(x, st.0);
-        let bl = s2.ball_from(b, &st.1, st.0, t)?;
-        *st = (t, bl);
-        Some((bl.sdist(x), frac(&bl, k2s, x)))
+        *st = s2.section_through(b, x, st)?;
+        Some((st.1.sdist(x), frac(&st.1, k2s, x)))
     };
     // Strip 1's section at t1 meets strip 2 a fraction u1 across (from the common face), nearest
     // `prev`: (u1, the point, strip 2's fraction there, strip 1's ball).
@@ -4043,6 +4331,7 @@ fn mitre_marching(
     // Ending on the third edge, where both far rails cross it: found again as where strip 1's far
     // rail crosses it, which it does at an angle (the section's fraction, which reaches 1 square
     // to the far face, places it only to the root of its resolution: 2e-6 off for 1e-12).
+    let mut apart = false;
     let (qp, t1q, bl1, t2q, bl2) = 'edge: {
         let keep = (qp, t1q, bl1, t2q, bl2);
         if !near_edge(&qp) {
@@ -4081,6 +4370,13 @@ fn mitre_marching(
             };
             (t, bl) = (t + dt, nb1);
         }
+        // (Strip 1's far rail crossing the edge elsewhere, its section at the mitre's end
+        // short of that rail: the mitre ends on strip 2's rail a hair short of the edge, and
+        // strip 1 runs on to its own crossing.)
+        apart = done
+            && !on_s1
+            && 1.0 - u1 > RAIL_SHORT
+            && (bl.q[k1o].p - qp).norm() > tol::LOOP_GAP * scale;
         if !done || (bl.q[k1o].p - qp).norm() > tol::REL_POINT * scale {
             break 'edge keep;
         }
@@ -4213,7 +4509,7 @@ fn mitre_marching(
         }
     }
     let pts: Vec<P3> = pts.into_iter().map(|x| x.p).collect();
-    let q_on_edge = near_edge(&qp);
+    let q_on_edge = near_edge(&qp) && !apart;
     debug(|| {
         format!(
             "vertex {v}: mitre of edges {} and {} from {:?} to {:?} ({} points, {})",
@@ -5064,11 +5360,11 @@ fn patch_corner(
         let mut g = (tn, bn);
         let mut side = 0.0;
         for p in &near {
-            let t = nf.spine.param_of(p, g.0);
-            let Some(bl) = nf.ball_from(b, &g.1, g.0, t) else {
+            let Some(at) = nf.section_through(b, p, &g) else {
                 return false;
             };
-            g = (t, bl);
+            g = at;
+            let bl = g.1;
             let d = bl.sdist(p);
             if d.abs() > tol {
                 if d * side < 0.0 {
@@ -5547,9 +5843,8 @@ fn end_chain(b: &Body, ef: &EdgeFillet, j: usize, exits: &[Exit; 2]) -> Result<V
         };
         let dist = |s: f64, g: &mut (f64, Ball)| -> Option<(f64, Mark)> {
             let p = de.point(s);
-            let t = ef.spine.param_of(&p, g.0);
-            let bl = ef.ball_from(b, &g.1, g.0, t)?;
-            *g = (t, bl);
+            *g = ef.section_through(b, &p, g)?;
+            let (t, bl) = *g;
             let w = bl.frac(0, &p);
             Some((bl.sdist(&p), Mark { t, w, ball: bl, p }))
         };
@@ -5732,8 +6027,16 @@ fn end_chain_traced(b: &Body, ef: &EdgeFillet, j: usize, exits: &[Exit; 2]) -> R
     // rail's exit instead.
     let meet =
         |cur: usize, after: usize, d: usize, u: usize, from: &Mark| -> Result<Option<Link>> {
-            let (_, at) =
-                trace_until(b, ef, &b.faces[cur], from, &to, Some(&b.faces[after]), None)?;
+            // A face on the same surface, or tangent along d (a wall running into a round), is
+            // reached at d: its signed distance never changes sign.
+            let (_, at) = if same_surface(&b.faces[cur].surf, &b.faces[after].surf)
+                || edge_convexity(b, d).is_none()
+            {
+                let side = edge_side(&b.faces[cur], &b.edges[d]);
+                trace_to(b, ef, &b.faces[cur], from, &to, Some(&side), None)?
+            } else {
+                trace_until(b, ef, &b.faces[cur], from, &to, Some(&b.faces[after]), None)?
+            };
             let Some(mark) = at else {
                 debug(|| {
                     format!(
@@ -5974,6 +6277,32 @@ struct Cap {
     beside: usize,
 }
 
+/// The face smoothly beyond the edge of `ef`'s face `k` that its middle ball's contact there
+/// lies on, if it lies on one: a ball that has just rolled over an edge on its other side and
+/// crosses one on this side in the same place.
+fn twin_roll(b: &Body, ef: &EdgeFillet, k: usize) -> Option<usize> {
+    let fi = ef.faces[k];
+    let kept = kept_for(b);
+    let q = &ef.mid.q[k];
+    let near = tol::REL_POINT * (1.0 + ef.r());
+    b.faces[fi].loops.iter().flatten().find_map(|c| {
+        let x = &b.edges[c.edge];
+        if c.edge == ef.e || x.degenerate || is_seam(b, fi, c.edge) {
+            return None;
+        }
+        let into = beyond_kept(b, kept.as_deref(), c.edge, fi)?;
+        if ef.faces.contains(&into) || sharp_kept(b, kept.as_deref(), fi, into, c) {
+            return None;
+        }
+        let on = x.point(x.curve.closest(&q.p, x.t[0], x.t[1]));
+        if (on - q.p).norm() > near {
+            return None;
+        }
+        let n = geom::contact(&b.faces[into], geom::foot(&b.faces[into], &q.p, None)).n;
+        (n.dot(&q.n) >= 1.0 - tol::ANGULAR_POINT).then_some(into)
+    })
+}
+
 /// Where the ball of strip `ef`, run from `from` (spine parameter t0) towards t1, first rolls
 /// over a smooth edge of one of its faces onto the face beyond: (side, the face, the ball there,
 /// its spine parameter).
@@ -6031,7 +6360,15 @@ fn first_roll(
                 }
                 // (Not the crossing the strip starts at, found again a hair off: where the rail
                 // runs nearly along the edge it rolled over, its contact hardly moved.)
+                // (Nor one a hair short of the edge's own end, which is that end: a crease
+                // between two rounds that leave a floor there rolled onto the floor 3e-8 of
+                // its span from it on one side and not at all on the other.)
+                let at_end = b.edges[ef.e].t.iter().any(|&end| {
+                    (end - t1).abs() < tol::REL * whole
+                        && (t - end).abs() * ed_len(b, ef.e) < HAIR * (1.0 + ef.r()) * whole
+                });
                 if !(t > lo + tol::REL * span && t < hi - tol::REL * span)
+                    || at_end
                     || (t - t0).abs() < tol::REL_POINT * whole
                     || (ball.q[k].p - from.q[k].p).norm() < HAIR * (1.0 + ef.r())
                 {
@@ -6558,6 +6895,23 @@ fn pieces_of(
                 &b.faces[into],
                 geom::foot(&b.faces[into], &ball.q[k].p, None),
             );
+            // (Where the faces mirror each other the other contact crosses its face's edge in
+            // the same ball.)
+            if let Some(twin) = twin_roll(b, &next, 1 - k) {
+                debug(|| {
+                    format!(
+                        "edge {e} side {j}: in the same ball it rolls from face {} onto face {twin}",
+                        next.faces[1 - k]
+                    )
+                });
+                next.mid.q[1 - k] = geom::contact(
+                    &b.faces[twin],
+                    geom::foot(&b.faces[twin], &ball.q[1 - k].p, None),
+                );
+                next.faces[1 - k] = twin;
+            }
+            next.span[1 - j] = t;
+            cur.span[j] = t;
             rolls.push(ball);
             let id = rolls.len() - 1;
             next.exact = if next.law.is_some() {
@@ -6601,7 +6955,9 @@ fn pieces_of(
     } else {
         Some(high[0].1)
     };
-    out.push((clone_fillet(&high[0].0), [down, up]));
+    let mut middle = clone_fillet(&high[0].0);
+    middle.span[0] = low[0].0.span[0];
+    out.push((middle, [down, up]));
     for i in 1..high.len() {
         let down = Some(high[i - 1].1);
         let up = if high[i].1 == usize::MAX {
@@ -6669,6 +7025,7 @@ fn clone_fillet(f: &EdgeFillet) -> EdgeFillet {
         tm: f.tm,
         closed: f.closed,
         at_vertex: f.at_vertex,
+        span: f.span,
         budget: f.budget.clone(),
         reach: f.reach,
         welded: f.welded,
@@ -6753,6 +7110,7 @@ fn plan(
             efs.push(f);
         }
     }
+    hand_over_rolls(b, &mut efs, &mut roll_ends);
     let rim_verts: Vec<usize> = rims.iter().flat_map(|rc| rc.v).collect();
     let welds = welds(b, &mut efs, &rim_verts)?;
     let mut ends: Vec<[Option<End>; 2]> = vec![[None, None]; efs.len()];
@@ -6764,11 +7122,16 @@ fn plan(
         let ef = &efs[i];
         // (The roll's (u, v) is on one of the faces either side of the edge rolled over: from
         // there, or afresh where that lands elsewhere on the other's surface.)
+        // (In the order of the strip's faces: a strip handed the roll ([`hand_over_rolls`]) may
+        // have the two the other way round.)
+        let off = |k: usize, m: usize| b.faces[ef.faces[k]].surf.distance(&ball.q[m].p);
+        let swap = off(0, 1) + off(1, 0) < off(0, 0) + off(1, 1);
         let q: [Contact; 2] = std::array::from_fn(|k| {
+            let m = if swap { 1 - k } else { k };
             let g = &b.faces[ef.faces[k]];
-            let p = &ball.q[k].p;
+            let p = &ball.q[m].p;
             let at = |hint: Option<P2>| geom::contact(g, geom::foot(g, p, hint));
-            let c = at(Some(ball.q[k].uv));
+            let c = at(Some(ball.q[m].uv));
             if (c.p - p).norm() <= tol::REL_POINT * (1.0 + ef.r()) {
                 c
             } else {
@@ -7049,7 +7412,9 @@ fn plan(
                     // three-sided corner face instead (a mixed-convexity corner).
                     let third = all.iter().copied().find(|&e| e != ea.e && e != eb.e);
                     let mixed = third.and_then(|x| edge_convexity(b, x)) == Some(ea.k[0] > 0.0);
-                    let tri = (mixed && !ea.flat && tri_first).then(|| {
+                    let turn = da.dot(&-db).clamp(-1.0, 1.0).acos();
+                    let slight = mitres_within_fit(ea.r(), turn, b.bbox().diagonal());
+                    let tri = (mixed && !ea.flat && tri_first && !slight).then(|| {
                         tri_corner(b, &efs, here[0], here[1], v, third.unwrap_or(usize::MAX))
                     });
                     let mitred = match tri {
@@ -7348,6 +7713,72 @@ type EdgePieces = Vec<(EdgeFillet, [Option<usize>; 2])>;
 /// the neighbour runs on, at the vertex): its sections are the neighbour's (its face would have
 /// no area, its section edge used four times). The piece before ends at the vertex, meeting the
 /// neighbour there; the roll goes, those after it numbered down.
+/// A strip's last piece, rolled onto the faces of the next edge's strip before their vertex,
+/// left out: that strip starts at the roll instead (one face there, as Onshape's, not a sliver
+/// fitted apart on the same surface).
+fn hand_over_rolls(
+    b: &Body,
+    efs: &mut Vec<EdgeFillet>,
+    roll_ends: &mut Vec<(usize, usize, usize)>,
+) {
+    let mut by_vertex: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
+    for (i, f) in efs.iter().enumerate() {
+        for j in 0..2 {
+            if f.at_vertex[j] && !f.closed {
+                by_vertex.entry(b.edges[f.e].v[j]).or_default().push((i, j));
+            }
+        }
+    }
+    let faces = |f: &EdgeFillet| {
+        let mut fs = f.faces;
+        fs.sort_unstable();
+        fs
+    };
+    let mut gone: Vec<usize> = Vec::new();
+    for (v, here) in by_vertex {
+        let &[x, y] = here.as_slice() else { continue };
+        for ((i, j), (o, oj)) in [(x, y), (y, x)] {
+            let (f, g) = (&efs[i], &efs[o]);
+            let Some(id) = roll_ends
+                .iter()
+                .find(|r| r.0 == i && r.1 == 1 - j)
+                .map(|r| r.2)
+            else {
+                continue;
+            };
+            if f.e == g.e
+                || faces(f) != faces(g)
+                || (f.k[0] < 0.0) != (g.k[0] < 0.0)
+                || f.law.is_some()
+                || g.law.is_some()
+                || (f.r() - g.r()).abs() > tol::REL * (1.0 + f.r())
+            {
+                continue;
+            }
+            debug(|| {
+                format!(
+                    "vertex {v}: edge {}'s piece rolled onto edge {}'s faces is left out; that strip starts at the roll",
+                    f.e, g.e
+                )
+            });
+            efs[o].at_vertex[oj] = false;
+            roll_ends.push((o, oj, id));
+            gone.push(i);
+            break;
+        }
+    }
+    gone.sort_unstable();
+    for &i in gone.iter().rev() {
+        efs.remove(i);
+        roll_ends.retain(|r| r.0 != i);
+        for r in roll_ends.iter_mut() {
+            if r.0 > i {
+                r.0 -= 1;
+            }
+        }
+    }
+}
+
 fn drop_hair_pieces(b: &Body, each: &mut [(EdgePieces, Vec<Ball>)]) {
     // The faces of each piece ending at a vertex, by vertex.
     let mut at_vertex: HashMap<usize, Vec<(usize, [usize; 2])>> = HashMap::new();
@@ -7398,6 +7829,7 @@ fn drop_hair_pieces(b: &Body, each: &mut [(EdgePieces, Vec<Ball>)]) {
             let k = if end == 0 { 0 } else { pieces.len() - 1 };
             pieces[k].1[j] = None;
             pieces[k].0.at_vertex[j] = true;
+            pieces[k].0.span[j] = ed.t[j];
             own.remove(id);
             for (_, rs) in pieces.iter_mut() {
                 for r in rs.iter_mut().flatten() {
@@ -7752,6 +8184,24 @@ fn build_strip(
     if let Some(kind) = ef.exact
         && let Some(strip) = geom::exact_strip(kind, &ef.mid, &ef.spine)
     {
+        return Ok(strip);
+    }
+    // A ball of one radius between a plane and a cylinder: its surface in closed form.
+    if !ef.flat
+        && ef.budget.rounds.rolls(ef.e)
+        && ef.law.is_none()
+        && ef.ratio == 1.0
+        && ef.ratio_law.is_none()
+        && pinned.is_empty()
+        && let Some(strip) = geom::rolling_strip(
+            [&b.faces[ef.faces[0]].surf, &b.faces[ef.faces[1]].surf],
+            &ef.mid,
+            ef.r(),
+            &ef.spine,
+        )
+    {
+        debug(|| format!("edge {}: a rolling ball's surface", ef.e));
+        ef.budget.rounds.rolled_at(ef.e);
         return Ok(strip);
     }
     let ed = &b.edges[ef.e];
@@ -8278,8 +8728,8 @@ fn quick_pcurve(s: &Surface, c: &Curve, t0: f64, t1: f64) -> Option<Curve> {
         return None;
     }
     // Two samples a span, else (the interpolation off near an end, where a cubic's end
-    // conditions bend it) four.
-    [2, 4]
+    // conditions bend it, or a circle's angle against a rational surface's parameter) more.
+    [2, 4, 8]
         .into_iter()
         .find_map(|k| quick_fit(s, c, t0, t1, &pieces, k))
 }
@@ -8324,10 +8774,27 @@ fn quick_fit(s: &Surface, c: &Curve, t0: f64, t1: f64, pieces: &[f64], k: usize)
 }
 
 /// Whether a p-curve whose image misses its curve by `gap` at most is kept, the curve lying
-/// `off` off the surface itself and `size` from the origin: as close as the curve allows, to the
-/// merge level of the size. One rule for fitted and given p-curves.
+/// `off` off the surface itself and `size` from the origin: as close as the curve allows, to
+/// what exact geometry keeps (a fit kept at the merge level left its edge looser than a merge).
+/// One rule for fitted and given p-curves.
 fn pcurve_close_enough(gap: f64, off: f64, size: f64) -> bool {
-    gap <= 1.5 * off + tol::REL_POINT * (1.0 + size)
+    gap <= 1.5 * off + tol::CONFUSION.max(tol::REL_FINE * size)
+}
+
+/// P-curve `pc` on a closed spline surface moved by whole turns so that its point at `tm` is
+/// the one nearest `near` (the face's chart).
+fn closed_turn(s: &Surface, pc: Curve, tm: f64, near: Option<P2>) -> Curve {
+    let (Some(near), false, false) = (near, s.u_periodic(), s.v_periodic()) else {
+        return pc;
+    };
+    let m = pc.point(tm);
+    let [du, dv] = [(near.x - m.x, 0), (near.y - m.y, 1)]
+        .map(|(d, i)| super::pcurve::closed_periods(s)[i].map_or(0.0, |p| (d / p).round() * p));
+    if du != 0.0 || dv != 0.0 {
+        pc.transformed(&Affine::translation(V3::new(du, dv, 0.0)))
+    } else {
+        pc
+    }
 }
 
 /// A p-curve the strip gives for curve `c` on [t0, t1] on `s`, brought into the face's chart
@@ -8341,17 +8808,10 @@ fn given_pcurve(
     pc: Curve,
     near: Option<P2>,
 ) -> Option<Curve> {
-    let mut pc = super::pcurve::shift_into(s, pc, 0.5 * (t0 + t1), near);
+    let pc = super::pcurve::shift_into(s, pc, 0.5 * (t0 + t1), near);
     // A closed spline surface's turns too (a rail's piece past its face's seam is given a turn
     // on, where the rail ran to).
-    if let (Some(near), false, false) = (near, s.u_periodic(), s.v_periodic()) {
-        let m = pc.point(0.5 * (t0 + t1));
-        let [du, dv] = [(near.x - m.x, 0), (near.y - m.y, 1)]
-            .map(|(d, i)| super::pcurve::closed_periods(s)[i].map_or(0.0, |p| (d / p).round() * p));
-        if du != 0.0 || dv != 0.0 {
-            pc = pc.transformed(&Affine::translation(V3::new(du, dv, 0.0)));
-        }
-    }
+    let pc = closed_turn(s, pc, 0.5 * (t0 + t1), near);
     const N: usize = 32;
     let size = c
         .point(t0)
@@ -8505,7 +8965,14 @@ fn split(b: &Body, f: &Face, cuts: &[usize], given: &dyn Fn(usize) -> Option<Cur
                 .and_then(|pc| given_pcurve(&f.surf, &ed.curve, ed.t[0], ed.t[1], pc, near))
             {
                 Some(pc) => pc,
-                None => face_pcurve(&f.surf, &ed.curve, ed.t[0], ed.t[1], near),
+                // (A closed cut from the seam of a closed spline surface, fitted from its start,
+                // may run the turn before the face's.)
+                None => closed_turn(
+                    &f.surf,
+                    face_pcurve(&f.surf, &ed.curve, ed.t[0], ed.t[1], near),
+                    ed.mid_t(),
+                    near,
+                ),
             };
             Arc {
                 edge: e,
@@ -9744,6 +10211,7 @@ fn cliff(
     b: &Body,
     nb: &mut Body,
     ef: &EdgeFillet,
+    strip: &Surface,
     (k, a, va): (usize, &Crossing, usize),
     (kz, z, vz): (usize, &Crossing, usize),
     fe: &mut Vec<usize>,
@@ -9766,7 +10234,8 @@ fn cliff(
         let last = xs.len() - 1;
         xs[0] = nb.verts[v0].p;
         xs[last] = nb.verts[v1].p;
-        let (c, t0, t1) = fit_cut(&xs, Some(g), [c0, c1]);
+        let (c, t0, t1) =
+            strip_cut(strip, g, &xs).unwrap_or_else(|| fit_cut(&xs, Some(g), [c0, c1]));
         add_edge(nb, c, t0, t1, v0, v1)
     };
     if a.into == z.into {
@@ -10670,7 +11139,16 @@ impl StripRails<'_> {
                 if a.w.is_none() {
                     self.rail(nb, k, at, xa, &mut fe, given, out);
                 }
-                cliff(b, nb, self.ef, (k, a, xa.0), (k, z, xz.0), &mut fe, out)?;
+                cliff(
+                    b,
+                    nb,
+                    self.ef,
+                    &self.st.surf,
+                    (k, a, xa.0),
+                    (k, z, xz.0),
+                    &mut fe,
+                    out,
+                )?;
                 at = xz;
                 tail = z.w.is_none();
             }
@@ -10735,6 +11213,7 @@ impl StripRails<'_> {
                 b,
                 nb,
                 self.ef,
+                &self.st.surf,
                 (0, c0, x[i][0].0),
                 (1, c1, x[i][1].0),
                 &mut fe,
@@ -11019,6 +11498,56 @@ fn common_edge(b: &Body, a: usize, c: usize) -> Option<usize> {
         .flatten()
         .map(|x| x.edge)
         .find(|&e| beyond(b, e, a) == Some(c))
+}
+
+/// The curve where strip surface `s` meets face `g`'s through the traced points `xs` (kept at
+/// both ends): their closed-form curve where they have one, else a fit through the points
+/// moved onto both surfaces, refined as a boolean's curves are. `None` where a point can't be
+/// put on both (the surfaces tangent there).
+fn strip_cut(s: &Surface, g: &Face, xs: &[P3]) -> Option<(Curve, f64, f64)> {
+    surfaces_cut(s, &g.surf, xs)
+}
+
+/// [`strip_cut`] for any two surfaces.
+fn surfaces_cut(s: &Surface, g: &Surface, xs: &[P3]) -> Option<(Curve, f64, f64)> {
+    use super::ssi_numeric::{Pt, refine_at};
+    let last = xs.len().checked_sub(1).filter(|&l| l > 0)?;
+    let size = xs.iter().fold(0.0f64, |m, p| m.max(p.coords.abs().max()));
+    if let Some((c, c0, c1)) = exact_end_curve(s, g, &xs[0], &xs[last], &xs[last / 2]) {
+        let tol = tol::REL_POINT * (1.0 + size);
+        let on = |x: &P3| (c.point(c.closest(x, c0.min(c1), c0.max(c1))) - x).norm() <= tol;
+        if xs.iter().all(on) {
+            return Some((c, c0, c1));
+        }
+    }
+    let mut hint: [Option<(f64, f64)>; 2] = [None; 2];
+    let mut pts: Vec<Pt> = xs
+        .iter()
+        .map(|p| {
+            let (a, b) = (s.project(p, hint[0]), g.project(p, hint[1]));
+            hint = [Some(a), Some(b)];
+            Pt { p: *p, a, b }
+        })
+        .collect();
+    for i in 1..last {
+        let q = pts[i];
+        pts[i] = refine_at(s, g, &q, &pts[i + 1], &q.p, 0.0)
+            .filter(|x| (x.p - q.p).norm() < 0.5 * (pts[i + 1].p - q.p).norm())?;
+    }
+    // The cut's direction at an end, square to both surfaces' normals, the way to the next point.
+    let lead = |i: usize, next: usize| -> Option<V3> {
+        let d = s
+            .normal(pts[i].a.0, pts[i].a.1)
+            .cross(&g.normal(pts[i].b.0, pts[i].b.1));
+        let d = d.try_normalize(tol::ANGULAR_POINT)?;
+        Some(d * d.dot(&(pts[next].p - pts[i].p)).signum())
+    };
+    let leads = [lead(0, 1), lead(last, last - 1).map(|d| -d)];
+    let ic = super::ssi::fit_curve_led(s, g, pts, false, &[], leads);
+    let ends = (ic.c.point(ic.t0) - xs[0])
+        .norm()
+        .max((ic.c.point(ic.t1) - xs[last]).norm());
+    (ends <= tol::ROUNDOFF * (1.0 + size)).then_some((ic.c, ic.t0, ic.t1))
 }
 
 /// Fits a curve through points of the fillet's cut by face `g` (exact at both ends): (curve,
@@ -11995,7 +12524,7 @@ fn closed_strip(
                     if a.w.is_none() {
                         rail_to(nb, ta, va, at_v, at_t, &mut fe, out);
                     }
-                    cliff(b, nb, ef, (k, a, va), (k, z, vz), &mut fe, out)?;
+                    cliff(b, nb, ef, &st.surf, (k, a, va), (k, z, vz), &mut fe, out)?;
                     (at_v, at_t) = (vz, tz);
                 }
             }
@@ -12254,6 +12783,89 @@ pub fn fillet_edges(
 
 /// An edge and its radius law: (fraction along the edge, radius) points, linear between.
 pub type RadiusLaw = (usize, Vec<(f64, f64)>);
+
+/// The first of `edges` (with its face) at whose middle a round of radius `r` reaches past the
+/// far side of a face: the ball's contact there lies off the face across an edge the face
+/// doesn't run on over smoothly (a shell's wall or rim narrower than the round, a hole in the
+/// face), so no ball rolls on that face at the edge's middle.
+pub(crate) fn round_leaves_face(b: &Body, edges: &[usize], r: f64) -> Option<(usize, usize)> {
+    let budget = Budget::new(4096, &Rounds::fitted());
+    edges.iter().find_map(|&e| {
+        let law = [(0.0, r), (1.0, r)];
+        let ef = edge_fillet(b, e, &law, None, false, &(1.0, None), &budget).ok()?;
+        let from = ef.spine.at(ef.tm).0;
+        (0..2).find_map(|k| {
+            let fi = ef.faces[k];
+            let test = FaceTest::of(b, fi);
+            let to = ef.mid.q[k].p;
+            let at = |s: f64| {
+                let x = from + (to - from) * s;
+                let uv = geom::foot(&b.faces[fi], &x, Some(ef.mid.q[k].uv));
+                b.faces[fi].surf.eval(uv.x, uv.y)
+            };
+            // (A hundredth of the way: the edge itself is the face's boundary.)
+            let (mut inside, mut out) = (0.01, 1.0);
+            if test.holds(b, &to) || !test.holds(b, &at(inside)) {
+                return None;
+            }
+            for _ in 0..32 {
+                let m = 0.5 * (inside + out);
+                if test.holds(b, &at(m)) {
+                    inside = m;
+                } else {
+                    out = m;
+                }
+            }
+            let x = at(out);
+            let across = b.faces[fi]
+                .loops
+                .iter()
+                .flatten()
+                .filter(|c| c.edge != e && !b.edges[c.edge].degenerate)
+                .map(|c| (c.edge, edge_distance(b, c.edge, &x)))
+                .min_by(|a, c| a.1.total_cmp(&c.1))?
+                .0;
+            let on = beyond(b, across, fi)
+                .is_some_and(|g| g != fi && same_surface(&b.faces[fi].surf, &b.faces[g].surf));
+            (!on && smooth_neighbour(b, fi, across).is_none()).then_some((e, fi))
+        })
+    })
+}
+
+/// Why a chamfer fails whose edge bends in a flat face tighter than its distance
+/// ([`chamfer_folds`]).
+pub(crate) const CHAMFER_FOLDS: &str = "the chamfer's distance is larger than the edge's curve \
+     where it bends into a flat face: the chamfer's edge on that face would fold back on itself";
+
+/// Whether a chamfer `d` along a flat face of edge `e` folds: its edge on that face is the
+/// edge's curve offset by `d` in the face, which turns back where the curve bends into the
+/// face with a radius under `d` (the arc of a corner round on a plate, chamfered wider than
+/// the round).
+pub(crate) fn chamfer_folds(b: &Body, e: usize, d: f64) -> bool {
+    let ed = &b.edges[e];
+    if ed.degenerate || matches!(ed.curve, Curve::Line { .. }) {
+        return false;
+    }
+    let Ok(s) = sides(b, e) else { return false };
+    s.iter().any(|&(fi, fwd)| {
+        let f = &b.faces[fi];
+        let Surface::Plane { f: fr } = &f.surf else {
+            return false;
+        };
+        // Into the face from the edge: its loop runs with the face on its left.
+        let n = fr.x.cross(&fr.y) * if f.sense == fwd { 1.0 } else { -1.0 };
+        (0..=32).any(|i| {
+            let (_, d1, d2) = ed.curve.d2(ed.t[0] + (ed.t[1] - ed.t[0]) * i as f64 / 32.0);
+            let speed = d1.norm();
+            if speed <= tol::TINY {
+                return false;
+            }
+            let t = d1 / speed;
+            let bend = (d2 - t * d2.dot(&t)) / (speed * speed);
+            bend.dot(&n.cross(&t)) * d > 1.0 + tol::REL_POINT
+        })
+    })
+}
 
 /// The radius of the ball whose contacts lie `d` from edge e along both its faces, if the
 /// faces meet at the same angle all along it (a chamfer through those contacts is then the
@@ -12561,7 +13173,7 @@ pub fn chamfer_edges_offsets_along(
             (!same).then(|| turned.iter().map(|&(s, k)| (s, k[1] / k[0])).collect()),
         ));
     }
-    local_blend(b, input, &laws, &[], &ratios, true)
+    local_blend(b, input, &laws, &[], &ratios, true, &Rounds::fitted())
 }
 
 /// The offsets of the ball touching two faces at `q` (their outward normals there `n`): its
@@ -12596,7 +13208,7 @@ pub fn chamfer_edges_offsets(
         laws.push((e, vec![(0.0, k[0]), (1.0, k[0])]));
         ratios.push((k[1] / k[0], None));
     }
-    local_blend(b, input, &laws, &[], &ratios, true)
+    local_blend(b, input, &laws, &[], &ratios, true, &Rounds::fitted())
 }
 
 /// The point `dist` along face f from `p` in the plane square to `t`, starting along `w`: on a
@@ -12648,20 +13260,7 @@ fn along_section_dir(f: &Face, p: &P3, t: &V3, w: &V3, dist: f64) -> (P3, V3) {
 
 /// [`along_section`] where the section has no line or great circle to follow.
 fn along_section_point(f: &Face, p: &P3, t: &V3, w: &V3, dist: f64) -> P3 {
-    match &f.surf {
-        Surface::Plane { .. } => p + w * dist,
-        Surface::Cylinder { f: fr, r } if fr.z.cross(t).norm() < tol::ANGULAR => {
-            let z = fr.z.normalize();
-            let rel = p - fr.o;
-            let foot = fr.o + z * rel.dot(&z);
-            let out = p - foot;
-            // (`w` is square to the radius and the axis: the arc's start.)
-            let side = (w - z * w.dot(&z) - out * (w.dot(&out) / out.norm_squared())).normalize();
-            let phi = dist / r;
-            foot + out * phi.cos() + side * (out.norm() * phi.sin())
-        }
-        _ => super::blend::along_face(f, p, t, w, dist),
-    }
+    super::blend::along_face(f, p, t, w, dist)
 }
 
 /// The angle between edge e's faces' directions away from it, a fraction `s` along it.
@@ -12690,7 +13289,26 @@ pub fn fillet_edges_laws(
     edges: &[RadiusLaw],
     flat: bool,
 ) -> Result<(Body, Vec<Vec<FaceSrc>>)> {
-    local_blend(b, input, edges, &[], &vec![(1.0, None); edges.len()], flat)
+    rolling_or_fitted(|rounds| fillet_edges_laws_as(b, input, edges, flat, rounds))
+}
+
+/// [`fillet_edges_laws`] with its rounds made as `rounds` says, which then tells what was made.
+pub(super) fn fillet_edges_laws_as(
+    b: &Body,
+    input: BodyId,
+    edges: &[RadiusLaw],
+    flat: bool,
+    rounds: &Rounds,
+) -> Result<(Body, Vec<Vec<FaceSrc>>)> {
+    local_blend(
+        b,
+        input,
+        edges,
+        &[],
+        &vec![(1.0, None); edges.len()],
+        flat,
+        rounds,
+    )
 }
 
 /// [`fillet_edges_laws`] with each law's slopes (d radius / d fraction at its points, `None`
@@ -12701,14 +13319,17 @@ pub fn fillet_edges_laws_smooth(
     edges: &[RadiusLaw],
     slopes: &[Slopes],
 ) -> Result<(Body, Vec<Vec<FaceSrc>>)> {
-    local_blend(
-        b,
-        input,
-        edges,
-        slopes,
-        &vec![(1.0, None); edges.len()],
-        false,
-    )
+    rolling_or_fitted(|rounds| {
+        local_blend(
+            b,
+            input,
+            edges,
+            slopes,
+            &vec![(1.0, None); edges.len()],
+            false,
+            rounds,
+        )
+    })
 }
 
 /// The chamfer of each edge with the distances `d` of its contacts from it along its two faces
@@ -12760,7 +13381,7 @@ pub fn chamfer_edges_measured(
         laws.push((e, vec![(0.0, k[0]), (1.0, k[0])]));
         ratios.push((k[1] / k[0], None));
     }
-    local_blend(b, input, &laws, &[], &ratios, true)
+    local_blend(b, input, &laws, &[], &ratios, true, &Rounds::fitted())
 }
 
 /// Equal-distance chamfers `d` (ChamferMeasure::Offset) on `edges` by local trimming: on a face
@@ -12794,7 +13415,15 @@ pub fn chamfer_equal_edges(
             ratios.push((1.0, None));
         }
     }
-    Some(local_blend(b, input, &laws, &[], &ratios, true))
+    Some(local_blend(
+        b,
+        input,
+        &laws,
+        &[],
+        &ratios,
+        true,
+        &Rounds::fitted(),
+    ))
 }
 
 /// Each edge's chamfer offsets measured round a face curving across it (`round`, as
@@ -13226,8 +13855,9 @@ fn local_blend(
     slopes: &[Slopes],
     ratios: &[Ratio],
     flat: bool,
+    rounds: &Rounds,
 ) -> Result<(Body, Vec<Vec<FaceSrc>>)> {
-    local_blend_as_is(b, input, edges, slopes, ratios, flat).or_else(|e| {
+    local_blend_as_is(b, input, edges, slopes, ratios, flat, rounds).or_else(|e| {
         // (Left to the blend tool on purpose, or no ball fits: no seam's doing.)
         if matches!(&e, KernelError::Unsupported(why) if *why == APART)
             || matches!(
@@ -13241,7 +13871,7 @@ fn local_blend(
             return Err(e);
         };
         debug(|| format!("{e}; again with the seams turned away from the picked edges"));
-        match local_blend_as_is(&t.body, input, &t.laws, &t.slopes, &t.ratios, flat) {
+        match local_blend_as_is(&t.body, input, &t.laws, &t.slopes, &t.ratios, flat, rounds) {
             Ok((out, src)) => Ok((out, t.in_input(src, input))),
             Err(again) => {
                 debug(|| format!("with the seams turned: {again}"));
@@ -13259,6 +13889,7 @@ fn local_blend_as_is(
     slopes: &[Slopes],
     ratios: &[Ratio],
     flat: bool,
+    rounds: &Rounds,
 ) -> Result<(Body, Vec<Vec<FaceSrc>>)> {
     FULLY_CHECKED.with(|c| *c.borrow_mut() = None);
     let _polys = PolysScope::enter(b);
@@ -13325,7 +13956,7 @@ fn local_blend_as_is(
     let b = charted.as_ref().unwrap_or(b);
     let fixed = open_seam_holes(b);
     let b = fixed.as_ref().unwrap_or(b);
-    let budget = Budget::new(BALL_SOLVES);
+    let budget = Budget::new(BALL_SOLVES, rounds);
     let r = edges
         .iter()
         .zip(ratios)
@@ -13645,11 +14276,14 @@ fn trim(
                             let last = xs.len() - 1;
                             xs[0] = pa;
                             xs[last] = pb;
-                            let (c, c0, c1) = fit_cut(
-                                &xs,
-                                Some(&b.faces[g]),
-                                [Some(exits[0].ball.c), Some(exits[1].ball.c)],
-                            );
+                            let (c, c0, c1) =
+                                strip_cut(&st.surf, &b.faces[g], &xs).unwrap_or_else(|| {
+                                    fit_cut(
+                                        &xs,
+                                        Some(&b.faces[g]),
+                                        [Some(exits[0].ball.c), Some(exits[1].ball.c)],
+                                    )
+                                });
                             add_edge(&mut nb, c, c0, c1, rv[j][0], rv[j][1])
                         }
                     };
@@ -13872,7 +14506,8 @@ fn trim(
                             None => {
                                 let ca = (ma.w == 0.0).then_some(ma.ball.c);
                                 let cz = (mz.w == 1.0).then_some(mz.ball.c);
-                                let (c, c0, c1) = fit_cut(&xs, Some(&b.faces[*g]), [ca, cz]);
+                                let (c, c0, c1) = strip_cut(&st.surf, &b.faces[*g], &xs)
+                                    .unwrap_or_else(|| fit_cut(&xs, Some(&b.faces[*g]), [ca, cz]));
                                 add_edge(&mut nb, c, c0, c1, *va, *vz)
                             }
                         };
@@ -14053,8 +14688,14 @@ fn trim(
                                         })
                                         .then_some((c, c0, c1))
                                 });
-                            let (c, c0, c1) =
-                                exact.unwrap_or_else(|| fit_cut(&xs, None, [None, None]));
+                            // (Else the two strips' own curve, as close as a boolean's.)
+                            let (c, c0, c1) = exact
+                                .or_else(|| {
+                                    let o =
+                                        other.and_then(|i2| pre.get(i2)?.as_ref()?.as_ref().ok());
+                                    surfaces_cut(&st.surf, &o?.3.surf, &xs)
+                                })
+                                .unwrap_or_else(|| fit_cut(&xs, None, [None, None]));
                             let x = add_edge(&mut nb, c, c0, c1, ps, qv);
                             out.section_edges.insert(key, x);
                             x
@@ -14080,8 +14721,10 @@ fn trim(
                             let last = xs.len() - 1;
                             xs[0] = nb.verts[qv].p;
                             xs[last] = nb.verts[rv[j][ko]].p;
-                            let (c, c0, c1) =
-                                fit_cut(&xs, Some(&b.faces[exit.into]), [None, Some(exit.ball.c)]);
+                            let into = &b.faces[exit.into];
+                            let (c, c0, c1) = strip_cut(&st.surf, into, &xs).unwrap_or_else(|| {
+                                fit_cut(&xs, Some(into), [None, Some(exit.ball.c)])
+                            });
                             let ee = add_edge(&mut nb, c, c0, c1, qv, rv[j][ko]);
                             if !inside_face(b, exit.into, &nb.edges[ee]) {
                                 return Err(unsupported("a mitre's end outside the face beyond"));
@@ -14193,7 +14836,9 @@ fn trim(
                             } else {
                                 [Some(balls[0].c), Some(balls[1].c)]
                             };
-                            let (c, c0, c1) = fit_cut(&xs, Some(&square_plane(&vp, n)), centres);
+                            let square = square_plane(&vp, n);
+                            let (c, c0, c1) = strip_cut(&st.surf, &square, &xs)
+                                .unwrap_or_else(|| fit_cut(&xs, Some(&square), centres));
                             add_edge(&mut nb, c, c0, c1, rv[j][0], rv[j][1])
                         }
                     };
@@ -14306,7 +14951,8 @@ fn trim(
                     }
                     let mut cap_edges = Vec::new();
                     for (xs, cs, [v0, v1]) in pieces {
-                        let (c, c0, c1) = fit_cut(&xs, Some(&cap), cs);
+                        let (c, c0, c1) = strip_cut(&st.surf, &cap, &xs)
+                            .unwrap_or_else(|| fit_cut(&xs, Some(&cap), cs));
                         let e = add_edge(&mut nb, c, c0, c1, v0, v1);
                         across.push(e);
                         cap_edges.push(e);
@@ -15948,10 +16594,8 @@ fn ribbon_triangle(
         let mut cur = (t0, start);
         for k in 0..=N {
             let x = c[i](k as f64 / N as f64);
-            let t = ef.spine.param_of(&x, cur.0);
-            let bl = ef.ball_from(b, &cur.1, cur.0, t)?;
-            ns.push((x - bl.c).try_normalize(tol::DEGENERATE)?);
-            cur = (t, bl);
+            cur = ef.section_through(b, &x, &cur)?;
+            ns.push((x - cur.1.c).try_normalize(tol::DEGENERATE)?);
         }
         normals.push(ns);
     }
@@ -16945,10 +17589,52 @@ fn mitre_past_turn(marched: &[MitrePt], span: f64, eval: &MitreEval) -> Option<V
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_failure_with_a_rolling_balls_surface_is_made_again_with_fitted_strips() {
+        let runs = std::cell::Cell::new(0);
+        let lost = || super::failed("strip", "it doesn't trim");
+        // Failing with one made: again, fitted.
+        let made = super::rolling_or_fitted(|rounds| {
+            runs.set(runs.get() + 1);
+            if rounds.fitted {
+                return Ok(runs.get());
+            }
+            rounds.rolled_at(3);
+            Err(lost())
+        });
+        assert_eq!((made.ok(), runs.get()), (Some(2), 2));
+        // Failing with none made, and succeeding: once.
+        runs.set(0);
+        let made: super::Result<()> = super::rolling_or_fitted(|_| {
+            runs.set(runs.get() + 1);
+            Err(lost())
+        });
+        assert!(made.is_err() && runs.get() == 1);
+        let made = super::rolling_or_fitted(|rounds| {
+            rounds.rolled_at(3);
+            Ok(runs.get())
+        });
+        assert_eq!(made.ok(), Some(1));
+    }
+
+    /// Of three rolling balls' surfaces one fails: only its round is fitted.
+    #[test]
+    fn a_fillet_keeps_the_rolling_balls_surfaces_that_work() {
+        let made = super::rolling_or_fitted(|rounds| {
+            let rolled: Vec<usize> = [2, 5, 7].into_iter().filter(|&e| rounds.rolls(e)).collect();
+            rolled.iter().for_each(|&e| rounds.rolled_at(e));
+            if rolled.contains(&5) {
+                return Err(super::failed("strip", "it doesn't trim"));
+            }
+            Ok(rolled)
+        });
+        assert_eq!(made.ok(), Some(vec![2, 7]));
+    }
+
     use super::*;
 
     /// A p-curve the strip gives is kept on the same terms as a fitted one: one missing its
-    /// curve by more than the merge level of the size goes (to be fitted instead).
+    /// curve by more than exact geometry does goes (to be fitted instead).
     #[test]
     fn given_pcurves_are_kept_as_fitted_ones_are() {
         let s = Surface::Plane { f: Frame::world() };
@@ -16957,7 +17643,8 @@ mod tests {
             o: P3::new(0.0, v, 0.0),
             d: V3::x(),
         };
-        assert!(given_pcurve(&s, &c, 0.0, l, off_by(1e-6), None).is_some());
+        assert!(given_pcurve(&s, &c, 0.0, l, off_by(0.5 * tol::CONFUSION), None).is_some());
+        assert!(given_pcurve(&s, &c, 0.0, l, off_by(tol::point()), None).is_none());
         assert!(given_pcurve(&s, &c, 0.0, l, off_by(5e-5), None).is_none());
     }
     use crate::Kernel;
@@ -17022,7 +17709,7 @@ mod tests {
             unreachable!()
         };
         let b = (**k.get(id).unwrap()).clone();
-        let budget = Budget::new(BALL_SOLVES);
+        let budget = Budget::new(BALL_SOLVES, &Rounds::default());
         for (e, law) in [
             (
                 edge_near(&b, P3::new(21.0, 9.0, 30.0)),
@@ -17053,6 +17740,51 @@ mod tests {
                         fd
                     );
                 }
+            }
+        }
+    }
+
+    /// Round a leaning hole's rim (an ellipse, where a section isn't square to the edge) the
+    /// search finds the section a ball's own contacts and centre lie in, from the middle ball.
+    #[test]
+    fn the_section_through_a_balls_point_is_that_balls() {
+        use crate::native::draw::{Ax3, Shape};
+        let mut k = NativeKernel::new();
+        let bx = k.box_(60.0, 60.0, 30.0).unwrap();
+        let lean = V3::new(0.5, 0.0, 1.0).normalize();
+        let ax = Ax3 {
+            origin: P3::new(30.0, 30.0, 0.0) - lean * 10.0,
+            z: lean,
+            x: V3::y(),
+        };
+        let cy = k.pcylinder_on(&ax, 6.0, 60.0).unwrap();
+        let Shape::Body(id) = k.bcut(&bx, &cy).unwrap() else {
+            unreachable!()
+        };
+        let b = (**k.get(id).unwrap()).clone();
+        let e = (0..b.edges.len())
+            .find(|&e| {
+                matches!(b.edges[e].curve, Curve::Ellipse { .. })
+                    && (b.edges[e].point(b.edges[e].mid_t()).z - 30.0).abs() < tol::POINT
+            })
+            .unwrap();
+        let budget = Budget::new(BALL_SOLVES, &Rounds::default());
+        let law = [(0.0, 1.0), (1.0, 1.0)];
+        let ef = edge_fillet(&b, e, &law, None, false, &(1.0, None), &budget).unwrap();
+        let ed = &b.edges[e];
+        let from = (ef.tm, ef.mid);
+        for f in [0.3, 0.4, 0.6, 0.7] {
+            let t = ed.t[0] + (ed.t[1] - ed.t[0]) * f;
+            let ball = ef.ball_from(&b, &ef.mid, ef.tm, t).unwrap();
+            let mid =
+                ball.c + ((ball.q[0].p - ball.c) + (ball.q[1].p - ball.c)).normalize() * ef.r();
+            for x in [ball.q[0].p, ball.q[1].p, mid] {
+                let (at, found) = ef.section_through(&b, &x, &from).unwrap();
+                assert!(
+                    (found.c - ball.c).norm() < tol::POINT,
+                    "at {t}: found {at}, its centre {:e} off",
+                    (found.c - ball.c).norm()
+                );
             }
         }
     }
@@ -17743,7 +18475,7 @@ mod tests {
             .iter()
             .map(|p| (edge_near(&b, *p), vec![(0.0, 1.0), (1.0, 1.0)]))
             .collect();
-        let budget = Budget::new(BALL_SOLVES);
+        let budget = Budget::new(BALL_SOLVES, &Rounds::default());
         let p = plan(
             &b,
             &laws,

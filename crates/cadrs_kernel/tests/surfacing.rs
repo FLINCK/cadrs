@@ -298,6 +298,10 @@ fn thicken_fills_a_crease_round_an_ellipse() {
         let want = k.mass_properties(grown).unwrap().volume - solid;
         // (1e-7: the round's strip is fitted to 1e-8 of the size, the reference's tube too.)
         close(got, want, 1e-7);
+        // Rounded, the round is a rolling ball's surface: Steiner's formula's volume.
+        if !sharp {
+            close(got, 277.446197724261, 1e-9);
+        }
     }
 }
 

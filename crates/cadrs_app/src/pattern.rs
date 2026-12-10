@@ -27,7 +27,7 @@ use bevy::input::keyboard::KeyboardInput;
 use bevy::prelude::*;
 use cadrs_core::advanced::PathRef;
 use cadrs_core::document::{AxisRef, DirectionRef, FaceRef};
-use cadrs_core::mate::{ConnectorOrigin, ConnectorRef, MateConnectorFeature};
+use cadrs_core::mate::{ConnectorOrigin, ConnectorRef, MateConnectorFeature, OriginType};
 use cadrs_core::pattern::{MirrorFeature, MirrorPlane, PatternFeature, PatternKind, PatternType};
 use cadrs_core::{Feature, FeatureId, FeatureKind, VertexRef};
 use cadrs_sketch::{PlaneFrame, PlaneRef};
@@ -319,7 +319,10 @@ pub fn initial(
             )
         }
         AppliedKind::MateConnector => {
-            let origin = picked.iter().find_map(|p| implicit_origin(cache, *p));
+            // The selection's first entity is the origin; with a second, the connector is
+            // between the two (#587).
+            let mut origins = picked.iter().filter_map(|p| implicit_origin(cache, *p));
+            let (origin, between) = (origins.next(), origins.next());
             let owner = picked
                 .iter()
                 .find(|p| implicit_origin(cache, **p).is_some())
@@ -329,7 +332,13 @@ pub fn initial(
             // P3.11).
             let owner = owner.or_else(|| origin.and_then(|o| o.part()));
             let x = MateConnectorFeature {
+                origin_type: if between.is_some() {
+                    OriginType::BetweenEntities
+                } else {
+                    OriginType::OnEntity
+                },
                 origin,
+                between,
                 move_on: false,
                 owner_on: true,
                 owner,
@@ -614,7 +623,7 @@ pub fn references(kind: &FeatureKind, cache: &PartCache) -> Vec<Pick> {
             }));
         }
         FeatureKind::MateConnector(x) => {
-            let between = if x.origin_type == cadrs_core::mate::OriginType::BetweenEntities {
+            let between = if x.origin_type == OriginType::BetweenEntities {
                 x.between
             } else {
                 None

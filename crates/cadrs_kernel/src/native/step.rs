@@ -12,7 +12,8 @@
 //! surfaces `PLANE`, `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE`, `SPHERICAL_SURFACE`,
 //! `TOROIDAL_SURFACE` (and `DEGENERATE_TOROIDAL_SURFACE`), `SURFACE_OF_REVOLUTION`,
 //! `SURFACE_OF_LINEAR_EXTRUSION`, `B_SPLINE_SURFACE_WITH_KNOTS` (and rational, Bézier, uniform
-//! forms), `RECTANGULAR_TRIMMED_SURFACE` (its basis). Lengths are converted to mm and angles
+//! forms), `RECTANGULAR_TRIMMED_SURFACE` (its basis), `OFFSET_SURFACE` (its basis moved along
+//! its normal). Lengths are converted to mm and angles
 //! to radians from the representation context's units (`SI_UNIT` with a prefix, or a
 //! `CONVERSION_BASED_UNIT` such as INCH or DEGREE).
 //!
@@ -1089,6 +1090,14 @@ impl<'a> Geo<'a> {
             | "QUASI_UNIFORM_SURFACE" => Surface::Nurbs(Arc::new(self.bspline_surface(r)?)),
             "RECTANGULAR_TRIMMED_SURFACE" | "CURVE_BOUNDED_SURFACE" => {
                 self.surface_at(self.rf(ps, 1)?, depth + 1)?
+            }
+            // The basis moved along its own normal (the file's `self_intersect` flag says
+            // nothing the offset doesn't).
+            "OFFSET_SURFACE" => {
+                let basis = self.surface_at(self.rf(ps, 1)?, depth + 1)?;
+                let d = self.num(ps, 2)? * self.ls;
+                super::offset::sharp::offset_surface(&basis, true, d)
+                    .ok_or_else(|| format!("#{id}: an offset surface past its basis's curvature"))?
             }
             k => return Err(format!("#{id}: unsupported surface {k}")),
         })
@@ -3184,6 +3193,37 @@ impl std::fmt::Display for Real {
     }
 }
 
+/// A face's range round a rolling ball's surface with room for its curves' fits at its ends:
+/// a whole turn, which closes on itself, at most.
+fn padded_arc((u0, u1): (f64, f64)) -> (f64, f64) {
+    let pad = tol::TANGENT * (u1 - u0);
+    if u1 - u0 + 2.0 * pad >= TAU {
+        (u0, u0 + TAU)
+    } else {
+        (u0 - pad, u1 + pad)
+    }
+}
+
+/// A face's surface as a file is given it: its own, but a rolling ball's surface (which no
+/// format has) as a B-spline over the face, on the same (u, v) where the file keeps the
+/// face's curves in them (`curves_on_it`).
+pub fn exported(b: &Body, f: &Face, curves_on_it: bool) -> Surface {
+    let Surface::RollingBall(ball) = &f.surf else {
+        return f.surf.clone();
+    };
+    let uv = b
+        .faces
+        .iter()
+        .position(|x| std::ptr::eq(x, f))
+        .and_then(|fi| super::heal_split::face_uv_box(b, fi))
+        .map(|(u, v)| (padded_arc(u), v));
+    // (A format with no curves in (u, v) takes the lighter form with exact sections.)
+    if !curves_on_it && let Some(strip) = ball.arcs(uv.map_or(ball.param_box().0, |x| x.0)) {
+        return Surface::Nurbs(std::sync::Arc::new(strip));
+    }
+    f.surf.as_spline(uv)
+}
+
 /// The right-handed form in which writers put a surface (frames from an origin, an axis and a
 /// reference direction; a cone opening along its axis with a semi-angle in (0, π/2) and a
 /// radius ≥ 0). Readers rebuild exactly this surface, so normals can be compared.
@@ -3227,6 +3267,8 @@ pub fn canonical(s: &Surface) -> Surface {
             m: m.clone(),
         },
         Surface::Extrusion { .. } | Surface::Nurbs(_) => s.clone(),
+        // (STEP has no rolling ball's surface: its B-spline.)
+        Surface::RollingBall(_) => s.as_spline(None),
     }
 }
 
@@ -3450,6 +3492,7 @@ impl Writer {
                 self.add(format_args!("SURFACE_OF_LINEAR_EXTRUSION('',#{ci},#{v})"))
             }
             Surface::Nurbs(n) => self.bspline_surface(n),
+            Surface::RollingBall(_) => unreachable!("canonical makes it a B-spline"),
         };
         if let Some(h) = held {
             self.splines.insert(h, (id, c.clone()));
@@ -3659,7 +3702,7 @@ impl Writer {
     }
 
     fn face(&mut self, b: &Body, f: &Face, eid: &[u64], rev: bool) -> Option<u64> {
-        let (sid, written) = self.surface(&f.surf);
+        let (sid, written) = self.surface(&exported(b, f, false));
         let same = same_sense(b, f, &written);
         let mut bounds = Vec::new();
         for (li, l) in f.loops.iter().enumerate() {
@@ -3983,6 +4026,20 @@ pub fn write_colored(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_arcs_room_at_its_ends_never_laps_a_turn() {
+        use std::f64::consts::TAU;
+        let (a, b) = super::padded_arc((1.0, 2.0));
+        assert!(a < 1.0 && b > 2.0 && b - a < 1.01);
+        for span in [
+            TAU,
+            TAU - crate::native::tol::TANGENT,
+            TAU - crate::native::tol::REL,
+        ] {
+            assert_eq!(super::padded_arc((0.5, 0.5 + span)), (0.5, 0.5 + TAU));
+        }
+    }
+
     use super::*;
 
     /// A screwed band (a line turned four times round an axis as it climbs), fitted with a

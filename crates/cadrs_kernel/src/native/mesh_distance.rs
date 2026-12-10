@@ -23,6 +23,10 @@ pub struct MeshDistance {
     nodes: Vec<Node>,
     /// The triangles in the tree's order (leaves hold ranges of it).
     order: Vec<u32>,
+    /// Each triangle's face of the body.
+    face: Vec<u32>,
+    /// The corners on an edge of the body (where two faces' triangles meet).
+    rim: Vec<bool>,
 }
 
 struct Node {
@@ -46,7 +50,8 @@ impl MeshDistance {
         // Corners within a thousandth of the deflection weld.
         let q = defl.max(1e-12) * 1e-3;
         let mut tris: Vec<[u32; 3]> = Vec::new();
-        for m in &meshes {
+        let mut face: Vec<u32> = Vec::new();
+        for (fi, m) in meshes.iter().enumerate() {
             let ids: Vec<u32> = m
                 .positions
                 .iter()
@@ -66,6 +71,7 @@ impl MeshDistance {
                 let t = t.map(|i| ids[i as usize]);
                 if t[0] != t[1] && t[1] != t[2] && t[0] != t[2] {
                     tris.push(t);
+                    face.push(fi as u32);
                 }
             }
         }
@@ -102,7 +108,20 @@ impl MeshDistance {
         if uses.values().any(|&u| u != 2) {
             return None;
         }
+        let mut first: Vec<u32> = vec![u32::MAX; pts.len()];
+        let mut rim = vec![false; pts.len()];
+        for (t, &f) in tris.iter().zip(&face) {
+            for &i in t {
+                if first[i as usize] == u32::MAX {
+                    first[i as usize] = f;
+                } else if first[i as usize] != f {
+                    rim[i as usize] = true;
+                }
+            }
+        }
         let mut me = MeshDistance {
+            face,
+            rim,
             pts,
             tris,
             face_n,
@@ -166,6 +185,12 @@ impl MeshDistance {
 
     /// The signed distance from `p` (negative inside).
     pub fn distance(&self, p: &P3) -> f64 {
+        self.nearest(p).0
+    }
+
+    /// [`MeshDistance::distance`], with the face of the body nearest `p` and how far the
+    /// nearest triangle's corners on the body's edges are from `p` (infinite with none).
+    pub fn nearest(&self, p: &P3) -> (f64, u32, f64) {
         let mut best = (f64::INFINITY, 0u32, Near::Face);
         let mut stack: Vec<u32> = vec![0];
         while let Some(n) = stack.pop() {
@@ -221,7 +246,16 @@ impl MeshDistance {
             }
         };
         let d = d2.sqrt();
-        if (p - q).dot(&n) < 0.0 { -d } else { d }
+        let rim = tri
+            .iter()
+            .filter(|&&i| self.rim[i as usize])
+            .map(|&i| (self.pts[i as usize] - p).norm())
+            .fold(f64::INFINITY, f64::min);
+        (
+            if (p - q).dot(&n) < 0.0 { -d } else { d },
+            self.face[t as usize],
+            rim,
+        )
     }
 }
 

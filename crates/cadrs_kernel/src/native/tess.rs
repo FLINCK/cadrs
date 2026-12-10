@@ -465,9 +465,7 @@ impl<'a> Domain<'a> {
 
     fn wrap(&self, u: f64, v: f64) -> (f64, f64) {
         let w = |x: f64, p: Option<(f64, f64)>| match p {
-            Some((a, w)) if matches!(self.s, Surface::Nurbs(_) | Surface::Extrusion { .. }) => {
-                a + (x - a).rem_euclid(w)
-            }
+            Some((a, w)) if self.s.is_sampled() => a + (x - a).rem_euclid(w),
             _ => x,
         };
         (w(u, self.per[0]), w(v, self.per[1]))
@@ -935,18 +933,19 @@ fn steps_at(dom: &Domain, u: f64, v: f64, span: (f64, f64), defl: f64, ang: f64)
     let (cu, cv) = (d[3].dot(&nn).abs(), d[5].dot(&nn).abs());
     let ku = cu / d[1].norm().max(tol::DEGENERATE);
     let kv = cv / d[2].norm().max(tol::DEGENERATE);
+    // The same angular step as the edges (`curve::arc_step`): half of `ang`.
+    let by_ang = |c: f64, k: f64| -> f64 {
+        if c < tol::DEGENERATE || k <= tol::DEGENERATE {
+            f64::INFINITY
+        } else {
+            0.5 * ang / k
+        }
+    };
     let step = |c: f64, k: f64| -> f64 {
         if c < tol::DEGENERATE {
             return f64::INFINITY;
         }
-        let by_defl = (8.0 * defl / c).sqrt();
-        // The same angular step as the edges (`curve::arc_step`): half of `ang`.
-        let by_ang = if k > tol::DEGENERATE {
-            0.5 * ang / k
-        } else {
-            f64::INFINITY
-        };
-        by_defl.min(by_ang)
+        (8.0 * defl / c).sqrt().min(by_ang(c, k))
     };
     let (mut su, mut sv) = (step(cu, ku), step(cv, kv));
     // Straight one way (or both) and yet twisted, S_uv·n not nil: a hyperboloid along its
@@ -985,15 +984,22 @@ fn steps_at(dom: &Domain, u: f64, v: f64, span: (f64, f64), defl: f64, ang: f64)
     // blend run out to a point, a pole), the surface moves next to nothing a unit of the
     // parameter there and its bend per unit of it is huge: the step it asks is 10⁻⁵ of the
     // range and nothing on the face (a face blend's sheet took a million-point grid, 23 s).
+    // The angle still holds there: the edges keep it, so a thin rod's rim meshed at a chord
+    // longer than its girth has its 72 points round, and columns half the chord apart (41° round
+    // a rod 0.4 across at a chord of 0.29) left the refinement to split by angle, to 20 000
+    // triangles.
     if lu > tol::DEGENERATE {
-        su = su.max(0.5 * defl / lu);
+        su = su.max((0.5 * defl / lu).min(by_ang(cu, ku)));
     }
     if lv > tol::DEGENERATE {
-        sv = sv.max(0.5 * defl / lv);
+        sv = sv.max((0.5 * defl / lv).min(by_ang(cv, kv)));
     }
     let _ = span;
     (su, sv)
 }
+
+/// How many times shorter the triangulation draws a face straight along v than it is.
+const STRAIGHT_SQUEEZE: f64 = 32.0;
 
 /// The most grid lines a [`crate::TessQuality::Fast`] mesh seeds a face with each way
 /// ([`seed_grid`]).
@@ -1225,7 +1231,11 @@ fn seed_grid(
         if exact_v && ruled_between_ends(pts, ubox, vbox) {
             return grid;
         }
-        let apart = if exact_v { 16.0 * wu } else { 0.5 * wu };
+        let apart = if exact_v {
+            0.5 * STRAIGHT_SQUEEZE * wu
+        } else {
+            0.5 * wu
+        };
         let n = (wv / (du * 64.0).min(apart)).ceil() as usize;
         vs = uniform(vbox.0, vbox.1, n.clamp(1, GRID_MAX));
     } else if us.is_empty() {
@@ -1779,14 +1789,9 @@ fn mesh_face_split(
         }
         s => s.metric(),
     };
-    let scale = if matches!(
-        f.surf,
-        Surface::Nurbs(_)
-            | Surface::Extrusion { .. }
-            | Surface::Revolution { .. }
-            | Surface::Sphere { .. }
-            | Surface::Torus { .. }
-    ) {
+    let scale = if f.surf.is_free_form()
+        || matches!(f.surf, Surface::Sphere { .. } | Surface::Torus { .. })
+    {
         mean_speeds(&dom, ubox, vbox).unwrap_or(scale)
     } else {
         scale
@@ -1817,7 +1822,7 @@ fn mesh_face_split(
             // ([`seed_grid`]) drawn 2 apart, so Delaunay joins points along the rulings, which
             // are exact, and not a ruling's two ends the boundary pinches to a point many columns
             // over (between two equal cylinders' ellipses: millimetres of sag a metre out).
-            (scale.0, scale.1 / 32.0)
+            (scale.0, scale.1 / STRAIGHT_SQUEEZE)
         } else {
             scale
         }
@@ -2490,12 +2495,7 @@ fn mesh_all_with(
     };
     // (On the threads when the faces are curved beyond the analytic, or take long enough: see
     // `par`.)
-    let free = body.faces.iter().any(|f| {
-        matches!(
-            f.surf,
-            Surface::Nurbs(_) | Surface::Extrusion { .. } | Surface::Revolution { .. }
-        )
-    });
+    let free = body.faces.iter().any(|f| f.surf.is_free_form());
     // Faces that are copies of another (a gear's teeth): meshed once a set, the mesh moved to
     // each copy ([`moved_mesh`]).
     let n = body.faces.len();
@@ -2852,6 +2852,16 @@ pub fn check_triangles(tris: impl IntoIterator<Item = [P3; 3]>) -> MeshCheck {
 /// the surfaces (exact integration of spline faces costs seconds each): a coarse one where only
 /// a point well inside each face is wanted.
 pub fn face_centroids_within(body: &Body, rel: f64) -> Vec<P3> {
+    face_points_within(body, rel, false)
+}
+
+/// A point within `rel` of the body's size of each face, on it: the middle of the largest
+/// triangle of such a tessellation (a face closed round an axis has its centroid on the axis).
+pub fn face_middles_within(body: &Body, rel: f64) -> Vec<P3> {
+    face_points_within(body, rel, true)
+}
+
+fn face_points_within(body: &Body, rel: f64, largest: bool) -> Vec<P3> {
     // The faces' boxes (surface-aware: a torus's vertices alone can be one point).
     let mut bb = body.bbox();
     for fi in 0..body.faces.len() {
@@ -2871,8 +2881,13 @@ pub fn face_centroids_within(body: &Body, rel: f64) -> Vec<P3> {
             for t in &m.indices {
                 let [p, q, r] = t.map(|i| m.positions[i as usize].coords);
                 let ta = (q - p).cross(&(r - p)).norm() / 2.0;
-                a += ta;
-                c += (p + q + r) * (ta / 3.0);
+                if !largest {
+                    a += ta;
+                    c += (p + q + r) * (ta / 3.0);
+                } else if ta > a {
+                    a = ta;
+                    c = (p + q + r) * (ta / 3.0);
+                }
             }
             if a > 0.0 {
                 return P3::from(c / a);
