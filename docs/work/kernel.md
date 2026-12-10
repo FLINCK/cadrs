@@ -326,6 +326,25 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
        `Env::foot` still follows a sheet past the motion's ends: refusing such feet breaks
        the block turned about two axes ("p-curve off the edge by 6.2e-2"), whose curves'
        ends lean on them.
+   - *From the body, not the mesh* (the person, 2026-12-10: no substeps, the exact
+       mathematics; Adsul, Machchhar and Sohoni's solid sweeps, arXiv 1204.0908, 1305.7351,
+       1404.0119 and 1405.7457 for sharp edges). The contact set's cells are regions of each
+       entity's own parameters: an edge's of its (s, t), bounded by the curves where one of
+       its faces' leads is zero, its ends and the motion's (`Env::edge_loops`,
+       `sweep_contact.rs`; `CADRS_SWEEP_CONTACT=1` lists them: the thread's 124 on 52 of its
+       85 edges in 0.6 s, where the mesh's rounds find 251 pieces of them by 138 s). Open:
+       the faces' contacts as regions of (u, v, t), the caps, the vertices' paths, the
+       adjacency between them (an edge's `Lead` curve is its face's contact running off the
+       edge), then the trimming where the set crosses itself (the papers build simple sweeps
+       only and leave it to surface intersection and the test of a point's inverse path).
+       The regions' curves are first read on a grid of (s, t), 64 by 256, each point then
+       put on its curve; their corners are not solved yet.
+     `CADRS_SWEEP_NET=<file>` keeps the mesh's net as each round starts and starts from the
+     file where there is one, so the last stages run again in 35 s, not 470.
+     Of the thread's nine sheets that wouldn't fit, four were junctions merged into one
+     vertex whose makers, sought again from the vertex, ran on past the motion's end
+     (t 1.21); five are left, with about 19 junctions a round put at a body vertex up to
+     7.9 sides away (`CADRS_SWEEP_DEBUG=1`: "a junction at a vertex … of the side away").
      What the boat needed so far: a contact sought on the faces across the edges near a
      point; a point by an edge judged by the face whose foot is within it and square under
      it (a spline surface's projection stops at its rim), else outside by its distance

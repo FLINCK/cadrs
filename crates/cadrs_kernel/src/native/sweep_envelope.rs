@@ -17,6 +17,9 @@ use super::sweep_tube::Motion;
 use super::tol;
 use super::topo::Body;
 
+#[path = "sweep_contact.rs"]
+mod contact;
+
 type M3 = nalgebra::Matrix3<f64>;
 
 /// What touches a point of a sweep's boundary.
@@ -1001,7 +1004,6 @@ impl<'a> Env<'a> {
         COUNT[4].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let deep = -self.slack;
         let dt = 1.0 / SAMPLES as f64;
-        let g = 0.5 * (5f64.sqrt() - 1.0);
         let reach = 4.0 * self.defl;
         let dips = self.dips_in(w, reach, &self.scan(w, reach, under));
         if dips.iter().any(|d| d.0 < -4.0 * self.defl) {
@@ -1701,6 +1703,95 @@ pub(crate) struct Net {
 }
 
 impl Net {
+    /// Writes the net with a round's step, number and count to beat, numbers by their bits.
+    fn save(&self, file: &str, step: f64, round: usize, before: usize) {
+        use std::fmt::Write;
+        let bits = |x: f64| x.to_bits();
+        let mut out = format!(
+            "{} {round} {before} {} {}\n",
+            bits(step),
+            self.pts.len(),
+            self.tris.len()
+        );
+        for (p, m) in self.pts.iter().zip(&self.makers) {
+            let _ = write!(out, "{} {} {}", bits(p.x), bits(p.y), bits(p.z));
+            let _ = match *m {
+                None => writeln!(out, " n"),
+                Some(Maker::Start { face, uv }) => {
+                    writeln!(out, " s {face} {} {}", bits(uv.x), bits(uv.y))
+                }
+                Some(Maker::End { face, uv }) => {
+                    writeln!(out, " e {face} {} {}", bits(uv.x), bits(uv.y))
+                }
+                Some(Maker::Face { face, uv, t }) => {
+                    writeln!(out, " f {face} {} {} {}", bits(uv.x), bits(uv.y), bits(t))
+                }
+                Some(Maker::Edge { edge, s, t }) => {
+                    writeln!(out, " d {edge} {} {}", bits(s), bits(t))
+                }
+            };
+        }
+        for t in &self.tris {
+            let _ = writeln!(out, "{} {} {}", t[0], t[1], t[2]);
+        }
+        let _ = std::fs::write(file, out);
+    }
+
+    /// What [`Net::save`] wrote: the net, the step, the round and the count to beat.
+    fn load(file: &str) -> Option<(Net, f64, usize, usize)> {
+        let text = std::fs::read_to_string(file).ok()?;
+        let mut lines = text.lines();
+        let num = |w: Option<&str>| -> Option<f64> { Some(f64::from_bits(w?.parse().ok()?)) };
+        let mut head = lines.next()?.split(' ');
+        let step = num(head.next())?;
+        let round: usize = head.next()?.parse().ok()?;
+        let before: usize = head.next()?.parse().ok()?;
+        let np: usize = head.next()?.parse().ok()?;
+        let nt: usize = head.next()?.parse().ok()?;
+        let (mut pts, mut makers) = (Vec::with_capacity(np), Vec::with_capacity(np));
+        for _ in 0..np {
+            let mut w = lines.next()?.split(' ');
+            pts.push(P3::new(num(w.next())?, num(w.next())?, num(w.next())?));
+            let kind = w.next()?;
+            makers.push(if kind == "n" {
+                None
+            } else {
+                let id: usize = w.next()?.parse().ok()?;
+                let (a, z) = (num(w.next())?, num(w.next())?);
+                Some(match kind {
+                    "s" => Maker::Start {
+                        face: id,
+                        uv: P2::new(a, z),
+                    },
+                    "e" => Maker::End {
+                        face: id,
+                        uv: P2::new(a, z),
+                    },
+                    "f" => Maker::Face {
+                        face: id,
+                        uv: P2::new(a, z),
+                        t: num(w.next())?,
+                    },
+                    _ => Maker::Edge {
+                        edge: id,
+                        s: a,
+                        t: z,
+                    },
+                })
+            });
+        }
+        let mut tris = Vec::with_capacity(nt);
+        for _ in 0..nt {
+            let mut w = lines.next()?.split(' ');
+            tris.push([
+                w.next()?.parse().ok()?,
+                w.next()?.parse().ok()?,
+                w.next()?.parse().ok()?,
+            ]);
+        }
+        Some((Net { pts, makers, tris }, step, round, before))
+    }
+
     /// The meshed sweep's triangles, each corner given its maker and moved onto it; `h`, the
     /// mesh's step, is how far a corner may lie from its maker's sheet.
     pub(crate) fn new(env: &Env, pts: Vec<P3>, tris: Vec<[u32; 3]>, h: f64) -> Net {
@@ -2178,6 +2269,12 @@ fn junction(env: &Env, net: &Net, ti: usize, reach: f64) -> ((P3, Vec<(u32, Make
     if ms.len() == 3
         && let Some((w, at)) = env.at_vertex(&ms, &middle, 8.0 * reach)
     {
+        if crate::native::env_flag!("CADRS_SWEEP_DEBUG") && (w - middle).norm() > 2.0 * reach {
+            eprintln!(
+                "    a junction at a vertex {:.2} of the side away: {at:?}",
+                (w - middle).norm() / reach
+            );
+        }
         return ((w, t.iter().copied().zip(at).collect()), true);
     }
     if ms.len() == 3
@@ -2263,7 +2360,13 @@ fn junction_of_sheets(
     let met = |x: &P3, feet: &[(Maker, P3)]| {
         feet.len() == 3 && feet.iter().all(|f| (f.1 - x).norm() <= tol::REL * env.size)
     };
-    if ms.len() == 3 && !met(&x, &feet) {
+    // (A crossing past the motion's ends is of the sheets run on, not of the boundary.)
+    let past = |m: &Maker| match *m {
+        Maker::Face { t, .. } | Maker::Edge { t, .. } => !(-0.001..=1.001).contains(&t),
+        _ => false,
+    };
+    let stray = met(&x, &feet) && feet.iter().any(|f| past(&f.0));
+    if ms.len() == 3 && (stray || !met(&x, &feet)) {
         // Two of the sheets tangent: along their curve to the third sheet, from the
         // triangle's middle, for each two in turn.
         for k in 0..3 {
@@ -2289,7 +2392,7 @@ fn junction_of_sheets(
                 (ma, mz, mc) = (fa, fz, fc);
                 if (w - on).norm() <= tol::REL * env.size {
                     y = on;
-                    done = true;
+                    done = !stray || ![ma, mz, mc].iter().any(past);
                     break;
                 }
                 y = w;
@@ -2409,6 +2512,39 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
         }
         return Err("probed".into());
     }
+    if crate::native::env_flag!("CADRS_SWEEP_CONTACT") {
+        let t0 = web_time::Instant::now();
+        let loops = env.edges_loops();
+        let sharp = (0..b.edges.len())
+            .filter(|&e| loops.iter().any(|l| l.edge == e))
+            .count();
+        eprintln!(
+            "contact set: {} loops on {sharp} of {} edges, in {:.1} s",
+            loops.len(),
+            b.edges.len(),
+            t0.elapsed().as_secs_f64()
+        );
+        for l in &loops {
+            let (mut lo, mut hi) = (l.arcs[0].pts[0], l.arcs[0].pts[0]);
+            for p in l.arcs.iter().flat_map(|a| &a.pts) {
+                (lo, hi) = (lo.inf(p), hi.sup(p));
+            }
+            eprintln!(
+                "  edge {} area {:.4}, s {:.3}..{:.3}, t {:.4}..{:.4}: {:?}",
+                l.edge,
+                l.area,
+                lo.x,
+                hi.x,
+                lo.y,
+                hi.y,
+                l.arcs
+                    .iter()
+                    .map(|a| (a.bound, a.pts.len()))
+                    .collect::<Vec<_>>()
+            );
+        }
+        return Err("the contact set reported".into());
+    }
     let clock = web_time::Instant::now();
     let lap = |what: &str| {
         if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
@@ -2425,22 +2561,34 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
     let (pts, tris, h) =
         super::sweep_solid::meshed_triangles(b, &place).ok_or("the body's mesh doesn't close")?;
     lap("meshed");
-    let mut net = Net::new(&env, pts, tris, h);
-    lap("makers");
-    net.adopt(&env, 2.0 * h);
-    lap("adopted");
-    net.refine(&env, fine * h, 14);
-    lap("refined");
-    for _ in 0..3 {
-        if net.absorb(&env, 4, 0.5 * fine * h) == 0 {
-            break;
+    // `CADRS_SWEEP_NET=<file>` keeps the net as each round starts and starts from the file
+    // where there is one: the last stages again without the rounds before them.
+    let keep = std::env::var("CADRS_SWEEP_NET").ok();
+    let kept = keep.as_deref().and_then(Net::load);
+    let resumed = kept.is_some();
+    let (mut net, mut step, mut round, mut before) = match kept {
+        Some(k) => k,
+        None => {
+            let mut net = Net::new(&env, pts, tris, h);
+            lap("makers");
+            net.adopt(&env, 2.0 * h);
+            lap("adopted");
+            net.refine(&env, fine * h, 14);
+            lap("refined");
+            for _ in 0..3 {
+                if net.absorb(&env, 4, 0.5 * fine * h) == 0 {
+                    break;
+                }
+            }
+            (net, fine * h, 0, usize::MAX)
         }
-    }
+    };
     let reach = 4.0 * fine * h + h;
-    let mut step = fine * h;
-    let (of, n, junctions, chains, corners) = {
-        let (mut round, mut before) = (0, usize::MAX);
+    let (of, n, junctions, chains, corners, met) = {
         loop {
+            if let (Some(file), false) = (keep.as_deref(), resumed) {
+                net.save(file, step, round, before);
+            }
             let joined = net.joined(&env);
             let (of, n) = net.regions_of(&joined);
             if of.iter().any(|r| r.is_none()) {
@@ -2600,8 +2748,9 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
             }
             // (A count that no longer falls: sheets that glance, as near as they get there.)
             if off.is_empty() || round == 6 || (round >= 2 && off.len() >= before) {
+                let met: Vec<bool> = found.iter().map(|f| f.1).collect();
                 let corners: Vec<At> = found.into_iter().map(|f| f.0).collect();
-                break (of, n, junctions, chains, corners);
+                break (of, n, junctions, chains, corners, met);
             }
             before = off.len();
             round += 1;
@@ -2666,7 +2815,17 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
             if same[j] == j {
                 return Some(m);
             }
-            Some(env.foot(&m, &x).map_or(m, |f| f.0))
+            // (A foot off the vertex, or past the motion's ends, is of the sheet run on.)
+            let near = |f: &(Maker, P3)| {
+                (f.1 - x).norm() <= tiny
+                    && match f.0 {
+                        Maker::Face { t, .. } | Maker::Edge { t, .. } => {
+                            (-0.001..=1.001).contains(&t)
+                        }
+                        _ => true,
+                    }
+            };
+            Some(env.foot(&m, &x).filter(near).map_or(m, |f| f.0))
         };
         (
             x,
@@ -2692,7 +2851,15 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
                 .filter(near)
                 .and_then(passes)
         } else {
-            env.crossing(ma, mz, mid).filter(near).and_then(passes)
+            // (Sheets run on past the motion's ends cross where there is no boundary.)
+            let within = |m: &Maker| match *m {
+                Maker::Face { t, .. } | Maker::Edge { t, .. } => (-0.001..=1.001).contains(&t),
+                _ => true,
+            };
+            env.crossing(ma, mz, mid)
+                .filter(near)
+                .and_then(passes)
+                .filter(|r| within(&r.0) && within(&r.1))
         }
     };
     // Each chain's points: on both its sheets at each side, between its junctions' points,
@@ -2940,15 +3107,55 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
                 let ms = &makers_of[r];
                 let first = *ms.first().ok_or("a region without corners")?;
                 let by_u = env.by_u(ms);
-                let param = |m: &Maker| match *m {
-                    Maker::Start { uv, .. } | Maker::End { uv, .. } => uv,
-                    _ => Env::sheet_uv(m, by_u).unwrap_or(P2::origin()),
+                // A maker's parameters on this region's sheet: a face at an end is at 0 or 1
+                // on its own contact's sheet.
+                let param = |m: &Maker| -> Option<P2> {
+                    match (first, *m) {
+                        (
+                            Maker::Start { .. } | Maker::End { .. },
+                            Maker::Start { uv, .. } | Maker::End { uv, .. },
+                        ) => Some(uv),
+                        (Maker::Face { face, .. }, Maker::Start { face: g, uv }) if g == face => {
+                            Env::sheet_uv(&Maker::Face { face, uv, t: 0.0 }, by_u)
+                        }
+                        (Maker::Face { face, .. }, Maker::End { face: g, uv }) if g == face => {
+                            Env::sheet_uv(&Maker::Face { face, uv, t: 1.0 }, by_u)
+                        }
+                        (Maker::Face { face, .. }, Maker::Face { face: g, .. }) if g == face => {
+                            Env::sheet_uv(m, by_u)
+                        }
+                        (Maker::Edge { edge, .. }, Maker::Edge { edge: d, .. }) if d == edge => {
+                            Env::sheet_uv(m, by_u)
+                        }
+                        _ => None,
+                    }
                 };
                 // The parameters on this region's sheet of a chain's point, on a hand of it.
-                let mine = |p: &At, hand: u32| p.1.iter().find(|q| q.0 == hand).map(|q| param(&q.1));
+                let mine =
+                    |p: &At, hand: u32| p.1.iter().find(|q| q.0 == hand).and_then(|q| param(&q.1));
+                if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+                    let own = ms.iter().filter(|m| param(m).is_none()).count();
+                    let strays: Vec<Maker> = chains_of[r]
+                        .iter()
+                        .flat_map(|&(ci, hand)| {
+                            chain_points[ci]
+                                .iter()
+                                .filter_map(move |p| p.1.iter().find(|q| q.0 == hand).map(|q| q.1))
+                        })
+                        .filter(|m| param(m).is_none())
+                        .collect();
+                    if own + strays.len() > 0 {
+                        eprintln!(
+                            "    region {r} of {first:?}: {own} of its {} makers and {} of its curves' points are other sheets': {:?}",
+                            ms.len(),
+                            strays.len(),
+                            &strays[..strays.len().min(4)]
+                        );
+                    }
+                }
                 let mut lo = P2::new(f64::INFINITY, f64::INFINITY);
                 let mut hi = P2::new(f64::NEG_INFINITY, f64::NEG_INFINITY);
-                for q in ms.iter().map(param).chain(chains_of[r].iter().flat_map(|&(ci, hand)| {
+                for q in ms.iter().filter_map(param).chain(chains_of[r].iter().flat_map(|&(ci, hand)| {
                     chain_points[ci].iter().filter_map(move |p| mine(p, hand))
                 })) {
                     lo = lo.inf(&q);
@@ -2970,13 +3177,41 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
                         )
                     }
                     _ => {
-                        let s = env
-                            .sheet_over(ms, by_u, lo, hi, fit)
-                            .ok_or_else(|| format!("the sheet of {first:?} won't fit"))?;
+                        let s = env.sheet_over(ms, by_u, lo, hi, fit).ok_or_else(|| {
+                            if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+                                for &(ci, hand) in &chains_of[r] {
+                                    let qs: Vec<P2> = chain_points[ci]
+                                        .iter()
+                                        .filter_map(|p| mine(p, hand))
+                                        .collect();
+                                    let other = chain_points[ci].first().and_then(|p| {
+                                        p.1.iter().find(|q| q.0 != hand).map(|q| q.1)
+                                    });
+                                    for j in chains[ci].ends.into_iter().flatten() {
+                                        eprintln!(
+                                            "      junction {j}: on its sheets {}, one with {}, makers {:?}",
+                                            met[j],
+                                            same[j],
+                                            corners[j].1.iter().map(|q| q.1).collect::<Vec<_>>()
+                                        );
+                                    }
+                                    eprintln!(
+                                        "    region {r} chain {ci} (regions {:?}, {} sides, ends {:?}): {} points, first {:?}, last {:?}, across {other:?}",
+                                        chains[ci].regions,
+                                        chains[ci].sides.len(),
+                                        chains[ci].ends,
+                                        qs.len(),
+                                        qs.first(),
+                                        qs.last(),
+                                    );
+                                }
+                            }
+                            format!("the sheet of {first:?} won't fit")
+                        })?;
                         let surf = Surface::Nurbs(Arc::new(s));
                         // Facing as the body does there: a face's outward normal, an edge's two
                         // faces' between them.
-                        let q = param(&first);
+                        let q = param(&first).unwrap_or(P2::origin());
                         let (_, su, sv) = surf.d1(q.x, q.y);
                         let outward = match first {
                             Maker::Edge { edge, s, t } => {
