@@ -347,7 +347,8 @@ impl Env<'_> {
             }
             let at = e.curve.point(s);
             for k in 0..2 {
-                if (shell.verts[e.v[k]].p - at).norm() <= 4.0 * vtol {
+                let past = if k == 0 { s <= e.t[0] } else { s >= e.t[1] };
+                if past || (shell.verts[e.v[k]].p - at).norm() <= 4.0 * vtol {
                     let on = c.pc.point(e.t[k]);
                     let p = shell.verts[e.v[k]].p;
                     let (u, v) = sy.project(&p, Some((q.x, q.y)));
@@ -841,14 +842,25 @@ impl Env<'_> {
                         let Some(p) = at else {
                             continue;
                         };
-                        // (At a crossing's own end the node is there already.)
-                        let id = node_at(&mut nodes, vtol, p, At::Free);
+                        // A point a quarter step from one crossing's end is that end: the
+                        // other crossing arrives there.
+                        let ending = |t: usize| {
+                            let tr = &traces[t];
+                            [(tr.p[0], tr.ends[0]), (tr.p[tr.p.len() - 1], tr.ends[1])]
+                                .into_iter()
+                                .find(|e| (e.0 - p).norm() <= 0.25 * h)
+                                .map(|e| e.1)
+                        };
+                        let id = match ending(ta).or(ending(tz)) {
+                            Some(id) => id,
+                            None => node_at(&mut nodes, vtol, p, At::Free),
+                        };
                         triples += 1;
                         let mut put = |t: usize, k: usize, s: f64, qs: [P2; 2]| {
                             let tr = &mut traces[t];
                             let ended = tr.ends.contains(&id)
-                                && ((tr.p[0] - p).norm() <= vtol
-                                    || (tr.p[tr.p.len() - 1] - p).norm() <= vtol);
+                                && ((tr.p[0] - p).norm() <= 0.25 * h
+                                    || (tr.p[tr.p.len() - 1] - p).norm() <= 0.25 * h);
                             if !ended && !tr.cuts.iter().any(|c| c.2 == id) {
                                 tr.cuts.push((k, s, id, qs));
                             }
@@ -865,8 +877,21 @@ impl Env<'_> {
         let mut out = Body::default();
         let nodes = nodes;
         let mut verts = Verts::default();
+        let mut along_edges = 0;
         // Per face: its cuts as (edge, its curve in the face, its nodes).
-        let mut cuts_on: Vec<Vec<(usize, Curve, [usize; 2], f64)>> = vec![Vec::new(); nf];
+        // The contact set's edges cut at the nodes on them.
+        let mut on_edge: Vec<Vec<(f64, usize)>> = vec![Vec::new(); shell.edges.len()];
+        for (n, node) in nodes.iter().enumerate() {
+            if let At::Edge(e, s) = node.1 {
+                on_edge[e].push((s, n));
+            }
+        }
+        for l in &mut on_edge {
+            l.sort_by(|a, z| a.0.total_cmp(&z.0));
+        }
+        let mut parts: HashMap<(usize, usize), usize> = HashMap::new();
+        // Per face: its cuts as (edge, its curve in the face, its nodes, the edge's range).
+        let mut cuts_on: Vec<Vec<(usize, Curve, [usize; 2], [f64; 2])>> = vec![Vec::new(); nf];
         for tr in &mut traces {
             tr.cuts
                 .sort_by(|a, z| (a.0 as f64 + a.1).total_cmp(&(z.0 as f64 + z.1)));
@@ -907,6 +932,83 @@ impl Env<'_> {
                 for w in run.windows(2) {
                     at.push(at[at.len() - 1] + (w[1].2 - w[0].2).norm().max(tol::TINY));
                 }
+                // A crossing along an edge of one of its faces is that edge, a cut of the
+                // other face only.
+                let lies_on = (0..2).find_map(|slot| {
+                    let (pa, pz) = (nodes[ends[0]].0, nodes[ends[1]].0);
+                    let mid = run[run.len() / 2].2;
+                    face_edges[tr.f[slot]]
+                        .iter()
+                        .copied()
+                        .find(|&e| {
+                            let ed = &shell.edges[e];
+                            !ed.degenerate
+                                && {
+                                    let (va, vz) = (shell.verts[ed.v[0]].p, shell.verts[ed.v[1]].p);
+                                    let near = |p: P3, q: P3| (p - q).norm() <= 4.0 * vtol;
+                                    (near(pa, va) && near(pz, vz)) || (near(pa, vz) && near(pz, va))
+                                }
+                                && on_edge[e].is_empty()
+                                && {
+                                    let s = ed.curve.closest(&mid, ed.t[0], ed.t[1]);
+                                    (ed.curve.point(s) - mid).norm() <= 4.0 * vtol
+                                }
+                        })
+                        .map(|e| (slot, e))
+                });
+                if let Some((slot, e)) = lies_on {
+                    let ed = &shell.edges[e];
+                    let other = tr.f[1 - slot];
+                    let so = &shell.faces[other].surf;
+                    let ts: Vec<f64> = (0..=16)
+                        .map(|k| ed.t[0] + (ed.t[1] - ed.t[0]) * k as f64 / 16.0)
+                        .collect();
+                    let mut hint: Option<(f64, f64)> = None;
+                    let uv: Vec<P3> = ts
+                        .iter()
+                        .map(|&t| {
+                            let p = ed.curve.point(t);
+                            // (From the crossing's own point nearest: the sheet may fold.)
+                            let near = run
+                                .iter()
+                                .min_by(|a, z| (a.2 - p).norm().total_cmp(&(z.2 - p).norm()))
+                                .map(|r| if slot == 0 { r.1 } else { r.0 });
+                            let from = hint.or(near.map(|q| (q.x, q.y)));
+                            let (u, v) = so.project(&p, from);
+                            hint = Some((u, v));
+                            P3::new(u, v, 0.0)
+                        })
+                        .collect();
+                    let v = [
+                        verts.shell(&mut out, shell, ed.v[0]),
+                        verts.shell(&mut out, shell, ed.v[1]),
+                    ];
+                    let edge = *parts.entry((e, 0)).or_insert_with(|| {
+                        out.edges.push(Edge {
+                            curve: ed.curve.clone(),
+                            t: ed.t,
+                            v,
+                            degenerate: false,
+                            tol: ed.tol.max(vtol),
+                        });
+                        out.edges.len() - 1
+                    });
+                    let on_nodes = if (nodes[ends[0]].0 - shell.verts[ed.v[0]].p).norm()
+                        <= (nodes[ends[1]].0 - shell.verts[ed.v[0]].p).norm()
+                    {
+                        ends
+                    } else {
+                        [ends[1], ends[0]]
+                    };
+                    cuts_on[other].push((
+                        edge,
+                        Curve::Nurbs(Rc::new(NurbsCurve::interpolate(&uv, &ts, 3, None, None))),
+                        on_nodes,
+                        ed.t,
+                    ));
+                    along_edges += 1;
+                    continue;
+                }
                 let deg = 3.min(run.len() - 1);
                 let pts: Vec<P3> = run.iter().map(|r| r.2).collect();
                 let v = ends.map(|n| verts.node(&mut out, shell, &nodes, n, vtol));
@@ -931,22 +1033,11 @@ impl Env<'_> {
                         out.edges.len() - 1,
                         Curve::Nurbs(Rc::new(NurbsCurve::interpolate(&uv, &at, deg, None, None))),
                         ends,
-                        at[at.len() - 1],
+                        [0.0, at[at.len() - 1]],
                     ));
                 }
             }
         }
-        // The contact set's edges cut at the nodes on them.
-        let mut on_edge: Vec<Vec<(f64, usize)>> = vec![Vec::new(); shell.edges.len()];
-        for (n, node) in nodes.iter().enumerate() {
-            if let At::Edge(e, s) = node.1 {
-                on_edge[e].push((s, n));
-            }
-        }
-        for l in &mut on_edge {
-            l.sort_by(|a, z| a.0.total_cmp(&z.0));
-        }
-        let mut parts: HashMap<(usize, usize), usize> = HashMap::new();
         let (mut pieces, mut kept, mut whole) = (0, 0, 0);
         let mut made_from: Vec<usize> = Vec::new();
         let mut pruned: Vec<(usize, usize)> = Vec::new();
@@ -1000,11 +1091,11 @@ impl Env<'_> {
                 boundary.iter().flatten().flat_map(|a| a.v).collect();
             let mut cuts: Vec<Piece> = cuts_on[fi]
                 .iter()
-                .map(|(edge, pc, _, len)| Piece {
+                .map(|(edge, pc, _, range)| Piece {
                     edge: *edge,
                     fwd: true,
                     pc: pc.clone(),
-                    t: [0.0, *len],
+                    t: *range,
                     v: out.edges[*edge].v,
                     cut: true,
                     deg: false,
@@ -1038,7 +1129,7 @@ impl Env<'_> {
                     eprintln!(
                         "    cut {} ({:.3} long) from node {} {:?} to node {} {:?}, kept {}, with one of cells {other:?}",
                         c.0,
-                        c.3,
+                        c.3[1] - c.3[0],
                         c.2[0],
                         nodes[c.2[0]].1,
                         c.2[1],
@@ -1074,7 +1165,51 @@ impl Env<'_> {
                 pieces += 1;
                 continue;
             }
-            for loops in split_face(&f.surf, !f.sense, &boundary, &cuts).faces {
+            if shown == Some(fi) {
+                for (li, l) in boundary.iter().enumerate() {
+                    for a in l {
+                        eprintln!(
+                            "    loop {li}: edge {} fwd {} v {:?} uv {:.4?} -> {:.4?}",
+                            a.edge,
+                            a.fwd,
+                            a.v,
+                            a.uv_at(0.0),
+                            a.uv_at(1.0)
+                        );
+                    }
+                }
+                for a in &cuts {
+                    eprintln!(
+                        "    cut: edge {} v {:?} uv {:.4?} -> {:.4?} -> {:.4?}",
+                        a.edge,
+                        a.v,
+                        a.uv_at(0.0),
+                        a.uv_at(0.5),
+                        a.uv_at(1.0)
+                    );
+                }
+                eprintln!("    sense {}", f.sense);
+            }
+            let split = split_face(&f.surf, !f.sense, &boundary, &cuts).faces;
+            if debug {
+                let used: std::collections::HashSet<usize> = split
+                    .iter()
+                    .flatten()
+                    .flatten()
+                    .filter(|a| a.cut)
+                    .map(|a| a.edge)
+                    .collect();
+                if split.is_empty() || used.len() < cuts.len() {
+                    eprintln!(
+                        "    cell {fi}: {} cuts kept of {}, split into {} pieces that use {} of them",
+                        cuts.len(),
+                        cuts_on[fi].len(),
+                        split.len(),
+                        used.len()
+                    );
+                }
+            }
+            for loops in split {
                 pieces += 1;
                 let polys: Vec<Vec<P2>> = loops
                     .iter()
@@ -1145,7 +1280,7 @@ impl Env<'_> {
                             "    crossing of cells {fi} and {other:?} from {:?} to {:?}, {:.3} long, has one face, of cell {:?}; pruned on {:?}",
                             nodes[c.2[0]],
                             nodes[c.2[1]],
-                            c.3,
+                            c.3[1] - c.3[0],
                             out.faces
                                 .iter()
                                 .enumerate()
@@ -1185,7 +1320,7 @@ impl Env<'_> {
         }
         if debug {
             eprintln!(
-                "  crossings: {triples} points of three faces; {pieces} pieces ({whole} faces uncut), {kept} kept on {} edges, {} of them without two faces, by {:.1} s",
+                "  crossings: {triples} points of three faces, {along_edges} crossings along an edge; {pieces} pieces ({whole} faces uncut), {kept} kept on {} edges, {} of them without two faces, by {:.1} s",
                 out.edges.len(),
                 used.iter().filter(|&&u| u != 2).count(),
                 t0.elapsed().as_secs_f64()
