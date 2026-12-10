@@ -393,7 +393,7 @@ pub(super) fn fit_patch_while(
             .collect()
     };
     let (mut us, mut vs) = (sites(u0, u1, nu), sites(v0, v1, nv));
-    // (`CADRS_SWEEP_DEBUG`: each round's sites and its worst miss, of a fit given up.)
+    // Each round's sites and its worst miss (`CADRS_SWEEP_DEBUG` tells them of a fit given up).
     let told = crate::native::env_flag!("CADRS_SWEEP_DEBUG");
     let rounds: std::cell::RefCell<Vec<(usize, usize, f64, f64, f64)>> = Default::default();
     let give_up = |why: &str| {
@@ -408,22 +408,29 @@ pub(super) fn fit_patch_while(
             );
         }
     };
-    for _ in 0..12 {
+    // Twelve rounds, and on while each three more halve the worst miss: a bend a thousandth of
+    // the patch wide (a hull's chine, fitted smooth) takes sixteen halvings of the sites
+    // about it.
+    for round in 0..24 {
+        if round >= 12 {
+            let r = rounds.borrow();
+            if !(r[round - 1].2 <= 0.5 * r[round - 4].2) {
+                break;
+            }
+        }
         let surf = tensor(at, &us, &vs);
         if !sound() {
             return None;
         }
-        if told {
-            rounds
-                .borrow_mut()
-                .push((us.len(), vs.len(), 0.0, 0.0, 0.0));
-        }
+        rounds
+            .borrow_mut()
+            .push((us.len(), vs.len(), 0.0, 0.0, 0.0));
         let bad = |u: f64, v: f64| {
             let miss = (surf.point(u, v) - at(u, v)).norm();
-            if told && let Some(r) = rounds.borrow_mut().last_mut() {
-                if miss > r.2 {
-                    (r.2, r.3, r.4) = (miss, u, v);
-                }
+            if let Some(r) = rounds.borrow_mut().last_mut()
+                && miss > r.2
+            {
+                (r.2, r.3, r.4) = (miss, u, v);
             }
             miss > tol
         };

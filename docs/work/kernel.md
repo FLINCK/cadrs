@@ -351,7 +351,7 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
        point at its instant (`Env::sheet_by_time`). The thread's: 271 faces on 574 curves,
        every curve with its two faces, in 38 s, three p-curves 4e-6 to 5e-6 off their edges
        (the tolerance is 3.6e-6). It crosses itself: of its 271 faces the body covers 37
-       whole and 72 in part. *The trimming*, two tries, neither closing yet. By the
+       whole and 72 in part. *The trimming*, two tries. By the
        kernel's imprint (`Env::trimmed`, `CADRS_SWEEP_CONTACT=trim`): each face cut by the
        others near it, 5 s a face and up to 450 s, 533 s in all, seven faces refused, the
        pieces not sewn. By its own crossings (`Env::cut_by_crossings`, `sweep_trim.rs`,
@@ -423,10 +423,25 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
        points asked side by side (the trim 5.4 s to 1.0 s). The contact set's edges and
        p-curves are fitted without points crowding their ends (a point 3.5e-4 from a corner
        and 5.7e-6 off it made a hook that `split_face` read as a cut on the wrong side).
-       Left on the thread: 9 of 573 edges with one face, two sheets partly covered with
-       no crossing found (cells 201, 268: maybe bounded by a fold, theta = 0, which is no
-       crossing of two sheets), and cuts that end loose (cells 80 and 184 within a face,
-       107 at a vertex, 250 on an edge).
+       *The thread closes*: 241 faces on 568 edges, each edge in two faces that run it
+       opposite ways, 4167.160586 mm³ in 4.1 s, its STEP 4.5 MB (the route in use: 136,381
+       facets, 157 MB, 4149.776, the union of its instants). By the case's own
+       inequalities, counted on a grid (a point is in where its slack in them reaches
+       zero over t, bounded by its rate): 4168.0 at 0.05 mm, 4163.1 to 4172.2 at 0.1 mm.
+       What its last edges needed: a crossing of a face's contact with that face at the
+       motion's end runs in beside the curve the two share and ends on it where the
+       contact folds (`parting`: where the sheets' own normals turn against each other
+       along the curve, or one stops bending away from the other; it had left its cell by
+       the polygon four vertex tolerances short of the curve and was ended on the edge it
+       came in by); a crossing that ends at a corner of its cell within the other cell
+       goes on along an edge of the contact set from that corner that lies in the other
+       cell, which is cut along the edge itself (an edge's sheet under a contact folded
+       back over it 7e-3 mm wide, the next cell starting along the fold's far edge), the
+       piece on that edge's own cell's side dropped as lying under it, and into the cells
+       round the corner that cross the other cell there.
+       Left on the thread: `Body::check` names 20 p-curves off their edges (most 6e-5 to
+       4e-4 mm, two 3.3e-3 and 1.8e-2), and `sweep_solid` takes the route only with
+       `CADRS_SWEEP_ENVELOPE` set.
        *The body is cut first* (`swept_body`): faces closed on themselves in two
        (`heal_split::split_closed`), faces and edges where a B-spline's second derivative
        breaks (`heal_split::split_curvature`, each piece's surface restricted to its
@@ -440,18 +455,25 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
        *The boat by its parts* (the person, 2026-12-10: turn parts off, sweep a degree;
        scratch test `benchy_sweep`, a part written by the bench's runner with
        `BENCHY_STAGE=<part> BREP_BODY=<file>`, `CADRS_UNTIL=0.002778` for 1° of the
-       tumble, `0.013889` for 5°). Closed solids at both: the keel's glyph (12 faces in
-       0.13 s, 2.361544 mm³ at 1°; the route in use 2.360917 with 55,760 facets in 1.4 s),
-       a wall's glyph, a hawse bridge and the bored one, the well's half, the stern limit,
-       the opened sharp hull, the rail's band (178 faces, 1.4 s, 3223.175392 at 1°; the
-       route in use 3209.634527, not reconciled) and the raw rail. Edges left with one
-       face, at 1° and at 5°: the other bridge 4 and 0, the hull and the sharp hull 8 and
-       0, the bow support 0 and 3, the opened hull 8 and 8 (one sheet won't fit, 4 s), the
-       stern's glyph 21 and 21 (2 refusals), the wheelhouse 27 and 54 (0 and 3 refusals);
-       none takes over 6 s. Through the whole tumble none closes, each within 44 s: the
+       tumble, `0.013889` for 5°). Closed solids at both, each within 0.5% of the route in
+       use and all but a hawse bridge above it (its mesh lies within the curved faces): the
+       keel's glyph (12 faces in 0.13 s, 2.361544 mm³ at 1°; the route in use 2.360917 with
+       55,760 facets in 1.4 s), a wall's glyph, a hawse bridge and the bored one, the
+       well's half, the stern limit (142225.083786 and 156058.131509; 142185.640320 and
+       156025.193540), the hull (39748.710757 and 43195.372287; 39649.443676 and
+       43088.497038) and the sharp one, the opened sharp hull, the rail's band (178 faces,
+       1.4 s, 3223.175354 at 1°; 3209.634527) and the raw rail. Edges left with one face,
+       at 1° and at 5°: the other bridge 4 and 0, the bow support 0 and 3, the opened hull
+       4 and 4, the stern's glyph 10 and 24 (2 refusals), the wheelhouse 17 and 50 (0 and
+       3 refusals; 12 and 17 edges of two faces that run the same way in both); none takes
+       over 6 s. (The opened hull's side, fitted smooth round its chine with knots 2e-4 mm
+       apart, has a contact that bends there within a thousandth of the sheet's width: a
+       fit goes on past twelve rounds while every three more halve its worst miss, 16
+       here, 1.3 s for the 8 s it took to fail.) Through the whole tumble none closes, each
+       within 44 s (measured before the folds below were told apart): the
        stern limit (8 faces) 57 of its 207 edges with one face and nothing refused, the
        keel's glyph (4 faces) 20 of 59 with 2 refusals, the wheelhouse 626 of 1697 with
-       175 (measured before the narrow strips below were found); 19 of the stern limit's
+       175; 19 of the stern limit's
        crossings end within a face, two from either side a few thousandths apart, where a
        sheet folds back (the papers' theta = 0: the crossing turns a cusp in space where it
        runs on in the sheet's parameters, and the tracer's step, taken in space, has
@@ -467,7 +489,21 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
        piece narrower than 32 vertex tolerances, or with a quarter to three quarters of
        its points covered, is kept or dropped with the pieces beside it across the contact
        set's own edges (a sliver 6.4e-3 mm wide lies within the cover's error of the body
-       that made its crossing). In the contact set: a strip of an edge's (s, t) narrower
+       that made its crossing).
+       *A face's contact folds* (the papers' theta = 0) wherever the edge of regression
+       of its positions' envelope runs within the face: the stern limit's 67 mm plane
+       does at 5°. Beyond the fold the sheet's own normal points into the sweep, so one
+       sense for the cell is wrong on one side: the trim asks the body's face for the way
+       a cell faces at a point (`facing`), turns a kept piece over that lies beyond a
+       fold (10 pieces on the thread, one on the stern limit, whose edges ran the same way
+       in two faces and whose volume read 0 though every edge had two faces), and drops a
+       piece that lies behind the body that made the other face at a crossing (the hull's
+       slivers at 1°, covered a tenth of a micron deep). At the motion's end the fold
+       meets the face's last position at the point where that position's own contact
+       stops being touched and starts being entered; a crossing of the two runs into it
+       along the contact, a third of the way out for each step back in time. A fold is
+       still within its cell: crossings are traced across it.
+       In the contact set: a strip of an edge's (s, t) narrower
        than the grid is found where both leads change sign between two nodes alike
        (`edge_loops`; the wheelhouse's patches meet at 1.6e-5 rad, their two leads change
        sign 7e-3 mm apart, and the strip between was missed, which left 12 faces'
