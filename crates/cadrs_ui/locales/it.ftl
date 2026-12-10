@@ -115,7 +115,6 @@ preferences-touch-hold = Tocco prolungato
 preferences-touch-hold-note = Sollevato senza muoversi, è un clic destro, che apre il menu. Trascinato, è il pulsante sinistro del mouse ovunque: un riquadro di selezione, un cursore, una finestra di dialogo spostata.
 preferences-interface = Interfaccia
 preferences-ui-scale = Scala dell'interfaccia
-preferences-toolbar-rows = Righe della barra degli strumenti
 preferences-toolbar-style = Stile della barra degli strumenti
 preferences-toolbar-style-buttons = Solo pulsanti
 preferences-toolbar-style-labels = Pulsanti con etichette

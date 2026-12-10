@@ -52,6 +52,14 @@ pub struct ToolFace {
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct ToolCaption;
 
+/// How many tools show their names under their icons ([`ToolCaption`]).
+pub fn tool_names_shown(world: &mut World) -> usize {
+    let mut q = world.query_filtered::<(&Node, &InheritedVisibility), With<ToolCaption>>();
+    q.iter(world)
+        .filter(|(n, vis)| n.display != Display::None && vis.get())
+        .count()
+}
+
 /// A [`ToolButton`]'s shortcut in its corner, shown with [`ToolbarLabels`].
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct ToolKey;
@@ -345,7 +353,7 @@ pub const TOOL_ROW_HEIGHT: f32 = 32.0;
 /// The gap between a toolbar's rows.
 pub const TOOL_ROW_GAP: f32 = 2.0;
 
-/// How many rows of tools the toolbars have (1 to 5; the app sets it from the preference).
+/// How many rows of tools a [`ToolbarFlat`] toolbar has (1 to 5).
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ToolbarRows(pub u8);
 
@@ -401,10 +409,15 @@ pub fn toolbar_grid(rows: ToolbarRows) -> Node {
 }
 
 /// Whether the toolbars' tools have their names under them (the app sets it from the
-/// preference): then a group shows its first tools, large, over the group's name, which opens
-/// a menu of them all ([`toolbar_group`]); [`ToolbarRows`] is for the tools without names.
+/// preference); without, a tool is its icon alone. Either way a group shows its first tools
+/// over the group's name, which opens a menu of them all ([`toolbar_group`]).
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ToolbarLabels(pub bool);
+
+/// Whether the toolbars show every tool at once, as icons in [`ToolbarRows`] rows with no tabs
+/// or groups: a scenario's run, whose steps click tools that tabs and groups' menus keep away.
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ToolbarFlat(pub bool);
 
 impl Default for ToolbarLabels {
     fn default() -> Self {
@@ -416,8 +429,8 @@ impl Default for ToolbarLabels {
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct ToolbarSeparator;
 
-/// A group's name under its tools ([`toolbar_group`]), and how many of the group's tools show
-/// with [`ToolbarLabels`]: the others are in its menu.
+/// A group's name under its tools ([`toolbar_group`]), and how many of the group's tools
+/// show: the others are in its menu.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct ToolbarGroup {
     pub featured: usize,
@@ -425,7 +438,7 @@ pub struct ToolbarGroup {
 
 /// On a [`ToolButton`] with a menu of tools (a [`crate::HoverMenuOnly`] one, or Fillet's): the
 /// menu, whose tools its group's menu lists in the button's place (one list, by name, no
-/// submenus), so the button needn't show with [`ToolbarLabels`]. An item picked there comes to the button as a [`ToolMenuPick`]; the
+/// submenus), so the button needn't show. An item picked there comes to the button as a [`ToolMenuPick`]; the
 /// button's own menu should send the same.
 #[derive(Component, Clone, Copy)]
 pub struct ToolSubmenu(pub fn() -> crate::Menu);
@@ -437,7 +450,7 @@ pub struct ToolMenuPick {
     pub item: String,
 }
 
-/// A tool not shown with [`ToolbarLabels`]: past its group's first, in the group's menu.
+/// A tool not shown: past its group's first, in the group's menu, or another tab's.
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub(crate) struct ToolbarCollapsed;
 
@@ -447,8 +460,8 @@ const GROUP_HEIGHT: f32 = 20.0;
 /// The row of tabs over them ([`toolbar_tabs`]).
 const TAB_HEIGHT: f32 = 22.0;
 
-/// On a [`ToolbarGrid`] with tabs: the [`ToolbarSection`] whose tools show, with
-/// [`ToolbarLabels`]. A [`toolbar_tabs`] bar picks it.
+/// On a [`ToolbarGrid`] with tabs: the [`ToolbarSection`] whose tools show. A
+/// [`toolbar_tabs`] bar picks it.
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct ToolbarTabs {
     pub active: usize,
@@ -503,7 +516,7 @@ pub struct ToolbarTabPicked {
 /// each shows, its name and its label, `active` the section shown now. Each tab is a piece of
 /// glass of its own, so what is behind shows between them. A tab is named `<name>-<tab>`; the
 /// plus after them, `<name>-add`, is a [`crate::HoverMenu`] whose menu the app opens. The bar
-/// shows with [`ToolbarLabels`].
+/// doesn't show with [`ToolbarFlat`].
 pub fn toolbar_tabs(
     name: &str,
     grid: Entity,
@@ -860,20 +873,16 @@ fn tab_dropped(
     }
 }
 
-/// A bar of tabs shows with [`ToolbarLabels`]: without them every tool shows.
+/// A bar of tabs doesn't show with [`ToolbarFlat`], where every tool shows.
 pub(crate) fn show_tab_bars(
-    labels: Res<ToolbarLabels>,
+    flat: Res<ToolbarFlat>,
     mut bars: Query<&mut Node, With<ToolbarTabBar>>,
     added: Query<(), Added<ToolbarTabBar>>,
 ) {
-    if !labels.is_changed() && added.is_empty() {
+    if !flat.is_changed() && added.is_empty() {
         return;
     }
-    let want = if labels.0 {
-        Display::Flex
-    } else {
-        Display::None
-    };
+    let want = if flat.0 { Display::None } else { Display::Flex };
     for mut node in &mut bars {
         if node.display != want {
             node.display = want;
@@ -881,14 +890,14 @@ pub(crate) fn show_tab_bars(
     }
 }
 
-/// Where the tools of tab `index` start in a [`ToolbarGrid`] with [`ToolbarTabs`]. Without
-/// labels there are no tabs, and it is the rule between one tab's tools and the next's.
+/// Where the tools of tab `index` start in a [`ToolbarGrid`] with [`ToolbarTabs`]. With
+/// [`ToolbarFlat`] there are no tabs, and it is the rule between one tab's tools and the next's.
 pub fn toolbar_section(index: usize, theme: &Theme) -> impl Bundle {
     (toolbar_separator(theme), ToolbarSection(index))
 }
 
 /// The name of the group of tools that follow it in a [`ToolbarGrid`], up to the next
-/// separator. It shows with [`ToolbarLabels`], under the group, and opens a menu of all the
+/// separator. It shows under the group (not with [`ToolbarFlat`]) and opens a menu of all the
 /// group's tools: an item there does what the tool's button does.
 pub fn toolbar_group(
     name: impl Into<Cow<'static, str>>,
@@ -1087,13 +1096,13 @@ fn open_group_menu(
         });
 }
 
-/// Lays the toolbars' tools out: in [`ToolbarRows`] rows a column at a time, or with
-/// [`ToolbarLabels`] in one row of named tools over their groups' names. Again when either
-/// changes, and when a toolbar's tools do (new ones, one shown or hidden).
+/// Lays the toolbars' tools out: in one row over their groups' names, named with
+/// [`ToolbarLabels`], or with [`ToolbarFlat`] in [`ToolbarRows`] rows a column at a time. Again
+/// when one of those changes, and when a toolbar's tools do (new ones, one shown or hidden).
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub(crate) fn layout_toolbars(
     rows: Res<ToolbarRows>,
-    labels: Res<ToolbarLabels>,
+    (labels, flat): (Res<ToolbarLabels>, Res<ToolbarFlat>),
     mut grids: Query<(&mut Node, Option<&Children>, Option<&ToolbarTabs>), With<ToolbarGrid>>,
     new_grids: Query<
         (),
@@ -1142,6 +1151,7 @@ pub(crate) fn layout_toolbars(
 ) {
     let dirty = rows.is_changed()
         || labels.is_changed()
+        || flat.is_changed()
         || !changed_tabs.is_empty()
         || theme.is_changed()
         || !new_grids.is_empty()
@@ -1151,13 +1161,20 @@ pub(crate) fn layout_toolbars(
     }
     let mut items = tools.p1();
     let n = u16::from(rows.count());
-    let labelled_height = LABELLED_HEIGHT + TOOL_ROW_GAP + GROUP_HEIGHT;
+    let tabbed = !flat.0;
+    let named = tabbed && labels.0;
+    let tool_height = if named {
+        LABELLED_HEIGHT
+    } else {
+        TOOL_ROW_HEIGHT
+    };
+    let labelled_height = tool_height + TOOL_ROW_GAP + GROUP_HEIGHT;
     for (mut grid, children, tabs) in &mut grids {
-        // The active tab, of a toolbar with labels that has tabs.
-        let active = tabs.filter(|_| labels.0).map(|t| t.active);
-        let template = if labels.0 {
+        // The active tab, of a toolbar that has tabs.
+        let active = tabs.filter(|_| tabbed).map(|t| t.active);
+        let template = if tabbed {
             vec![
-                RepeatedGridTrack::px(1, LABELLED_HEIGHT),
+                RepeatedGridTrack::px(1, tool_height),
                 RepeatedGridTrack::px(1, GROUP_HEIGHT),
             ]
         } else {
@@ -1171,7 +1188,7 @@ pub(crate) fn layout_toolbars(
         };
         // The tab whose tools these are.
         let mut section: Option<usize> = None;
-        // With labels: the column the next tool goes in, and the group being filled (its
+        // With tabs: the column the next tool goes in, and the group being filled (its
         // name, its first column, how many of its tools show, and may).
         let mut column: i16 = 1;
         let mut group: Option<(Entity, i16, usize, usize)> = None;
@@ -1199,13 +1216,13 @@ pub(crate) fn layout_toolbars(
             if let Some(start) = section_start {
                 groups.extend(group.take());
                 section = Some(start.0);
-                // With labels the tabs say where a tab's tools start; without, a rule does.
-                want.display = if labels.0 || start.0 == 0 {
+                // The tabs say where a tab's tools start; without them, a rule does.
+                want.display = if tabbed || start.0 == 0 {
                     Display::None
                 } else {
                     Display::Flex
                 };
-                if labels.0 {
+                if tabbed {
                     if *node != want {
                         *node = want;
                     }
@@ -1222,7 +1239,7 @@ pub(crate) fn layout_toolbars(
             }
             // (Hidden by someone else: not a tool now.)
             let hidden = node.display == Display::None && !collapsed;
-            if !labels.0 {
+            if !tabbed {
                 if collapsed {
                     want.display = Display::Flex;
                     commands.entity(child).remove::<ToolbarCollapsed>();
@@ -1294,7 +1311,13 @@ pub(crate) fn layout_toolbars(
                     want.align_self = AlignSelf::End;
                 } else {
                     want.grid_row = GridPlacement::start(1);
-                    if face.is_some() {
+                    if let Some(face) = face.filter(|_| !named) {
+                        want.flex_direction = FlexDirection::Row;
+                        want.height = Val::Px(TOOL_ROW_HEIGHT);
+                        want.min_width = Val::Px(TOOL_ROW_HEIGHT);
+                        want.padding = UiRect::horizontal(Val::Px(face.pad));
+                        want.row_gap = Val::ZERO;
+                    } else if face.is_some() {
                         want.flex_direction = FlexDirection::Column;
                         want.height = Val::Px(LABELLED_HEIGHT);
                         // (Room for the shortcut beside the icon; without one, as narrow
@@ -1315,10 +1338,10 @@ pub(crate) fn layout_toolbars(
                     g.2 += 1;
                 }
             }
-            // With labels a tool is a key of its own: a faint fill and rim, and its shortcut
-            // in its corner.
-            let keyed = labels.0 && face.is_some();
-            let key_shown = keyed && theme.show_shortcuts;
+            // In a tab a tool is a key of its own: a faint fill and rim, and with its name
+            // its shortcut in its corner.
+            let keyed = tabbed && face.is_some();
+            let key_shown = keyed && named && theme.show_shortcuts;
             let rim = Val::Px(if keyed { 1.0 } else { 0.0 });
             if face.is_some() && want.border != UiRect::all(rim) {
                 want.border = UiRect::all(rim);
@@ -1361,14 +1384,14 @@ pub(crate) fn layout_toolbars(
             }
         }
         groups.extend(group);
-        // The groups' names: under their tools with labels, else not shown.
+        // The groups' names: under their tools.
         for child in children.iter() {
             let Ok((mut node, .., Some(_), _, _, _, _, _)) = items.get_mut(child) else {
                 continue;
             };
             let mut want = node.clone();
             match groups.iter().find(|g| g.0 == child) {
-                Some((_, start, shown, _)) if labels.0 && *shown > 0 => {
+                Some((_, start, shown, _)) if tabbed && *shown > 0 => {
                     want.display = Display::Flex;
                     want.grid_column = GridPlacement::start_span(*start, *shown as u16);
                     want.grid_row = GridPlacement::start(2);

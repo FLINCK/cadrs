@@ -44,7 +44,7 @@ impl Plugin for PreferencesPlugin {
                 (
                     ui_scale_keys,
                     apply_ui_scale,
-                    apply_toolbar_rows,
+                    apply_toolbar_style,
                     apply_vsync,
                     apply_language,
                     apply_icon_style,
@@ -101,15 +101,11 @@ impl LocalPreferences {
 
 fn load_preferences(
     store: Option<Res<DocumentStore>>,
-    run_toolbar: Option<Res<RunToolbarStyle>>,
     mut prefs: ResMut<LocalPreferences>,
     mut appearance: ResMut<cadrs_ui::Appearance>,
 ) {
     if let Some(store) = store {
         prefs.0 = Preferences::load(store.0.root());
-    }
-    if let Some(style) = run_toolbar {
-        prefs.0.toolbar_style = style.0;
     }
     // Before the first window is made (a document opened at start builds it in Startup).
     cadrs_ui::i18n::set_language(prefs.0.language.code());
@@ -153,16 +149,9 @@ fn save_color_scheme(world: &mut World) {
     save(world);
 }
 
-/// The toolbar style a run starts with, whatever its preferences say: a scenario's, whose steps
-/// click tools that a toolbar with labels keeps in its groups' menus (it can still choose the
-/// other in Preferences).
-#[derive(Resource, Debug, Clone, Copy)]
-pub struct RunToolbarStyle(pub cadrs_core::preferences::ToolbarStyle);
-
-/// The toolbar has the preferred style and number of rows.
-fn apply_toolbar_rows(
+/// The toolbar's tools have their names or not, as preferred.
+fn apply_toolbar_style(
     prefs: Res<LocalPreferences>,
-    mut rows: ResMut<cadrs_ui::ToolbarRows>,
     mut labels: ResMut<cadrs_ui::ToolbarLabels>,
     mut theme: ResMut<cadrs_ui::Theme>,
 ) {
@@ -170,7 +159,6 @@ fn apply_toolbar_rows(
         theme.show_shortcuts = prefs.0.show_shortcuts;
     }
     use cadrs_core::preferences::ToolbarStyle;
-    rows.set_if_neq(cadrs_ui::ToolbarRows(prefs.0.toolbar_row_count()));
     labels.set_if_neq(cadrs_ui::ToolbarLabels(
         prefs.0.toolbar_style == ToolbarStyle::Labels,
     ));

@@ -1505,8 +1505,8 @@ fn rebuild_element_ui(
     q_tab_row: Query<Entity, With<ToolbarTabRow>>,
     q_strip: Query<&ChildOf, With<ToolbarRow>>,
     q_panel: Query<Entity, With<PanelContent>>,
-    (labels, q_search): (
-        Res<cadrs_ui::ToolbarLabels>,
+    (flat, q_search): (
+        Res<cadrs_ui::ToolbarFlat>,
         Query<Entity, With<SearchToolsPlace>>,
     ),
     theme: Res<Theme>,
@@ -1661,8 +1661,8 @@ fn rebuild_element_ui(
         }
     }
     // The search box of a Part Studio (its sketches too) and an Assembly: a tab after the
-    // toolbar's tabs, or in a toolbar without tabs (no labels) at its right end (#537).
-    if rebuilt || labels.is_changed() {
+    // toolbar's tabs, or in a toolbar without tabs (a scenario's) at its right end (#537).
+    if rebuilt || flat.is_changed() {
         for e in &q_search {
             commands.entity(e).try_despawn();
         }
@@ -1670,10 +1670,10 @@ fn rebuild_element_ui(
             && area_of(kind).is_none()
             && matches!(kind, TabKind::PartStudio | TabKind::Assembly)
         {
-            let place = if labels.0 { tab_row } else { strip.parent() };
+            let place = if flat.0 { strip.parent() } else { tab_row };
             commands
                 .entity(place)
-                .with_children(|tb| search_tools(tb, &t, !labels.0));
+                .with_children(|tb| search_tools(tb, &t, flat.0));
         }
     }
     if new == snapshot.element {
@@ -1898,7 +1898,7 @@ fn search_tools(tb: &mut ChildSpawnerCommands, t: &Theme, inline: bool) {
     });
 }
 
-/// The name of the group of tools that follow, `toolbar-group-<name>`: a toolbar with labels
+/// The name of the group of tools that follow, `toolbar-group-<name>`: the toolbar
 /// shows it under the group's first `featured` tools, with the menu of them all.
 pub(crate) fn tool_group(tb: &mut ChildSpawnerCommands, t: &Theme, name: &str, featured: usize) {
     let key = format!("toolbar-group-{name}");
@@ -1940,7 +1940,7 @@ impl ToolbarTab {
     }
 }
 
-/// Whether the toolbar shows its Assembly tab (a toolbar with labels has tabs).
+/// Whether the toolbar shows its Assembly tab.
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct AssemblyTabShown(pub bool);
 
@@ -2116,12 +2116,12 @@ fn open_tabs_menu(
 fn part_studio_toolbar(tb: &mut ChildSpawnerCommands, t: &Theme) {
     // P3G.2 (ER4.3): shown when the document references versions.
     crate::reference_manager::update_all_button(tb, t);
-    // A tab's groups: (name, how many of its tools a toolbar with labels shows, the others
+    // A tab's groups: (name, how many of its tools the toolbar shows, the others
     // being in the group's menu, and its tools).
     // A tool: (name, icon, whether it has a menu: its corner is marked, tooltip.)
     type Tool = (&'static str, &'static str, bool, &'static str);
     type Group = (&'static str, usize, &'static [Tool]);
-    // Each tool is in one tab, for the kind of part it is used on: without labels there are
+    // Each tool is in one tab, for the kind of part it is used on: a scenario's toolbar has
     // no tabs, and the toolbar shows them all in this order.
     let tabs: [(&str, &[Group]); ASSEMBLY_TAB] = [
         (

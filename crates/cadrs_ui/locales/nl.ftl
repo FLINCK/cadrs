@@ -115,7 +115,6 @@ preferences-touch-hold = Aanraken en vasthouden
 preferences-touch-hold-note = Losgelaten zonder te bewegen is het een rechtermuisklik, die het menu opent. Gesleept is het overal de linkermuisknop: een selectiekader, een schuifregelaar, een verplaatst dialoogvenster.
 preferences-interface = Interface
 preferences-ui-scale = Schaal van de interface
-preferences-toolbar-rows = Rijen van de werkbalk
 preferences-toolbar-style = Stijl van de werkbalk
 preferences-toolbar-style-buttons = Alleen knoppen
 preferences-toolbar-style-labels = Knoppen met labels
