@@ -649,7 +649,14 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        untrimmed, 801 a cell's edge and 893 a crossing with the piece across dropped,
        41 others. What closed 19 of the stern limit's 33 open edges (crossings on
        beyond folds, ends at shared corners, starts from the boundary) left the
-       boat's count where it was (2857 before). The parts that close and the thread
+       boat's count where it was (2857 before). The 749 are the first to
+       take: a sheet that is missing leaves a hole nothing closes. Of the 178
+       refusals 103 are a face's contact that won't fit, 58 a contact whose curves
+       don't close, 12 an edge's sweep that won't fit and 5 a face at the motion's
+       start or end whose boundary doesn't close. Of 82 fits given up, 63 keep a miss
+       that more sites don't lessen (37 of them over 1 mm: what is fitted is not one
+       sheet over its box), 9 are within 1e-3 of the sheet when their rounds run out,
+       and 7 are over a box under 1e-3 wide. The parts that close and the thread
        are the same solids with and without the sheets left out
        (`CADRS_SWEEP_HOLLOW=1` keeps them); an L-shaped block along five screws too. What that took (the same run
        was 55 s and 153 s, 870 of the fits' 1070 core-seconds on ones that fail): the
