@@ -18,4 +18,6 @@ jobs:
           # target/ is inside the checkout and is what the runner keeps from run to run.
           clean: false
 
+      - run: cargo fmt --all --check
+
       - run: cargo test -r
