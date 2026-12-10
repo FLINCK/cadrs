@@ -190,6 +190,14 @@ const CROSSING: &str = "crossing";
 thread_local! {
     /// How many booleans taking an input one solid at a time this thread is within.
     static PER_SOLID: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The work this thread's runs have counted ([`Work::spend`]), for a ladder to see what its
+    /// runs so far cost.
+    static SPENT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// [`SPENT`] when the outermost boolean on this thread began: its ladders, at the bodies'
+    /// own size and scaled, share one budget for their retries.
+    static SPENT_AT_START: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+    /// What this thread's last outermost boolean spent ([`last_spent`]).
+    static LAST_SPENT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// The result a run on this thread just refused for crossing faces (and nothing else),
     /// for [`ladder`] to fall back on.
     static REFUSED: std::cell::RefCell<Option<BoolOut>> = const { std::cell::RefCell::new(None) };
@@ -226,6 +234,7 @@ impl Work {
     /// Counts `w` more; fails once the budget is spent.
     fn spend(&mut self, w: u64, stage: &'static str) -> Result<()> {
         self.done = self.done.saturating_add(w);
+        SPENT.with(|c| c.set(c.get().saturating_add(w)));
         if self.done > self.budget {
             return Err(KernelError::BudgetExhausted {
                 stage,
@@ -457,12 +466,12 @@ pub fn curve_bbox(c: &Curve, t0: f64, t1: f64) -> Bbox {
             for k in 0..3 {
                 let t = (ry * y[k]).atan2(rx * x[k]);
                 for base in [t, t + std::f64::consts::PI] {
-                    // Every copy of the extreme inside [lo, hi].
-                    let mut tt =
+                    // The extreme's first copy from lo on: the others are the same point, and
+                    // a file's range may hold any number.
+                    let tt =
                         base + ((lo - base) / std::f64::consts::TAU).ceil() * std::f64::consts::TAU;
-                    while tt <= hi {
+                    if tt <= hi {
                         bb.add(&c.point(tt));
-                        tt += std::f64::consts::TAU;
                     }
                 }
             }
@@ -785,13 +794,8 @@ fn tangent_along_shared_edge(
     // form, and contouring it against a cylinder it touches along an edge (a set-back corner's
     // torus on its fillets) spends thirty milliseconds finding that edge again.)
     let analytic = |s: &Surface| {
-        !matches!(
-            s,
-            Surface::Nurbs(_)
-                | Surface::Extrusion { .. }
-                | Surface::Revolution { .. }
-                | Surface::Torus { .. }
-        ) || crate::native::env_flag!("CADRS_TORUS_ANALYTIC")
+        !(s.is_free_form() || matches!(s, Surface::Torus { .. }))
+            || crate::native::env_flag!("CADRS_TORUS_ANALYTIC")
     };
     if analytic(&fa.surf) && analytic(&fb.surf) {
         return false;
@@ -966,9 +970,7 @@ fn point_in_face(f: &WFace, p: &P3, tol: f64) -> InFace {
     let (mut u, mut v) = f.surf.project(p, Some((f.uv_center.x, f.uv_center.y)));
     // A projection from the face's middle can stop short on a B-spline or an extrusion (a
     // local minimum, the end of the range): from the whole surface then.
-    if (f.surf.eval(u, v) - p).norm() > tol * 10.0 + tol::ROUNDOFF
-        && matches!(f.surf, Surface::Nurbs(_) | Surface::Extrusion { .. })
-    {
+    if (f.surf.eval(u, v) - p).norm() > tol * 10.0 + tol::ROUNDOFF && f.surf.is_sampled() {
         let (u2, v2) = f.surf.project(p, None);
         if (f.surf.eval(u2, v2) - p).norm() < (f.surf.eval(u, v) - p).norm() {
             (u, v) = (u2, v2);
@@ -1573,6 +1575,29 @@ fn ball_turned_to(a: &Body, other: &Body, op: BoolOp) -> Option<Body> {
 
 /// [`boolean_bodies_with`] (counted with `CADRS_PROFILE`).
 fn boolean_bodies_counted(a: &Body, b: &Body, op: BoolOp, opts: BoolOptions) -> Result<BoolOut> {
+    if SPENT_AT_START.with(|c| c.get()).is_some() {
+        return boolean_bodies_within(a, b, op, opts);
+    }
+    let start = SPENT.with(|s| s.get());
+    SPENT_AT_START.with(|c| c.set(Some(start)));
+    let r = boolean_bodies_within(a, b, op, opts);
+    SPENT_AT_START.with(|c| c.set(None));
+    let spent = SPENT.with(|s| s.get()).saturating_sub(start);
+    LAST_SPENT.with(|c| c.set(spent));
+    if super::env_flag!("CADRS_BOOL_DEBUG") {
+        eprintln!("boolean: {spent} units of work");
+    }
+    r
+}
+
+/// Whether this thread's last boolean spent its retries' budget ([`BoolOptions::work_budget`],
+/// the default's): a caller with another way to try the same two bodies leaves it.
+pub fn spent_out() -> bool {
+    LAST_SPENT.with(|c| c.get()) > DEFAULT_WORK_BUDGET
+}
+
+/// [`boolean_bodies_counted`], inside the outermost boolean's budget for retries.
+fn boolean_bodies_within(a: &Body, b: &Body, op: BoolOp, opts: BoolOptions) -> Result<BoolOut> {
     // Small bodies are worked on larger, and very large ones smaller: the merge tolerances are
     // absolute ([`tol::point()`] and the retries up to a hundred times it), so a part a few
     // microns across would have its features taken for coincident, and one tens of metres
@@ -1580,7 +1605,14 @@ fn boolean_bodies_counted(a: &Body, b: &Body, op: BoolOp, opts: BoolOptions) -> 
     // boolean runs at an ordinary size and its result is scaled back exactly.
     // (The inputs' boxes, asked for by every stage below, made once.)
     let _boxes = super::topo::keep_boxes(&[a, b]);
-    let size = a.bbox().diagonal().max(b.bbox().diagonal());
+    let (sa, sb) = (a.bbox().diagonal(), b.bbox().diagonal());
+    // (No larger than the result can be: a part scaled down with the half-space's box that cuts
+    // it, a hundred times its size, came back 32 times as loose.)
+    let size = match op {
+        BoolOp::Subtract if sa > 0.0 => sa.max(sb.min(LARGE_MODEL)),
+        BoolOp::Intersect if sa.min(sb) > 0.0 => sa.min(sb).max(sa.max(sb).min(LARGE_MODEL)),
+        _ => sa.max(sb),
+    };
     if size > 0.0 && (size < SMALL_MODEL || size > LARGE_MODEL) && size.is_finite() {
         let k = (WORKING_SIZE / size).log2().floor().exp2();
         let grow = Affine {
@@ -1869,7 +1901,19 @@ fn ladder(a: &Body, b: &Body, op: BoolOp, mut opts: BoolOptions) -> Result<BoolO
         trace_margin: Some(opts.tol.point * 10.0),
     };
     CUTS.with(|c| c.borrow_mut().clear());
+    let spent_before = SPENT_AT_START
+        .with(|c| c.get())
+        .unwrap_or_else(|| SPENT.with(|c| c.get()));
     let first = attempt(run(a, b, Mode::Bool(op), at(opts.tol.point)));
+    // A boolean's retries together get one run's budget: two solids of 600 faces a hair apart
+    // all over spent 13 s a run, and the ladders ran it nine times and more to no end.
+    let spent_out = || {
+        let over = SPENT.with(|c| c.get()).saturating_sub(spent_before) > opts.work_budget;
+        if over && super::env_flag!("CADRS_BOOL_DEBUG") {
+            eprintln!("boolean: the retries' work budget is spent");
+        }
+        over
+    };
     // A retry merges what lies within a coarser tolerance: faces all but on one surface become
     // one face. Surfaces of different kinds are never one: where the first run cut two that
     // graze, what lies between them may be thinner than a retry's tolerance (a crescent
@@ -1917,7 +1961,7 @@ fn ladder(a: &Body, b: &Body, op: BoolOp, mut opts: BoolOptions) -> Result<BoolO
         }
         _ => false,
     };
-    if !opts.retry || !matches!(&first, Err(e) if broken(e)) {
+    if !opts.retry || !matches!(&first, Err(e) if broken(e)) || spent_out() {
         return first;
     }
     // Within the fuzzy value: faces a gap off the other input's surfaces moved onto them, and
@@ -1958,7 +2002,7 @@ fn ladder(a: &Body, b: &Body, op: BoolOp, mut opts: BoolOptions) -> Result<BoolO
     // (Not again from within such a split: a piece's boolean that fails would split the other
     // input in turn, and so on down, one level per solid: hundreds of parts overflow the
     // stack.)
-    if PER_SOLID.with(|c| c.get()) < 2 {
+    if PER_SOLID.with(|c| c.get()) < 2 && !spent_out() {
         PER_SOLID.with(|c| c.set(c.get() + 1));
         let r = per_target_solid(a, b, op, opts).or_else(|| per_tool_solid(a, b, op, opts));
         PER_SOLID.with(|c| c.set(c.get() - 1));
@@ -1980,40 +2024,29 @@ fn ladder(a: &Body, b: &Body, op: BoolOp, mut opts: BoolOptions) -> Result<BoolO
         2
     };
     // A ring whose start and end caps touch (a blend swept all the way round): closed up, and
-    // run again at each tolerance.
+    // run again (at the first tolerance: no run at a larger one was seen to mend one).
     let (ga, gb) = (
         glue_touching_caps(a, opts.tol.point),
         glue_touching_caps(b, opts.tol.point),
     );
-    if ga.is_some() || gb.is_some() {
+    if (ga.is_some() || gb.is_some()) && !spent_out() {
         let (a2, b2) = (
             ga.as_ref().map_or(a, |g| &g.0),
             gb.as_ref().map_or(b, |g| &g.0),
         );
-        let retries = opts
-            .tol
-            .retries
-            .into_iter()
-            .take(rungs)
-            .filter(|_| !super::env_flag!("CADRS_DEBUG_NO_RETRY"));
-        for t in std::iter::once(opts.tol.point).chain(retries) {
-            if let Some((mut r, clean)) = retried(run(a2, b2, Mode::Bool(op), at(t))) {
-                if t > opts.tol.point {
-                    cover_absorbed_faces(&mut r, a2, b2, t);
-                }
-                // Back to the inputs' face numbers.
-                for srcs in &mut r.from {
-                    for (o, f) in srcs.iter_mut() {
-                        if let Some((_, keep)) = if *o == 0 { &ga } else { &gb } {
-                            *f = keep[*f];
-                        }
+        if let Some((mut r, clean)) = retried(run(a2, b2, Mode::Bool(op), at(opts.tol.point))) {
+            // Back to the inputs' face numbers.
+            for srcs in &mut r.from {
+                for (o, f) in srcs.iter_mut() {
+                    if let Some((_, keep)) = if *o == 0 { &ga } else { &gb } {
+                        *f = keep[*f];
                     }
                 }
-                if clean {
-                    return Ok(r);
-                }
-                refused.get_or_insert(r);
             }
+            if clean {
+                return Ok(r);
+            }
+            refused.get_or_insert(r);
         }
     }
     for t in opts
@@ -2023,6 +2056,9 @@ fn ladder(a: &Body, b: &Body, op: BoolOp, mut opts: BoolOptions) -> Result<BoolO
         .take(rungs)
         .filter(|_| !super::env_flag!("CADRS_DEBUG_NO_RETRY"))
     {
+        if spent_out() {
+            break;
+        }
         if let Some((mut r, clean)) = retried(run(a, b, Mode::Bool(op), at(t))) {
             cover_absorbed_faces(&mut r, a, b, t);
             if clean {
@@ -2037,7 +2073,7 @@ fn ladder(a: &Body, b: &Body, op: BoolOp, mut opts: BoolOptions) -> Result<BoolO
     // surface of its own kind within the largest, its edges given the distance as tolerance,
     // and run again.
     for wide in [opts.tol.retries[1], 10.0 * opts.tol.retries[1]] {
-        if wide <= fuzzy || rungs < 2 || super::env_flag!("CADRS_DEBUG_NO_RETRY") {
+        if wide <= fuzzy || rungs < 2 || super::env_flag!("CADRS_DEBUG_NO_RETRY") || spent_out() {
             continue;
         }
         let Some((fa, fb, keep_a, keep_b)) = fuzzy_merge(a, b, wide, opts.tol.point, true) else {
@@ -3755,10 +3791,14 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
         .collect();
     // Edges of each face, and faces of each edge.
     let mut face_edges: Vec<Vec<usize>> = vec![Vec::new(); faces.len()];
+    // (Which face has which edge, and below which cut: a face of thousands of holes is asked
+    // once for each.)
+    let mut has_edge: HashSet<(usize, usize)> = HashSet::default();
+    let mut has_cut: HashSet<(usize, usize)> = HashSet::default();
     for (fi, f) in faces.iter().enumerate() {
         for l in &f.loops {
             for (e, _, _) in l {
-                if !face_edges[fi].contains(e) {
+                if has_edge.insert((fi, *e)) {
                     face_edges[fi].push(*e);
                 }
             }
@@ -3826,12 +3866,24 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
     // 2a'. Closed edges (whole circles) are split at every vertex lying on them, of either body:
     // coincident circles with their seams at different places then share their pieces.
     let all_verts: Vec<usize> = verts_of(0..ne, &pool);
+    // (Found by box: a plate of ten thousand holes has as many closed edges as vertices.)
+    let all_tree = std::cell::OnceCell::new();
     for e in 0..ne {
         let ed = pool.edges[e].clone();
         if ed.degenerate || ed.v[0] != ed.v[1] {
             continue;
         }
-        for &v in &all_verts {
+        let tree = all_tree.get_or_init(|| {
+            super::bvh::Bvh::new(
+                all_verts
+                    .iter()
+                    .map(|&v| point_box(&pool.verts[v]))
+                    .collect(),
+            )
+        });
+        let mut near = tree.query(&ebox[e].grow(reach));
+        near.sort_unstable();
+        for v in near.into_iter().map(|i| all_verts[i]) {
             if v == ed.v[0] {
                 continue;
             }
@@ -4074,11 +4126,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
         Meet::At(roots.into_iter().filter(on_face).collect())
     };
     let numeric = near_pairs.iter().any(|&(e, fi)| {
-        matches!(pool.edges[e].curve, Curve::Nurbs(_))
-            || matches!(
-                faces[fi].surf,
-                Surface::Nurbs(_) | Surface::Extrusion { .. } | Surface::Revolution { .. }
-            )
+        matches!(pool.edges[e].curve, Curve::Nurbs(_)) || faces[fi].surf.is_free_form()
     });
     let t_meets = web_time::Instant::now();
     let timed = crate::native::env_flag!("CADRS_EF_DEBUG");
@@ -4155,10 +4203,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
     // that the vertex another edge crosses there at a clean angle can take them.
     let mut deferred: Vec<(usize, usize, f64)> = Vec::new();
     let grazing = |e: usize, fi: usize, t: f64| {
-        let fitted = matches!(
-            faces[fi].surf,
-            Surface::Nurbs(_) | Surface::Extrusion { .. } | Surface::Revolution { .. }
-        );
+        let fitted = faces[fi].surf.is_free_form();
         // (The edge meets it all but tangentially: a cubic contact's root is anywhere in a
         // band along the edge. A plane's or a quadric's crossings at a hair's angle are
         // crossings where they are found: on those only where the edge is tangent to rounding,
@@ -4416,7 +4461,14 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
     let mut cuts: Vec<Vec<usize>> = vec![Vec::new(); faces.len()];
     let mut coincident: Vec<Vec<usize>> = vec![Vec::new(); faces.len()];
     let mut new_edges: Vec<usize> = Vec::new();
-    let uvbox = |f: &WFace| {
+    /// Places a p-curve is looked at for its furthest point each way in (u, v).
+    const EXTREME_LOOKS: usize = 32;
+    /// The golden section.
+    const PHI: f64 = 0.618_033_988_749_894_9;
+    /// The most times a p-curve's furthest point's bracket is narrowed (38 bring it to
+    /// [`tol::REL`] of the span).
+    const EXTREME_NARROWS: usize = 48;
+    let uvbox_of = |f: &WFace| {
         let mut ub = (f64::INFINITY, f64::NEG_INFINITY);
         let mut vb = (f64::INFINITY, f64::NEG_INFINITY);
         for pb in &f.polys.1 {
@@ -4424,8 +4476,54 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
             ub = (ub.0.min(x0), ub.1.max(x1));
             vb = (vb.0.min(y0), vb.1.max(y1));
         }
+        // (A curve traced to the box of polygons whose chords run inside a curved p-curve stops
+        // short of the edge: the box reaches each such p-curve's own furthest points.)
+        for (e, _, pc) in f.loops.iter().flatten() {
+            if matches!(pc, Curve::Line { .. }) {
+                continue;
+            }
+            let [t0, t1] = pool.edges[*e].t;
+            let at = |k: usize| t0 + (t1 - t0) * k as f64 / EXTREME_LOOKS as f64;
+            for (axis, sign) in [(0, 1.0), (0, -1.0), (1, 1.0), (1, -1.0)] {
+                let h = |t: f64| sign * pc.point(t)[axis];
+                let top = (0..=EXTREME_LOOKS)
+                    .max_by(|&i, &j| h(at(i)).total_cmp(&h(at(j))))
+                    .unwrap_or(0);
+                let (mut lo, mut hi) =
+                    (at(top.saturating_sub(1)), at((top + 1).min(EXTREME_LOOKS)));
+                let (mut x1, mut x2) = (hi - PHI * (hi - lo), lo + PHI * (hi - lo));
+                let (mut f1, mut f2) = (h(x1), h(x2));
+                // (A span no wider than round-off at its parameters never narrows to REL of
+                // itself: the looks it would take at most, a sixteenth of the span at 0.618 a look.)
+                for _ in 0..EXTREME_NARROWS {
+                    if (hi - lo).abs() <= tol::REL * (t1 - t0).abs() {
+                        break;
+                    }
+                    if f1 > f2 {
+                        (hi, x2, f2) = (x2, x1, f1);
+                        x1 = hi - PHI * (hi - lo);
+                        f1 = h(x1);
+                    } else {
+                        (lo, x1, f1) = (x1, x2, f2);
+                        x2 = lo + PHI * (hi - lo);
+                        f2 = h(x2);
+                    }
+                }
+                let far = sign * f1.max(f2);
+                let b = if axis == 0 { &mut ub } else { &mut vb };
+                *b = (b.0.min(far), b.1.max(far));
+            }
+        }
         (ub, vb)
     };
+    // (Each curved p-curve's four searches are bounded, and counted.)
+    let curved = |f: &WFace| {
+        let bent = |c: &&(usize, bool, Curve)| !matches!(c.2, Curve::Line { .. });
+        f.loops.iter().flatten().filter(bent).count() as u64
+    };
+    work.spend(faces.iter().map(curved).sum(), "face boxes")?;
+    let uvboxes: Vec<((f64, f64), (f64, f64))> = faces.iter().map(uvbox_of).collect();
+    let uvbox = |f: usize| uvboxes[f];
     let overlap = |fa: usize, fb: usize| {
         let mut ob = faces[fa].bbox;
         ob.min = ob.min.sup(&faces[fb].bbox.min);
@@ -4606,9 +4704,9 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
             // contact is found from their boundaries, as for faces tangent along an edge.)
             let r = ssi::surface_surface_tol(
                 &faces[fa].surf,
-                uvbox(&faces[fa]),
+                uvbox(fa),
                 &faces[fb].surf,
-                uvbox(&faces[fb]),
+                uvbox(fb),
                 &trace_box(fa, fb),
                 run_tol,
             );
@@ -4627,12 +4725,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
     // That pair is traced again over boxes a little wider, its faces' loops trimming the
     // curves after; the other pairs keep theirs.
     let ssis: Vec<Found> = {
-        let free = |f: usize| {
-            matches!(
-                faces[f].surf,
-                Surface::Nurbs(_) | Surface::Extrusion { .. } | Surface::Revolution { .. }
-            )
-        };
+        let free = |f: usize| faces[f].surf.is_free_form();
         let near_edges = |f: usize, p: &P3| {
             // (The floor for a run at a merge distance far below the default.)
             let tol = (run_tol * 100.0)
@@ -4664,7 +4757,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
             })
         };
         let grown = |f: usize| {
-            let ((u0, u1), (v0, v1)) = uvbox(&faces[f]);
+            let ((u0, u1), (v0, v1)) = uvbox(f);
             if !free(f) {
                 return ((u0, u1), (v0, v1));
             }
@@ -4841,7 +4934,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                 eprintln!(
                     "  surface {fa}: {}…; uv box {:?}",
                     &sd[..sd.len().min(300)],
-                    uvbox(&faces[fa])
+                    uvbox(fa)
                 );
                 for ic in &curves {
                     let (s0, s1) = (ic.c.point(ic.t0), ic.c.point(ic.t1));
@@ -5069,12 +5162,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
             // A boolean's open curve the edge–face stage left without two crossings (it missed
             // one on a B-spline face): found as a section's are, each also splitting the
             // boundary edge of either face it lies on there (as that stage would have).
-            let free = |f: usize| {
-                matches!(
-                    faces[f].surf,
-                    Surface::Nurbs(_) | Surface::Extrusion { .. } | Surface::Revolution { .. }
-                )
-            };
+            let free = |f: usize| faces[f].surf.is_free_form();
             // (Only a crossing: surfaces that touch along the curve, nearly tangent, meet where
             // the edge stages say.)
             let crossing = || {
@@ -5547,7 +5635,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                     }
                 };
                 for f in [fa, fb] {
-                    if !face_edges[f].contains(&e) && !cuts[f].contains(&e) {
+                    if !has_edge.contains(&(f, e)) && has_cut.insert((f, e)) {
                         cuts[f].push(e);
                     }
                 }
@@ -5759,8 +5847,9 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                         point_in_face(&faces[fi], &pm, run_tol)
                     );
                 }
-                if point_in_face(&faces[fi], &pm, run_tol) == InFace::Inside
-                    && !cuts[fi].contains(&pe)
+                if !has_cut.contains(&(fi, pe))
+                    && point_in_face(&faces[fi], &pm, run_tol) == InFace::Inside
+                    && has_cut.insert((fi, pe))
                 {
                     cuts[fi].push(pe);
                 }
@@ -5794,7 +5883,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
                             "imprint {fb} on {fa}: piece {pe} of edge {e} middle {pm:?}: {where_:?}"
                         );
                     }
-                    if where_ == InFace::Inside && !cuts[fa].contains(&pe) {
+                    if where_ == InFace::Inside && has_cut.insert((fa, pe)) {
                         cuts[fa].push(pe);
                     }
                 }
@@ -5819,10 +5908,7 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
             // for (the same curve to within the run's tolerance).
             .or_else(|| {
                 let ae = &pool.edges[a.edge];
-                let free = matches!(
-                    f.surf,
-                    Surface::Nurbs(_) | Surface::Extrusion { .. } | Surface::Revolution { .. }
-                );
+                let free = f.surf.is_free_form();
                 if !free
                     || ae.degenerate
                     || ce.degenerate
@@ -6049,13 +6135,8 @@ fn run(a: &Body, b: &Body, mode: Mode, opts: RunOpts) -> Result<BoolOut> {
     };
     // (A free-form face's split, its cuts' p-curves fitted and its loops traced, takes long:
     // a few of them are shared from the first. See `par`.)
-    let long_splits = (0..faces.len()).any(|fi| {
-        !cuts[fi].is_empty()
-            && matches!(
-                faces[fi].surf,
-                Surface::Nurbs(_) | Surface::Extrusion { .. } | Surface::Revolution { .. }
-            )
-    });
+    let long_splits =
+        (0..faces.len()).any(|fi| !cuts[fi].is_empty() && faces[fi].surf.is_free_form());
     let split: Vec<(Vec<Vec<Vec<Arc>>>, u64)> = super::par::map_heavy(
         &(0..faces.len()).collect::<Vec<usize>>(),
         long_splits,
@@ -8386,6 +8467,22 @@ fn drop_open_slivers(b: &mut Body, merge: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A circle's box over a range of a billion billion turns is its whole box, at once.
+    #[test]
+    fn a_circles_box_over_any_number_of_turns_is_found_at_once() {
+        let c = Curve::Circle {
+            c: P3::origin(),
+            x: V3::x(),
+            y: V3::y(),
+            r: 2.0,
+        };
+        let bb = curve_bbox(&c, 0.0, 1e19);
+        assert!((bb.min - P3::new(-2.0, -2.0, 0.0)).norm() < tol::POINT);
+        assert!((bb.max - P3::new(2.0, 2.0, 0.0)).norm() < tol::POINT);
+        let quarter = curve_bbox(&c, 0.0, std::f64::consts::FRAC_PI_2);
+        assert!((quarter.min - P3::origin()).norm() < tol::POINT);
+    }
 
     /// A union of bodies apart puts them side by side without a boolean, as the boolean of
     /// each pair does (the same faces, solids and volume), and a body touching them all then

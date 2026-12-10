@@ -825,7 +825,8 @@ impl NativeKernel {
             && size.is_finite()
             && (size < super::boolean::SMALL_MODEL || (large && size > WORKED_LARGE)))
         {
-            return op(self, body, 1.0);
+            let r = op(self, body, 1.0);
+            return self.whole(body, r);
         }
         let k = (super::boolean::WORKING_SIZE / size).log2().floor().exp2();
         let scaled = |by: f64| Affine {
@@ -837,6 +838,7 @@ impl NativeKernel {
             self.colors.insert(big.0, c);
         }
         let r = op(self, big, k);
+        let r = self.whole(big, r);
         self.bodies.remove(&big.0);
         self.colors.remove(&big.0);
         let mut r = r?;
@@ -1138,6 +1140,46 @@ impl NativeKernel {
         Ok(o)
     }
 
+    /// A feature's outcome `r` on `input`, refused where the full check
+    /// ([`CheckLevel::Full`](super::topo::CheckLevel::Full)) faults a face the feature made or
+    /// changed: the routes' own checks are the fast one, which samples where this one searches.
+    fn whole(&mut self, input: BodyId, r: Result<OpResult>) -> Result<OpResult> {
+        self.whole_of(&[input], r)
+    }
+
+    /// [`Self::whole`] of an outcome made of several bodies.
+    fn whole_of(&mut self, inputs: &[BodyId], r: Result<OpResult>) -> Result<OpResult> {
+        let o = r?;
+        // (Springrep's rules make one shell of solids that touch at a point, which the full
+        // check's edge-connected shells are not.)
+        if super::tol::rules() == super::tol::KernelRules::Springrep {
+            return Ok(o);
+        }
+        let was: Vec<Arc<Body>> = inputs
+            .iter()
+            .filter_map(|id| self.get(*id).ok().map(Arc::clone))
+            .collect();
+        if was.len() != inputs.len() {
+            return Ok(o);
+        }
+        let was: Vec<&Body> = was.iter().map(|b| &**b).collect();
+        let why = o.bodies.iter().find_map(|id| {
+            let out = self.get(*id).ok()?;
+            super::blend::made_problem(&was, out)
+        });
+        let Some(why) = why else {
+            return Ok(o);
+        };
+        dump("invalid", was[0], &why);
+        for id in &o.bodies {
+            self.release(*id);
+        }
+        Err(KernelError::InvalidResult {
+            op: "feature",
+            why: format!("the body made is invalid: {why}"),
+        })
+    }
+
     /// [`Self::carry_colors`] for an operation's outcome.
     fn colored(&mut self, r: Result<OpResult>) -> Result<OpResult> {
         if let Ok(o) = &r {
@@ -1380,6 +1422,7 @@ pub fn fillet_radius(b: &Body, fi: usize) -> Option<f64> {
     let f = &b.faces[fi];
     match &f.surf {
         Surface::Torus { rmin, .. } => return Some(*rmin),
+        Surface::RollingBall(r) => return Some(r.r()),
         Surface::Plane { .. }
         | Surface::Cylinder { .. }
         | Surface::Sphere { .. }
@@ -2414,6 +2457,7 @@ impl Kernel for NativeKernel {
         // microradian): again with those faces moved onto the target's surfaces.
         if r.is_err()
             && snap
+            && !super::boolean::spent_out()
             && let Some(snapped) =
                 super::snap::snapped(self.get(target)?, self.get(tools[0])?, false)
         {
@@ -2521,6 +2565,10 @@ impl Kernel for NativeKernel {
             }
             let _ = self.dumped(&r);
         }
+        let made_of: Vec<BodyId> = std::iter::once(target)
+            .chain(tools.iter().copied())
+            .collect();
+        let r = self.whole_of(&made_of, r);
         self.colored(r)
     }
 
@@ -2696,11 +2744,13 @@ impl Kernel for NativeKernel {
 
     fn replace_faces(&mut self, body: BodyId, faces: &[FaceReplacement]) -> Result<OpResult> {
         let r = super::local::replace_faces(self, body, faces);
+        let r = self.whole(body, r);
         self.colored(r)
     }
 
     fn move_faces(&mut self, body: BodyId, faces: &[FaceId], motion: &Motion) -> Result<OpResult> {
         let r = super::local::move_faces(self, body, faces, motion);
+        let r = self.whole(body, r);
         self.colored(r)
     }
 
@@ -3758,6 +3808,12 @@ impl Kernel for NativeKernel {
 
     fn solid_count(&self, body: BodyId) -> Result<usize> {
         Ok(self.get(body)?.solids.len())
+    }
+
+    fn max_tolerance(&self, body: BodyId) -> Result<f64> {
+        let b = self.get(body)?;
+        let (verts, edges) = (b.verts.iter().map(|v| v.tol), b.edges.iter().map(|e| e.tol));
+        Ok(verts.chain(edges).fold(super::tol::CONFUSION, f64::max))
     }
 
     fn size_hint(&self, body: BodyId) -> Result<f64> {

@@ -132,6 +132,7 @@ fn patch(vp: P3, e: [V3; 3], r: f64, s: f64) -> Result<Body> {
         u1: (contact_a - x).normalize(),
         u2: (contact_b - x).normalize(),
         convex: true,
+        back: None,
     };
     let src = Src::Curve {
         region: u64::MAX,

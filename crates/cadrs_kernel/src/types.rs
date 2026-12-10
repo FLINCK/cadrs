@@ -1583,7 +1583,7 @@ pub enum SurfaceKind {
     Sphere,
     /// A torus.
     Torus,
-    /// Anything else (B-spline, revolution, extrusion).
+    /// Anything else (B-spline, revolution, extrusion, a rolling ball's surface).
     Other,
 }
 

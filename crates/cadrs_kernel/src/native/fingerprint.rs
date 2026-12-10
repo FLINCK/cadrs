@@ -13,6 +13,7 @@ use std::hash::Hasher;
 use super::curve::Curve;
 use super::math::Frame;
 use super::nurbs::{NurbsCurve, NurbsSurface};
+use super::rolling::Toward;
 use super::surface::Surface;
 
 /// The fewest control points of a B-spline whose key is kept with it ([`kept`]): a shorter
@@ -230,6 +231,25 @@ impl Key128 {
             Surface::Nurbs(n) => {
                 self.write_u8(7);
                 self.nurbs_surface(n);
+            }
+            Surface::RollingBall(b) => {
+                self.write_u8(8);
+                self.curve(b.spine());
+                self.f64s(&[b.r()]);
+                for to in b.to() {
+                    match to {
+                        Toward::Fixed(n) => {
+                            self.write_u8(0);
+                            self.f64s(n.as_slice());
+                        }
+                        Toward::Axis { o, z, away } => {
+                            self.write_u8(1);
+                            self.f64s(o.coords.as_slice());
+                            self.f64s(z.as_slice());
+                            self.write_u8(u8::from(*away));
+                        }
+                    }
+                }
             }
         }
     }

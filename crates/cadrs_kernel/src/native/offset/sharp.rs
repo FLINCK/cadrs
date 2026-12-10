@@ -86,6 +86,9 @@ pub fn offset_surface(s: &Surface, sense: bool, d: f64) -> Option<Surface> {
             let off = offset_curve_along(m, &|t| s.normal(0.0, t), d)?;
             Surface::Revolution { f: *f, m: off }
         }
+        // A rolling ball's surface: a ball's of another radius along the same curve (out from
+        // the centre or in to it, as the surface's normal points).
+        Surface::RollingBall(b) => Surface::RollingBall(std::sync::Arc::new(b.offset(d)?)),
         // A B-spline: a surface through a grid of offset points (exact offsets aren't
         // B-splines).
         Surface::Nurbs(n) => {
@@ -336,8 +339,170 @@ fn offset_curve_along(c: &Curve, n: &dyn Fn(f64) -> V3, d: f64) -> Option<Curve>
 /// the distance).
 const OFFSET_FIT: f64 = 1e-9;
 
+/// How [`offset_sharp`]'s refusal of moved faces that cross one another starts.
+pub(super) const MOVED_CROSS: &str = "the moved faces cross";
+
 /// Sharp offset: every face moved by its distance, the edges where the moved faces meet.
 pub fn offset_sharp(b: &Body, dist: &[f64]) -> Result<Body> {
+    // A drilled hole whose mouth the move takes off an edge or onto one keeps no topology:
+    // the body without the hole is offset and drilled again.
+    offset_kept(b, dist).or_else(|e| drilled_again(b, dist).ok_or(e))
+}
+
+/// A solid rod of radius `r` about the line through `o` along the unit `z`, from `lo` to `hi`
+/// along it.
+fn rod(o: P3, z: V3, r: f64, (lo, hi): (f64, f64)) -> Result<Body> {
+    let fr = Frame::from_z(o + z * lo, z);
+    let plane = Plane {
+        origin: fr.o,
+        x_dir: nalgebra::Unit::new_normalize(fr.x),
+        normal: nalgebra::Unit::new_normalize(z),
+    };
+    let prof = Profile::new(
+        plane,
+        vec![Region {
+            outer: Loop {
+                curves: vec![Curve2::Circle {
+                    center: nalgebra::Point2::origin(),
+                    radius: r,
+                    source: None,
+                }],
+            },
+            holes: vec![],
+            source: None,
+        }],
+    );
+    let regions = crate::native::profile::regions(&prof)?;
+    let mf = crate::native::profile::merge_regions(&regions)?;
+    let kind = crate::native::sweep::Prism { plane, dir: z };
+    Ok(crate::native::sweep::sweep_full(&mf, &[], &kind, 0.0, hi - lo, false, true)?.body)
+}
+
+/// The sharp offset of a body with a round hole drilled through it, as the offset of the body
+/// without the hole ([`crate::native::defeature`]), drilled again at the hole's moved radius:
+/// the hole's mouths are cut anew, wherever the moved faces now cross them. Only where `b` is
+/// that body less the hole's whole cylinder (measured: a plugged or blind hole is not), and
+/// the hole is left some radius. `None` for any other body, or where a step fails.
+fn drilled_again(b: &Body, dist: &[f64]) -> Option<Body> {
+    use crate::native::boolean::boolean_bodies;
+    let size = b.bbox().diagonal();
+    // The faces of each hole: cylinders of one axis and radius whose normals face the axis.
+    let mut holes: Vec<(P3, V3, f64, Vec<usize>)> = Vec::new();
+    for (fi, f) in b.faces.iter().enumerate() {
+        let Surface::Cylinder { f: cf, r } = &f.surf else {
+            continue;
+        };
+        let (u, v) = f.surf.project(&(cf.o + cf.x * *r), None);
+        let out = f.surf.normal(u, v) * if f.sense { 1.0 } else { -1.0 };
+        if out.dot(&cf.x) >= 0.0 {
+            continue;
+        }
+        let same = holes.iter_mut().find(|(o, z, r2, _)| {
+            z.cross(&cf.z).norm() < tol::ANGULAR_POINT
+                && ((cf.o - *o) - *z * (cf.o - *o).dot(z)).norm() < tol::REL_POINT * size
+                && (r - *r2).abs() < tol::REL_POINT * size
+        });
+        match same {
+            Some(h) => h.3.push(fi),
+            None => holes.push((cf.o, cf.z, *r, vec![fi])),
+        }
+    }
+    let area = |x: &Body| -> f64 {
+        (0..x.faces.len())
+            .map(|f| crate::native::mass::face_area(x, f).0)
+            .sum()
+    };
+    let span = |x: &Body, o: &P3, z: &V3, r: f64| {
+        let bb = x.bbox();
+        let at = |i: usize| {
+            let c = P3::new(
+                if i & 1 == 0 { bb.min.x } else { bb.max.x },
+                if i & 2 == 0 { bb.min.y } else { bb.max.y },
+                if i & 4 == 0 { bb.min.z } else { bb.max.z },
+            );
+            (c - o).dot(z)
+        };
+        let (lo, hi) = (0..8).fold((f64::MAX, f64::MIN), |(lo, hi), i| {
+            (lo.min(at(i)), hi.max(at(i)))
+        });
+        let margin = r + 0.25 * bb.diagonal();
+        (lo - margin, hi + margin)
+    };
+    // (A hole's wall goes all the way round: a hollow round's quarter is no hole.)
+    let turn = |f: usize| {
+        crate::native::heal_split::face_uv_box(b, f).map_or(0.0, |((u0, u1), _)| (u1 - u0).abs())
+    };
+    holes.retain(|(_, _, r, faces)| {
+        let d = dist[faces[0]];
+        d != 0.0
+            && r - d > tol::CONFUSION
+            && faces.iter().all(|&f| dist[f] == d)
+            && faces.iter().map(|&f| turn(f)).sum::<f64>() >= TAU * (1.0 - tol::REL)
+    });
+    // Every hole at once (two that cross heal together, not one by one), then each alone.
+    let mut sets: Vec<Vec<usize>> = vec![(0..holes.len()).collect()];
+    if holes.len() > 1 {
+        sets.extend((0..holes.len()).map(|i| vec![i]));
+    }
+    for set in sets.into_iter().filter(|s| !s.is_empty()) {
+        let faces: Vec<usize> = set
+            .iter()
+            .flat_map(|&i| holes[i].3.iter().copied())
+            .collect();
+        let Ok((whole, from)) = crate::native::defeature::delete_faces(b, &faces) else {
+            continue;
+        };
+        if whole.faces.len() >= b.faces.len() || !whole.check().is_empty() {
+            continue;
+        }
+        // `x` less the set's holes, each at its radius less `less` of its distance.
+        let drilled = |x: &Body, less: f64| -> Option<Body> {
+            let mut out = x.clone();
+            for &i in &set {
+                let (o, z, r, faces) = &holes[i];
+                let r = r - less * dist[faces[0]];
+                let tool = rod(*o, *z, r, span(x, o, z, r)).ok()?;
+                out = boolean_bodies(&out, &tool, BoolOp::Subtract).ok()?.body;
+            }
+            Some(out)
+        };
+        // (The body is the whole one less the holes' cylinders, by volume and by area.)
+        let Some(again) = drilled(&whole, 0.0) else {
+            continue;
+        };
+        let (v0, v1) = (
+            crate::native::mass::body_volume(b),
+            crate::native::mass::body_volume(&again),
+        );
+        let (a0, a1) = (area(b), area(&again));
+        if (v1 - v0).abs() > tol::REL_POINT * v0.abs() || (a1 - a0).abs() > tol::REL_POINT * a0 {
+            continue;
+        }
+        let Some(moved) = from
+            .iter()
+            .map(|s| {
+                let d = dist[*s.first()?];
+                s.iter().all(|&f| dist[f] == d).then_some(d)
+            })
+            .collect::<Option<Vec<f64>>>()
+        else {
+            continue;
+        };
+        // (The first holes the body is drilled by decide: the others are the whole body's.)
+        let grown = offset_sharp(&whole, &moved).ok()?;
+        let out = drilled(&grown, 1.0)?;
+        return (out.solids.len() == b.solids.len()
+            && out
+                .check_with(crate::native::topo::CheckLevel::Full)
+                .is_empty())
+        .then_some(out);
+    }
+    None
+}
+
+/// [`offset_sharp`] where the moved faces meet as they did, or as the events it knows change
+/// them.
+fn offset_kept(b: &Body, dist: &[f64]) -> Result<Body> {
     let surfs: Vec<Surface> = b
         .faces
         .iter()
@@ -350,7 +515,19 @@ pub fn offset_sharp(b: &Body, dist: &[f64]) -> Result<Body> {
             }
         })
         .collect::<Option<Vec<_>>>()
-        .ok_or(KernelError::Unsupported("offsetting this kind of face"))?;
+        .ok_or_else(|| {
+            if crate::native::env_flag!("CADRS_OFFSET_DEBUG") {
+                for (i, (f, d)) in b.faces.iter().zip(dist).enumerate() {
+                    if *d != 0.0 && offset_surface(&f.surf, f.sense, *d).is_none() {
+                        eprintln!(
+                            "offset: face {i} ({:?}) has no offset by {d}",
+                            f.surf.kind()
+                        );
+                    }
+                }
+            }
+            KernelError::Unsupported("offsetting this kind of face")
+        })?;
     if let Some(r) = prism_offset(b, dist) {
         return r;
     }
@@ -401,12 +578,21 @@ pub fn offset_sharp(b: &Body, dist: &[f64]) -> Result<Body> {
     // A face its moved neighbours cross over vanishes, as a prism's side does in
     // `prism_offset`: they meet instead, and the offset is made again without it (when that
     // fails, the faces as they moved).
+    // (The faces as they moved bound a body only where none of them, moved, crosses one it
+    // didn't meet before: a hole's wall grown through the wall beside it.)
+    let as_moved = |out: Body| match out.full_problem() {
+        None => Ok(out),
+        Some(why) => Err(KernelError::TooLarge {
+            op: "offset",
+            why: format!("{MOVED_CROSS}: {why}"),
+        }),
+    };
     match crossed_face(b, &out) {
         Some((f, k)) if b.faces.len() > 4 => {
             let (nb, nd) = collapse_face(b, dist, f, k);
             match offset_sharp(&nb, &nd) {
                 Ok(r) => Ok(r),
-                Err(_) if !turned => Ok(out),
+                Err(_) if !turned => as_moved(out),
                 Err(e) => Err(e),
             }
         }
@@ -415,7 +601,7 @@ pub fn offset_sharp(b: &Body, dist: &[f64]) -> Result<Body> {
             op: "offset",
             why: "the faces pass through one another".into(),
         }),
-        _ => Ok(out),
+        _ => as_moved(out),
     }
 }
 

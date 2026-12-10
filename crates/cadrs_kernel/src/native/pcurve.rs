@@ -495,7 +495,7 @@ fn exact(s: &Surface, c: &Curve, t0: f64, t1: f64) -> Option<Curve> {
             }
             _ => None,
         },
-        Surface::Nurbs(_) => None,
+        Surface::Nurbs(_) | Surface::RollingBall(_) => None,
     }
 }
 
@@ -540,10 +540,7 @@ fn flatten(c: Curve) -> Curve {
 /// A curve that runs along an iso-line of a B-spline or general surface with its parameter an
 /// affine function of the iso-line's (a sweep's rails, a loft's rails): a straight p-curve.
 pub(super) fn iso_line(s: &Surface, c: &Curve, t0: f64, t1: f64) -> Option<Curve> {
-    if !matches!(
-        s,
-        Surface::Nurbs(_) | Surface::Extrusion { .. } | Surface::Revolution { .. }
-    ) {
+    if !s.is_free_form() {
         return None;
     }
     let n = 8;
@@ -879,14 +876,15 @@ fn fitted_by(
         let pts: Vec<P3> = uvs.iter().map(|q| P3::new(q.x, q.y, 0.0)).collect();
         NurbsCurve::interpolate(&pts, ts, FIT_DEGREE.min(pts.len() - 1), None, None)
     };
-    // How near the fit keeps to the curve's projection: 1e-9, or 2e-10 of the curve's size
-    // on a big model (the bound an intersection curve itself is fitted to).
+    // How near the fit keeps to the curve's projection: 2e-10 of the curve's size and no
+    // nearer than a projection is known (the bound an intersection curve itself is fitted to).
     let tol = {
         let mut bb = Bbox::empty();
         for k in 0..=8 {
             bb.add(&c.point(t0 + (t1 - t0) * k as f64 / 8.0));
         }
-        tol::ROUNDOFF.max(2e-10 * bb.diagonal())
+        let far = bb.min.coords.amax().max(bb.max.coords.amax());
+        (2e-10 * bb.diagonal()).max(tol::REL_FINE * (1.0 + far))
     };
     // The surface's point at a followed (u, v): a B-spline closed without being periodic is
     // read inside its range (past it, it only extrapolates).

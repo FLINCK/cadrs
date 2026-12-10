@@ -490,10 +490,7 @@ fn project(s: &Surface, per: &Periods, p: &P3, hint: Option<(f64, f64)>, off: f6
     let near = hint.map(|(u, v)| per.in_domain(u, v));
     let (mut u, mut v) = s.project(p, near);
     if let Some(h) = near {
-        if matches!(
-            s,
-            Surface::Nurbs(_) | Surface::Extrusion { .. } | Surface::Revolution { .. }
-        ) {
+        if s.is_free_form() {
             // Files' edges lie up to their tolerance (1e-4 mm and more) off their faces: only
             // retry when clearly off.
             let d = (s.eval(u, v) - p).norm();
@@ -627,7 +624,7 @@ fn pcurve_unsnapped_found(
     };
     // An iso line of a spline surface (its seam, an offset's): the straight p-curve, exact where
     // a fit's ends at a pole would land anywhere along it.
-    if matches!(s, Surface::Nurbs(_))
+    if matches!(s, Surface::Nurbs(_) | Surface::RollingBall(_))
         && let Some(pc) = pcurve::iso_line(s, c, t0, t1)
     {
         return pc;

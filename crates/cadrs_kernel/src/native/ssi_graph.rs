@@ -82,6 +82,12 @@ pub(super) fn graph(a: &Surface, ua: UvBox, b: &Surface, bb: &Bbox) -> Option<Ve
 /// Loops smaller than this (mm) are the numeric engine's: the surfaces all but touch there.
 const SMALL: f64 = 1e-4;
 
+/// The most a sampled branch's chord is of its neighbour's.
+const GRADE: f64 = 4.0;
+
+/// The cosine of the most a sampled branch turns between two chords (30°).
+const TURN: f64 = 0.866;
+
 /// The least a box side is widened by, either way (radians, or the parameter's unit).
 const PAD: f64 = 1e-6;
 
@@ -207,6 +213,48 @@ struct Graph<'a> {
     near: &'a dyn Fn(&Pt, &Pt) -> bool,
 }
 
+/// The samples `pts` of a branch at the parameters `ts`, with more of `at`'s between them until
+/// no chord over [`SMALL`] is over [`GRADE`] times a neighbour's or turns past [`TURN`] from
+/// it: a cubic through points crowded round a hairpin (a curve passing a cone's apex) rings off
+/// the curve, and [`super::ssi`]'s refined points then land on its other leg.
+fn graded(mut ts: Vec<f64>, mut pts: Vec<Pt>, at: &dyn Fn(f64) -> Pt) -> Vec<Pt> {
+    /// The most points a branch is given.
+    const MOST: usize = 2048;
+    for _ in 0..40 {
+        let n = pts.len();
+        if !(3..MOST).contains(&n) {
+            break;
+        }
+        let d: Vec<V3> = pts.windows(2).map(|w| w[1].p - w[0].p).collect();
+        let len: Vec<f64> = d.iter().map(|x| x.norm()).collect();
+        let mut split = vec![false; n - 1];
+        for k in 0..n - 2 {
+            let (l0, l1) = (len[k], len[k + 1]);
+            let sharp = d[k].dot(&d[k + 1]) < TURN * l0 * l1;
+            if l0 > SMALL && (sharp || l0 > GRADE * l1.max(SMALL)) {
+                split[k] = true;
+            }
+            if l1 > SMALL && (sharp || l1 > GRADE * l0.max(SMALL)) {
+                split[k + 1] = true;
+            }
+        }
+        if !split.contains(&true) {
+            break;
+        }
+        for k in (0..n - 1).rev().filter(|&k| split[k]) {
+            let t = 0.5 * (ts[k] + ts[k + 1]);
+            if t > ts[k] && t < ts[k + 1] {
+                ts.insert(k + 1, t);
+                pts.insert(k + 1, at(t));
+            }
+        }
+        if pts.len() == n {
+            break;
+        }
+    }
+    pts
+}
+
 /// The polylines of a graph within the boxes, with their parameters on `b`.
 fn polylines(g: Graph, b: &Surface, bb: &Bbox) -> Vec<Poly> {
     use std::f64::consts::{FRAC_PI_2, PI};
@@ -214,19 +262,22 @@ fn polylines(g: Graph, b: &Surface, bb: &Bbox) -> Vec<Poly> {
     // (the other parameter runs like a square root there).
     let branch = |w0: f64, w1: f64, turn0: bool, turn1: bool, sign: f64| -> Vec<Pt> {
         let n = (((w1 - w0) / (TAU / 48.0)).ceil() as usize + 4).clamp(6, 49);
-        (0..=n)
-            .map(|i| {
-                let s = i as f64 / n as f64;
-                let w = match (turn0, turn1) {
-                    (true, true) => 0.5 * (1.0 - (PI * s).cos()),
-                    (true, false) => 1.0 - (FRAC_PI_2 * s).cos(),
-                    (false, true) => (FRAC_PI_2 * s).sin(),
-                    (false, false) => s,
-                };
-                let end = (i == 0 && turn0) || (i == n && turn1);
-                (g.point)(w0 + (w1 - w0) * w, sign, end)
-            })
-            .collect()
+        let mut ts = Vec::with_capacity(n + 1);
+        let mut pts = Vec::with_capacity(n + 1);
+        for i in 0..=n {
+            let s = i as f64 / n as f64;
+            let w = match (turn0, turn1) {
+                (true, true) => 0.5 * (1.0 - (PI * s).cos()),
+                (true, false) => 1.0 - (FRAC_PI_2 * s).cos(),
+                (false, true) => (FRAC_PI_2 * s).sin(),
+                (false, false) => s,
+            };
+            let end = (i == 0 && turn0) || (i == n && turn1);
+            let t = w0 + (w1 - w0) * w;
+            ts.push(t);
+            pts.push((g.point)(t, sign, end));
+        }
+        graded(ts, pts, &|t| (g.point)(t, sign, false))
     };
     let mut polys: Vec<Poly> = Vec::new();
     let mut push = |pts: Vec<Pt>, closed: bool| polys.extend(runs_in(pts, closed, bb, g.near));

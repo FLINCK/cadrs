@@ -178,6 +178,24 @@ fn body_file() -> Vec<u8> {
     cadrs_kernel::native::exchange::write_body(&k, parts[0].0).unwrap()
 }
 
+/// A body file with a rolling ball's surface in it: a rod cut aslant, the cut's rim rounded.
+/// Bytes either side of a rolling ball's radius in a body file that hold its record.
+const RECORD: usize = 160;
+
+fn rounded_body_file() -> Vec<u8> {
+    let mut k = NativeKernel::new();
+    let (body, edges) =
+        crate::rolling_rounds::shape(&mut k, crate::rolling_rounds::Shape::Rod, 0.4, 0.7);
+    let round = k.fillet(body, &edges, 0.8125).unwrap().first().unwrap();
+    let file = cadrs_kernel::native::exchange::write_body(&k, round).unwrap();
+    let read = bodyio::read(&file).unwrap();
+    assert!(read.faces.iter().any(|f| matches!(
+        f.surf,
+        cadrs_kernel::native::surface::Surface::RollingBall(_)
+    )));
+    file
+}
+
 /// Bytes that read to a body must also take the kernel's queries on it without panicking.
 fn use_body(b: native::topo::Body) {
     let _ = b.check();
@@ -229,6 +247,40 @@ proptest! {
                 let n = bytes.len();
                 bytes[i % n] = v;
             }
+        }
+        if let Ok(b) = bodyio::read(&bytes) {
+            use_body(b);
+        }
+    }
+
+    #[test]
+    fn body_reader_never_panics_at_a_rolling_balls_surface(raw in proptest::collection::vec((any::<usize>(), any::<u8>()), 0..8)) {
+        static FILE: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+        let mut bytes = FILE.get_or_init(rounded_body_file).clone();
+        for (i, v) in raw {
+            let n = bytes.len();
+            bytes[i % n] = v;
+        }
+        if let Ok(b) = bodyio::read(&bytes) {
+            use_body(b);
+        }
+    }
+
+    /// Edits within the surface's own record: its spine, radius and contacts.
+    #[test]
+    fn body_reader_never_panics_within_a_rolling_balls_record(raw in proptest::collection::vec((0usize..2 * RECORD, any::<u8>()), 1..6)) {
+        static FILE: std::sync::OnceLock<(Vec<u8>, usize)> = std::sync::OnceLock::new();
+        let (file, at) = FILE.get_or_init(|| {
+            let file = rounded_body_file();
+            // (Its radius, which no other number of the file is.)
+            let r = 0.8125f64.to_le_bytes();
+            let at = file.windows(8).position(|w| w == r).unwrap();
+            (file, at)
+        });
+        let mut bytes = file.clone();
+        for (i, v) in raw {
+            let i = (at + i).saturating_sub(RECORD).min(bytes.len() - 1);
+            bytes[i] = v;
         }
         if let Ok(b) = bodyio::read(&bytes) {
             use_body(b);

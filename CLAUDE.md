@@ -1,7 +1,7 @@
 # cadrs
 
-Onshape-style CAD in Rust + Bevy (main, 0.21-dev). Notes in `docs/` (tracked): the work list
-(`work-list.md`), user journeys, release plans. Kernel design: `crates/cadrs_kernel/README.md`.
+Onshape-style CAD in Rust + Bevy (main, 0.21-dev). Notes in `docs/` (tracked): the work lists
+(`work/`, one file per area), user journeys, release plans. Kernel design: `crates/cadrs_kernel/README.md`.
 
 ## Commands
 - Build in release everywhere so nothing builds twice: `cargo build -r`,

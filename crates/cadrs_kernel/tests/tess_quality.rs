@@ -546,3 +546,36 @@ fn controls_are_validated() {
         Err(KernelError::InvalidInput(_))
     ));
 }
+
+/// A rod 0.4 across and 290 long (a small round along a long profile), meshed at a thousandth
+/// of its size and 10°: its rim takes 72 points, so the seeds' columns must too, and its rows
+/// need only be as close as its girth, the triangulation drawing it 32 times shorter. Columns
+/// half the chord apart (41° round) and rows 64 columns apart made 27 660 triangles.
+#[test]
+fn a_long_thin_rod_meshes_in_few_rows() {
+    let mut k = NativeKernel::new();
+    let circle = region(vec![Curve2::Circle {
+        center: p(0.0, 0.0),
+        radius: 0.2,
+        source: None,
+    }]);
+    let rod = k
+        .extrude_with(
+            &Profile::new(front(), vec![circle]),
+            &ExtrudeSpec::blind(Vector3::y_axis(), 290.0),
+        )
+        .unwrap()
+        .bodies[0];
+    let m = k
+        .tessellate(
+            rod,
+            Tessellation {
+                deflection: 0.29,
+                angle: 10f64.to_radians(),
+            },
+        )
+        .unwrap();
+    let check = tess::check_tri_mesh(&m);
+    assert!(check.is_watertight(), "{check:?}");
+    assert!(m.indices.len() < 3_000, "{} triangles", m.indices.len());
+}

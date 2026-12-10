@@ -18,6 +18,30 @@ use super::tol;
 use super::topo::*;
 use crate::*;
 
+/// How far a chamfer tool's face runs on past each contact, as a fraction of its width.
+const CHAMFER_OVER: f64 = 0.125;
+
+thread_local! {
+    /// Whether this thread's chamfer tools end at their contacts ([`to_contacts`]).
+    static TO_CONTACTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether a chamfer section of this thread's ran on past its contacts ([`take_overran`]).
+    static OVERRAN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` with this thread's chamfer tools ending at their contacts, their rails lofted along
+/// the faces: the blend's second try, where the body has no room for a tool running on.
+pub(super) fn to_contacts<T>(f: impl FnOnce() -> T) -> T {
+    TO_CONTACTS.set(true);
+    let out = f();
+    TO_CONTACTS.set(false);
+    out
+}
+
+/// Whether a chamfer section ran on past its contacts on this thread since last asked.
+pub(super) fn take_overran() -> bool {
+    OVERRAN.replace(false)
+}
+
 /// A station's section: its pieces in its plane and the faces its contacts lie on.
 struct Station {
     s: f64,
@@ -220,15 +244,24 @@ impl Chain<'_> {
         // The corner pushed out of the body, so the tool's straight sides cross the faces.
         let pc = nalgebra::Point2::origin() - bis * (size * 0.5 + 1e-3);
         let (midc, q1, q2) = match mid {
-            Mid::Line => (
-                Curve2::Line {
-                    a: q1,
-                    b: q2,
-                    source: Some(1),
-                },
-                q1,
-                q2,
-            ),
+            // A chamfer's line runs on past both contacts, so its face crosses the body's faces
+            // there and no edge of the tool lies along them: a lofted rail only keeps near its
+            // face, which the boolean would have to merge it onto.
+            Mid::Line => {
+                let to_contacts = TO_CONTACTS.get();
+                OVERRAN.set(OVERRAN.get() || !to_contacts);
+                let over = (q1 - q2) * if to_contacts { 0.0 } else { CHAMFER_OVER };
+                let (q1, q2) = (q1 + over, q2 - over);
+                (
+                    Curve2::Line {
+                        a: q1,
+                        b: q2,
+                        source: Some(1),
+                    },
+                    q1,
+                    q2,
+                )
+            }
             Mid::Arc(center) => {
                 let cc = to2(&center);
                 let r = ((q1 - cc).norm() + (q2 - cc).norm()) * 0.5;
@@ -567,6 +600,31 @@ pub fn chain_tool(
     for st in stations {
         let last = groups.last().unwrap().last().map(|x: &Station| x.faces);
         match last {
+            // Past an end the contacts are back on the end edge's own faces, a jump from where
+            // they had moved to: a loft through it folds, so the extension is a piece of its own.
+            Some(f)
+                if f != st.faces
+                    && within(st.s) != within(groups.last().unwrap().last().unwrap().s) =>
+            {
+                let end = if within(st.s) { 0.0 } else { len };
+                let own = sides[ch.edge_at(end)];
+                let at_end = |faces: [usize; 2]| -> Result<Station> {
+                    let (pieces, plane, _) =
+                        ch.section(end, [(faces[0], own[0].1), (faces[1], own[1].1)])?;
+                    Ok(Station {
+                        s: end,
+                        pieces,
+                        plane,
+                        faces,
+                    })
+                };
+                if within(st.s) {
+                    groups.last_mut().unwrap().push(at_end(f)?);
+                    groups.push(vec![st]);
+                } else {
+                    groups.push(vec![at_end(st.faces)?, st]);
+                }
+            }
             Some(f) if f != st.faces && within(st.s) => {
                 let a = groups.last().unwrap().last().unwrap().s;
                 let (mut lo, mut hi) = (a, st.s);

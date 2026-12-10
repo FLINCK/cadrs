@@ -48,11 +48,11 @@ repository = "https://github.com/netrondev/cadrs"
 [workspace.dependencies]
 # Native CAD files (SolidWorks, Fusion, Inventor, CATIA, …) read by cadmpeg: turned into STEP for
 # Import, and their design history into cadrs features (cadrs_cadmpeg, cadrs_cadir). Our fork's
-# `cadrs` branch (cadmpeg's main and our readers); Cargo.lock pins the commit,
+# `catia` branch (upstream's main and our CATIA reader); Cargo.lock pins the commit,
 # `cargo update -p cadmpeg-registry` moves it to the branch's head.
-cadmpeg-registry = { git = "https://github.com/rvdende/cadmpeg", branch = "cadrs" }
-cadmpeg-ir = { git = "https://github.com/rvdende/cadmpeg", branch = "cadrs" }
-cadmpeg-core = { git = "https://github.com/rvdende/cadmpeg", branch = "cadrs" }
+cadmpeg-registry = { git = "https://github.com/netrondev/cadmpeg", branch = "catia" }
+cadmpeg-ir = { git = "https://github.com/netrondev/cadmpeg", branch = "catia" }
+cadmpeg-core = { git = "https://github.com/netrondev/cadmpeg", branch = "catia" }
 # Bevy's default profiles ("2d", "3d", "ui") without what cadrs doesn't use: audio (and with it
 # ALSA, a system library), gamepads (libudev), glTF, animation, scenes, the system-information
 # diagnostics, SMAA and the tonemapping lookup tables (every camera sets `Tonemapping::None`).
