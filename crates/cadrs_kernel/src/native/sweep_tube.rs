@@ -46,9 +46,55 @@ pub(super) struct Jet {
     pub(super) d: [V3; 3],
 }
 
+impl Jet {
+    /// How fast the body's point p moves, in the body's own frame.
+    #[inline(always)]
+    pub(super) fn rate(&self, p: &V3) -> V3 {
+        tmv(&self.r[0], &(mv(&self.r[1], p) + self.d[1]))
+    }
+}
+
+/// a b, written out: nalgebra's own product of two 3 by 3 matrices is nine calls that are not
+/// inlined, and a body of a thousand faces asks for a motion's rate a billion times.
+#[inline(always)]
+fn mm(a: &M3, b: &M3) -> M3 {
+    M3::new(
+        a.m11 * b.m11 + a.m12 * b.m21 + a.m13 * b.m31,
+        a.m11 * b.m12 + a.m12 * b.m22 + a.m13 * b.m32,
+        a.m11 * b.m13 + a.m12 * b.m23 + a.m13 * b.m33,
+        a.m21 * b.m11 + a.m22 * b.m21 + a.m23 * b.m31,
+        a.m21 * b.m12 + a.m22 * b.m22 + a.m23 * b.m32,
+        a.m21 * b.m13 + a.m22 * b.m23 + a.m23 * b.m33,
+        a.m31 * b.m11 + a.m32 * b.m21 + a.m33 * b.m31,
+        a.m31 * b.m12 + a.m32 * b.m22 + a.m33 * b.m32,
+        a.m31 * b.m13 + a.m32 * b.m23 + a.m33 * b.m33,
+    )
+}
+
+/// a v, written out as [`mm`] is.
+#[inline(always)]
+pub(super) fn mv(a: &M3, v: &V3) -> V3 {
+    V3::new(
+        a.m11 * v.x + a.m12 * v.y + a.m13 * v.z,
+        a.m21 * v.x + a.m22 * v.y + a.m23 * v.z,
+        a.m31 * v.x + a.m32 * v.y + a.m33 * v.z,
+    )
+}
+
+/// aᵀ v, written out as [`mm`] is.
+#[inline(always)]
+pub(super) fn tmv(a: &M3, v: &V3) -> V3 {
+    V3::new(
+        a.m11 * v.x + a.m21 * v.y + a.m31 * v.z,
+        a.m12 * v.x + a.m22 * v.y + a.m32 * v.z,
+        a.m13 * v.x + a.m23 * v.y + a.m33 * v.z,
+    )
+}
+
 /// The steps' motion at t (as [`super::sweep_solid`] places a rigid motion: each turn or slide
-/// after the ones before) with its derivatives.
-fn jet(steps: &[RigidStep], t: f64) -> Jet {
+/// after the ones before) with its derivatives: the second only where `second` asks for it.
+#[inline(always)]
+fn jet_to(steps: &[RigidStep], t: f64, second: bool) -> Jet {
     let mut r = [M3::identity(), M3::zeros(), M3::zeros()];
     let mut d = [V3::zeros(); 3];
     for s in steps {
@@ -57,21 +103,18 @@ fn jet(steps: &[RigidStep], t: f64) -> Jet {
                 let w = to - from;
                 let k = axis.dir.into_inner().cross_matrix();
                 let q0 = *nalgebra::Rotation3::from_axis_angle(&axis.dir, from + w * t).matrix();
-                let q1 = k * q0 * w;
-                let q2 = k * q1 * w;
+                let q1 = mm(&k, &q0) * w;
                 let c = axis.origin.coords;
                 // x ↦ q x + (c − q c).
-                let b = [c - q0 * c, -(q1 * c), -(q2 * c)];
-                r = [
-                    q0 * r[0],
-                    q1 * r[0] + q0 * r[1],
-                    q2 * r[0] + q1 * r[1] * 2.0 + q0 * r[2],
-                ];
-                d = [
-                    q0 * d[0] + b[0],
-                    q1 * d[0] + q0 * d[1] + b[1],
-                    q2 * d[0] + q1 * d[1] * 2.0 + q0 * d[2] + b[2],
-                ];
+                if second {
+                    let q2 = mm(&k, &q1) * w;
+                    r[2] = mm(&q2, &r[0]) + mm(&q1, &r[1]) * 2.0 + mm(&q0, &r[2]);
+                    d[2] = mv(&q2, &d[0]) + mv(&q1, &d[1]) * 2.0 + mv(&q0, &d[2]) - mv(&q2, &c);
+                }
+                r[1] = mm(&q1, &r[0]) + mm(&q0, &r[1]);
+                d[1] = mv(&q1, &d[0]) + mv(&q0, &d[1]) - mv(&q1, &c);
+                r[0] = mm(&q0, &r[0]);
+                d[0] = mv(&q0, &d[0]) + (c - mv(&q0, &c));
             }
             RigidStep::Slide { from, to } => {
                 d[0] += from + (to - from) * t;
@@ -86,6 +129,10 @@ fn jet(steps: &[RigidStep], t: f64) -> Jet {
         }
     }
     Jet { r, d }
+}
+
+fn jet(steps: &[RigidStep], t: f64) -> Jet {
+    jet_to(steps, t, true)
 }
 
 /// The steps' place at t (the motion only).
@@ -122,6 +169,19 @@ impl Motion<'_> {
             Motion::Steps(steps) => place(steps, t),
             Motion::Place(at) => at(t),
         }
+    }
+
+    /// [`Motion::jet`] without the second derivative, which is left zero.
+    pub(super) fn jet1(&self, t: f64) -> Jet {
+        match self {
+            Motion::Steps(steps) => jet_to(steps, t, false),
+            Motion::Place(_) => self.jet(t),
+        }
+    }
+
+    /// How fast the body's point p moves at t, in the body's own frame.
+    pub(super) fn rate(&self, t: f64, p: &V3) -> V3 {
+        self.jet1(t).rate(p)
     }
 
     /// The place at t with its first derivative (and, of turns and slides, its second: nothing

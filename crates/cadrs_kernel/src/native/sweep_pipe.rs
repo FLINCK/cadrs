@@ -370,9 +370,23 @@ impl Slid<'_> {
 /// sites halved wherever it misses midway.
 pub(super) fn fit_patch(
     at: &(dyn Fn(f64, f64) -> P3 + Sync),
+    bx: ((f64, f64), (f64, f64)),
+    n: (usize, usize),
+    tol: f64,
+) -> Option<super::nurbs::NurbsSurface> {
+    fit_patch_while(at, bx, n, tol, &|| true)
+}
+
+/// [`fit_patch`] given up as soon as `sound` says a point asked for was not found: fitting on
+/// through points that are not the surface's halves its sites to the last, at ten seconds a
+/// sheet.
+#[allow(clippy::type_complexity)]
+pub(super) fn fit_patch_while(
+    at: &(dyn Fn(f64, f64) -> P3 + Sync),
     ((u0, u1), (v0, v1)): ((f64, f64), (f64, f64)),
     (nu, nv): (usize, usize),
     tol: f64,
+    sound: &dyn Fn() -> bool,
 ) -> Option<super::nurbs::NurbsSurface> {
     let sites = |lo: f64, hi: f64, n: usize| -> Vec<f64> {
         (0..=n)
@@ -380,9 +394,62 @@ pub(super) fn fit_patch(
             .collect()
     };
     let (mut us, mut vs) = (sites(u0, u1, nu), sites(v0, v1, nv));
-    for _ in 0..12 {
+    // Each round's sites and its worst miss (`CADRS_SWEEP_DEBUG` tells them of a fit given up).
+    let told = crate::native::env_flag!("CADRS_SWEEP_DEBUG");
+    let rounds: std::cell::RefCell<Vec<(usize, usize, f64, f64, f64)>> = Default::default();
+    let give_up = |why: &str| {
+        if told {
+            eprintln!(
+                "    fit over ({u0:.4}..{u1:.4}, {v0:.4}..{v1:.4}) within {tol:.2e} given up ({why}); by round (sites, worst miss, where) {:?}",
+                rounds
+                    .borrow()
+                    .iter()
+                    .map(|r| format!("{}x{} {:.1e} at ({:.5} {:.5})", r.0, r.1, r.2, r.3, r.4))
+                    .collect::<Vec<_>>()
+            );
+        }
+    };
+    // Twelve rounds, and on while each three more halve the worst miss: a bend a thousandth of
+    // the patch wide (a hull's chine, fitted smooth) takes sixteen halvings of the sites
+    // about it.
+    // Before that, six rounds whose last three all leave it over half what it was, and
+    // sixteen times what is asked, are a jump or an end where the surface stands upright,
+    // which no number of sites fits: a bend's miss halves every round, if not evenly (a body
+    // of a thousand faces spent four fifths of its fitting on such).
+    for round in 0..24 {
+        if round >= 12 {
+            let r = rounds.borrow();
+            if !(r[round - 1].2 <= 0.5 * r[round - 4].2) {
+                break;
+            }
+        } else if round >= 6 {
+            let r = rounds.borrow();
+            let least = r[round - 3..]
+                .iter()
+                .map(|x| x.2)
+                .fold(f64::INFINITY, f64::min);
+            if !(least <= 0.5 * r[round - 6].2 || least <= 16.0 * tol) {
+                drop(r);
+                give_up("a miss that stays");
+                return None;
+            }
+        }
         let surf = tensor(at, &us, &vs);
-        let bad = |u: f64, v: f64| (surf.point(u, v) - at(u, v)).norm() > tol;
+        if !sound() {
+            return None;
+        }
+        rounds
+            .borrow_mut()
+            .push((us.len(), vs.len(), 0.0, 0.0, 0.0));
+        let bad = |u: f64, v: f64| {
+            let miss = (surf.point(u, v) - at(u, v)).norm();
+            if let Some(r) = rounds.borrow_mut().last_mut()
+                && miss > r.2
+            {
+                (r.2, r.3, r.4) = (miss, u, v);
+            }
+            miss > tol
+        };
         let mid = |x: &[f64], i: usize| 0.5 * (x[i] + x[i + 1]);
         let mut split_u: Vec<bool> = (0..us.len() - 1)
             .map(|i| vs.iter().any(|&v| bad(mid(&us, i), v)))
@@ -399,10 +466,14 @@ pub(super) fn fit_patch(
                 split_v[j] = true;
             }
         }
+        if !sound() {
+            return None;
+        }
         if !split_u.iter().chain(&split_v).any(|s| *s) {
             return Some(surf);
         }
         if us.len() > 1200 || vs.len() > 400 {
+            give_up("too many sites");
             return None;
         }
         let halve = |x: &[f64], split: &[bool]| -> Vec<f64> {
@@ -419,6 +490,7 @@ pub(super) fn fit_patch(
         us = halve(&us, &split_u);
         vs = halve(&vs, &split_v);
     }
+    give_up("too many rounds");
     None
 }
 

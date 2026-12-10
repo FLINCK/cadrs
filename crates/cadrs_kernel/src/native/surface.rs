@@ -790,11 +790,13 @@ impl Surface {
             } else {
                 Vec::new()
             };
-            if let Some(&(a, b)) = starts.iter().min_by(|x, y| {
-                (self.eval(x.0, x.1) - p)
-                    .norm_squared()
-                    .total_cmp(&(self.eval(y.0, y.1) - p).norm_squared())
-            }) {
+            // (Each start's distance taken once: the first of the nearest, as `min_by` finds.)
+            let off: Vec<f64> = starts
+                .iter()
+                .map(|x| (self.eval(x.0, x.1) - p).norm_squared())
+                .collect();
+            let nearest = (0..starts.len()).min_by(|&x, &y| off[x].total_cmp(&off[y]));
+            if let Some((a, b)) = nearest.map(|k| starts[k]) {
                 let (a, b) = newton(a, b);
                 if (self.eval(a, b) - p).norm() < (self.eval(u, v) - p).norm() {
                     (u, v) = (a, b);

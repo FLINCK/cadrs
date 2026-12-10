@@ -3991,12 +3991,13 @@ impl Kernel for NativeKernel {
         super::exchange::import_step(self, bytes)
     }
 
-    fn import_model(
+    fn import_model_with(
         &mut self,
         format: exchange::ExchangeFormat,
         bytes: &[u8],
+        progress: &(dyn Fn(f64) -> bool + Sync),
     ) -> Result<exchange::ImportedModel> {
-        super::exchange::import_model(self, format, bytes)
+        super::exchange::import_model_with(self, format, bytes, progress)
     }
 
     fn export_model(

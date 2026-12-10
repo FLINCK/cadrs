@@ -2140,6 +2140,41 @@ fn an_add_joins_only_the_scope_parts_it_touches() {
 }
 
 #[test]
+fn an_automatic_add_leaves_skipped_parts_alone() {
+    // Blocks A at x 0..10 and B at x 20..30, and an Add at x 10..20 that finds its parts by
+    // itself and touches both. With A skipped (#662: hidden when the dialog found it) only B
+    // joins it (1000 + 1000), and A stays as it was.
+    let mut d = Doc::new();
+    let a = d.block(0.0, 0.0, 10.0, 10.0, 10.0);
+    let b = d.block(20.0, 0.0, 30.0, 10.0, 10.0);
+    let skip: Vec<_> = d
+        .parts()
+        .iter()
+        .filter(|p| p.id.feature == a)
+        .map(|p| p.id)
+        .collect();
+    assert_eq!(skip.len(), 1);
+    let s = d.sketch(PlaneRef::Top, vec![rect(10.0, 0.0, 20.0, 10.0)]);
+    d.extrude(s, &[Vec2::new(15.0, 5.0)], 10.0, |e| {
+        e.op = BooleanOp::Add;
+        e.merge_skip = skip;
+    });
+    let parts = d.parts();
+    assert_eq!(parts.len(), 2);
+    let volume = |f: FeatureId| {
+        parts
+            .iter()
+            .find(|p| p.id.feature == f)
+            .unwrap()
+            .mass
+            .unwrap()
+            .volume
+    };
+    close(volume(a), 1000.0, 1e-6);
+    close(volume(b), 2000.0, 1e-6);
+}
+
+#[test]
 fn a_plane_through_an_edge_point_follows_the_edge() {
     // A 40 × 10 × 20 box; a Plane point plane: Right's axes through the midpoint of the top edge
     // along X at y = 0, from (0, 0, 20) to (40, 0, 20): origin (20, 0, 20), normal X. The box

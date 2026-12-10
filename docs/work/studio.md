@@ -13,6 +13,16 @@ A feature acts on the studio's own parts only.
   kept as that instance's override of its source part.
 - **Known:** #376 is open; its case is a hole drilled through two parts after they are welded.
 
+### ☐ Hidden parts are still taken by the other automatic scopes (#662)
+A new extrude's or revolve's Add leaves a hidden part alone (`merge_skip`); its Remove and
+Intersect still cut one they overlap, and a sweep, loft, rib or pattern Add still joins one.
+
+- **Known:** the rebuild can't read visibility (showing a part again would change the model), so
+  the dialog records the hidden parts in the feature (`extrude::skip_unseen_parts`); the other
+  features have no such field.
+- **Open:** whether a Remove through a hidden part should cut it (Onshape's does). Default: it
+  does.
+
 ### ☐ Sketch and construction planes as mate references (#434)
 A mate dialog takes the three default planes only (`mate_dialog.rs`: `Pick::Plane(PlaneKind)` →
 `connector_tool::plane_connector`, a connector on the Origin).
@@ -38,6 +48,11 @@ A part's is kept for that configuration alone: one rule for both (#490).
 
 - **Known:** two documents open on the same element ask for each other's rebuilds; an export, a
   BOM or a drawing source made before a placed studio was first built has none of its own parts.
+
+### ☐ A configured subassembly's property without a column is the studio's in every configuration
+A part's is kept for that configuration alone (#490).
+
+- **Wanted:** one rule for both.
 
 ## The list and the node view
 
@@ -83,3 +98,20 @@ An earlier cadrs in the session drops the studio content it doesn't know; `cadrs
 
 - **Known:** a file with the new content is written as version 6, which an earlier cadrs refuses
   to open.
+
+### ☐ A picked Plane feature is placed with the suppressed features built
+`cadrs_core::parts::plane_feature_ref` rebuilds the list it is handed, and four dialogs hand it
+`Element::features()`, suppressed and rolled-back features included.
+
+- **Wanted:** the plane's frame as the view's rebuild made it (`PartCache::planes`, or
+  `Element::active_part_features`).
+- **Done when:** a test like `a_face_made_after_a_suppressed_feature_gives_a_sketch_plane` for a
+  Plane feature on a face, picked as a mirror plane.
+- **Known:** the callers are `pattern::plane_of` (directions, mirror planes), `advanced::plane_of`
+  (Plane entities, Split tools, sweep directions), `frame_ui`'s trim planes and
+  `sheetmetal_features_ui::target_of`. It only shows for a plane made from parts (a face, an edge,
+  a point) below a suppressed feature that changes them. `pattern`'s `mate::frame` call takes the
+  raw list too, unchecked. `Element::part_features` itself leaves suppressed features out since
+  the sketch-on-face fix, and the sketch, extrude, image and MCP `add_sketch` plane lookups build
+  `active_part_features`.
+- **Open:** a pick whose plane lookup fails is dropped without a word (`sketch::pick_plane`).

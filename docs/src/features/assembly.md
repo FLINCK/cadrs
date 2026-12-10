@@ -51,6 +51,8 @@ tab bar's **+** menu makes one with **Create CAD Studio**.
 
 - The toolbar's **Assembly** tab holds Insert, Constraint and the other tools of this page; with icons
   only, they follow the modelling tools.
+- Each studio comes back to the toolbar tab it was left on while the document is open, so one studio
+  can stay on **Model** and another on **Assembly**. A studio of placed parts alone opens on **Assembly**.
 - A constraint can name a part the studio's own features build. That part stays where its features put
   it, and the instance mated to it moves.
 - In the constraint dialog, a default plane picked in the view or in the list is a constraint reference too:

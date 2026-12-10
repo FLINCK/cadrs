@@ -772,6 +772,12 @@ fn scenario_course_ps2_parts_list() {
     run_scenario("course_ps2_parts_list");
 }
 
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_extrude_add_skips_hidden() {
+    run_scenario("extrude_add_skips_hidden");
+}
+
 // T3: entity tools (one scenario per lesson).
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
@@ -1364,6 +1370,12 @@ fn scenario_course_ps13_rollback_final() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_toolbar_labels() {
     run_scenario("toolbar_labels");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_toolbar_tab_per_studio() {
+    run_scenario("toolbar_tab_per_studio");
 }
 
 #[test]

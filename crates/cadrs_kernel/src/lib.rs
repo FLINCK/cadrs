@@ -197,6 +197,9 @@ pub enum KernelError {
     Unsupported(&'static str),
     /// The id names no body of this session (never made here, or released).
     UnknownBody(BodyId),
+    /// The caller stopped the operation (an import's progress hook answered false): nothing
+    /// was made. The words name the operation.
+    Cancelled(String),
 }
 
 impl KernelError {
@@ -219,6 +222,7 @@ impl KernelError {
             | Self::InvalidInput(why) => why.clone(),
             Self::Unsupported(op) => format!("{op} is not supported by this kernel"),
             Self::UnknownBody(id) => format!("unknown body {id:?}"),
+            Self::Cancelled(what) => format!("{what} cancelled"),
         }
     }
 
@@ -246,7 +250,7 @@ impl KernelError {
                 why.push_str(&format!(" (after {cause})"));
                 self
             }
-            Self::Unsupported(_) | Self::UnknownBody(_) => {
+            Self::Unsupported(_) | Self::UnknownBody(_) | Self::Cancelled(_) => {
                 let second = self.message();
                 Self::BlendFailed {
                     stage: "fallback",
@@ -291,6 +295,7 @@ impl fmt::Display for KernelError {
             Self::InvalidInput(why) => write!(f, "invalid input: {why}"),
             Self::Unsupported(op) => write!(f, "{op} is not supported by this kernel"),
             Self::UnknownBody(id) => write!(f, "unknown body {id:?}"),
+            Self::Cancelled(what) => write!(f, "{what} cancelled"),
         }
     }
 }
@@ -1775,6 +1780,28 @@ pub trait Kernel {
         &mut self,
         format: exchange::ExchangeFormat,
         bytes: &[u8],
+    ) -> Result<exchange::ImportedModel> {
+        self.import_model_with(format, bytes, &|_| true)
+    }
+
+    /// [`Kernel::import_model`], telling `progress` how far the read is and stopped by it.
+    ///
+    /// - **The fraction** goes from 0 to 1 in hundredths, each told once and never a lower one
+    ///   after a higher: 0 as the read starts, 0.02 once a STEP file is parsed, up to 0.85 as
+    ///   its parts are built (by their count), and to 1 as they are checked (by their count
+    ///   too). The other formats' files are read whole between 0 and 0.85.
+    /// - **The hook** is called from whichever thread gets there (the parts are built on
+    ///   several), one call at a time.
+    /// - **Stopping.** Once it returns false no part is started, those under way are finished
+    ///   and dropped, and the call returns [`KernelError::Cancelled`] with no body made. It is
+    ///   not called again.
+    ///
+    /// The model is the same whatever the hook, and whatever the number of threads.
+    fn import_model_with(
+        &mut self,
+        format: exchange::ExchangeFormat,
+        bytes: &[u8],
+        progress: &(dyn Fn(f64) -> bool + Sync),
     ) -> Result<exchange::ImportedModel>;
 
     /// Writes `parts` (bodies with names) to STEP or IGES (P3F.2). With `instances`, the file

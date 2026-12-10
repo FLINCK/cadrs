@@ -22,7 +22,9 @@ use crate::{BodyId, KernelError, Motion, Result};
 
 use super::kernel::NativeKernel;
 use super::math::Affine;
-use super::step::{ReadModel, ReadOccurrence, ReadPart, WriteInstance, motion_affine};
+use super::step::{
+    BUILT, Progress, ReadModel, ReadOccurrence, ReadPart, WriteInstance, motion_affine,
+};
 use super::topo::{Body, Shell, Solid};
 
 /// A file or body that can't be read: the data's fault, not the operation's.
@@ -30,25 +32,47 @@ fn failed(what: &str, why: String) -> KernelError {
     KernelError::InvalidInput(format!("{what}: {why}"))
 }
 
-fn read(format: ExchangeFormat, bytes: &[u8]) -> Result<ReadModel> {
+/// A file's model, checked. `progress` is told how far the read is, from 0 to 1 (a STEP file's
+/// parts as they are built, the other formats' at their two ends), and stops it
+/// ([`KernelError::Cancelled`]).
+fn read(format: ExchangeFormat, bytes: &[u8], progress: &Progress) -> Result<ReadModel> {
+    let cancelled = || KernelError::Cancelled(format!("{} import", format.label()));
+    if !progress.at(0.0) {
+        return Err(cancelled());
+    }
     let r = match format {
-        ExchangeFormat::Step => super::step::read(bytes),
-        ExchangeFormat::Iges => super::iges::read(bytes),
-        ExchangeFormat::Brep => read_brep(bytes),
+        ExchangeFormat::Step => super::step::read_with(bytes, progress),
+        ExchangeFormat::Iges => super::iges::read(bytes).map(Some),
+        ExchangeFormat::Brep => read_brep(bytes).map(Some),
     };
     let what = format!("{} import", format.label());
-    let mut m = r.map_err(|e| failed(&what, e))?;
+    let mut m = r.map_err(|e| failed(&what, e))?.ok_or_else(cancelled)?;
     // (a part that comes in invalid, its edges' ends a little off their vertices or p-curves
     // off their edges (tolerant geometry, a Parasolid model's): the tolerances fitted to the
     // gaps and the p-curves refitted, kept where that leaves fewer problems)
-    for p in &mut m.parts {
+    // (each part by itself, on the threads)
+    let done = std::sync::atomic::AtomicUsize::new(0);
+    let healed = super::par::map(&m.parts, |p| {
+        if progress.stopped() {
+            return None;
+        }
         let bad = p.body.check().len();
-        if bad > 0 {
+        let healed = (bad > 0).then(|| {
             let mut h = p.body.clone();
             super::heal::same_parameter(&mut h, super::tol::point());
-            if h.check().len() < bad {
-                p.body = h;
-            }
+            h
+        });
+        let healed = healed.filter(|h| h.check().len() < bad);
+        let k = done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        progress.step(BUILT, 1.0, k, m.parts.len());
+        healed
+    });
+    if !progress.at(1.0) {
+        return Err(cancelled());
+    }
+    for (p, h) in m.parts.iter_mut().zip(healed) {
+        if let Some(h) = h {
+            p.body = h;
         }
     }
     // Numbers no geometry can have, or a model too large for the kernel's tolerances.
@@ -196,12 +220,13 @@ pub fn export_model(
     })
 }
 
-pub fn import_model(
+pub fn import_model_with(
     k: &mut NativeKernel,
     format: ExchangeFormat,
     bytes: &[u8],
+    progress: &(dyn Fn(f64) -> bool + Sync),
 ) -> Result<ImportedModel> {
-    let m = read(format, bytes)?;
+    let m = read(format, bytes, &Progress::new(progress))?;
     let mut parts = Vec::with_capacity(m.parts.len());
     for p in m.parts {
         let id = k.insert(p.body);
@@ -324,7 +349,7 @@ pub fn split_into_solids_mapped(b: &Body) -> Vec<(Body, Vec<usize>)> {
 
 pub fn import_step(k: &mut NativeKernel, bytes: &[u8]) -> Result<Vec<BodyId>> {
     let mut prof = super::boolean::Prof::new();
-    let m = read(ExchangeFormat::Step, bytes)?;
+    let m = read(ExchangeFormat::Step, bytes, &Progress::new(&|_| true))?;
     prof.mark("read");
     let mut solids = Vec::new();
     let mut sheets = (Body::default(), Vec::new());
