@@ -604,16 +604,21 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        at every point of their boundary and of a grid of 12 by 12 within, once fitted),
        which leaves 10470 cells (18103 with them) on 44256 shared curves, 182 refusals.
        The trim drops 3049 more that the body holds, at each of their points and at one
-       sample of the motion or another, deeper than those points are apart (9.5 s), and
-       is not through its passings 350 s later: 1250 of the 7421 cells take 140 s, each
-       node of a cell's grid within the reach of 300 other cells and a foot looked for
-       on every one (0.54 billion for the boat, three quarters of the time in the
-       sheets' points and derivatives). A node held that deep is rare, the hull being a
-       shell 2 mm thick: leaving such nodes out of the grids saved nothing. Asked only
-       for four times the mesh's error (0.24 mm) at each point, with no proof for what
-       lies between the points, 4296 cells still have one no sample holds that deep
-       (36 s; 5983 at a quarter of the points' spacing more): which of those points
-       are covered at all takes the body's own surfaces, not its mesh. The parts that close and the thread
+       sample of the motion or another, deeper than those points are apart (9.5 s).
+       Asked of every cell near it, each node of a cell's grid is within the reach of
+       300 others and a foot is looked for on every one (0.54 billion for the boat,
+       1250 of the 7421 cells in 140 s, three quarters of it the sheets' points and
+       derivatives); a node held that deep is rare, the hull being a shell 2 mm thick,
+       and leaving such nodes out of the grids saved nothing. So above 2000 cells
+       (`BY_PAIRS`) only the cells with a node of their grid that no instant covers
+       are trimmed, 3010 of them: the boat goes through in 282 s (the contact set 45,
+       the cover 65, the passings 142, 6851 crossings traced from 870,576 seeds in 3,
+       10540 pieces cut in 4, sewn in 17) and is no solid: 2622 faces on 8427 edges,
+       2850 of them with one face, 45 run the same way in both of theirs, and a
+       p-curve gap of 2.7e-4 in face 133's loop. A piece of the boundary too small to
+       hold a node is missed by that choice of cells; how many of the open edges are
+       such, how many the 182 refusals' and how many crossings that end within a face
+       (208) is not counted. The parts that close and the thread
        are the same solids with and without the sheets left out
        (`CADRS_SWEEP_HOLLOW=1` keeps them); an L-shaped block along five screws too. What that took (the same run
        was 55 s and 153 s, 870 of the fits' 1070 core-seconds on ones that fail): the
@@ -627,10 +632,7 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        cells with instants of -500 to 100, which then don't fit; a covered contact is
        fitted before it is known to be covered, and one covered in part is kept whole
        (to be cut along its fold, where its exposure is zero); 95% of the trim's seeds
-       find no crossing; the trim asks every cell of every other near it, where the
-       sweep's boundary has a few hundred of them (to start from the cells with a
-       point no instant covers and take in only what they meet, the solid's own check
-       saying whether a cell was missed). A contact through
+       find no crossing. A contact through
        a corner of its face at the motion's
        very start or end ends on that vertex (`time_links`; the stern limit's plane, whose
        lead is exactly zero at a corner at t = 0).
