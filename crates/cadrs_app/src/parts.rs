@@ -1174,23 +1174,25 @@ impl SectionPick {
     }
 }
 
-/// The nearest hit of `pick` (a ray-cast from a point along `d` returning the distance) on
-/// `part`, only counting what a section view keeps: a hit before the ray enters the removed
-/// part, or past where it leaves it (unless a cap stops it there).
+/// The nearest hit of `pick` (a ray-cast from `o` along `d`, no nearer than the distance it is
+/// given, returning the hit's distance) on `part`, only counting what a section view keeps: a
+/// hit before the ray enters the removed part, or past where it leaves it (unless a cap stops
+/// it there).
 fn sectioned_hit<T>(
     section: Option<&SectionPick>,
     part: PartId,
     o: Vec3,
     d: Vec3,
-    pick: impl Fn(Vec3) -> Option<(T, f64)>,
+    pick: impl Fn(f64) -> Option<(T, f64)>,
 ) -> Option<(T, f64)> {
+    let whole = || pick(f64::NEG_INFINITY);
     let Some(s) = section.filter(|s| !s.excluded.contains(&part)) else {
-        return pick(o);
+        return whole();
     };
     let Some((t0, t1)) = s.cut.removed_span(o, o + d, 0.0, f32::MAX) else {
-        return pick(o);
+        return whole();
     };
-    if let Some((x, t)) = pick(o)
+    if let Some((x, t)) = whole()
         && (t as f32) < t0
     {
         return Some((x, t));
@@ -1198,12 +1200,11 @@ fn sectioned_hit<T>(
     if t1 >= f32::MAX / 2.0 {
         return None;
     }
-    let exit = o + d * t1;
-    if s.capped(exit) {
+    if s.capped(o + d * t1) {
         return None;
     }
-    let (x, t) = pick(exit)?;
-    Some((x, t + t1 as f64))
+    // Slack for `t1`'s `f32` rounding, which would hide a face lying on the cut.
+    pick(f64::from(t1) - 1e-4 * f64::from(t1.abs().max(1.0)))
 }
 
 impl PartCache {
@@ -6605,8 +6606,8 @@ pub fn pick_opaque_face(
         if clear {
             continue;
         }
-        if let Some((f, t)) = sectioned_hit(cache.section.as_ref(), part.id, o, d, |o| {
-            part.solid.pick_where(to64(o), to64(d), |face| {
+        if let Some((f, t)) = sectioned_hit(cache.section.as_ref(), part.id, o, d, |from| {
+            part.solid.pick_where_from(to64(o), to64(d), from, |face| {
                 skip.is_none_or(|op| face.name.op != op)
             })
         }) {
@@ -7064,9 +7065,9 @@ pub fn pick_face_preferring(
         if best.is_some_and(|(.., t, _)| t + SAME_DEPTH < enters) {
             break;
         }
-        if let Some((f, t)) = sectioned_hit(cache.section.as_ref(), part.id, o, d, |o| {
+        if let Some((f, t)) = sectioned_hit(cache.section.as_ref(), part.id, o, d, |from| {
             part.solid
-                .pick_where(to64(o), to64(d), |f| Some(f.name.op) != skip)
+                .pick_where_from(to64(o), to64(d), from, |f| Some(f.name.op) != skip)
         }) {
             let (t, name) = (t as f32, part.solid.names().faces[f].name);
             let r = rank(part.id, name);
@@ -7092,10 +7093,17 @@ pub fn pick_region(
 ) -> Option<(FeatureId, usize, f32)> {
     let (o, d) = view.ray(offset);
     let mut best: Option<(FeatureId, usize, f32, f64)> = None;
+    // A sketch on the side a section view removes is not drawn (`sketch_draw`).
+    let cut_away = |sr: &SketchRegions| {
+        cache
+            .section
+            .as_ref()
+            .is_some_and(|s| crate::section_view::plane_removed(&sr.frame, s.cut))
+    };
     for sr in cache
         .regions
         .iter()
-        .filter(|sr| !cache.flat_sketches.contains(&sr.sketch))
+        .filter(|sr| !cache.flat_sketches.contains(&sr.sketch) && !cut_away(sr))
     {
         let Some(p) = sr.frame.intersect_ray(to64(o), to64(d)) else {
             continue;
@@ -7958,6 +7966,79 @@ mod tests {
             Some(near.id)
         );
         assert_eq!(pick_face(&cache, &view, other).map(|(p, ..)| p), None);
+    }
+
+    /// Issue 639: where a section view cuts a part away, a pick lands on what shows through
+    /// the cut behind it, not on the part that is no longer drawn.
+    #[test]
+    fn a_section_view_picks_what_shows_through_the_cut() {
+        let circle = cadrs_sketch::SketchOp::AddCircle {
+            center: cadrs_sketch::Vec2::new(0.0, 0.0),
+            radius: 10.0,
+            construction: false,
+        };
+        // A cylinder from Z 0 to 10, and a copy above it from Z 20 to 30.
+        let below = extruded(circle.clone(), &[10.0]).remove(0);
+        let mut above = below.clone();
+        above.id = PartId::new(FeatureId::new(), 0);
+        above.solid = cadrs_core::assembly::transform_solid(
+            &below.solid,
+            &cadrs_core::assembly::Pose::translation([0.0, 0.0, 20.0]),
+        )
+        .into();
+        let mut cache = PartCache {
+            parts: vec![below.clone(), above.clone()].into(),
+            ..Default::default()
+        };
+        let view = ViewState::standard(crate::camera::StandardView::Top);
+        let at = view.project(Vec3::new(3.0, -2.0, 0.0));
+        let picked = |c: &PartCache| pick_face(c, &view, at).map(|(p, _, t)| (p, t));
+        let (part, whole) = picked(&cache).expect("the upper cylinder is under the pointer");
+        assert_eq!(part, above.id);
+        // Everything above Z 15 cut away: the upper cylinder is gone, the lower one's top shows.
+        cache.section = Some(SectionPick {
+            cut: crate::section_view::Cut::single(Vec3::Z * 15.0, Vec3::Z),
+            excluded: vec![],
+            caps: vec![],
+        });
+        let (part, cut) = picked(&cache).expect("the lower cylinder shows through the cut");
+        assert_eq!(part, below.id);
+        assert!((cut - whole - 20.0).abs() < 1e-2, "{cut} after {whole}");
+        assert_eq!(
+            pick_opaque_face(&cache, &view, at, None).map(|(p, ..)| p),
+            Some(below.id)
+        );
+        // A sketch above the cut isn't drawn (`sketch_draw`), so its region isn't picked.
+        let mut sketch = cadrs_sketch::Sketch::new();
+        circle.apply(&mut sketch).unwrap();
+        let drawn = FeatureId::new();
+        cache.regions = vec![SketchRegions {
+            sketch: drawn,
+            frame: PlaneFrame {
+                origin: [0.0, 0.0, 40.0],
+                u: [1.0, 0.0, 0.0],
+                v: [0.0, 1.0, 0.0],
+            },
+            regions: cadrs_sketch::region::regions_shared(&sketch),
+        }];
+        let section = cache.section.take();
+        assert_eq!(pick_region(&cache, &view, at).map(|(s, ..)| s), Some(drawn));
+        cache.section = section;
+        assert_eq!(pick_region(&cache, &view, at), None);
+        // A cut through a part: the pointer over its cap picks nothing behind the cap.
+        cache.section = Some(SectionPick {
+            cut: crate::section_view::Cut::single(Vec3::Z * 25.0, Vec3::Z),
+            excluded: vec![],
+            caps: vec![[
+                Vec3::new(-50.0, -50.0, 25.0),
+                Vec3::new(50.0, -50.0, 25.0),
+                Vec3::new(0.0, 50.0, 25.0),
+            ]],
+        });
+        assert_eq!(picked(&cache), None);
+        // A part the section leaves whole is picked as ever.
+        cache.section.as_mut().unwrap().excluded = vec![above.id];
+        assert_eq!(picked(&cache).map(|(p, _)| p), Some(above.id));
     }
 
     /// What a rotate drag turns about (`crate::viewport::part_point`): the point on the part

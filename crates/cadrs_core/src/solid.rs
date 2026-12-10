@@ -1288,6 +1288,18 @@ impl Solid {
         dir: Vec3,
         keep: impl Fn(&SolidFace) -> bool,
     ) -> Option<(usize, f64)> {
+        self.pick_where_from(origin, dir, f64::NEG_INFINITY, keep)
+    }
+
+    /// [`Solid::pick_where`] no nearer than `from` along the line (a section view's pick starts
+    /// where the line leaves what was cut away).
+    pub fn pick_where_from(
+        &self,
+        origin: Vec3,
+        dir: Vec3,
+        from: f64,
+        keep: impl Fn(&SolidFace) -> bool,
+    ) -> Option<(usize, f64)> {
         if !self
             .pick_bounds()
             .is_some_and(|b| line_hits_box(origin, dir, &b))
@@ -1308,6 +1320,7 @@ impl Solid {
                 let [a, b, c] =
                     [0, 1, 2].map(|k| self.positions[self.indices[3 * tri + k] as usize]);
                 if let Some(t) = ray_triangle(origin, dir, a, b, c)
+                    && t >= from
                     && best.is_none_or(|(_, bt)| t < bt)
                 {
                     best = Some((fi, t));
