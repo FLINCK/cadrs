@@ -268,7 +268,7 @@ fn run_calls(world: &mut World) {
             continue;
         }
         let started = std::time::Instant::now();
-        let result = run(world, &req.call);
+        let result = call(world, &req.call);
         let took = started.elapsed();
         if took > std::time::Duration::from_millis(100) {
             warn!(
@@ -296,6 +296,11 @@ fn run_calls(world: &mut World) {
             (result, _) => req.reply(result),
         }
     }
+}
+
+/// A client's call ([`run`]), as [`run_calls`] makes it.
+pub fn call(world: &mut World, call: &Call) -> Result<Value, String> {
+    run(world, call)
 }
 
 pub(crate) fn run(world: &mut World, call: &Call) -> Result<Value, String> {
