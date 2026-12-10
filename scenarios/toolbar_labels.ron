@@ -23,8 +23,8 @@ Scenario(
         Wait(10),
         // The search box is a tab at the end of the tabs' row (#537).
         ExpectValue("inside search-tools toolbar-tab-row", 1),
-        // Create's three tools and Modify's four, with their names.
-        ExpectValue("tool-names-shown", 7),
+        // The Model tab's tools, with their names.
+        ExpectValue("tool-names-shown", 13),
         Screenshot("01-model"),
         Hover(ui("toolbar-group-model-modify")),
         WaitFor("toolbar-group-menu-0"),

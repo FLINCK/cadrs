@@ -54,9 +54,10 @@ pub struct ToolCaption;
 
 /// How many tools show their names under their icons ([`ToolCaption`]).
 pub fn tool_names_shown(world: &mut World) -> usize {
-    let mut q = world.query_filtered::<(&Node, &InheritedVisibility), With<ToolCaption>>();
+    let mut q = world.query_filtered::<(&Node, &ChildOf), With<ToolCaption>>();
+    let shown = |n: &Node| n.display != Display::None;
     q.iter(world)
-        .filter(|(n, vis)| n.display != Display::None && vis.get())
+        .filter(|(n, tool)| shown(n) && world.get::<Node>(tool.parent()).is_some_and(shown))
         .count()
 }
 
