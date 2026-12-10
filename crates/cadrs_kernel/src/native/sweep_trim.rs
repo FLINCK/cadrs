@@ -656,7 +656,10 @@ impl Env<'_> {
                                             if let At::Edge(e, s) = at
                                                 && let Some(&beyond) = edge_faces[e]
                                                     .iter()
-                                                    .find(|&&f| f != x && live[f])
+                                                    // (Whether or not its nodes found it
+                                                    // covered whole: a corner under the
+                                                    // grid may not be.)
+                                                    .find(|&&f| f != x)
                                                 && let Some(c) = shell.faces[beyond]
                                                     .loops
                                                     .iter()
@@ -1152,7 +1155,7 @@ impl Env<'_> {
         let (mut pieces, mut kept, mut whole) = (0, 0, 0);
         let mut made_from: Vec<usize> = Vec::new();
         let mut pruned: Vec<(usize, usize)> = Vec::new();
-        for fi in (0..nf).filter(|&fi| live[fi]) {
+        for fi in (0..nf).filter(|&fi| live[fi] || !cuts_on[fi].is_empty()) {
             let f = &shell.faces[fi];
             let mut boundary: Vec<Vec<Piece>> = Vec::new();
             for l in &f.loops {
