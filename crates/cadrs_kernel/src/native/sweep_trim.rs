@@ -354,6 +354,9 @@ struct Trace {
     dead: bool,
 }
 
+/// The cells above which the trim keeps to those with an uncovered node of their grid.
+const BY_PAIRS: usize = 2000;
+
 impl Env<'_> {
     /// The contact set's body less what the sweep covers: the faces' crossings traced from
     /// where the cover changes across each face, each face split along them, the covered
@@ -515,12 +518,27 @@ impl Env<'_> {
                 // what crosses it there.
                 let depth = step + 4.0 * self.defl + self.slack;
                 let mut last = None;
-                let whole = !keep_all
+                let mut whole = !keep_all
                     && !cloud.is_empty()
                     && cloud.iter().all(|p| {
                         last = self.deep_at(p, depth, last);
                         last.is_some()
                     });
+                // Of more cells than every pair can be asked of, only those with a node of
+                // their grid that no instant covers are trimmed: a piece of the sweep's
+                // boundary too small to hold a node is missed, and the solid's check
+                // says so.
+                if !whole && !keep_all && nf > BY_PAIRS {
+                    let shallow = 4.0 * self.defl + self.slack;
+                    whole = (0..=NODES / FINE)
+                        .flat_map(|j| (0..=NODES / FINE).map(move |i| (i * FINE, j * FINE)))
+                        .filter(|&(i, j)| inside[j * (NODES + 1) + i])
+                        .all(|(i, j)| {
+                            let q = node(fi, i, j);
+                            last = self.deep_at(&s.eval(q.x, q.y), shallow, last);
+                            last.is_some() || covered(fi, &q)
+                        });
+                }
                 (
                     flags,
                     bb.grow(0.01 * self.size),
