@@ -894,6 +894,22 @@ impl Env<'_> {
     }
 }
 
+/// The instant a point of a cell of the contact set is in contact, from its parameters.
+pub(crate) enum Own {
+    /// The cell's second parameter: an edge's.
+    Second,
+    /// The cell's second parameter: this face's.
+    Face(usize),
+    /// The same for all of it: a face where the motion starts or ends.
+    At(f64),
+    /// Where the face's lead is zero at the point: [`Env::instant_over`]'s.
+    Solved {
+        face: usize,
+        seeds: Vec<(P2, f64)>,
+        span: V2,
+    },
+}
+
 /// A curve of the contact set that its cells share.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Shared {
@@ -925,6 +941,38 @@ impl Env<'_> {
         P3::from(pl.0 * p.coords + pl.1)
     }
 
+    /// The instant a face's point (u, v) is in contact, found from the nearest of `seeds`
+    /// (`span` weighs u against v).
+    pub(super) fn instant_over(
+        &self,
+        face: usize,
+        seeds: &[(P2, f64)],
+        span: V2,
+        uv: P2,
+    ) -> Option<f64> {
+        let near = |q: &P2| ((q.x - uv.x) / span.x).hypot((q.y - uv.y) / span.y);
+        let mut t = seeds
+            .iter()
+            .min_by(|a, z| near(&a.0).total_cmp(&near(&z.0)))
+            .map_or(0.5, |s| s.1);
+        let surf = &self.b.faces[face].surf;
+        let p = surf.eval(uv.x, uv.y);
+        for _ in 0..40 {
+            let g = self.lead(face, uv, t);
+            if g.abs() <= tol::REL * self.speed(t, &p).norm().max(tol::TINY) {
+                return Some(t);
+            }
+            let h = tol::DIFF_STEP;
+            let dg = (self.lead(face, uv, t + h) - self.lead(face, uv, t - h)) / (2.0 * h);
+            let step = -g / dg;
+            if !step.is_finite() {
+                return None;
+            }
+            t += step;
+        }
+        None
+    }
+
     /// A face's contact over a box of the face's own (u, v), each point at the instant its
     /// lead is zero, found from the nearest of `seeds`.
     fn sheet_by_time(
@@ -941,34 +989,12 @@ impl Env<'_> {
         let surf = &self.b.faces[face].surf;
         let span = hi - lo;
         let failed = std::sync::atomic::AtomicBool::new(false);
-        let point = |u: f64, v: f64| {
-            let uv = P2::new(u, v);
-            let near = |q: &P2| ((q.x - u) / span.x).hypot((q.y - v) / span.y);
-            let mut t = seeds
-                .iter()
-                .min_by(|a, z| near(&a.0).total_cmp(&near(&z.0)))
-                .map_or(0.5, |s| s.1);
-            let p = surf.eval(u, v);
-            let mut found = false;
-            for _ in 0..40 {
-                let g = self.lead(face, uv, t);
-                if g.abs() <= tol::REL * self.speed(t, &p).norm().max(tol::TINY) {
-                    found = true;
-                    break;
-                }
-                let h = tol::DIFF_STEP;
-                let dg = (self.lead(face, uv, t + h) - self.lead(face, uv, t - h)) / (2.0 * h);
-                let step = -g / dg;
-                if !step.is_finite() {
-                    break;
-                }
-                t += step;
-            }
-            if !found {
+        let point = |u: f64, v: f64| match self.instant_over(face, seeds, span, P2::new(u, v)) {
+            Some(t) => self.world(&surf.eval(u, v), t),
+            None => {
                 failed.store(true, std::sync::atomic::Ordering::Relaxed);
-                return P3::origin();
+                P3::origin()
             }
-            self.world(&p, t)
         };
         let sheet =
             super::super::sweep_pipe::fit_patch(&point, ((lo.x, hi.x), (lo.y, hi.y)), (8, 8), fit);
@@ -982,7 +1008,7 @@ impl Env<'_> {
     /// face's, and the faces where the motion starts and ends that trail or lead), joined
     /// along the curves they share. It crosses itself wherever the sweep does: the envelope
     /// is the part of it no place of the body covers.
-    pub(crate) fn contact_body(&self) -> Result<Body, String> {
+    pub(crate) fn contact_body(&self) -> Result<(Body, Vec<Own>), String> {
         use super::super::curve::Curve;
         use super::super::nurbs::NurbsCurve;
         use super::super::surface::Surface;
@@ -1083,6 +1109,8 @@ impl Env<'_> {
         // Each cell: its surface, its facing, its boundaries, and whether they already run
         // as the facing asks (else anticlockwise in the surface's parameters).
         let mut cells: Vec<(Surface, bool, Vec<Vec<Use>>, bool)> = Vec::new();
+        let mut owns: Vec<Own> = Vec::new();
+        let mut names: Vec<String> = Vec::new();
         let mut refused: Vec<String> = Vec::new();
         // An edge at the motion's start or end from one of its points to another, by pieces.
         let rim = |curve: &mut dyn FnMut(Shared, &dyn Fn() -> Vec<P3>) -> usize,
@@ -1195,6 +1223,8 @@ impl Env<'_> {
                     .sum::<V3>();
             let (_, su, sv) = surf.d1(mid.x, mid.y);
             cells.push((surf, su.cross(&sv).dot(&outward) > 0.0, vec![uses], false));
+            owns.push(Own::Second);
+            names.push(format!("edge {} over {lo:?}..{hi:?}", l.edge));
         }
         // The faces' cells: over (u or v, t).
         for face in 0..self.b.faces.len() {
@@ -1333,6 +1363,15 @@ impl Env<'_> {
                         vec![uses],
                         false,
                     ));
+                    names.push(format!("face {face} over {over:?} {lo:?}..{hi:?}"));
+                    owns.push(match over {
+                        Some(_) => Own::Face(face),
+                        None => Own::Solved {
+                            face,
+                            seeds: run.iter().flat_map(|r| r.2.iter().copied()).collect(),
+                            span: hi - lo,
+                        },
+                    });
                     made = true;
                     break;
                 }
@@ -1461,6 +1500,8 @@ impl Env<'_> {
                     rings,
                     true,
                 ));
+                owns.push(Own::At(t));
+                names.push(format!("face {face} at {t}"));
             }
         }
         if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
@@ -1469,6 +1510,11 @@ impl Env<'_> {
                 cells.len(),
                 curves.len()
             );
+        }
+        if crate::native::env_flag!("CADRS_SWEEP_NAMES") {
+            for (i, n) in names.iter().enumerate() {
+                eprintln!("    cell {i}: {n}");
+            }
         }
         if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
             let mut count = vec![0usize; curves.len()];
@@ -1484,6 +1530,106 @@ impl Env<'_> {
             eprintln!("  shared curves by kind and how many cells use each: {by:?}");
             for (key, &i) in ids.iter().filter(|k| count[*k.1] != 2).take(12) {
                 eprintln!("    {key:?} is used {} times", count[i]);
+            }
+        }
+        if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+            use rayon::prelude::*;
+            let t0 = web_time::Instant::now();
+            let found: Vec<(usize, usize)> = cells
+                .par_iter()
+                .map(|c| {
+                    let polys: Vec<Vec<P2>> =
+                        c.2.iter()
+                            .map(|ring| {
+                                ring.iter()
+                                    .flat_map(|u| {
+                                        let mut q = u.uv.clone();
+                                        if !u.fwd {
+                                            q.reverse();
+                                        }
+                                        q
+                                    })
+                                    .collect()
+                            })
+                            .collect();
+                    let inside = super::super::boolean::interior_points_of_polys(&polys);
+                    let under = inside
+                        .iter()
+                        .filter(|q| self.buried(&c.0.eval(q.x, q.y)))
+                        .count();
+                    (under, inside.len())
+                })
+                .collect();
+            let all = found.iter().filter(|f| f.1 > 0 && f.0 == f.1).count();
+            let none = found.iter().filter(|f| f.1 > 0 && f.0 == 0).count();
+            let empty = found.iter().filter(|f| f.1 == 0).count();
+            eprintln!(
+                "  cells buried at every point tried {all}, at none {none}, at some {}, with no point {empty}; {} points in {:.1} s",
+                found.len() - all - none - empty,
+                found.iter().map(|f| f.1).sum::<usize>(),
+                t0.elapsed().as_secs_f64()
+            );
+            let within = |polys: &[Vec<P2>], q: &P2| {
+                let mut odd = false;
+                for poly in polys {
+                    for k in 0..poly.len() {
+                        let (a, z) = (poly[k], poly[(k + 1) % poly.len()]);
+                        if (a.y > q.y) != (z.y > q.y)
+                            && q.x < a.x + (q.y - a.y) / (z.y - a.y) * (z.x - a.x)
+                        {
+                            odd = !odd;
+                        }
+                    }
+                }
+                odd
+            };
+            let maps: usize = std::env::var("CADRS_SWEEP_MAPS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
+            for (i, c) in cells
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| found[*i].0 > 0 && found[*i].0 < found[*i].1)
+                .take(maps)
+            {
+                let polys: Vec<Vec<P2>> =
+                    c.2.iter()
+                        .map(|ring| {
+                            ring.iter()
+                                .flat_map(|u| {
+                                    let mut q = u.uv.clone();
+                                    if !u.fwd {
+                                        q.reverse();
+                                    }
+                                    q
+                                })
+                                .collect()
+                        })
+                        .collect();
+                let (mut lo, mut hi) = (polys[0][0], polys[0][0]);
+                for q in polys.iter().flatten() {
+                    (lo, hi) = (lo.inf(q), hi.sup(q));
+                }
+                eprintln!("  cell {i} over {lo:?}..{hi:?}, {:?}", found[i]);
+                for j in (0..24).rev() {
+                    let row: String = (0..72)
+                        .map(|k| {
+                            let q = P2::new(
+                                lo.x + (hi.x - lo.x) * (k as f64 + 0.5) / 72.0,
+                                lo.y + (hi.y - lo.y) * (j as f64 + 0.5) / 24.0,
+                            );
+                            if !within(&polys, &q) {
+                                ' '
+                            } else if self.buried(&c.0.eval(q.x, q.y)) {
+                                '#'
+                            } else {
+                                '.'
+                            }
+                        })
+                        .collect();
+                    eprintln!("    |{row}|");
+                }
             }
         }
         // The body: a vertex where curves end, an edge a curve, a face a cell.
@@ -1546,6 +1692,149 @@ impl Env<'_> {
             }
             out.faces.push(Face { surf, sense, loops });
         }
-        Ok(out)
+        Ok((out, owns))
+    }
+}
+
+/// The faces `keep` of a body, as a body of their own with no shells.
+pub(super) fn faces_of(b: &Body, keep: &[usize]) -> Body {
+    let mut out = Body::default();
+    let mut verts: std::collections::HashMap<usize, usize> = Default::default();
+    let mut edges: std::collections::HashMap<usize, usize> = Default::default();
+    for &fi in keep {
+        let mut f = b.faces[fi].clone();
+        for c in f.loops.iter_mut().flatten() {
+            let next = out.edges.len();
+            let at = *edges.entry(c.edge).or_insert(next);
+            if at == next {
+                let mut e = b.edges[c.edge].clone();
+                for v in &mut e.v {
+                    let n = out.verts.len();
+                    let to = *verts.entry(*v).or_insert(n);
+                    if to == n {
+                        out.verts.push(b.verts[*v].clone());
+                    }
+                    *v = to;
+                }
+                out.edges.push(e);
+            }
+            c.edge = at;
+        }
+        out.faces.push(f);
+    }
+    out
+}
+
+impl Env<'_> {
+    /// Points inside a face of a body, in the world.
+    fn inside_face(b: &Body, fi: usize) -> Vec<P3> {
+        let f = &b.faces[fi];
+        let polys = super::super::classify::face_polygons_coarse(b, f, 100.0);
+        super::super::boolean::interior_points_of_polys(&polys)
+            .iter()
+            .map(|q| f.surf.eval(q.x, q.y))
+            .collect()
+    }
+
+    /// The contact set's body less what the sweep covers: each face cut where the others
+    /// cross it, the pieces the body passes over dropped, the rest sewn.
+    pub(crate) fn trimmed(&self, shell: &Body) -> Result<Body, String> {
+        use rayon::prelude::*;
+        let debug = crate::native::env_flag!("CADRS_SWEEP_DEBUG");
+        let t0 = web_time::Instant::now();
+        // Each face: how many of its points the sweep covers, of how many, and its box.
+        let seen: Vec<(usize, usize, Bbox)> = (0..shell.faces.len())
+            .into_par_iter()
+            .map(|fi| {
+                let pts = Self::inside_face(shell, fi);
+                let mut bb = Bbox::empty();
+                for c in shell.faces[fi].loops.iter().flatten() {
+                    let e = &shell.edges[c.edge];
+                    for k in 0..=16 {
+                        bb.add(&e.curve.point(e.t[0] + (e.t[1] - e.t[0]) * k as f64 / 16.0));
+                    }
+                }
+                for p in &pts {
+                    bb.add(p);
+                }
+                let under = pts.iter().filter(|p| self.buried(p)).count();
+                (under, pts.len(), bb.grow(0.02 * self.size))
+            })
+            .collect();
+        let live: Vec<usize> = (0..shell.faces.len())
+            .filter(|&fi| seen[fi].1 == 0 || seen[fi].0 < seen[fi].1)
+            .collect();
+        let only: Option<usize> = std::env::var("CADRS_SWEEP_ONLY")
+            .ok()
+            .and_then(|v| v.parse().ok());
+        let cut: Vec<Result<Body, String>> = live
+            .par_iter()
+            .map(|&fi| {
+                if only.is_some_and(|n| {
+                    live.iter()
+                        .filter(|&&g| seen[g].0 > 0)
+                        .position(|&g| g == fi)
+                        .is_none_or(|k| k >= n)
+                }) {
+                    return Ok(faces_of(shell, &[fi]));
+                }
+                let t1 = web_time::Instant::now();
+                let others: Vec<usize> = live
+                    .iter()
+                    .copied()
+                    .filter(|&g| g != fi && seen[g].2.overlaps(&seen[fi].2))
+                    .collect();
+                let own = faces_of(shell, &[fi]);
+                if others.is_empty() {
+                    return Ok(own);
+                }
+                let made = super::super::boolean::imprint(&own, &faces_of(shell, &others), None)
+                    .map(|o| o.body)
+                    .map_err(|e| format!("face {fi}: {e}"));
+                if debug {
+                    eprintln!(
+                        "    face {fi} against {} others: {:?} pieces in {:.1} s",
+                        others.len(),
+                        made.as_ref().map(|b| b.faces.len()),
+                        t1.elapsed().as_secs_f64()
+                    );
+                }
+                made
+            })
+            .collect();
+        let mut out = Body::default();
+        let (mut pieces, mut kept, mut refused) = (0, 0, Vec::new());
+        for (k, c) in cut.into_iter().enumerate() {
+            let body = match c {
+                Ok(body) => body,
+                Err(e) => {
+                    refused.push(e);
+                    faces_of(shell, &[live[k]])
+                }
+            };
+            pieces += body.faces.len();
+            let keep: Vec<usize> = (0..body.faces.len())
+                .filter(|&fi| {
+                    let pts = Self::inside_face(&body, fi);
+                    let under = pts.iter().filter(|p| self.buried(p)).count();
+                    2 * under < pts.len().max(1)
+                })
+                .collect();
+            kept += keep.len();
+            out.append(&faces_of(&body, &keep));
+        }
+        if debug {
+            eprintln!(
+                "  trimming: {} of {} faces not covered whole, cut into {pieces} pieces, {kept} kept, in {:.1} s; refused: {refused:?}",
+                live.len(),
+                shell.faces.len(),
+                t0.elapsed().as_secs_f64()
+            );
+        }
+        if std::env::var("CADRS_SWEEP_CONTACT").as_deref() == Ok("pieces") {
+            return Ok(out);
+        }
+        super::super::surfacing::sewn_solid(out, 8.0 * tol::REL_CONFUSION * self.size)
+            .map_err(|e| format!("the sweep's faces don't close: {e}"))
     }
 }

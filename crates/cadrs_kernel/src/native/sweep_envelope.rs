@@ -19,6 +19,8 @@ use super::topo::Body;
 
 #[path = "sweep_contact.rs"]
 mod contact;
+#[path = "sweep_trim.rs"]
+mod trim;
 
 type M3 = nalgebra::Matrix3<f64>;
 
@@ -996,16 +998,32 @@ impl<'a> Env<'a> {
     /// [`Env::buried`], by the scan of a point near w ([`Env::scan`]'s `under`).
     fn buried_under(&self, w: &P3, under: Option<(&[f64], f64, f64)>) -> bool {
         let t0 = web_time::Instant::now();
-        let v = self.buried_under_(w, under);
+        let v = self.buried_under_(w, under, None);
         spent(7, t0);
         v
     }
-    fn buried_under_(&self, w: &P3, under: Option<(&[f64], f64, f64)>) -> bool {
+
+    /// [`Env::buried`] for a point the body touches at `own`: the instants about that one are
+    /// passed over but for one each side, where the body has moved off the point or over it.
+    fn buried_apart(&self, w: &P3, own: f64) -> bool {
+        self.buried_under_(w, None, Some(own))
+    }
+    fn buried_under_(&self, w: &P3, under: Option<(&[f64], f64, f64)>, own: Option<f64>) -> bool {
         COUNT[4].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let deep = -self.slack;
         let dt = 1.0 / SAMPLES as f64;
         let reach = 4.0 * self.defl;
-        let dips = self.dips_in(w, reach, &self.scan(w, reach, under));
+        let mut dips = self.dips_in(w, reach, &self.scan(w, reach, under));
+        if let Some(own) = own {
+            let apart = 4.0 * dt;
+            dips.retain(|d| (d.1 - own).abs() > apart);
+            if [own - apart, own + apart]
+                .into_iter()
+                .any(|t| (0.0..=1.0).contains(&t) && self.outside(t, w) < deep)
+            {
+                return true;
+            }
+        }
         if dips.iter().any(|d| d.0 < -4.0 * self.defl) {
             return true;
         }
@@ -2513,8 +2531,14 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
         return Err("probed".into());
     }
     if crate::native::env_flag!("CADRS_SWEEP_CONTACT") {
-        if std::env::var("CADRS_SWEEP_CONTACT").as_deref() == Ok("body") {
-            return env.contact_body();
+        match std::env::var("CADRS_SWEEP_CONTACT").as_deref() {
+            Ok("body") => return env.contact_body().map(|c| c.0),
+            Ok("trim" | "pieces") => return env.trimmed(&env.contact_body()?.0),
+            Ok("cut" | "cutpieces") => {
+                let (shell, own) = env.contact_body()?;
+                return env.cut_by_crossings(&shell, &own);
+            }
+            _ => {}
         }
         env.report_contact();
         return Err("the contact set reported".into());

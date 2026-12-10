@@ -344,9 +344,24 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
        sheet over its u or v and t, or, where it covers the face, over (u, v) with each
        point at its instant (`Env::sheet_by_time`). The thread's: 271 faces on 574 curves,
        every curve with its two faces, in 38 s, three p-curves 4e-6 to 5e-6 off their edges
-       (the tolerance is 3.6e-6). It crosses itself. Open: the trimming where the set
-       crosses itself (the papers build simple sweeps only and leave it to surface
-       intersection and the test of a point's inverse path), and the time. Not handled: a seam, a contact closed within a face, a region with a hole.
+       (the tolerance is 3.6e-6). It crosses itself: of its 271 faces the body covers 37
+       whole and 72 in part. *The trimming*, two tries, neither closing yet. By the
+       kernel's imprint (`Env::trimmed`, `CADRS_SWEEP_CONTACT=trim`): each face cut by the
+       others near it, 5 s a face and up to 450 s, 533 s in all, seven faces refused, the
+       pieces not sewn. By its own crossings (`Env::cut_by_crossings`, `sweep_trim.rs`,
+       `CADRS_SWEEP_CONTACT=cut`): where the cover changes across a face's grid the
+       crossing with the other face there is traced on the two surfaces, the faces split
+       along the traces (`split::split_face`) and the covered pieces dropped: 200
+       crossings in 15 s, but nine seeds in ten find no crossing and 246 of 712 edges are
+       left with one face. Known of that: the cover test (`Env::buried`) reads a point as
+       covered at its own instant of contact along stripes of an edge's sweep, so the
+       instant is passed over (`Env::buried_apart`, each cell's from `contact::Own`); a
+       face that slides nearly in itself (face 0, cells 124 to 126) still reads in
+       stripes; a face's contact that folds near a concave edge crosses the neighbour it
+       touches along their shared curve, where the solve lands on the shared curve
+       ("touching", "on a shared edge"); a face crossing itself is not looked for; the
+       cover at the grids' 290 000 points takes 31 s. `CADRS_SWEEP_CELL=<n>` draws a
+       face's cover and lists its seeds, `CADRS_SWEEP_NAMES=1` names the cells. Not handled: a seam, a contact closed within a face, a region with a hole.
        The regions' curves are first read on a grid of (s, t), 64 by 256, each point then
        put on its curve: a curve between the grid's nodes would be missed.
      `CADRS_SWEEP_NET=<file>` keeps the mesh's net as each round starts and starts from the
