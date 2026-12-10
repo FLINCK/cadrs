@@ -5,6 +5,9 @@
 // Shared by gear and gears_tester.
 mod support_reach;
 
+// Shared by the tests of the committed fixtures.
+mod fixture;
+
 mod applied;
 mod assembly_bom;
 mod assembly_configuration;

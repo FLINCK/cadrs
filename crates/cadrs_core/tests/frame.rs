@@ -2725,7 +2725,11 @@ fn the_frames_fixture_is_current() {
         std::fs::write(&path, &text).unwrap();
     }
     let stored = cadrs_core::Store::load_path(&path).expect("the fixture loads");
-    assert_eq!(stored.document, doc, "fixtures/frames.cadrs is out of date");
+    crate::fixture::assert_current(
+        &stored.document,
+        &doc,
+        "fixtures/frames.cadrs is out of date",
+    );
     // Both Part Studios build clean.
     for el in &stored.document.elements {
         let b = rebuild::build(el.features());
