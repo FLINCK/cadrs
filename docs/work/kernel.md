@@ -602,8 +602,14 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        wherever they are (5243 sweeps of hollow edges, 2147 of the body's 4362 sharp
        ones, before they are fitted; 2394 contacts that the instants beside them cover
        at every point of their boundary and of a grid of 12 by 12 within, once fitted),
-       which leaves 10470 cells (18103 with them) on 44256 shared curves, 182 refusals,
-       and the trim is not through 355 s later. The parts that close and the thread
+       which leaves 10470 cells (18103 with them) on 44256 shared curves, 182 refusals.
+       The trim drops 3049 more that the body holds, at each of their points and at one
+       sample of the motion or another, deeper than those points are apart (9.5 s), and
+       is not through its passings 350 s later: 1250 of the 7421 cells take 140 s, each
+       node of a cell's grid within the reach of 300 other cells and a foot looked for
+       on every one (0.54 billion for the boat, three quarters of the time in the
+       sheets' points and derivatives). A node held that deep is rare, the hull being a
+       shell 2 mm thick: leaving such nodes out of the grids saved nothing. The parts that close and the thread
        are the same solids with and without the sheets left out
        (`CADRS_SWEEP_HOLLOW=1` keeps them); an L-shaped block along five screws too. What that took (the same run
        was 55 s and 153 s, 870 of the fits' 1070 core-seconds on ones that fail): the
@@ -617,7 +623,10 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        cells with instants of -500 to 100, which then don't fit; a covered contact is
        fitted before it is known to be covered, and one covered in part is kept whole
        (to be cut along its fold, where its exposure is zero); 95% of the trim's seeds
-       find no crossing. A contact through
+       find no crossing; the trim asks every cell of every other near it, where the
+       sweep's boundary has a few hundred of them (to start from the cells with a
+       point no instant covers and take in only what they meet, the solid's own check
+       saying whether a cell was missed). A contact through
        a corner of its face at the motion's
        very start or end ends on that vertex (`time_links`; the stern limit's plane, whose
        lead is exactly zero at a corner at t = 0).

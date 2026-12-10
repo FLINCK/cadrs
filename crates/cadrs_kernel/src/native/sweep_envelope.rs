@@ -1151,6 +1151,27 @@ impl<'a> Env<'a> {
         }
     }
 
+    /// A sample of the motion at which the body's mesh holds w deeper than `depth` (`first`
+    /// tried before the others): all within `depth`, less the mesh's error, of w is in the
+    /// body then. None says nothing.
+    pub(super) fn deep_at(&self, w: &P3, depth: f64, first: Option<usize>) -> Option<usize> {
+        let far = |k: usize| self.md.distance(&Self::seat(&self.places[k], w));
+        if let Some(k) = first.filter(|&k| far(k) < -depth) {
+            return Some(k);
+        }
+        // (A sample on, w has moved no farther in the body's frame.)
+        let moved = (self.stride.0 * w.coords.norm() + self.stride.1).max(tol::TINY);
+        let mut k = 0;
+        while k < self.places.len() {
+            let d = far(k);
+            if d < -depth {
+                return Some(k);
+            }
+            k += (((d + depth) / moved) as usize).max(1);
+        }
+        None
+    }
+
     /// Whether the body covers w at some instant: w is inside the sweep, not on its boundary.
     fn buried(&self, w: &P3) -> bool {
         self.buried_under(w, None)

@@ -449,7 +449,8 @@ impl Env<'_> {
         };
         // The cover at each face's nodes, none outside the face; the face's box in space and
         // where it is near.
-        let cover: Vec<(Vec<Option<bool>>, Bbox, Reach)> = (0..nf)
+        let keep_all = crate::native::env_flag!("CADRS_SWEEP_HOLLOW");
+        let cover: Vec<(Vec<Option<bool>>, Bbox, Reach, bool)> = (0..nf)
             .into_par_iter()
             .map(|fi| {
                 let s = &shell.faces[fi].surf;
@@ -509,10 +510,26 @@ impl Env<'_> {
                     }
                 }
                 let flags: Vec<Option<bool>> = vec![None; inside.len()];
-                (flags, bb.grow(0.01 * self.size), Reach::new(&cloud, step))
+                // A cell the body holds, at each of its points, deeper than its points are
+                // apart is within the sweep whole: it bounds nothing, and neither does
+                // what crosses it there.
+                let depth = step + 4.0 * self.defl + self.slack;
+                let mut last = None;
+                let whole = !keep_all
+                    && !cloud.is_empty()
+                    && cloud.iter().all(|p| {
+                        last = self.deep_at(p, depth, last);
+                        last.is_some()
+                    });
+                (
+                    flags,
+                    bb.grow(0.01 * self.size),
+                    Reach::new(&cloud, step),
+                    whole,
+                )
             })
             .collect();
-        let live = vec![true; nf];
+        let live: Vec<bool> = cover.iter().map(|c| !c.3).collect();
         if debug {
             eprintln!(
                 "  crossings: the cover at {} points of {nf} faces, {} not covered whole, by {:.1} s",
@@ -800,6 +817,9 @@ impl Env<'_> {
         let mut passes: Vec<(Vec<Start>, Why, usize)> = (0..nf)
             .into_par_iter()
             .map(|fi| {
+                if !live[fi] {
+                    return (Vec::new(), Why::new(), 0);
+                }
                 let sf = &shell.faces[fi].surf;
                 let n = NODES / FINE;
                 let at = |i: usize, j: usize| j * (n + 1) + i;
@@ -829,7 +849,12 @@ impl Env<'_> {
                         near.sort_unstable();
                         let here = near
                             .into_iter()
-                            .filter(|&g| g != fi && cover[g].1.contains(&p) && cover[g].2.holds(&p))
+                            .filter(|&g| {
+                                g != fi
+                                    && live[g]
+                                    && cover[g].1.contains(&p)
+                                    && cover[g].2.holds(&p)
+                            })
                             .map(|g| {
                                 let sg = &shell.faces[g].surf;
                                 let (u, v) = sg.project(&p, beside(g).map(|h| (h.x, h.y)));
@@ -934,7 +959,11 @@ impl Env<'_> {
                         (&own[x], &own[y]),
                         (contact::Own::Edge(ex), contact::Own::Edge(ey)) if ex == ey
                     );
-                    if !same || face_edges[x].iter().any(|e| face_edges[y].contains(e)) {
+                    if !same
+                        || !live[x]
+                        || !live[y]
+                        || face_edges[x].iter().any(|e| face_edges[y].contains(e))
+                    {
                         continue;
                     }
                     let corner = |a: &(usize, &Coedge, usize)| {
