@@ -102,4 +102,12 @@ fn a_client_reads_the_model_settled_after_a_variable_changes() {
         assert_eq!(at_once, settled, "#h = {h}: read before the boss followed");
         assert_ne!(settled, before);
     }
+
+    // A change made in the app (no client's call waited for it), read by a client at once.
+    cadrs_app::mcp_vars::set_variable(&mut world, &p(json!({ "name": "h", "expr": "50 mm" })))
+        .unwrap();
+    assert!(world.resource::<ActiveDocument>().is_regenerating());
+    let at_once = read(&mut world);
+    assert!(!world.resource::<ActiveDocument>().is_regenerating());
+    assert_eq!(at_once[0][0]["bbox_mm"][1][2], json!(55.0), "{at_once}");
 }

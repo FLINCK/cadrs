@@ -298,9 +298,28 @@ fn run_calls(world: &mut World) {
     }
 }
 
-/// A client's call ([`run`]), as [`run_calls`] makes it.
+/// A client's call ([`run`]), as [`run_calls`] makes it: on the document with its sketches on
+/// parts regenerated, so the client never reads a model half rebuilt (issue #619).
 pub fn call(world: &mut World, call: &Call) -> Result<Value, String> {
-    run(world, call)
+    settled(world, true);
+    let result = run(world, call);
+    settled(world, false);
+    result
+}
+
+/// Puts in the sketches still regenerating after the last command, and has the commands of the
+/// call that follows wait for theirs (`on`).
+fn settled(world: &mut World, on: bool) {
+    let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() else {
+        return;
+    };
+    let regenerating = doc.is_regenerating();
+    let d = doc.bypass_change_detection();
+    d.wait_for_regeneration(on);
+    if regenerating {
+        d.settle_regeneration();
+        doc.set_changed();
+    }
 }
 
 pub(crate) fn run(world: &mut World, call: &Call) -> Result<Value, String> {
