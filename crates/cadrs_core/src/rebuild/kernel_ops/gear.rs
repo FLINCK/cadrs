@@ -766,6 +766,7 @@ impl Rebuilder {
                 merge_all: false,
                 scope: &[],
                 scope_set: false,
+                skip: &[],
                 surface: false,
             };
             let geoms = state.geoms.clone();
@@ -919,6 +920,7 @@ impl Rebuilder {
                 merge_all: false,
                 scope: &scope,
                 scope_set: true,
+                skip: &[],
                 surface: false,
             };
             return self.apply_extrude_op(id, &merge, teeth, state, &none, geoms);
@@ -1024,6 +1026,7 @@ impl Rebuilder {
             merge_all: false,
             scope: &[],
             scope_set: false,
+            skip: &[],
             surface: false,
         };
         self.apply_extrude_op(id, &merge, body, state, &none, geoms)

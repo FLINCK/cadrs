@@ -1495,6 +1495,11 @@ impl PartCache {
         self.index().hidden.contains(&id)
     }
 
+    /// True if the user put the part out of sight: Hide, or an isolation it is outside of.
+    pub fn is_out_of_sight(&self, id: PartId) -> bool {
+        self.is_hidden_part(id) || self.isolated.as_ref().is_some_and(|iso| !iso.contains(&id))
+    }
+
     /// The parts on screen (not hidden).
     pub fn shown(&self) -> impl Iterator<Item = &Part> {
         // (Nothing hidden: none is asked, one by one. Asking a million costs a pass that only
