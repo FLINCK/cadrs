@@ -143,12 +143,6 @@ none is a test of the kernel's yet.
     united with the hull: "the boolean left an open shell". The fill has a lens of the round's
     strip between its rail and the imprint of the hull's edge, 4.4e-4 apart, inside the band
     where the strip and the hull's cylinder are tangent. The runner rounds the hull itself.
-  - On `swept_exact` (2026-12-10, over `benchy_complete`) the runner's boat is refused: stage
-    `shell` at "hull rail shoulder: … the boolean's result is invalid: face 0 loop 0: coedge 5
-    doesn't meet the next (after the local fillet: the fillet's ball is lost along the edge)",
-    the whole boat at "after-port lower rims: … the boolean left an open shell (after the
-    local fillet: …)". Not traced; the sweep's work reads the boat from the last bench run's
-    STEP (`results/meshes/cadrs/integration/benchy.step.gz`).
 
 ### ☐ A fillet has no mitred corner
 Where fills along two edges meet at a sharp corner the Fillet rolls round it as a torus; the
@@ -181,9 +175,8 @@ to nothing", then "the fillet's trimming leaks into faces it doesn't touch"
 answer for it yet, `settled = false`).
 
 ### ☐ The bench's tumbling benchy is a faceted stand-in
-`swept/tumbling-benchy` (three turns and a glide): 335918.682 mm³ in 61782 faces on a grid of
-3.2 mm by `benchy_complete`'s kernel; on this branch the runner's boat is not built (the steps
-of its construction, above). `CADRS_SWEEP_DEBUG=1` says why each exact way declined.
+`swept/tumbling-benchy` (three turns and a glide): 335918.250 mm³ in 61769 faces on a grid of
+3.2 mm, 12.3 s. `CADRS_SWEEP_DEBUG=1` says why each exact way declined.
 
 - **Wanted:** the envelope's sheets as faces, trimmed where the solid covers them, as the
   tumbling torus and the hobbed gears have them. The tumbling benchy is to be a clean exact
