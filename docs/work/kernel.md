@@ -423,9 +423,10 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
        points asked side by side (the trim 5.4 s to 1.0 s). The contact set's edges and
        p-curves are fitted without points crowding their ends (a point 3.5e-4 from a corner
        and 5.7e-6 off it made a hook that `split_face` read as a cut on the wrong side).
-       Left on the thread: 12 of 575 edges with one face, three sheets partly covered with
-       no crossing found (cells 191, 201, 268: maybe bounded by a fold, theta = 0, which is
-       no crossing of two sheets), and three cuts that end loose (cells 92, 107, 250).
+       Left on the thread: 9 of 573 edges with one face, two sheets partly covered with
+       no crossing found (cells 201, 268: maybe bounded by a fold, theta = 0, which is no
+       crossing of two sheets), and cuts that end loose (cells 80 and 184 within a face,
+       107 at a vertex, 250 on an edge).
        *The body is cut first* (`swept_body`): faces closed on themselves in two
        (`heal_split::split_closed`), faces and edges where a B-spline's second derivative
        breaks (`heal_split::split_curvature`, each piece's surface restricted to its
@@ -439,23 +440,51 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
        *The boat by its parts* (the person, 2026-12-10: turn parts off, sweep a degree;
        scratch test `benchy_sweep`, a part written by the bench's runner with
        `BENCHY_STAGE=<part> BREP_BODY=<file>`, `CADRS_UNTIL=0.002778` for 1° of the
-       tumble). Closed solids: the keel's glyph (12 faces in 0.13 s, 2.361544 mm³; the
-       route in use 2.360917 with 55,760 facets in 1.4 s), a wall's glyph (59, 0.4 s), a
-       hawse bridge (170, 0.3 s), the rail's band (178, 1.4 s, 3223.175392; the route in
-       use 3209.634527, not reconciled) and the raw rail (180). Edges left with one face:
-       well half 2, bridge bore 3, the other bridge and the bow support 4 each, stern
-       limit 8, opened sharp hull 9, opened hull 15 (one sheet won't fit, 4 s), hull 17,
-       sharp hull 19, stern's glyph 59 (12 refusals), wheelhouse 73 (32 refusals); none
-       takes over 5 s. The whole boat (1454 faces cut into 2448) runs through in 93 s at
-       1°: 2967 faces on 9272 edges, 2637 with one face, 255 refusals (171 faces at the
-       motion's ends whose boundary doesn't close, 84 contacts whose curves don't close,
-       counted before `unit_speed`), one edge with a knot that is no number. By stage: the
+       tumble, `0.013889` for 5°). Closed solids at both: the keel's glyph (12 faces in
+       0.13 s, 2.361544 mm³ at 1°; the route in use 2.360917 with 55,760 facets in 1.4 s),
+       a wall's glyph, a hawse bridge and the bored one, the well's half, the stern limit,
+       the opened sharp hull, the rail's band (178 faces, 1.4 s, 3223.175392 at 1°; the
+       route in use 3209.634527, not reconciled) and the raw rail. Edges left with one
+       face, at 1° and at 5°: the other bridge 4 and 0, the hull and the sharp hull 8 and
+       0, the bow support 0 and 3, the opened hull 8 and 8 (one sheet won't fit, 4 s), the
+       stern's glyph 21 and 21 (2 refusals), the wheelhouse 27 and 54 (0 and 3 refusals);
+       none takes over 6 s. Through the whole tumble none closes, each within 44 s: the
+       stern limit (8 faces) 57 of its 207 edges with one face and nothing refused, the
+       keel's glyph (4 faces) 20 of 59 with 2 refusals, the wheelhouse 626 of 1697 with
+       175 (measured before the narrow strips below were found); 19 of the stern limit's
+       crossings end within a face, two from either side a few thousandths apart, where a
+       sheet folds back (the papers' theta = 0: the crossing turns a cusp in space where it
+       runs on in the sheet's parameters, and the tracer's step, taken in space, has
+       nowhere to go). A sheet that crosses itself is not looked for either.
+       What the parts needed in the trim: a crossing carried into the face beyond an edge
+       is not followed back out by that edge (the funnel's surface carried on past its
+       boundary crosses the other face too, beside the true crossing: a cut of 0.46 mm the
+       face never had); a crossing's points are put closer where it or its curve in either
+       face bends between them (an edge's sheet whose edge runs along the motion has
+       three points 0.05 and 0.44 mm apart in space that are 0.57 and 0.06 apart in its
+       parameters); `split_face` goes on from the boundary by a cut wherever one leaves (a
+       sliver's tip leaves a corner 0.01 rad from the boundary and read as outside it); a
+       piece narrower than 32 vertex tolerances, or with a quarter to three quarters of
+       its points covered, is kept or dropped with the pieces beside it across the contact
+       set's own edges (a sliver 6.4e-3 mm wide lies within the cover's error of the body
+       that made its crossing). In the contact set: a strip of an edge's (s, t) narrower
+       than the grid is found where both leads change sign between two nodes alike
+       (`edge_loops`; the wheelhouse's patches meet at 1.6e-5 rad, their two leads change
+       sign 7e-3 mm apart, and the strip between was missed, which left 12 faces'
+       contacts open: 32 refusals at 1°).
+       The whole boat (1454 faces cut into 2448) ran through in 93 s at
+       1° before those changes: 2967 faces on 9272 edges, 2637 with one face, 255 refusals
+       (171 faces at the motion's ends whose boundary doesn't close, 84 contacts whose
+       curves don't close), one edge with a knot that is no number. By stage: the
        edges' regions 5 s, the contacts at the ends 3 s, the sheets 10 s (9 s of it one fit
        that fails), the passings 20 s, the pieces' points 47 s (a point's cover is scanned
        at all 2048 samples when the whole motion moves the body a millimetre: the cost of
-       so short a motion, not of the boat). The whole motion asks for 8407 sheets (705
-       refusals before fitting, 131 s of edges' regions before they were cheapened) and
-       has not been run to the end. A contact through a corner of its face at the motion's
+       so short a motion, not of the boat). The whole motion asks for 12567 sheets (9393
+       of edges, 3174 of faces; 914 refusals before fitting): the edges' regions take 45 s
+       and the sheets 512 s, of which 385 fits that fail take 2560 core-seconds (one 99 s)
+       and 13 of whole faces that fit 236 (one 211 s); the trim then met a sheet with a
+       point that is no number (its proximity grid now takes such a face for near
+       everything). A contact through a corner of its face at the motion's
        very start or end ends on that vertex (`time_links`; the stern limit's plane, whose
        lead is exactly zero at a corner at t = 0).
        A torus whole (one face closed both ways; brep-bench's tumbling torus is 25.275073
@@ -476,7 +505,8 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
        one face gives one cell), a pole in contact throughout (a ball's poles square to a
        flat motion), a contact closed within a face, a region with a hole.
        The regions' curves are first read on a grid of (s, t), 64 by 256, each point then
-       put on its curve: a curve between the grid's nodes would be missed.
+       put on its curve: a lead that changes sign twice between two nodes is missed, and
+       so is a region within one square of the grid.
      `CADRS_SWEEP_NET=<file>` keeps the mesh's net as each round starts and starts from the
      file where there is one, so the last stages run again in 35 s, not 470.
      Of the thread's nine sheets that wouldn't fit, four were junctions merged into one

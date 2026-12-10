@@ -68,16 +68,18 @@ impl Reach {
             (lo, hi) = (lo.inf(p), hi.sup(p));
         }
         let lo = lo - V3::repeat((Self::CELLS as f64 + 0.5) * step);
-        let dims = [0, 1, 2].map(|k| ((hi[k] - lo[k]) / step) as usize + Self::CELLS + 2);
-        let count = dims[0] * dims[1] * dims[2];
-        if count > 1 << 22 {
+        // (As numbers first: a face with a point that is no number has no count of cells.)
+        let across = [0, 1, 2].map(|k| ((hi[k] - lo[k]) / step).floor() + (Self::CELLS + 2) as f64);
+        if !(across[0] * across[1] * across[2] <= (1u32 << 22) as f64) {
             return Reach {
                 lo,
                 step,
-                dims,
+                dims: [0; 3],
                 bits: None,
             };
         }
+        let dims = across.map(|a| a as usize);
+        let count = dims[0] * dims[1] * dims[2];
         let mut cells = vec![false; count];
         for p in cloud {
             let i = [0, 1, 2].map(|k| ((p[k] - lo[k]) / step) as usize);
@@ -818,15 +820,17 @@ impl Env<'_> {
                                 break;
                             };
                             // (Beside the edge it came in by, the face's polygon
-                            // can't tell which side a point is on.)
+                            // can't tell which side a point is on; back the way it
+                            // came it is out of the face.)
                             let outside = |nq: &P2, ng: &P2| {
                                 let entering = || {
-                                    entry.is_some_and(|e: usize| {
-                                        let e = &shell.edges[e];
-                                        let x = sf.eval(nq.x, nq.y);
-                                        let s = e.curve.closest(&x, e.t[0], e.t[1]);
-                                        (e.curve.point(s) - x).norm() <= 0.02 * h
-                                    })
+                                    way > 0.0
+                                        && entry.is_some_and(|e: usize| {
+                                            let e = &shell.edges[e];
+                                            let x = sf.eval(nq.x, nq.y);
+                                            let s = e.curve.closest(&x, e.t[0], e.t[1]);
+                                            (e.curve.point(s) - x).norm() <= 0.02 * h
+                                        })
                                 };
                                 [
                                     !within(&polys[fa], nq) && !entering(),
@@ -991,6 +995,42 @@ impl Env<'_> {
                     };
                     if all.len() < 2 {
                         continue;
+                    }
+                    // A point put between two where the crossing, or its curve in either
+                    // face, bends between them (a sheet that nearly slides in itself turns
+                    // in its parameters where it runs straight in space).
+                    let mut k = 0;
+                    let mut added = 0;
+                    while k + 1 < all.len() && added < 4096 {
+                        let (a, z) = (all[k], all[k + 1]);
+                        let chord = (z.2 - a.2).norm();
+                        let (mut mf, mut mg) =
+                            (nalgebra::center(&a.0, &z.0), nalgebra::center(&a.1, &z.1));
+                        let flat = [
+                            nalgebra::center(&a.2, &z.2),
+                            sf.eval(mf.x, mf.y),
+                            sg.eval(mg.x, mg.y),
+                        ];
+                        let mid = (chord >= 0.2 * h)
+                            .then(|| onto(sf, sg, &mut mf, &mut mg, close))
+                            .flatten()
+                            .filter(|m| {
+                                (m - a.2).norm().max((m - z.2).norm()) <= 0.75 * chord
+                                    && (m - a.2).dot(&(z.2 - a.2)) > 0.0
+                                    && (z.2 - m).dot(&(z.2 - a.2)) > 0.0
+                            });
+                        match mid {
+                            Some(m)
+                                if flat.iter().any(|f| {
+                                    let off = (f - m).norm();
+                                    off > 0.05 * chord || off > 64.0 * vtol
+                                }) =>
+                            {
+                                all.insert(k + 1, (mf, mg, m));
+                                added += 1;
+                            }
+                            _ => k += 1,
+                        }
                     }
                     // (Along the boundaries of both its faces it is where their
                     // edges run together, no crossing.)
@@ -1510,8 +1550,25 @@ impl Env<'_> {
                         .filter(|t| t.f.contains(&fi) && t.ends.iter().any(|e| c.2.contains(e)))
                         .map(|t| if t.f[0] == fi { t.f[1] } else { t.f[0] })
                         .collect();
+                    // How far it runs from the cell's own boundary, at its farthest.
+                    let cut = &out.edges[c.0];
+                    let off = (1..16)
+                        .map(|k| {
+                            cut.curve
+                                .point(cut.t[0] + (cut.t[1] - cut.t[0]) * k as f64 / 16.0)
+                        })
+                        .map(|p| {
+                            face_edges[fi]
+                                .iter()
+                                .map(|&e| {
+                                    let e = &shell.edges[e];
+                                    (e.curve.point(e.curve.closest(&p, e.t[0], e.t[1])) - p).norm()
+                                })
+                                .fold(f64::INFINITY, f64::min)
+                        })
+                        .fold(0.0, f64::max);
                     eprintln!(
-                        "    cut {} ({:.3} long) from node {} {:?} to node {} {:?}, kept {}, with one of cells {other:?}",
+                        "    cut {} ({:.3} long) from node {} {:?} to node {} {:?}, kept {}, with one of cells {other:?}, at most {off:.2e} from the cell's boundary",
                         c.0,
                         c.3[1] - c.3[0],
                         c.2[0],
@@ -1606,17 +1663,108 @@ impl Env<'_> {
         }
         // Rossignac's step 7: a piece is kept or dropped whole, by points within it; all at
         // once, a point's instants being most of the trim's work.
-        let votes: Vec<(usize, Vec<P2>)> = {
+        // (With each piece's width: how far its points are from its boundary, at most.)
+        let (votes, widths): (Vec<(usize, Vec<P2>)>, Vec<f64>) = {
             let asked: Vec<(usize, &Vec<Vec<P2>>)> = made.iter().map(|m| (m.0, &m.2)).collect();
             asked
                 .into_par_iter()
                 .map(|(fi, polys)| {
                     let inside = super::super::boolean::interior_points_of_polys(polys);
-                    (inside.iter().filter(|q| covered(fi, q)).count(), inside)
+                    let s = &shell.faces[fi].surf;
+                    let rim: Vec<Vec<P3>> = polys
+                        .iter()
+                        .map(|l| l.iter().map(|q| s.eval(q.x, q.y)).collect())
+                        .collect();
+                    let width = inside
+                        .iter()
+                        .map(|q| {
+                            let p = s.eval(q.x, q.y);
+                            rim.iter()
+                                .flat_map(|l| {
+                                    (0..l.len()).map(move |k| (l[k], l[(k + 1) % l.len()]))
+                                })
+                                .map(|(a, z)| {
+                                    let d = z - a;
+                                    let at = ((p - a).dot(&d) / d.norm_squared().max(tol::TINY))
+                                        .clamp(0.0, 1.0);
+                                    (a + d * at - p).norm()
+                                })
+                                .fold(f64::INFINITY, f64::min)
+                        })
+                        .fold(0.0, f64::max);
+                    (
+                        (inside.iter().filter(|q| covered(fi, q)).count(), inside),
+                        width,
+                    )
                 })
+                .unzip()
+        };
+        // A piece its own points don't settle (a sliver between a crossing and the edge it
+        // runs beside) goes with the pieces beside it across the contact set's own edges,
+        // which no crossing parts.
+        let keep: Vec<bool> = {
+            let crossing: std::collections::HashSet<usize> =
+                cuts_on.iter().flatten().map(|c| c.0).collect();
+            let mut beside: HashMap<usize, Vec<usize>> = HashMap::new();
+            for (k, m) in made.iter().enumerate() {
+                for a in m.1.iter().flatten() {
+                    if !a.cut && !a.deg && !crossing.contains(&a.edge) {
+                        beside.entry(a.edge).or_default().push(k);
+                    }
+                }
+            }
+            // (A sliver's points lie within the cover's own error of the body that made the
+            // crossing beside it: they settle nothing, however they agree.)
+            let mut settled: Vec<Option<bool>> = votes
+                .iter()
+                .zip(&widths)
+                .map(|((under, inside), width)| match inside.len() {
+                    _ if *width <= 32.0 * vtol => None,
+                    0 => None,
+                    n if 4 * under <= n => Some(true),
+                    n if 4 * under >= 3 * n => Some(false),
+                    _ => None,
+                })
+                .collect();
+            for _ in 0..made.len() {
+                let mut changed = false;
+                for k in 0..made.len() {
+                    if settled[k].is_some() {
+                        continue;
+                    }
+                    let (mut kept, mut dropped) = (0, 0);
+                    for a in made[k].1.iter().flatten().filter(|a| !a.cut) {
+                        for &o in beside
+                            .get(&a.edge)
+                            .into_iter()
+                            .flatten()
+                            .filter(|&&o| o != k)
+                        {
+                            match settled[o] {
+                                Some(true) => kept += 1,
+                                Some(false) => dropped += 1,
+                                None => {}
+                            }
+                        }
+                    }
+                    if (kept > 0) != (dropped > 0) {
+                        settled[k] = Some(kept > 0);
+                        changed = true;
+                    }
+                }
+                if !changed {
+                    break;
+                }
+            }
+            settled
+                .iter()
+                .zip(&votes)
+                .map(|(s, (under, inside))| s.unwrap_or(2 * under < inside.len().max(1)))
                 .collect()
         };
-        for ((fi, loops, _, uncut), (under, inside)) in made.into_iter().zip(votes) {
+        for ((((fi, loops, _, uncut), (under, inside)), keep), width) in
+            made.into_iter().zip(votes).zip(keep).zip(widths)
+        {
             let f = &shell.faces[fi];
             {
                 pieces += 1;
@@ -1629,7 +1777,7 @@ impl Env<'_> {
                 }
                 if shown == Some(fi) {
                     eprintln!(
-                        "    piece of {} arcs ({} cuts, edges {:?}): covered at {under} of {} points {:?}",
+                        "    piece of {} arcs ({} cuts, edges {:?}), kept {keep}, {width:.2e} wide: covered at {under} of {} points {:?}",
                         loops.iter().map(|l| l.len()).sum::<usize>(),
                         loops.iter().flatten().filter(|a| a.cut).count(),
                         loops
@@ -1645,7 +1793,7 @@ impl Env<'_> {
                             .collect::<Vec<_>>()
                     );
                 }
-                if 2 * under < inside.len().max(1) {
+                if keep {
                     out.faces.push(Face {
                         surf: f.surf.clone(),
                         sense: f.sense,

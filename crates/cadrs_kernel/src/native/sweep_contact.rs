@@ -227,46 +227,186 @@ impl Env<'_> {
                 pa + (pz - pa) * (0.5 * (lo + hi)),
             )
         };
-        // Each square's pieces of the boundary, as pairs of its crossed sides: a side by its
-        // lower node and whether it runs along t.
-        type Side = (usize, usize, bool);
+        // Each square's pieces of the boundary, as pairs of crossings of its sides. A crossing
+        // is its side (by the lower node and whether it runs along t) and which of the side's
+        // it is: 0 its only one; 1 and 2, from the lower node, where both leads change sign
+        // between two nodes that are alike (a strip of contact, or a gap in it, narrower
+        // than the grid: an edge whose faces meet at a hundred-thousandth of a radian); 3 a
+        // point of the rectangle's rim between those two.
+        type Side = (usize, usize, bool, u8);
+        // Where lead k changes sign between two nodes, as a part of the way from a to z.
+        let root = |a: (usize, usize), z: (usize, usize), k: usize| -> f64 {
+            let (pa, pz) = (at(a.0, a.1), at(z.0, z.1));
+            let f = |w: f64| {
+                let p = pa + (pz - pa) * w;
+                self.edge_lead(edge, k, p.x, p.y)
+            };
+            let (mut lo, mut hi, mut flo) = (0.0, 1.0, lead(a.0, a.1)[k]);
+            for _ in 0..60 {
+                let mid = 0.5 * (lo + hi);
+                let fm = f(mid);
+                if (fm > 0.0) == (flo > 0.0) && fm != 0.0 {
+                    (lo, flo) = (mid, fm);
+                } else {
+                    hi = mid;
+                }
+            }
+            0.5 * (lo + hi)
+        };
+        let twice = |a: (usize, usize), z: (usize, usize)| {
+            sharp && real(a.0, a.1) && real(z.0, z.1) && within(a.0, a.1) == within(z.0, z.1) && {
+                let (ga, gz) = (lead(a.0, a.1), lead(z.0, z.1));
+                ga[0] * gz[0] < 0.0 && ga[1] * gz[1] < 0.0
+            }
+        };
         let mut links: std::collections::HashMap<Side, Vec<Side>> = Default::default();
         for j in 0..m + 2 {
             for i in 0..n + 2 {
                 let c = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)];
                 let inside = c.map(|q| within(q.0, q.1));
-                let sides: [Side; 4] = [
+                let sides: [(usize, usize, bool); 4] = [
                     (i, j, false),
                     (i + 1, j, true),
                     (i, j + 1, false),
                     (i, j, true),
                 ];
                 let ends = [(0, 1), (1, 2), (3, 2), (0, 3)];
-                let cut: Vec<usize> = (0..4)
-                    .filter(|&k| inside[ends[k].0] != inside[ends[k].1])
-                    .collect();
-                let mut join = |a: usize, z: usize| {
-                    links.entry(sides[a]).or_default().push(sides[z]);
-                    links.entry(sides[z]).or_default().push(sides[a]);
+                let mut join = |a: Side, z: Side| {
+                    links.entry(a).or_default().push(z);
+                    links.entry(z).or_default().push(a);
                 };
-                match cut.len() {
-                    2 => join(cut[0], cut[1]),
-                    4 => {
-                        // (Two corners across from one another: joined through the middle
-                        // where the middle is in contact.)
-                        let mid = real(i, j) && real(i + 1, j + 1) && {
-                            let p = nalgebra::center(&at(i, j), &at(i + 1, j + 1));
-                            self.edge_lead(edge, 0, p.x, p.y) * second(p.x, p.y) <= 0.0
-                        };
-                        if inside[0] == mid {
-                            join(0, 1);
-                            join(2, 3);
+                let only = |k: usize| (sides[k].0, sides[k].1, sides[k].2, 0u8);
+                let narrow = [0, 1, 2, 3].map(|k| twice(c[ends[k].0], c[ends[k].1]));
+                if !narrow.contains(&true) {
+                    let cut: Vec<usize> = (0..4)
+                        .filter(|&k| inside[ends[k].0] != inside[ends[k].1])
+                        .collect();
+                    match cut.len() {
+                        2 => join(only(cut[0]), only(cut[1])),
+                        4 => {
+                            // (Two corners across from one another: joined through the
+                            // middle where the middle is in contact.)
+                            let mid = real(i, j) && real(i + 1, j + 1) && {
+                                let p = nalgebra::center(&at(i, j), &at(i + 1, j + 1));
+                                self.edge_lead(edge, 0, p.x, p.y) * second(p.x, p.y) <= 0.0
+                            };
+                            if inside[0] == mid {
+                                join(only(0), only(1));
+                                join(only(2), only(3));
+                            } else {
+                                join(only(3), only(0));
+                                join(only(1), only(2));
+                            }
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
+                // The crossings round the square anticlockwise from its first corner, each
+                // with the lead that is zero there (none on the rectangle's rim).
+                let mut round: Vec<(Side, Option<usize>)> = Vec::new();
+                for k in 0..4 {
+                    let (a, z) = (c[ends[k].0], c[ends[k].1]);
+                    let key = |which: u8| (sides[k].0, sides[k].1, sides[k].2, which);
+                    if narrow[k] {
+                        let first = if root(a, z, 0) <= root(a, z, 1) { 0 } else { 1 };
+                        let pair = [(key(1), Some(first)), (key(2), Some(1 - first))];
+                        // (The bottom and right sides run from their lower nodes, the top
+                        // and left to them.)
+                        if k < 2 {
+                            round.extend(pair);
                         } else {
-                            join(3, 0);
-                            join(1, 2);
+                            round.extend(pair.into_iter().rev());
+                        }
+                    } else if inside[ends[k].0] != inside[ends[k].1] {
+                        let of = (real(a.0, a.1) && real(z.0, z.1)).then(|| {
+                            let (ga, gz) = (lead(a.0, a.1), lead(z.0, z.1));
+                            if ga[0] * gz[0] > 0.0 { 1 } else { 0 }
+                        });
+                        round.push((key(0), of));
+                    }
+                }
+                let len = round.len();
+                // Whether the square's rim is in contact just after its x-th crossing.
+                let after = |x: usize| inside[0] == (x % 2 == 1);
+                let whole = c.iter().all(|q| real(q.0, q.1));
+                if !whole {
+                    // Outside the rectangle nothing is in contact: each stretch is closed
+                    // by itself, a strip between two nodes of the rim along the rim.
+                    for x in (0..len).filter(|&x| after(x)) {
+                        let (a, z) = (round[x], round[(x + 1) % len]);
+                        if a.1.is_some() && z.1.is_some() {
+                            let rim = (a.0.0, a.0.1, a.0.2, 3u8);
+                            join(a.0, rim);
+                            join(rim, z.0);
+                        } else {
+                            join(a.0, z.0);
                         }
                     }
-                    _ => {}
+                    continue;
+                }
+                // Each lead's zero through the square, from one of its crossings to another.
+                let mut chords: Vec<(usize, usize, usize)> = Vec::new();
+                let mut sound = len % 2 == 0;
+                for k in 0..2 {
+                    let xs: Vec<usize> = (0..len).filter(|&x| round[x].1 == Some(k)).collect();
+                    match xs.len() {
+                        0 => {}
+                        2 => chords.push((xs[0], xs[1], k)),
+                        4 => {
+                            // (One on each side: the corners of the lead's sign at the
+                            // middle are joined through it, the other two cut off.)
+                            let p = nalgebra::center(&at(i, j), &at(i + 1, j + 1));
+                            let mid = self.edge_lead(edge, k, p.x, p.y) > 0.0;
+                            if mid == (lead(i, j)[k] > 0.0) {
+                                chords.push((xs[0], xs[1], k));
+                                chords.push((xs[2], xs[3], k));
+                            } else {
+                                chords.push((xs[3], xs[0], k));
+                                chords.push((xs[1], xs[2], k));
+                            }
+                        }
+                        _ => sound = false,
+                    }
+                }
+                // Where one lead's zero crosses the other's within the square both are zero:
+                // a corner of the contact, which lies in two of the four parts about it.
+                let mut crossed: Vec<(usize, usize)> = Vec::new();
+                let mut times = vec![0usize; chords.len()];
+                for a in 0..chords.len() {
+                    for z in a + 1..chords.len() {
+                        let ((a0, a1, ka), (z0, z1, kz)) = (chords[a], chords[z]);
+                        let (lo, hi) = (a0.min(a1), a0.max(a1));
+                        let between = |x: usize| lo < x && x < hi;
+                        if ka != kz && between(z0) != between(z1) {
+                            crossed.push((a, z));
+                            times[a] += 1;
+                            times[z] += 1;
+                        }
+                    }
+                }
+                if !sound || times.iter().any(|&t| t > 1) {
+                    for x in (0..len).filter(|&x| after(x)) {
+                        join(round[x].0, round[(x + 1) % len].0);
+                    }
+                    continue;
+                }
+                for (k, ch) in chords.iter().enumerate() {
+                    if times[k] == 0 {
+                        join(round[ch.0].0, round[ch.1].0);
+                    }
+                }
+                for (a, z) in crossed {
+                    let mut e = [chords[a].0, chords[a].1, chords[z].0, chords[z].1];
+                    e.sort_unstable();
+                    let on = e.map(|x| round[x].0);
+                    if after(e[0]) {
+                        join(on[0], on[1]);
+                        join(on[2], on[3]);
+                    } else {
+                        join(on[1], on[2]);
+                        join(on[3], on[0]);
+                    }
                 }
             }
         }
@@ -275,6 +415,31 @@ impl Env<'_> {
                 ((s.0, s.1), (s.0, s.1 + 1))
             } else {
                 ((s.0, s.1), (s.0 + 1, s.1))
+            }
+        };
+        // A crossing's bound and place.
+        let place = |s: Side| -> (Bound, P2) {
+            let (a, z) = nodes(s);
+            if s.3 == 0 {
+                return crossing(a, z);
+            }
+            let (pa, pz) = (at(a.0, a.1), at(z.0, z.1));
+            let w = [root(a, z, 0), root(a, z, 1)];
+            let first = if w[0] <= w[1] { 0 } else { 1 };
+            match s.3 {
+                1 => (Bound::Lead(faces[first]), pa + (pz - pa) * w[first]),
+                2 => (Bound::Lead(faces[1 - first]), pa + (pz - pa) * w[1 - first]),
+                _ => {
+                    // (A side along t is on the edge's first or last column, one along s on
+                    // the motion's first or last row.)
+                    let bound = match (s.2, s.0, s.1) {
+                        (true, 1, _) => Bound::Low,
+                        (true, _, _) => Bound::High,
+                        (false, _, 1) => Bound::Start,
+                        (false, _, _) => Bound::End,
+                    };
+                    (bound, pa + (pz - pa) * (0.5 * (w[0] + w[1])))
+                }
             }
         };
         let mut starts: Vec<Side> = links.keys().copied().collect();
@@ -298,13 +463,7 @@ impl Env<'_> {
                 ring.push(next);
                 (before, here) = (here, next);
             }
-            let mut pts: Vec<(Bound, P2)> = ring
-                .iter()
-                .map(|&s| {
-                    let (a, z) = nodes(s);
-                    crossing(a, z)
-                })
-                .collect();
+            let mut pts: Vec<(Bound, P2)> = ring.iter().map(|&s| place(s)).collect();
             let mut area = 0.5
                 * (0..pts.len())
                     .map(|k| {
@@ -1094,6 +1253,37 @@ impl Env<'_> {
                     self.lead(face, self.uv_on(face, c.edge, e.t[0]), 1.0),
                     self.lead(face, self.uv_on(face, c.edge, e.t[1]), 1.0)
                 );
+                // Where each of its faces' leads changes sign along it at the start, and how
+                // far the faces' normals are apart.
+                let faces = &self.edge_faces[c.edge];
+                if !e.degenerate && faces.len() == 2 && faces[0] != faces[1] {
+                    let at = |i: usize| e.t[0] + (e.t[1] - e.t[0]) * i as f64 / 1024.0;
+                    let roots = |k: usize| -> Vec<String> {
+                        (0..1024)
+                            .filter(|&i| {
+                                self.edge_lead(c.edge, k, at(i), 0.0)
+                                    * self.edge_lead(c.edge, k, at(i + 1), 0.0)
+                                    <= 0.0
+                            })
+                            .map(|i| format!("{:.4}", at(i)))
+                            .collect()
+                    };
+                    let turn = (0..=8)
+                        .map(|i| {
+                            let s = at(i * 128);
+                            self.edge_foot(c.edge, 0, s)
+                                .1
+                                .cross(&self.edge_foot(c.edge, 1, s).1)
+                                .norm()
+                        })
+                        .collect::<Vec<_>>();
+                    eprintln!(
+                        "      its faces {faces:?}: leads change sign at the start at {:?} and {:?}; the normals' sine along it {:?}",
+                        roots(0),
+                        roots(1),
+                        turn.iter().map(|x| format!("{x:.2e}")).collect::<Vec<_>>()
+                    );
+                }
             }
         }
         (cycles, loose)
