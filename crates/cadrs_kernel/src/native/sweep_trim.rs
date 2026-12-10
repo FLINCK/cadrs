@@ -955,6 +955,32 @@ impl Env<'_> {
         }
         // The crossings' pieces between their nodes: an edge each.
         let mut out = Body::default();
+        // Two edges of the contact set that cross (a body's edge at the motion's start and
+        // at its end, of a body or motion with a symmetry): one node, on both.
+        let mut also: Vec<(usize, usize, f64)> = Vec::new();
+        let mut merged: Vec<usize> = (0..nodes.len()).collect();
+        for b in 0..nodes.len() {
+            let At::Edge(eb, sb) = nodes[b].1 else {
+                continue;
+            };
+            let into = (0..b).find(|&a| {
+                merged[a] == a
+                    && matches!(nodes[a].1, At::Edge(ea, _) if ea != eb)
+                    && (nodes[a].0 - nodes[b].0).norm() <= vtol
+            });
+            if let Some(a) = into {
+                merged[b] = a;
+                also.push((a, eb, sb));
+            }
+        }
+        for tr in &mut traces {
+            for e in &mut tr.ends {
+                *e = merged[*e];
+            }
+            for c in &mut tr.cuts {
+                c.2 = merged[c.2];
+            }
+        }
         let nodes = nodes;
         let mut verts = Verts::default();
         let mut along_edges = 0;
@@ -962,9 +988,14 @@ impl Env<'_> {
         // The contact set's edges cut at the nodes on them.
         let mut on_edge: Vec<Vec<(f64, usize)>> = vec![Vec::new(); shell.edges.len()];
         for (n, node) in nodes.iter().enumerate() {
-            if let At::Edge(e, s) = node.1 {
+            if let At::Edge(e, s) = node.1
+                && merged[n] == n
+            {
                 on_edge[e].push((s, n));
             }
+        }
+        for &(n, e, s) in &also {
+            on_edge[e].push((s, n));
         }
         for l in &mut on_edge {
             l.sort_by(|a, z| a.0.total_cmp(&z.0));
