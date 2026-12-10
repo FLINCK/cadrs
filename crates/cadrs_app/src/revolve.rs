@@ -322,7 +322,10 @@ fn take_pick(world: &mut World, field: ExtrudeField, pick: Pick) -> Option<()> {
                 Pick::Feature(f) => world
                     .get_resource::<ActiveDocument>()
                     .and_then(|d| d.active_element())
-                    .is_some_and(|e| crate::pattern::is_connector(e.features(), f)),
+                    .is_some_and(|e| {
+                        let cache = world.resource::<PartCache>();
+                        crate::pattern::has_connector(e.features(), cache, f)
+                    }),
                 _ => false,
             };
             let axis = match pick {

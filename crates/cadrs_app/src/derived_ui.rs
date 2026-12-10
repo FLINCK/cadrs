@@ -32,7 +32,7 @@
 
 use cadrs_ui::ShortcutKey;
 use cadrs_ui::i18n::{Translated, tr, tr_with};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use bevy::input::ButtonState;
 use bevy::input::keyboard::KeyboardInput;
@@ -40,7 +40,8 @@ use bevy::prelude::*;
 use bevy::text::FontWeight;
 use bevy::ui_widgets::Activate;
 use cadrs_core::derived::{
-    self, AddDerived, DerivedBoard, DerivedFeature, DerivedPlacement, DerivedSelection, SetDerived,
+    self, AddDerived, DerivedBoard, DerivedFeature, DerivedOutput, DerivedPlacement,
+    DerivedSelection, SetDerived,
 };
 use cadrs_core::external::{RefAt, SourceRef};
 use cadrs_core::mate::{ConnectorOrigin, ConnectorRef};
@@ -508,13 +509,15 @@ fn derived_picks(
             let c = match pick {
                 Pick::Origin => ConnectorRef::Implicit(ConnectorOrigin::Origin),
                 Pick::Feature(id) => {
-                    let is_connector = world
+                    let is_location = world
                         .resource::<ActiveDocument>()
                         .doc
                         .element(s.element)
-                        .and_then(|e| e.feature(id))
-                        .is_some_and(|f| matches!(f.kind, FeatureKind::MateConnector(_)));
-                    if !is_connector {
+                        .is_some_and(|e| {
+                            let derived = &world.resource::<crate::parts::PartCache>().derived;
+                            is_location(e.features(), derived, s.feature, id)
+                        });
+                    if !is_location {
                         return;
                     }
                     ConnectorRef::Feature(id)
@@ -1039,11 +1042,37 @@ fn source_connectors(d: &DerivedFeature) -> Vec<(ConnectorRef, String)> {
 }
 
 /// A location's label.
-fn location_label(features: &[Feature], c: &ConnectorRef) -> String {
+fn location_label(
+    features: &[Feature],
+    derived: &HashMap<FeatureId, DerivedOutput>,
+    c: &ConnectorRef,
+) -> String {
     match c {
         ConnectorRef::Implicit(ConnectorOrigin::Origin) => tr("view-derived-origin"),
+        ConnectorRef::Feature(f) => derived
+            .values()
+            .flat_map(|o| &o.connectors)
+            .find(|(id, _)| id == f)
+            .map_or_else(|| c.label(features), |(_, name)| name.clone()),
         c => c.label(features),
     }
+}
+
+/// Whether the mate connector `id` can be a location of the Derived feature `this`: a Mate
+/// connector feature of the Part Studio, or one a Derived feature above `this` brought in
+/// (#647).
+fn is_location(
+    features: &[Feature],
+    derived: &HashMap<FeatureId, DerivedOutput>,
+    this: FeatureId,
+    id: FeatureId,
+) -> bool {
+    let at = |f: FeatureId| features.iter().position(|x| x.id == f);
+    crate::pattern::is_connector(features, id)
+        || derived.iter().any(|(f, o)| {
+            at(*f).zip(at(this)).is_some_and(|(a, b)| a < b)
+                && o.connectors.iter().any(|(c, _)| *c == id)
+        })
 }
 
 /// The source card's name and subtitle ("Block", "Block source · V1").
@@ -1364,7 +1393,7 @@ fn view(world: &World) -> Option<(View, bool)> {
         locations: d
             .locations
             .iter()
-            .map(|c| location_label(el.features(), c))
+            .map(|c| location_label(el.features(), &cache.derived, c))
             .collect(),
         locations_active: s.picks == PickTarget::Locations,
         merge: d.merge.as_ref().map(|m| {
@@ -3158,6 +3187,55 @@ mod tests {
                 ("Plane 1".to_string(), 0),
             ]
         );
+    }
+
+    /// A location can be a connector a Derived feature above this one brought in, shown by its
+    /// name; its own connectors and those of features below it can't (#647).
+    #[test]
+    fn a_derived_connector_above_is_a_location() {
+        const MC: FeatureId = FeatureId::from_u128(0x0647_0000_0000_0000_0000_0000_0000_0001);
+        const LOCAL: FeatureId = FeatureId::from_u128(0x0647_0000_0000_0000_0000_0000_0000_0002);
+        const SECOND: FeatureId = FeatureId::from_u128(0x0647_0000_0000_0000_0000_0000_0000_0003);
+        const THIRD: FeatureId = FeatureId::from_u128(0x0647_0000_0000_0000_0000_0000_0000_0004);
+        let derived = |id, name: &str| {
+            Feature::new(
+                id,
+                name,
+                FeatureKind::Derived(Box::new(DerivedFeature::default())),
+            )
+        };
+        let features = vec![
+            derived(DERIVED, "Derived 1"),
+            Feature::new(
+                LOCAL,
+                "Mate connector 2",
+                FeatureKind::MateConnector(cadrs_core::mate::MateConnectorFeature::default()),
+            ),
+            derived(SECOND, "Derived 2"),
+            derived(THIRD, "Derived 3"),
+        ];
+        let outputs: HashMap<FeatureId, DerivedOutput> = [DERIVED, SECOND, THIRD]
+            .into_iter()
+            .map(|f| {
+                let connectors = vec![(derived_entity(f, MC, 0), "Mate connector 1".to_string())];
+                (
+                    f,
+                    DerivedOutput {
+                        connectors,
+                        ..DerivedOutput::default()
+                    },
+                )
+            })
+            .collect();
+        let from = |f| derived_entity(f, MC, 0);
+        assert!(is_location(&features, &outputs, SECOND, from(DERIVED)));
+        assert!(is_location(&features, &outputs, SECOND, LOCAL));
+        assert!(!is_location(&features, &outputs, SECOND, from(SECOND)));
+        assert!(!is_location(&features, &outputs, SECOND, from(THIRD)));
+        assert!(!is_location(&features, &outputs, SECOND, DERIVED));
+        let label = |f| location_label(&features, &outputs, &ConnectorRef::Feature(f));
+        assert_eq!(label(from(DERIVED)), "Mate connector 1");
+        assert_eq!(label(LOCAL), "Mate connector 2");
     }
 
     /// A closed Derived row says what it brought in.

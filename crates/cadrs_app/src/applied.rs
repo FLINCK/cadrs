@@ -1369,7 +1369,8 @@ fn applied_picks(
                             .and_then(|d| d.active_element())
                             .map(|e| e.features().to_vec())
                             .unwrap_or_default();
-                        if crate::pattern::is_connector(&features, f) {
+                        let cache = world.resource::<PartCache>();
+                        if crate::pattern::has_connector(&features, cache, f) {
                             toggle(
                                 &mut x.connectors,
                                 cadrs_core::mate::ConnectorRef::Feature(f),
