@@ -2132,8 +2132,7 @@ pub(crate) fn add_sketch(world: &mut World, p: &tools::AddSketch) -> Result<Valu
         .doc
         .element(element)
         .ok_or("the Part Studio is gone")?
-        .part_features()
-        .to_vec();
+        .active_part_features();
     let plane = match (&p.plane, &p.face, &p.plane_feature) {
         (Some(pl), None, None) => plane_ref(*pl),
         (None, Some(face), None) => {
@@ -2847,8 +2846,7 @@ fn image_feature(
                 .doc
                 .element(element)
                 .ok_or("the Part Studio is gone")?
-                .part_features()
-                .to_vec();
+                .active_part_features();
             let f = features
                 .iter()
                 .find(|f| f.name == name)

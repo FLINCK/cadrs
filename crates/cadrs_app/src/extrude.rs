@@ -898,7 +898,7 @@ fn take_pick_inner(world: &mut World, field: ExtrudeField, pick: Pick) -> Option
                     .get_resource::<ActiveDocument>()
                     .and_then(|d| {
                         cadrs_core::parts::plane_feature_ref(
-                            &d.active_element()?.part_features(),
+                            &d.active_element()?.active_part_features(),
                             f,
                         )
                     })
