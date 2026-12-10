@@ -1011,39 +1011,47 @@ fn repeat_sketch(repeat: Option<Res<RepeatSketch>>, mut commands: Commands) {
 
 /// Set by Shift+E in a sketch: what the extrude that follows the accepted sketch takes.
 #[derive(Resource)]
-struct ExtrudeAccepted(Vec<Pick>);
+struct ExtrudeAccepted {
+    element: ElementId,
+    pre: Option<crate::extrude::Preselected>,
+}
 
 /// Shift+E while sketching (#663): accepts the sketch and starts an extrude of its selected
 /// regions, or of the whole sketch with none selected.
 pub fn accept_and_extrude(world: &mut World) {
-    let Some(sketch) = world.get_resource::<SketchSession>().map(|s| s.feature) else {
+    let Some(s) = world.get_resource::<SketchSession>().cloned() else {
         return;
     };
     let mut picks: Vec<Pick> = world
         .get_resource::<crate::region_select::SelectedRegions>()
         .map(|r| {
             r.0.iter()
-                .filter(|(f, _)| *f == sketch)
+                .filter(|(f, _)| *f == s.feature)
                 .map(|(f, i)| Pick::Region(*f, *i as u32))
                 .collect()
         })
         .unwrap_or_default();
     if picks.is_empty() {
-        picks.push(Pick::Feature(sketch));
+        picks.push(Pick::Feature(s.feature));
     }
+    let pre = crate::extrude::preselected(world, &picks);
     accept_sketch(world);
     if !world.contains_resource::<SketchSession>() {
         // The mode change lands next frame; begin once it has.
-        world.insert_resource(ExtrudeAccepted(picks));
+        world.insert_resource(ExtrudeAccepted {
+            element: s.element,
+            pre,
+        });
     }
 }
 
 fn extrude_accepted(pending: Option<Res<ExtrudeAccepted>>, mut commands: Commands) {
     if pending.is_some() {
         commands.queue(|world: &mut World| {
-            if let Some(ExtrudeAccepted(picks)) = world.remove_resource() {
-                world.resource_mut::<Selection>().0 = picks;
-                crate::extrude::begin_extrude(world);
+            if let Some(a) = world.remove_resource::<ExtrudeAccepted>()
+                && !world.contains_resource::<crate::extrude::ExtrudeSession>()
+            {
+                crate::extrude::begin_extrude_of(world, a.element, a.pre);
             }
         });
     }
