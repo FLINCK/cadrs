@@ -332,13 +332,18 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
        entity's own parameters: an edge's of its (s, t), bounded by the curves where one of
        its faces' leads is zero, its ends and the motion's (`Env::edge_loops`,
        `sweep_contact.rs`; `CADRS_SWEEP_CONTACT=1` lists them: the thread's 124 on 52 of its
-       85 edges in 0.6 s, where the mesh's rounds find 251 pieces of them by 138 s). Open:
-       the faces' contacts as regions of (u, v, t), the caps, the vertices' paths, the
-       adjacency between them (an edge's `Lead` curve is its face's contact running off the
-       edge), then the trimming where the set crosses itself (the papers build simple sweeps
-       only and leave it to surface intersection and the test of a point's inverse path).
+       85 edges in 0.8 s, where the mesh's rounds find 251 pieces of them by 138 s), their
+       corners solved. A face's part is bounded by those curves of its edges
+       (`Env::lead_arcs`), which meet in pairs at the body's vertices, and by its contact
+       at the motion's start and end across the face (`Env::time_links`): every one of the
+       thread's 264 curves' ends has its partner, and each face's close into two or three
+       boundaries (`Env::face_cycles`). Open: the caps, the vertices' paths and the edges
+       at the motion's ends cut where the cells change, the cells' surfaces and the body of
+       them all, then the trimming where the set crosses itself (the papers build simple
+       sweeps only and leave it to surface intersection and the test of a point's inverse
+       path). Not handled: a seam, a contact closed within a face, a region with a hole.
        The regions' curves are first read on a grid of (s, t), 64 by 256, each point then
-       put on its curve; their corners are not solved yet.
+       put on its curve: a curve between the grid's nodes would be missed.
      `CADRS_SWEEP_NET=<file>` keeps the mesh's net as each round starts and starts from the
      file where there is one, so the last stages run again in 35 s, not 470.
      Of the thread's nine sheets that wouldn't fit, four were junctions merged into one

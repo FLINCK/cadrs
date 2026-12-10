@@ -2513,36 +2513,7 @@ pub(crate) fn swept_body(b: &Body, steps: &[crate::RigidStep], fine: f64) -> Res
         return Err("probed".into());
     }
     if crate::native::env_flag!("CADRS_SWEEP_CONTACT") {
-        let t0 = web_time::Instant::now();
-        let loops = env.edges_loops();
-        let sharp = (0..b.edges.len())
-            .filter(|&e| loops.iter().any(|l| l.edge == e))
-            .count();
-        eprintln!(
-            "contact set: {} loops on {sharp} of {} edges, in {:.1} s",
-            loops.len(),
-            b.edges.len(),
-            t0.elapsed().as_secs_f64()
-        );
-        for l in &loops {
-            let (mut lo, mut hi) = (l.arcs[0].pts[0], l.arcs[0].pts[0]);
-            for p in l.arcs.iter().flat_map(|a| &a.pts) {
-                (lo, hi) = (lo.inf(p), hi.sup(p));
-            }
-            eprintln!(
-                "  edge {} area {:.4}, s {:.3}..{:.3}, t {:.4}..{:.4}: {:?}",
-                l.edge,
-                l.area,
-                lo.x,
-                hi.x,
-                lo.y,
-                hi.y,
-                l.arcs
-                    .iter()
-                    .map(|a| (a.bound, a.pts.len()))
-                    .collect::<Vec<_>>()
-            );
-        }
+        env.report_contact();
         return Err("the contact set reported".into());
     }
     let clock = web_time::Instant::now();

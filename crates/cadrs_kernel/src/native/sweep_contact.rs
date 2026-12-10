@@ -37,6 +37,10 @@ pub(crate) struct Arc {
 #[derive(Clone, Debug)]
 pub(crate) struct EdgeLoop {
     pub edge: usize,
+    /// Whether the edge's faces meet at an angle: else they are one surface across it, and
+    /// the loop's `Lead` arcs are where their one contact crosses the edge (the rest of the
+    /// loop bounds nothing).
+    pub sharp: bool,
     pub arcs: Vec<Arc>,
     pub area: f64,
 }
@@ -72,13 +76,24 @@ impl Env<'_> {
         })
     }
 
-    /// The parts of a sharp edge's (s, t) that are of the contact set, each by its boundary:
-    /// found on a grid of the leads' signs, every point then moved onto its curve.
+    /// The parts of a sharp edge's (s, t) that are of the contact set, each by its boundary
+    /// (for an edge its faces are smooth across: the parts where they trail): found on a grid
+    /// of the leads' signs, every point then moved onto its curve and every corner solved.
     pub(crate) fn edge_loops(&self, edge: usize) -> Vec<EdgeLoop> {
-        if !self.sharp(edge) {
+        let e = &self.b.edges[edge];
+        let faces = &self.edge_faces[edge];
+        if e.degenerate || faces.len() != 2 || faces[0] == faces[1] {
             return Vec::new();
         }
-        let e = &self.b.edges[edge];
+        let sharp = self.sharp(edge);
+        // (A smooth edge's second lead is the first: one that is never zero stands in.)
+        let second = |s: f64, t: f64| {
+            if sharp {
+                self.edge_lead(edge, 1, s, t)
+            } else {
+                1.0
+            }
+        };
         let (n, m) = GRID;
         let s_at = |i: usize| e.t[0] + (e.t[1] - e.t[0]) * i as f64 / n as f64;
         let t_at = |j: usize| j as f64 / m as f64;
@@ -86,7 +101,7 @@ impl Env<'_> {
         let leads: Vec<[f64; 2]> = (0..(n + 1) * (m + 1))
             .map(|g| {
                 let (s, t) = (s_at(g % (n + 1)), t_at(g / (n + 1)));
-                [self.edge_lead(edge, 0, s, t), self.edge_lead(edge, 1, s, t)]
+                [self.edge_lead(edge, 0, s, t), second(s, t)]
             })
             .collect();
         // A node of the grid ringed by one row of nodes outside it: whether it is in contact.
@@ -166,8 +181,7 @@ impl Env<'_> {
                         // where the middle is in contact.)
                         let mid = real(i, j) && real(i + 1, j + 1) && {
                             let p = nalgebra::center(&at(i, j), &at(i + 1, j + 1));
-                            self.edge_lead(edge, 0, p.x, p.y) * self.edge_lead(edge, 1, p.x, p.y)
-                                <= 0.0
+                            self.edge_lead(edge, 0, p.x, p.y) * second(p.x, p.y) <= 0.0
                         };
                         if inside[0] == mid {
                             join(0, 1);
@@ -238,9 +252,116 @@ impl Env<'_> {
                     }),
                 }
             }
-            out.push(EdgeLoop { edge, arcs, area });
+            // Each corner solved, and given to both the arcs that meet there.
+            let count = arcs.len();
+            if count > 1 {
+                for k in 0..count {
+                    let z = (k + 1) % count;
+                    let seed = nalgebra::center(arcs[k].pts.last().unwrap(), &arcs[z].pts[0]);
+                    let node = self.corner(edge, arcs[k].bound, arcs[z].bound, seed);
+                    arcs[k].pts.push(node);
+                    arcs[z].pts.insert(0, node);
+                }
+            }
+            out.push(EdgeLoop {
+                edge,
+                sharp,
+                arcs,
+                area,
+            });
         }
         out
+    }
+
+    /// Where two bounds of an edge's region meet, nearest `seed`: both leads zero, a lead
+    /// zero at an end of the edge or of the motion, or a corner of the (s, t) rectangle.
+    fn corner(&self, edge: usize, a: Bound, z: Bound, seed: P2) -> P2 {
+        let e = &self.b.edges[edge];
+        let which = |face: usize| {
+            self.edge_faces[edge]
+                .iter()
+                .position(|&f| f == face)
+                .unwrap_or(0)
+        };
+        // What a bound holds fixed: s, t, or a lead at zero.
+        let fixed = |b: Bound| match b {
+            Bound::Low => (Some(e.t[0]), None, None),
+            Bound::High => (Some(e.t[1]), None, None),
+            Bound::Start => (None, Some(0.0), None),
+            Bound::End => (None, Some(1.0), None),
+            Bound::Lead(face) => (None, None, Some(which(face))),
+        };
+        let (fa, fz) = (fixed(a), fixed(z));
+        let mut q = seed;
+        if let Some(s) = fa.0.or(fz.0) {
+            q.x = s;
+        }
+        if let Some(t) = fa.1.or(fz.1) {
+            q.y = t;
+        }
+        let leads: Vec<usize> = [fa.2, fz.2].into_iter().flatten().collect();
+        let free: Vec<usize> = [
+            (fa.0.or(fz.0).is_none()).then_some(0),
+            (fa.1.or(fz.1).is_none()).then_some(1),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        if leads.is_empty()
+            || leads.len() != free.len()
+            || (leads.len() == 2 && leads[0] == leads[1])
+        {
+            return q;
+        }
+        let span = [e.t[1] - e.t[0], 1.0];
+        let g = |q: &P2, k: usize| self.edge_lead(edge, k, q.x, q.y);
+        for _ in 0..30 {
+            let r: Vec<f64> = leads.iter().map(|&k| g(&q, k)).collect();
+            // (The leads' slopes along the free parameters, by a step each way.)
+            let slope = |k: usize, axis: usize| {
+                let h = tol::DIFF_STEP * span[axis];
+                let (mut up, mut down) = (q, q);
+                up[axis] += h;
+                down[axis] -= h;
+                (g(&up, k) - g(&down, k)) / (2.0 * h)
+            };
+            let step: Vec<f64> = if leads.len() == 1 {
+                vec![-r[0] / slope(leads[0], free[0])]
+            } else {
+                let m = nalgebra::Matrix2::new(
+                    slope(leads[0], 0),
+                    slope(leads[0], 1),
+                    slope(leads[1], 0),
+                    slope(leads[1], 1),
+                );
+                match m.try_inverse() {
+                    Some(inv) => {
+                        let d = inv * nalgebra::Vector2::new(-r[0], -r[1]);
+                        vec![d.x, d.y]
+                    }
+                    None => return q,
+                }
+            };
+            if step.iter().any(|d| !d.is_finite()) {
+                return q;
+            }
+            // (No farther than a cell of the grid from the seed: another root's is not this.)
+            let mut next = q;
+            for (&axis, d) in free.iter().zip(&step) {
+                next[axis] += d;
+            }
+            let far = (0..2).any(|axis| {
+                (next[axis] - seed[axis]).abs() > 2.0 * span[axis] / [GRID.0, GRID.1][axis] as f64
+            });
+            if far {
+                return q;
+            }
+            q = next;
+            if (0..free.len()).all(|i| step[i].abs() <= tol::REL_FINE * span[free[i]]) {
+                break;
+            }
+        }
+        q
     }
 
     /// Every sharp edge's parts of the contact set ([`Env::edge_loops`]).
@@ -250,5 +371,401 @@ impl Env<'_> {
             .into_par_iter()
             .flat_map_iter(|edge| self.edge_loops(edge))
             .collect()
+    }
+}
+
+/// Where a face's contact curve on an edge ([`LeadArc`]) ends.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum ArcEnd {
+    /// At a vertex of the body, at an instant: the curve runs on along the face's next edge
+    /// there.
+    Vertex(usize, f64),
+    /// At the motion's start (false) or end (true), at the edge's s: the curve runs on over
+    /// the face, along its contact then.
+    Time(bool, f64),
+    /// Where the edge's other face's lead is zero too.
+    Crossing(P2),
+    /// Nowhere: the curve is closed.
+    Closed,
+}
+
+/// A curve in an edge's (s, t) along which a face's lead is zero: where that face's contact
+/// runs off the edge, a piece of the boundary of the face's part of the contact set.
+#[derive(Clone, Debug)]
+pub(crate) struct LeadArc {
+    pub edge: usize,
+    /// The face whose lead is zero, and for an edge smooth across its other face too.
+    pub faces: Vec<usize>,
+    pub pts: Vec<P2>,
+    pub ends: [ArcEnd; 2],
+}
+
+impl Env<'_> {
+    /// Every face's contact curves on its edges, from the edges' loops.
+    pub(crate) fn lead_arcs(&self, loops: &[EdgeLoop]) -> Vec<LeadArc> {
+        let mut out = Vec::new();
+        for l in loops {
+            let e = &self.b.edges[l.edge];
+            let n = l.arcs.len();
+            for (k, a) in l.arcs.iter().enumerate() {
+                let Bound::Lead(face) = a.bound else {
+                    continue;
+                };
+                let end = |other: Bound, p: &P2| match other {
+                    Bound::Low => ArcEnd::Vertex(e.v[0], p.y),
+                    Bound::High => ArcEnd::Vertex(e.v[1], p.y),
+                    Bound::Start => ArcEnd::Time(false, p.x),
+                    Bound::End => ArcEnd::Time(true, p.x),
+                    Bound::Lead(_) => ArcEnd::Crossing(*p),
+                };
+                let ends = if n == 1 {
+                    [ArcEnd::Closed; 2]
+                } else {
+                    [
+                        end(l.arcs[(k + n - 1) % n].bound, &a.pts[0]),
+                        end(l.arcs[(k + 1) % n].bound, a.pts.last().unwrap()),
+                    ]
+                };
+                out.push(LeadArc {
+                    edge: l.edge,
+                    faces: if l.sharp {
+                        vec![face]
+                    } else {
+                        self.edge_faces[l.edge].to_vec()
+                    },
+                    pts: a.pts.clone(),
+                    ends,
+                });
+            }
+        }
+        out
+    }
+
+    /// The contact set's cells from the body alone, listed (`CADRS_SWEEP_CONTACT=1`).
+    pub(crate) fn report_contact(&self) {
+        let t0 = web_time::Instant::now();
+        let loops = self.edges_loops();
+        let arcs = self.lead_arcs(&loops);
+        let links = self.time_links(&arcs);
+        eprintln!(
+            "  {} contacts at the motion's ends, {} of them reaching no curve's end",
+            links.len(),
+            links.iter().filter(|l| l.to.is_none()).count()
+        );
+        let edges = self.b.edges.len();
+        let sharp = (0..edges)
+            .filter(|&e| loops.iter().any(|l| l.edge == e && l.sharp))
+            .count();
+        let skipped = (0..edges)
+            .filter(|&e| {
+                let f = &self.edge_faces[e];
+                self.b.edges[e].degenerate || f.len() != 2 || f[0] == f[1]
+            })
+            .count();
+        eprintln!(
+            "contact set: {} regions on {sharp} sharp edges of {edges} ({skipped} seams or points passed over), {} curves of the faces' contacts, in {:.1} s",
+            loops.iter().filter(|l| l.sharp).count(),
+            arcs.len(),
+            t0.elapsed().as_secs_f64()
+        );
+        for l in loops.iter().filter(|l| l.sharp) {
+            let (mut lo, mut hi) = (l.arcs[0].pts[0], l.arcs[0].pts[0]);
+            for p in l.arcs.iter().flat_map(|a| &a.pts) {
+                (lo, hi) = (lo.inf(p), hi.sup(p));
+            }
+            eprintln!(
+                "  edge {} area {:.4}, s {:.3}..{:.3}, t {:.4}..{:.4}: {:?}",
+                l.edge,
+                l.area,
+                lo.x,
+                hi.x,
+                lo.y,
+                hi.y,
+                l.arcs
+                    .iter()
+                    .map(|a| (a.bound, a.pts.len()))
+                    .collect::<Vec<_>>()
+            );
+        }
+        // Each face's curves: their ends at a vertex pair up, one on each of the face's two
+        // edges there, at one instant.
+        for face in 0..self.b.faces.len() {
+            let mine: Vec<&LeadArc> = arcs.iter().filter(|a| a.faces.contains(&face)).collect();
+            let mut at_vertex: Vec<(usize, f64)> = Vec::new();
+            let (mut timed, mut crossings, mut closed) = (0, 0, 0);
+            for a in &mine {
+                for end in a.ends {
+                    match end {
+                        ArcEnd::Vertex(v, t) => at_vertex.push((v, t)),
+                        ArcEnd::Time(..) => timed += 1,
+                        ArcEnd::Crossing(_) => crossings += 1,
+                        ArcEnd::Closed => closed += 1,
+                    }
+                }
+            }
+            let mut alone = Vec::new();
+            let mut left = at_vertex.clone();
+            while let Some((v, t)) = left.pop() {
+                match left
+                    .iter()
+                    .position(|q| q.0 == v && (q.1 - t).abs() <= tol::DIFF_STEP)
+                {
+                    Some(k) => {
+                        left.swap_remove(k);
+                    }
+                    None => alone.push((v, t)),
+                }
+            }
+            let (cycles, loose) = self.face_cycles(face, &arcs, &links);
+            eprintln!(
+                "  face {face}: {} boundaries of {:?} curves, {loose} left open",
+                cycles.len(),
+                cycles.iter().map(|c| c.len()).collect::<Vec<_>>()
+            );
+            eprintln!(
+                "  face {face}: {} curves; ends: {} at vertices ({} without a partner: {:?}), {timed} at the motion's ends, {crossings} at crossings, {} closed",
+                mine.len(),
+                at_vertex.len(),
+                alone.len(),
+                &alone[..alone.len().min(6)],
+                closed / 2
+            );
+        }
+    }
+}
+
+/// A face's contact where the motion starts or ends, from one of its curves' ends over the
+/// face to another's: where the face's part of the contact set meets the face itself, placed
+/// there.
+#[derive(Clone, Debug)]
+pub(crate) struct TimeLink {
+    pub face: usize,
+    /// At the motion's end (else its start).
+    pub end: bool,
+    /// The two curves' ends it joins: each a curve of [`Env::lead_arcs`] and which end of it;
+    /// None where the contact runs off the face at no curve's end.
+    pub from: (usize, usize),
+    pub to: Option<(usize, usize)>,
+    /// Its points in the face's (u, v), from `from` to `to`.
+    pub uvs: Vec<P2>,
+}
+
+impl Env<'_> {
+    /// The edge's point of parameter s in the face's (u, v).
+    fn uv_on(&self, face: usize, edge: usize, s: f64) -> P2 {
+        let (u, v) = self.b.faces[face]
+            .surf
+            .project(&self.b.edges[edge].curve.point(s), None);
+        P2::new(u, v)
+    }
+
+    /// The face's contact at t followed from a point of the face's boundary over the face
+    /// until it leaves: its points in (u, v), the first `from`.
+    fn contact_across(&self, face: usize, t: f64, from: P2) -> Vec<P2> {
+        let polys = &self.polys[face];
+        let surf = &self.b.faces[face].surf;
+        let domain = super::super::uvdomain::FaceDomain::new(surf, polys);
+        let (mut lo, mut hi) = (from, from);
+        for p in polys.iter().flatten() {
+            (lo, hi) = (lo.inf(p), hi.sup(p));
+        }
+        let span = (hi - lo).map(|x| x.max(tol::TINY));
+        let g = |q: &P2| self.lead(face, *q, t);
+        // The lead's slope in (u, v) scaled to the face's box.
+        let slope = |q: &P2| {
+            let h = tol::DIFF_STEP;
+            V2::new(
+                (g(&P2::new(q.x + h * span.x, q.y)) - g(&P2::new(q.x - h * span.x, q.y)))
+                    / (2.0 * h),
+                (g(&P2::new(q.x, q.y + h * span.y)) - g(&P2::new(q.x, q.y - h * span.y)))
+                    / (2.0 * h),
+            )
+        };
+        let moved = |q: &P2, d: V2| P2::new(q.x + d.x * span.x, q.y + d.y * span.y);
+        let onto = |mut q: P2| {
+            for _ in 0..4 {
+                let d = slope(&q);
+                let n = d.norm_squared();
+                if n <= f64::MIN_POSITIVE {
+                    break;
+                }
+                q = moved(&q, -d * (g(&q) / n));
+            }
+            q
+        };
+        const STEP: f64 = 0.01;
+        let along = |q: &P2| {
+            let d = slope(q);
+            V2::new(-d.y, d.x).try_normalize(f64::MIN_POSITIVE)
+        };
+        let Some(mut way) = along(&from) else {
+            return vec![from];
+        };
+        // (Into the face: the way whose half step is inside it.)
+        let inside = |q: &P2| domain.contains(q.x, q.y, true);
+        if !inside(&moved(&from, way * (0.5 * STEP))) {
+            way = -way;
+            if !inside(&moved(&from, way * (0.5 * STEP))) {
+                return vec![from];
+            }
+        }
+        let mut out = vec![from];
+        let mut q = from;
+        for _ in 0..4000 {
+            let next = onto(moved(&q, way * STEP));
+            if !inside(&next) {
+                break;
+            }
+            let Some(mut ahead) = along(&next) else {
+                break;
+            };
+            if ahead.dot(&way) < 0.0 {
+                ahead = -ahead;
+            }
+            (q, way) = (next, ahead);
+            out.push(q);
+        }
+        out
+    }
+
+    /// The faces' contacts at the motion's start and end between the ends of their curves
+    /// there.
+    pub(crate) fn time_links(&self, arcs: &[LeadArc]) -> Vec<TimeLink> {
+        // Every curve's end at the motion's start or end: (curve, which end, at the end, uv
+        // by face).
+        let mut ends: Vec<(usize, usize, bool, f64)> = Vec::new();
+        for (i, a) in arcs.iter().enumerate() {
+            for (k, end) in a.ends.iter().enumerate() {
+                if let ArcEnd::Time(at_end, s) = *end {
+                    ends.push((i, k, at_end, s));
+                }
+            }
+        }
+        let mut out: Vec<TimeLink> = Vec::new();
+        for &(i, k, end, s) in &ends {
+            for &face in &arcs[i].faces {
+                if out
+                    .iter()
+                    .any(|l| l.face == face && (l.from == (i, k) || l.to == Some((i, k))))
+                {
+                    continue;
+                }
+                let t = if end { 1.0 } else { 0.0 };
+                let mut uvs = self.contact_across(face, t, self.uv_on(face, arcs[i].edge, s));
+                let surf = &self.b.faces[face].surf;
+                let last = *uvs.last().unwrap();
+                let reach = if uvs.len() > 1 {
+                    3.0 * (surf.eval(last.x, last.y)
+                        - surf.eval(uvs[uvs.len() - 2].x, uvs[uvs.len() - 2].y))
+                    .norm()
+                } else {
+                    0.0
+                };
+                // The other end it reaches: the nearest of the face's others then.
+                let to = ends
+                    .iter()
+                    .filter(|e| {
+                        e.2 == end && (e.0, e.1) != (i, k) && arcs[e.0].faces.contains(&face)
+                    })
+                    .map(|e| {
+                        let uv = self.uv_on(face, arcs[e.0].edge, e.3);
+                        (
+                            (surf.eval(uv.x, uv.y) - surf.eval(last.x, last.y)).norm(),
+                            (e.0, e.1),
+                            uv,
+                        )
+                    })
+                    .filter(|c| c.0 <= reach)
+                    .min_by(|p, q| p.0.total_cmp(&q.0));
+                if let Some((_, _, uv)) = to {
+                    uvs.push(uv);
+                }
+                out.push(TimeLink {
+                    face,
+                    end,
+                    from: (i, k),
+                    to: to.map(|c| c.1),
+                    uvs,
+                });
+            }
+        }
+        out
+    }
+
+    /// Each face's curves joined end to end into closed boundaries of its parts of the
+    /// contact set: every boundary a run of (curve, whether it is run backwards), and the
+    /// curves' ends nothing joins.
+    pub(crate) fn face_cycles(
+        &self,
+        face: usize,
+        arcs: &[LeadArc],
+        links: &[TimeLink],
+    ) -> (Vec<Vec<(usize, bool)>>, usize) {
+        let mine: Vec<usize> = (0..arcs.len())
+            .filter(|&i| arcs[i].faces.contains(&face))
+            .collect();
+        // The end another end is joined to.
+        let partner = |i: usize, k: usize| -> Option<(usize, usize)> {
+            match arcs[i].ends[k] {
+                ArcEnd::Closed => Some((i, k)),
+                ArcEnd::Vertex(v, t) => mine
+                    .iter()
+                    .flat_map(|&j| [(j, 0), (j, 1)])
+                    .filter(|&(j, e)| (j, e) != (i, k))
+                    .find(|&(j, e)| {
+                        matches!(arcs[j].ends[e], ArcEnd::Vertex(w, at) if w == v && (at - t).abs() <= tol::DIFF_STEP)
+                    }),
+                ArcEnd::Crossing(p) => mine
+                    .iter()
+                    .flat_map(|&j| [(j, 0), (j, 1)])
+                    .filter(|&(j, e)| (j, e) != (i, k) && arcs[j].edge == arcs[i].edge)
+                    .find(|&(j, e)| {
+                        matches!(arcs[j].ends[e], ArcEnd::Crossing(q) if (q - p).norm() <= tol::DIFF_STEP)
+                    }),
+                ArcEnd::Time(..) => links.iter().filter(|l| l.face == face).find_map(|l| {
+                    if l.from == (i, k) {
+                        l.to
+                    } else if l.to == Some((i, k)) {
+                        Some(l.from)
+                    } else {
+                        None
+                    }
+                }),
+            }
+        };
+        let mut used: std::collections::HashSet<usize> = Default::default();
+        let mut cycles = Vec::new();
+        let mut loose = 0;
+        for &start in &mine {
+            if used.contains(&start) {
+                continue;
+            }
+            let mut cycle = Vec::new();
+            let (mut i, mut back) = (start, false);
+            let closed = loop {
+                used.insert(i);
+                cycle.push((i, back));
+                if arcs[i].ends[0] == ArcEnd::Closed {
+                    break true;
+                }
+                // (Leaving by its far end: the end it is not entered at.)
+                let Some((j, e)) = partner(i, if back { 0 } else { 1 }) else {
+                    break false;
+                };
+                if j == start && cycle.len() > 0 && e == 0 {
+                    break true;
+                }
+                if used.contains(&j) {
+                    break false;
+                }
+                (i, back) = (j, e == 1);
+            };
+            if closed {
+                cycles.push(cycle);
+            } else {
+                loose += 1;
+            }
+        }
+        (cycles, loose)
     }
 }
