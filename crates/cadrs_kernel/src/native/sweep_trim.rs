@@ -975,6 +975,28 @@ impl Env<'_> {
                         off.push(here);
                     }
                 }
+                // Where face g passes between two points of this one's boundary on either
+                // side of it, halved onto the passing: a start from between two points a
+                // node's spacing apart is brought to no crossing.
+                let passing = |g: usize, a: (P2, f64, P2), z: (P2, f64, P2)| {
+                    let sg = &shell.faces[g].surf;
+                    let ((mut qa, mut da, mut ua), (mut qz, mut dz, mut uz)) = (a, z);
+                    for _ in 0..6 {
+                        let qm = nalgebra::center(&qa, &qz);
+                        let pm = sf.eval(qm.x, qm.y);
+                        let hint = nalgebra::center(&ua, &uz);
+                        let (u, v) = sg.project(&pm, Some((hint.x, hint.y)));
+                        let um = turned(sg, &boxes[g], P2::new(u, v));
+                        let dm = (pm - sg.eval(um.x, um.y)).dot(&sg.normal(um.x, um.y));
+                        if da * dm < 0.0 {
+                            (qz, dz, uz) = (qm, dm, um);
+                        } else {
+                            (qa, da, ua) = (qm, dm, um);
+                        }
+                    }
+                    let s = da.abs() / (da.abs() + dz.abs()).max(tol::TINY);
+                    (qa + (qz - qa) * s, g, ua + (uz - ua) * s)
+                };
                 let mut why = Why::new();
                 let mut found = Vec::new();
                 for j in 0..=n {
@@ -1007,10 +1029,80 @@ impl Env<'_> {
                         }
                     }
                 }
+                // Along its boundary too: a crossing through a strip of the cell narrower
+                // than its grid passes between no two nodes, and crosses the boundary on
+                // its way.
+                let grid = found.len();
+                let offs = |p: &P3, hints: Option<&Vec<(usize, f64, P2)>>| {
+                    let mut near = boxed.query(&Bbox { min: *p, max: *p });
+                    near.sort_unstable();
+                    near.into_iter()
+                        .filter(|&g| {
+                            g != fi && live[g] && cover[g].1.contains(p) && cover[g].2.holds(p)
+                        })
+                        .map(|g| {
+                            let sg = &shell.faces[g].surf;
+                            let hint = hints.and_then(|o| {
+                                o.binary_search_by_key(&g, |o| o.0).ok().map(|x| o[x].2)
+                            });
+                            let (u, v) = sg.project(p, hint.map(|h| (h.x, h.y)));
+                            let foot = turned(sg, &boxes[g], P2::new(u, v));
+                            (
+                                g,
+                                (p - sg.eval(foot.x, foot.y)).dot(&sg.normal(foot.x, foot.y)),
+                                foot,
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                };
+                // (As far apart as the grid's nodes.)
+                let apart = cover[fi].1.diagonal() / n as f64;
+                for poly in &polys[fi] {
+                    let mut round: Vec<(P2, Vec<(usize, f64, P2)>)> = Vec::new();
+                    let (mut since, mut from) = (0.0, None::<P3>);
+                    for k in 0..poly.len() {
+                        let (a, z) = (poly[k], poly[(k + 1) % poly.len()]);
+                        let far = (sf.eval(z.x, z.y) - sf.eval(a.x, a.y)).norm();
+                        let parts = ((far / apart.max(tol::TINY)).ceil() as usize).clamp(1, 32);
+                        for m in 0..parts {
+                            let q = a + (z - a) * (m as f64 / parts as f64);
+                            let p = sf.eval(q.x, q.y);
+                            since += from.map_or(0.0, |f| (p - f).norm());
+                            from = Some(p);
+                            if !round.is_empty() && since < apart {
+                                continue;
+                            }
+                            since = 0.0;
+                            let here = offs(&p, round.last().map(|l| &l.1));
+                            round.push((q, here));
+                        }
+                    }
+                    for k in 0..round.len() {
+                        let ((qa, was), (qz, here)) = (&round[k], &round[(k + 1) % round.len()]);
+                        for &(g, da, ua) in was {
+                            let Ok(x) = here.binary_search_by_key(&g, |o| o.0) else {
+                                continue;
+                            };
+                            let (_, dz, uz) = here[x];
+                            if da * dz >= 0.0 || da.abs() + dz.abs() <= vtol {
+                                continue;
+                            }
+                            if [ua, uz, ua + (uz - ua) * (da.abs() / (da.abs() + dz.abs()))]
+                                .iter()
+                                .any(|u| within(&polys[g], u))
+                            {
+                                found.push(passing(g, (*qa, da, ua), (*qz, dz, uz)));
+                            }
+                        }
+                    }
+                }
                 let seen = found.len() + why.values().sum::<usize>();
                 let starts: Vec<Start> = found
                     .into_iter()
-                    .filter_map(|(q0, g, mut qg)| {
+                    .enumerate()
+                    .filter_map(|(k, (q0, g, mut qg))| {
+                        // (A start from the boundary may lie a hair past it.)
+                        let rim = k >= grid;
                         let sg = &shell.faces[g].surf;
                         let mut qf = q0;
                         let p0 = sf.eval(q0.x, q0.y);
@@ -1035,14 +1127,14 @@ impl Env<'_> {
                             note("on a shared edge");
                         } else if (p - p0).norm() > 0.02 * self.size {
                             note("far");
-                        } else if !within(&polys[fi], &qf) {
+                        } else if !rim && !within(&polys[fi], &qf) {
                             note("off this face");
                         } else if !within(&polys[g], &qg) {
                             note("off the other");
                         }
                         ((p - p0).norm() <= 0.02 * self.size
                             && !shared
-                            && within(&polys[fi], &qf)
+                            && (rim || within(&polys[fi], &qf))
                             && within(&polys[g], &qg))
                         .then_some((q0, g, qf, qg, p))
                     })
