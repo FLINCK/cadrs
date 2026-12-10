@@ -17,6 +17,9 @@ const NODES: usize = 40;
 /// The nodes between those the cover is first asked at.
 const COARSE: usize = 4;
 
+/// How many steps a crossing is carried on where its faces touch.
+const TOUCHING: usize = 64;
+
 /// Whether q is inside the polygons (inside an odd number of them).
 fn within(polys: &[Vec<P2>], q: &P2) -> bool {
     let mut odd = false;
@@ -313,7 +316,7 @@ impl Env<'_> {
         // The nodes: where they are and on what.
         let mut nodes: Vec<(P3, At)> = Vec::new();
         // A crossing's end where it leaves face x (y the other): on x's boundary.
-        let leave = |x: usize, y: usize, p: &P3, qy: P2| -> Option<(P3, At, P2, P2)> {
+        let leave = |x: usize, y: usize, p: &P3, qy: P2, dir: &V3| -> Option<(P3, At, P2, P2)> {
             let sy = &shell.faces[y].surf;
             let mut near: Vec<_> = shell.faces[x]
                 .loops
@@ -333,8 +336,14 @@ impl Env<'_> {
             let (_, c, s, q) = near
                 .iter()
                 .take_while(|n| n.0 <= reach)
-                .filter_map(|&(_, c, mut s)| {
+                .filter_map(|&(d, c, mut s)| {
                     let e = &shell.edges[c.edge];
+                    // (An edge the two faces share lies in the other surface: the
+                    // crossing ends on it where it reaches it.)
+                    if face_edges[y].contains(&c.edge) {
+                        let (u, v) = sy.project(&e.curve.point(s), Some((qy.x, qy.y)));
+                        return (d <= 4.0 * vtol).then(|| (d, c, s, P2::new(u, v)));
+                    }
                     let mut q = qy;
                     let mut met = false;
                     for _ in 0..24 {
@@ -356,10 +365,22 @@ impl Env<'_> {
                 })
                 .min_by(|a, z| a.0.total_cmp(&z.0))?;
             let e = &shell.edges[c.edge];
-            let at = e.curve.point(s);
+            let (at, edge_dir) = e.curve.d1(s);
+            // (A crossing that leaves nearly along the edge leaves it anywhere within the
+            // fit's error over the angle between them: at the vertex there, if one is.)
+            let angle = dir
+                .cross(&edge_dir.try_normalize(tol::TINY).unwrap_or(*dir))
+                .norm();
+            let mut reach = (4.0 * vtol / angle.max(tol::TINY)).min(0.25 * h);
+            // (Where the two surfaces touch the crossing has no place of its own: it ends
+            // at the vertex they touch at.)
+            let on = c.pc.point(s);
+            if along(&shell.faces[x].surf, sy, &P2::new(on.x, on.y), &q).is_none() {
+                reach = 0.25 * h;
+            }
             for k in 0..2 {
                 let past = if k == 0 { s <= e.t[0] } else { s >= e.t[1] };
-                if past || (shell.verts[e.v[k]].p - at).norm() <= 4.0 * vtol {
+                if past || (shell.verts[e.v[k]].p - at).norm() <= reach {
                     let on = c.pc.point(e.t[k]);
                     let p = shell.verts[e.v[k]].p;
                     let (u, v) = sy.project(&p, Some((q.x, q.y)));
@@ -530,10 +551,10 @@ impl Env<'_> {
                         };
                         // The crossing there, then on across each edge it leaves a face by.
                         let mut jobs = std::collections::VecDeque::from([(
-                            fi, first.0, first.1, first.2, first.3,
+                            fi, first.0, first.1, first.2, first.3, None, None,
                         )]);
                         for _ in 0..400 {
-                            let Some((fa, g, qf0, qg0, p0)) = jobs.pop_front() else {
+                            let Some((fa, g, qf0, qg0, p0, came, entry)) = jobs.pop_front() else {
                                 break;
                             };
                             let sf = &shell.faces[fa].surf;
@@ -596,9 +617,26 @@ impl Env<'_> {
                                 }
                                 let mut run: Vec<(P2, P2, P3)> = Vec::new();
                                 let (mut qf, mut qg, mut p) = (qf0, qg0, p0);
-                                let mut dir = match along(sf, sg, &qf, &qg) {
-                                    Some(t) => t * way,
-                                    None => continue,
+                                // (Where the faces touch at the start, a crossing that came
+                                // here across an edge goes on the way it came.)
+                                let mut dir = match (along(sf, sg, &qf, &qg), came) {
+                                    (Some(t), Some(d)) if way > 0.0 => {
+                                        if t.dot(&d) < 0.0 {
+                                            -t
+                                        } else {
+                                            t
+                                        }
+                                    }
+                                    (Some(t), Some(d)) => {
+                                        if t.dot(&d) < 0.0 {
+                                            t
+                                        } else {
+                                            -t
+                                        }
+                                    }
+                                    (Some(t), None) => t * way,
+                                    (None, Some(d)) if way > 0.0 => d,
+                                    _ => continue,
                                 };
                                 let mut end = None;
                                 let mut touching = 0;
@@ -624,8 +662,21 @@ impl Env<'_> {
                                     let Some((mut nq, mut ng, mut np)) = tried else {
                                         break;
                                     };
+                                    // (Beside the edge it came in by, the face's polygon
+                                    // can't tell which side a point is on.)
                                     let outside = |nq: &P2, ng: &P2| {
-                                        [!within(&polys[fa], nq), !within(&polys[g], ng)]
+                                        let entering = || {
+                                            entry.is_some_and(|e: usize| {
+                                                let e = &shell.edges[e];
+                                                let x = sf.eval(nq.x, nq.y);
+                                                let s = e.curve.closest(&x, e.t[0], e.t[1]);
+                                                (e.curve.point(s) - x).norm() <= 0.02 * h
+                                            })
+                                        };
+                                        [
+                                            !within(&polys[fa], nq) && !entering(),
+                                            !within(&polys[g], ng),
+                                        ]
                                     };
                                     let mut out = outside(&nq, &ng);
                                     if out[0] || out[1] {
@@ -655,11 +706,18 @@ impl Env<'_> {
                                                 lo = mid;
                                             }
                                         }
+                                        if (shown == Some(fa) || shown == Some(g)) && n < 3 {
+                                            eprintln!(
+                                                "      step {n}: out {out:?} at {:.3e} from the start, step {len:.3e}, dir {dir:.3?}, came {came:.3?}, along {:.3?}",
+                                                (np - p0).norm(),
+                                                along(sf, sg, &qf, &qg)
+                                            );
+                                        }
                                         // (Past both at one step: the face it leaves first,
                                         // the one whose boundary it meets nearer.)
                                         let first = if out[0] && out[1] {
                                             let far = |x: usize, y: usize, qy: P2| {
-                                                leave(x, y, &np, qy)
+                                                leave(x, y, &np, qy, &dir)
                                                     .map_or(f64::INFINITY, |e| (e.0 - p).norm())
                                             };
                                             far(fa, g, ng) <= far(g, fa, nq)
@@ -668,7 +726,7 @@ impl Env<'_> {
                                         };
                                         let (x, y, qy) =
                                             if first { (fa, g, ng) } else { (g, fa, nq) };
-                                        end = leave(x, y, &np, qy).map(|(p, at, qx, qy)| {
+                                        end = leave(x, y, &np, qy, &dir).map(|(p, at, qx, qy)| {
                                             // (On across the edge: the face beyond it there.)
                                             if shown == Some(x) || shown == Some(y) {
                                                 eprintln!(
@@ -702,6 +760,8 @@ impl Env<'_> {
                                                     P2::new(on.x, on.y),
                                                     qy,
                                                     p,
+                                                    Some(dir),
+                                                    Some(e),
                                                 ));
                                             }
                                             let (ef, eg) = if first { (qx, qy) } else { (qy, qx) };
@@ -721,7 +781,7 @@ impl Env<'_> {
                                     } else {
                                         dir = (np - p).normalize();
                                         touching += 1;
-                                        if touching > 6 {
+                                        if touching > TOUCHING {
                                             break;
                                         }
                                     }
@@ -1259,7 +1319,9 @@ impl Env<'_> {
                                 nodes[n].1,
                                 match nodes[n].1 {
                                     At::Edge(e, _) => format!(
-                                        ", an edge of cells {:?}",
+                                        ", {:.2e} and {:.2e} from its ends (h {h:.2e}, vtol {vtol:.2e}), an edge of cells {:?}",
+                                        (shell.verts[shell.edges[e].v[0]].p - nodes[n].0).norm(),
+                                        (shell.verts[shell.edges[e].v[1]].p - nodes[n].0).norm(),
                                         edge_faces[e]
                                             .iter()
                                             .map(|&f| (f, live[f]))

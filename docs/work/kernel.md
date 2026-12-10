@@ -355,7 +355,7 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
        that leaves a face by an edge goes on into the face beyond it, and a start on a
        crossing already traced is passed over (one was traced 72 times): 125 crossings
        and 18 points of three faces in 11 s after the cover's 16 s (asked at every fourth
-       node first), and 32 of 584 edges left with one face; the contact set before it
+       node first), and 21 of 573 edges left with one face; the contact set before it
        takes 21 s, its sheets fitted side by side. Known of that: the cover test (`Env::buried`) reads a point as
        covered at its own instant of contact along stripes of an edge's sweep, so the
        instant is passed over (`Env::buried_apart`, each cell's from `contact::Own`) and
@@ -394,7 +394,12 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
        on into a face whose grid found it covered whole (a corner under the grid was not);
        the last step of a crossing halved down to where it leaves, since an edge that lies
        in the other surface gives the solve no point of its own (the thread's open edges
-       fell from 63 to 32 by it). The ball's cut edges' p-curves are up to 1.7e-4 off.
+       fell from 63 to 32 by it); a crossing ended on an edge its two faces share, and at
+       the vertex within a quarter step where the two surfaces touch (a face at the
+       motion's start, its funnel and the sheet of an edge of it all touch at the corner
+       where the face's contact curve meets that edge, and a crossing that runs into the
+       corner has no place of its own there: 32 to 21). Left on the thread: ten sheets
+       partly covered with no crossing found, and two cuts that end loose.
        Not closing: the ball swung about a line through it (the point of it on the axis
        never moves, so its sheets are pinched to a point there for all t and the crossing
        has no length; 195.761126 by the route in use); a box turned about z (its top and
