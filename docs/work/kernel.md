@@ -656,7 +656,17 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        start or end whose boundary doesn't close. Of 82 fits given up, 63 keep a miss
        that more sites don't lessen (37 of them over 1 mm: what is fitted is not one
        sheet over its box), 9 are within 1e-3 of the sheet when their rounds run out,
-       and 7 are over a box under 1e-3 wide. The parts that close and the thread
+       and 7 are over a box under 1e-3 wide. One traced, the wheelhouse roof's
+       face 57 at 5° (`CADRS_SWEEP_CELL=57 CADRS_SWEEP_CHORD=1`): its contact is one
+       curve bent like an L until t = 0.7306 of the span, where its corner reaches the
+       face's corner and the boundary cuts it in two for the rest. The cell is no
+       graph over u or v (the L), has no instant for each point of the face, and its
+       boundary is not two sides going on in t (`chord_of` gives none: 40 of the
+       roof's 61 faces have none), so none of the four ways to lay its sheet fits. A
+       face's contact is cut at the motion's start and end only (`time_links`): cut
+       too at each instant where its boundary turns back in t, by the contact at that
+       instant from the turn to the boundary across, every cell would be two sides
+       going on in t and fit over (how far along the contact, t). The parts that close and the thread
        are the same solids with and without the sheets left out
        (`CADRS_SWEEP_HOLLOW=1` keeps them); an L-shaped block along five screws too. What that took (the same run
        was 55 s and 153 s, 870 of the fits' 1070 core-seconds on ones that fail): the
