@@ -404,6 +404,15 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
        26 s to 21 s). Left on the thread: five sheets partly covered with no crossing
        found (cells 126, 191, 201, 215, 268), and two cuts that end loose. Of the trim's
        21 s the cover takes 14 s (296032 points) and 1177 of 1260 seeds find no crossing.
+       A face closed on itself is not handled: brep-bench's tumbling torus (25.275073 by
+       the route in use, 0.25 s) is one cell and no solid by the contact set, since its
+       contact curves close round the torus and reach no edge. With a seam taken as an
+       edge its face is smooth across (`edge_loops` passes seams over) the contact is cut
+       there but "has 2 curves that don't close": a curve that leaves by the seam at one
+       side of the face's parameters has to go on from the other. The kernel can't cut the
+       torus into four seam-free faces for it (`split_faces` by a plane through the axis
+       refuses, the cut lying along the seam). Any body with a whole cylinder or cone
+       face needs this (the benchy's holes).
        Not closing: the ball swung about a line through it (the point of it on the axis
        never moves, so its sheets are pinched to a point there for all t and the crossing
        has no length; 195.761126 by the route in use); a box turned about z (its top and
