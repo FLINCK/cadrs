@@ -312,7 +312,7 @@ impl Env<'_> {
         // A crossing's end where it leaves face x (y the other): on x's boundary.
         let leave = |x: usize, y: usize, p: &P3, qy: P2| -> Option<(P3, At, P2, P2)> {
             let sy = &shell.faces[y].surf;
-            let best = shell.faces[x]
+            let mut near: Vec<_> = shell.faces[x]
                 .loops
                 .iter()
                 .flatten()
@@ -322,31 +322,37 @@ impl Env<'_> {
                     let s = e.curve.closest(p, e.t[0], e.t[1]);
                     ((e.curve.point(s) - p).norm(), c, s)
                 })
+                .collect();
+            near.sort_by(|a, z| a.0.total_cmp(&z.0));
+            let reach = near.first()?.0.max(h) * 4.0;
+            // (In a narrow face the nearest edge may be one it runs beside: of the edges
+            // near, the one the other surface meets nearest.)
+            let (_, c, s, q) = near
+                .iter()
+                .take_while(|n| n.0 <= reach)
+                .filter_map(|&(_, c, mut s)| {
+                    let e = &shell.edges[c.edge];
+                    let mut q = qy;
+                    let mut met = false;
+                    for _ in 0..24 {
+                        let (pc, dc) = e.curve.d1(s);
+                        let (py, yu, yv) = sy.d1(q.x, q.y);
+                        let r = pc - py;
+                        if r.norm() <= close {
+                            met = true;
+                            break;
+                        }
+                        let j = nalgebra::Matrix3::from_columns(&[dc, -yu, -yv]);
+                        let step = j.try_inverse()? * r;
+                        s -= step[0];
+                        q -= V2::new(step[1], step[2]);
+                    }
+                    let span = e.t[1] - e.t[0];
+                    (met && s >= e.t[0] - 0.001 * span && s <= e.t[1] + 0.001 * span)
+                        .then(|| ((e.curve.point(s) - p).norm(), c, s, q))
+                })
                 .min_by(|a, z| a.0.total_cmp(&z.0))?;
-            let (c, mut s) = (best.1, best.2);
             let e = &shell.edges[c.edge];
-            let mut q = qy;
-            let mut met = false;
-            for _ in 0..24 {
-                let (pc, dc) = e.curve.d1(s);
-                let (py, yu, yv) = sy.d1(q.x, q.y);
-                let r = pc - py;
-                if r.norm() <= close {
-                    met = true;
-                    break;
-                }
-                let j = nalgebra::Matrix3::from_columns(&[dc, -yu, -yv]);
-                let step = j.try_inverse()? * r;
-                s -= step[0];
-                q -= V2::new(step[1], step[2]);
-            }
-            if !met {
-                return None;
-            }
-            let span = e.t[1] - e.t[0];
-            if s < e.t[0] - 0.001 * span || s > e.t[1] + 0.001 * span {
-                return None;
-            }
             let at = e.curve.point(s);
             for k in 0..2 {
                 let past = if k == 0 { s <= e.t[0] } else { s >= e.t[1] };
@@ -389,6 +395,7 @@ impl Env<'_> {
         let mut on_face: Vec<Vec<(usize, usize)>> = vec![Vec::new(); nf];
         let (mut seeds, mut lost, mut open) = (0, 0, 0);
         let mut hugging = 0;
+        let mut jobs_why: std::collections::BTreeMap<&str, usize> = Default::default();
         let mut short = 0;
         let why = std::cell::RefCell::new(std::collections::BTreeMap::<&str, usize>::new());
         let mut lost_on = vec![0usize; nf];
@@ -555,6 +562,7 @@ impl Env<'_> {
                                 }
                             }
                             if beside || fa == g {
+                                *jobs_why.entry("on a shared edge").or_default() += 1;
                                 continue;
                             }
                             // (The crossing may be traced already, from a seed off it.)
@@ -569,6 +577,10 @@ impl Env<'_> {
                                     })
                             });
                             if again {
+                                *jobs_why.entry("traced already").or_default() += 1;
+                                if shown == Some(fa) || shown == Some(g) {
+                                    eprintln!("      traced already");
+                                }
                                 continue;
                             }
                             let sg = &shell.faces[g].surf;
@@ -586,6 +598,7 @@ impl Env<'_> {
                                     None => continue,
                                 };
                                 let mut end = None;
+                                let mut touching = 0;
                                 for n in 0..4000 {
                                     let mut tried = None;
                                     let mut len = h;
@@ -665,10 +678,17 @@ impl Env<'_> {
                                         closed = true;
                                         break;
                                     }
+                                    // (Where the faces touch the crossing has no direction of
+                                    // its own: the one it came by carries it a few steps.)
                                     if let Some(t) = along(sf, sg, &nq, &ng) {
                                         dir = if t.dot(&dir) < 0.0 { -t } else { t };
+                                        touching = 0;
                                     } else {
-                                        break;
+                                        dir = (np - p).normalize();
+                                        touching += 1;
+                                        if touching > 6 {
+                                            break;
+                                        }
                                     }
                                     run.push((nq, ng, np));
                                     (qf, qg, p) = (nq, ng, np);
@@ -692,9 +712,19 @@ impl Env<'_> {
                                         node_at(&mut nodes, vtol, p, At::Free)
                                     }
                                 };
+                                if shown == Some(fa) || shown == Some(g) {
+                                    eprintln!(
+                                        "      way {way}: {} points to {:.4?}, node {at} {:?}, start within {:?}",
+                                        run.len(),
+                                        run.last().map(|r| r.2),
+                                        nodes[at].1,
+                                        [within(&polys[fa], &qf0), within(&polys[g], &qg0)]
+                                    );
+                                }
                                 ways.push((run, at));
                             }
                             if ways.is_empty() {
+                                *jobs_why.entry("touching at the start").or_default() += 1;
                                 continue;
                             }
                             let mut all: Vec<(P2, P2, P3)> = Vec::new();
@@ -765,7 +795,7 @@ impl Env<'_> {
         }
         if debug {
             eprintln!(
-                "  crossings: candidates turned down {:?}; seeds lost by face {:?}",
+                "  crossings: starts passed over {jobs_why:?}; candidates turned down {:?}; seeds lost by face {:?}",
                 why.borrow(),
                 lost_on
                     .iter()
@@ -1148,6 +1178,34 @@ impl Env<'_> {
                     deg: false,
                 })
                 .collect();
+            if debug {
+                let mut uses: HashMap<usize, usize> = HashMap::new();
+                for v in cuts.iter().flat_map(|c| c.v) {
+                    *uses.entry(v).or_default() += 1;
+                }
+                for (c, from) in cuts.iter().zip(&cuts_on[fi]) {
+                    for k in 0..2 {
+                        if !anchored.contains(&c.v[k]) && uses[&c.v[k]] == 1 {
+                            let n = from.2[k];
+                            eprintln!(
+                                "    cell {fi}: a cut of {:.3} ends loose at node {n} {:?}{}",
+                                from.3[1] - from.3[0],
+                                nodes[n].1,
+                                match nodes[n].1 {
+                                    At::Edge(e, _) => format!(
+                                        ", an edge of cells {:?}",
+                                        edge_faces[e]
+                                            .iter()
+                                            .map(|&f| (f, live[f]))
+                                            .collect::<Vec<_>>()
+                                    ),
+                                    _ => String::new(),
+                                }
+                            );
+                        }
+                    }
+                }
+            }
             for _ in 0..cuts.len() {
                 let mut uses: HashMap<usize, usize> = HashMap::new();
                 for v in cuts.iter().flat_map(|c| c.v) {

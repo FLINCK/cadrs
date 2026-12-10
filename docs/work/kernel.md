@@ -355,7 +355,7 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
        that leaves a face by an edge goes on into the face beyond it, and a start on a
        crossing already traced is passed over (one was traced 72 times): 125 crossings
        and 18 points of three faces in 11 s after the cover's 16 s (asked at every fourth
-       node first), and 84 of 605 edges left with one face; the contact set before it
+       node first), and 62 of 591 edges left with one face; the contact set before it
        takes 21 s, its sheets fitted side by side. Known of that: the cover test (`Env::buried`) reads a point as
        covered at its own instant of contact along stripes of an edge's sweep, so the
        instant is passed over (`Env::buried_apart`, each cell's from `contact::Own`) and
