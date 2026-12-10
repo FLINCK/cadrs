@@ -1227,6 +1227,7 @@ view-shortcut-search-tools = 도구 검색
 view-shortcut-look-here = 여기 보기: 공유 문서의 모든 사람에게 위치를 알립니다
 view-shortcut-shortcut-toolbar = 바로 가기 도구 모음
 view-shortcut-tab-manager = 탭 관리자
+view-shortcut-document-tab = 문서 탭 1~9
 view-shortcut-cycle-tabs = 최근 탭 순환
 view-shortcut-delete-features = 선택한 피처 삭제
 view-shortcut-fillet = 필렛

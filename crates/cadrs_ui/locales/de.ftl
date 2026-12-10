@@ -1227,6 +1227,7 @@ view-shortcut-search-tools = Werkzeuge suchen
 view-shortcut-look-here = Hier ansehen: allen in einem geteilten Dokument zeigen
 view-shortcut-shortcut-toolbar = Schnellzugriffsleiste
 view-shortcut-tab-manager = Registerkarten-Manager
+view-shortcut-document-tab = Dokument-Registerkarte 1 bis 9
 view-shortcut-cycle-tabs = Zwischen zuletzt verwendeten Registerkarten wechseln
 view-shortcut-delete-features = Ausgewählte Features löschen
 view-shortcut-fillet = Verrundung

@@ -20,6 +20,7 @@ In cadrs, **Shift+/** (or the app menu's **Keyboard shortcuts**) opens this list
 | <kbd>Ctrl</kbd>+<kbd>Y</kbd> or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> | Redo |
 | <kbd>Alt</kbd>+<kbd>C</kbd> | Search tools |
 | <kbd>Alt</kbd>+<kbd>click</kbd> | Look here: point it out to everyone in a shared document |
+| <kbd>Ctrl</kbd>+<kbd>1 … Ctrl</kbd>+<kbd>9</kbd> | Document tab 1 to 9 |
 | <kbd>Ctrl</kbd>+<kbd>Z</kbd> | Undo |
 
 ## Part Studio
@@ -108,6 +109,7 @@ In cadrs, **Shift+/** (or the app menu's **Keyboard shortcuts**) opens this list
 | <kbd>Shift</kbd>+<kbd>G</kbd> | Pierce |
 | <kbd>Shift</kbd>+<kbd>Q</kbd> | Symmetric |
 | <kbd>Shift</kbd>+<kbd>J</kbd> | Fix |
+| <kbd>Shift</kbd>+<kbd>E</kbd> | Extrude |
 | <kbd>Shift</kbd> | Hold to turn off inferencing |
 
 ## Drawing

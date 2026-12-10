@@ -69,6 +69,7 @@ pub const SHORTCUTS: &[(usize, &str, &str, u8)] = &[
     (0, "Alt+click", "view-shortcut-look-here", LOCKED),
     (0, "S", "view-shortcut-shortcut-toolbar", OFF),
     (0, "Alt+T", "view-shortcut-tab-manager", OFF),
+    (0, "Ctrl+1 … Ctrl+9", "view-shortcut-document-tab", 0),
     (0, "Ctrl+Space", "view-shortcut-cycle-tabs", OFF),
     (0, "Ctrl+Z", "common-undo", LOCKED),
     (1, "Delete", "view-shortcut-delete-features", LOCKED),

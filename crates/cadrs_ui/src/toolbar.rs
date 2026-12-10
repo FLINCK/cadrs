@@ -92,7 +92,7 @@ pub(crate) fn show_shortcut_hints(
 }
 
 /// The size of a [`ToolKey`]'s text.
-const KEY_FONT: f32 = 10.0;
+pub(crate) const KEY_FONT: f32 = 10.0;
 
 /// A shortcut as keys say it: "Shift+E" is ⇧E, "Ctrl+Alt+C" ⌃⌥C.
 pub fn key_glyphs(shortcut: &str) -> String {

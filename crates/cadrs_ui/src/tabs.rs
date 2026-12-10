@@ -14,10 +14,11 @@ use bevy::text::FontWeight;
 use bevy::ui_widgets::Button as WidgetButton;
 
 use crate::icon::icon;
-use crate::inline_edit::{DoubleClickable, InlineEdit, InlineEditLabel};
+use crate::inline_edit::{DoubleClickable, InlineEdit, InlineEditHide, InlineEditLabel};
 use crate::menu::ContextMenuTarget;
 use crate::style::{InheritFg, InitState, StateColors, VisualState, Visuals};
 use crate::theme::Theme;
+use crate::toolbar::{KEY_FONT, ShortcutHint, key_glyphs};
 
 /// The narrowest a tab is (a short name still makes a good target).
 pub const MIN_TAB_WIDTH: f32 = 120.0;
@@ -33,6 +34,7 @@ pub struct Tab {
     label: String,
     icon: Option<Cow<'static, str>>,
     trailing: Option<Cow<'static, str>>,
+    shortcut: Option<String>,
     selected: bool,
     force: Option<VisualState>,
     width: f32,
@@ -46,6 +48,7 @@ impl Tab {
             label: label.into(),
             icon: None,
             trailing: None,
+            shortcut: None,
             selected: false,
             force: None,
             width: 240.0,
@@ -61,6 +64,12 @@ impl Tab {
     /// An icon after the name, at the tab's right end ([`TabTrailingIcon`]).
     pub fn trailing_icon(mut self, i: impl Into<Cow<'static, str>>) -> Self {
         self.trailing = Some(i.into());
+        self
+    }
+
+    /// The keys that open the tab ("Ctrl+1"), said after its name as a [`ShortcutHint`].
+    pub fn shortcut(mut self, s: impl Into<String>) -> Self {
+        self.shortcut = Some(s.into());
         self
     }
 
@@ -129,6 +138,9 @@ impl Tab {
         let icon_name = self.icon;
         let trailing = self.trailing;
         let label = self.label;
+        let key = self.shortcut.map(|s| key_glyphs(&s));
+        let key_font = theme.font(KEY_FONT, FontWeight::SEMIBOLD);
+        let key_color = theme.muted_foreground;
         (
             Name::new(self.name.into_owned()),
             Node {
@@ -173,6 +185,24 @@ impl Tab {
                     crate::ellipsis::Ellipsis::node(),
                     crate::ellipsis::Ellipsis::default(),
                 ));
+                // At the right end, as a drop-down's arrow: the first of the two takes the room.
+                let keyed = key.is_some();
+                if let Some(key) = key {
+                    p.spawn((
+                        Text::new(key),
+                        key_font,
+                        TextColor(key_color),
+                        TextLayout::no_wrap(),
+                        Node {
+                            flex_shrink: 0.0,
+                            margin: UiRect::left(Val::Auto),
+                            ..default()
+                        },
+                        InlineEditHide,
+                        ShortcutHint,
+                        Pickable::IGNORE,
+                    ));
+                }
                 if let Some(i) = trailing {
                     p.spawn((
                         crate::icon::icon_in(
@@ -181,8 +211,7 @@ impl Tab {
                             chevron_fg,
                             Node {
                                 flex_shrink: 0.0,
-                                // At the right end, as a drop-down's arrow.
-                                margin: UiRect::left(Val::Auto),
+                                margin: UiRect::left(if keyed { Val::ZERO } else { Val::Auto }),
                                 ..default()
                             },
                         ),
@@ -192,5 +221,31 @@ impl Tab {
                 }
             })),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #669: a tab says its keys in a [`ShortcutHint`], which the preference hides.
+    #[test]
+    fn a_tab_says_its_shortcut() {
+        let mut world = World::new();
+        let theme = Theme::default();
+        let keyed = world
+            .spawn(Tab::new("tab-a", "A").shortcut("Ctrl+1").build(&theme))
+            .id();
+        let plain = world.spawn(Tab::new("tab-b", "B").build(&theme)).id();
+        world.flush();
+        let hints = |world: &mut World, tab: Entity| -> Vec<String> {
+            let kids = world.get::<Children>(tab).unwrap().to_vec();
+            kids.into_iter()
+                .filter(|k| world.get::<ShortcutHint>(*k).is_some())
+                .map(|k| world.get::<Text>(k).unwrap().0.clone())
+                .collect()
+        };
+        assert_eq!(hints(&mut world, keyed), ["⌃1"]);
+        assert!(hints(&mut world, plain).is_empty());
     }
 }

@@ -1227,6 +1227,7 @@ view-shortcut-search-tools = Rechercher des outils
 view-shortcut-look-here = Regardez ici : le montrer à tous dans un document partagé
 view-shortcut-shortcut-toolbar = Barre d'outils de raccourcis
 view-shortcut-tab-manager = Gestionnaire d'onglets
+view-shortcut-document-tab = Onglet 1 à 9 du document
 view-shortcut-cycle-tabs = Parcourir les onglets récents
 view-shortcut-delete-features = Supprimer les fonctions sélectionnées
 view-shortcut-fillet = Congé

@@ -1227,6 +1227,7 @@ view-shortcut-search-tools = Soek gereedskap
 view-shortcut-look-here = Kyk hier: wys dit vir almal in 'n gedeelde dokument uit
 view-shortcut-shortcut-toolbar = Kortpadnutsbalk
 view-shortcut-tab-manager = Oortjiebestuurder
+view-shortcut-document-tab = Dokument-oortjie 1 tot 9
 view-shortcut-cycle-tabs = Blaai deur onlangse oortjies
 view-shortcut-delete-features = Skrap gekose kenmerke
 view-shortcut-fillet = Afronding

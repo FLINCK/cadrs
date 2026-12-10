@@ -1227,6 +1227,7 @@ view-shortcut-search-tools = Cerca strumenti
 view-shortcut-look-here = Guarda qui: indicalo a tutti in un documento condiviso
 view-shortcut-shortcut-toolbar = Barra delle scorciatoie
 view-shortcut-tab-manager = Gestione schede
+view-shortcut-document-tab = Scheda del documento da 1 a 9
 view-shortcut-cycle-tabs = Scorri le schede recenti
 view-shortcut-delete-features = Elimina feature selezionate
 view-shortcut-fillet = Raccordo

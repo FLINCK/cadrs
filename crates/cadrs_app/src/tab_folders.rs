@@ -233,6 +233,23 @@ pub fn open_folder_list(world: &mut World, anchor: Entity, folder: ElementId) {
     world.flush();
 }
 
+/// Opens `folder`'s list above its tab in the bar, or closes it if it is open (Ctrl+1 to
+/// Ctrl+9, #669).
+pub fn toggle_folder_list(world: &mut World, folder: ElementId) {
+    let mut q = world.query::<(Entity, &FolderTab, Has<cadrs_ui::menu::MenuOpenAnchor>)>();
+    let Some((tab, open)) = q
+        .iter(world)
+        .find(|(_, f, _)| f.0 == folder)
+        .map(|(e, _, open)| (e, open))
+    else {
+        return;
+    };
+    cadrs_ui::menu::close_all_menus(world);
+    if !open {
+        open_folder_list(world, tab, folder);
+    }
+}
+
 /// Builds a folder's list, noting what each item does.
 struct FolderList<'a> {
     doc: &'a cadrs_core::Document,

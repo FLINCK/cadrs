@@ -1227,6 +1227,7 @@ view-shortcut-search-tools = Buscar herramientas
 view-shortcut-look-here = Mire aquí: señalarlo a todos en un documento compartido
 view-shortcut-shortcut-toolbar = Barra de herramientas de accesos directos
 view-shortcut-tab-manager = Administrador de pestañas
+view-shortcut-document-tab = Pestaña 1 a 9 del documento
 view-shortcut-cycle-tabs = Recorrer las pestañas recientes
 view-shortcut-delete-features = Eliminar operaciones seleccionadas
 view-shortcut-fillet = Redondeo
