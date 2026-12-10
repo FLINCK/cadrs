@@ -39,7 +39,7 @@ use super::surface::Surface;
 use super::tol;
 use super::topo::{Body, CheckLevel, Coedge, Face, Shell};
 use crate::*;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 mod fan;
 mod seam;
@@ -7771,7 +7771,12 @@ fn hand_over_rolls(
     efs: &mut Vec<EdgeFillet>,
     roll_ends: &mut Vec<(usize, usize, usize)>,
 ) {
-    let mut by_vertex: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
+    // The rolled piece is the one off its own edge's faces. Do not tell it by a roll at its
+    // other end: an edge's own strip ends at rolls too (its own, or one handed over here), and
+    // left out it leaves a neighbour's rolled piece its whole length to follow.
+    let edge_faces = b.edge_faces();
+    let rolled = |f: &EdgeFillet| f.faces.iter().any(|g| !edge_faces[f.e].contains(g));
+    let mut by_vertex: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
     for (i, f) in efs.iter().enumerate() {
         for j in 0..2 {
             if f.at_vertex[j] && !f.closed {
@@ -7797,6 +7802,8 @@ fn hand_over_rolls(
                 continue;
             };
             if f.e == g.e
+                || !rolled(f)
+                || rolled(g)
                 || faces(f) != faces(g)
                 || (f.k[0] < 0.0) != (g.k[0] < 0.0)
                 || f.law.is_some()

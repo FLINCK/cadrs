@@ -174,15 +174,20 @@ to nothing", then "the fillet's trimming leaks into faces it doesn't touch"
 `fillet/drafted-cross-inside-corners-run-into-its-rounds` (292043.602 mm³; the bench has no
 answer for it yet, `settled = false`).
 
-### ☐ Two swept solids of the bench are faceted stand-ins
-`swept/tapered-thread-turned-once-in-mesh` (two turns about skew axes: 136381 planar faces, a
-STEP of 157 MB that the bench neither keeps nor draws, so its page shows no solid) and
-`swept/tumbling-benchy` (three turns and a glide: 335918.682 mm³ in 61782 faces on a grid of
-3.2 mm). `CADRS_SWEEP_DEBUG=1` says why each exact way declined.
+### ☐ The bench's tumbling benchy is a faceted stand-in
+`swept/tumbling-benchy` (three turns and a glide): 335918.250 mm³ in 61769 faces on a grid of
+3.2 mm, 12.3 s in the bench's runner (the sweep itself 4.1 s, 371 G instructions; 452 G before
+its distances were asked within the bounds its lattice already has), a STEP of 68 MB the
+bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined.
 
 - **Wanted:** the envelope's sheets as faces, trimmed where the solid covers them, as the
   tumbling torus and the hobbed gears have them. The tumbling benchy is to be a clean exact
   B-rep (decided 2026-12-09): the faceted solid does not count as done.
+- **Known:** the bench's other stand-in, `swept/tapered-thread-turned-once-in-mesh` (two turns
+  about skew axes: 136381 planes, a STEP of 157 MB the bench neither kept nor drew), is exact
+  by the contact set's route below: 241 faces (239 B-spline, 2 planes) on 568 edges,
+  4167.161 mm³ by the bench's measure of its STEP (4.5 MB, kept and drawn), 2.5 s in the
+  bench's runner.
 - **Needed:** `sweep_faces` knows a leading piece of a face only for a slide, a turn or a screw,
   where it stays leading; under a motion whose screw axis moves, a face's contact curve moves
   over it, so each face sweeps its envelope (the contact curves' locus, fitted) between the
@@ -285,6 +290,334 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
      stretches still off their edge by more than 2e-6 after three rounds); a contact's sheet
      crossing itself has no pinch (its curve ends at the sheet's regression curve), and
      such chains are dropped; a volume to compare with that is not a mesh's; then the boat.
+  6. *The two bench cases* (`CADRS_SWEEP_FINE=1 CADRS_SWEEP_DEBUG=1 CADRS_SWEEP_ENVELOPE=1`
+     prints each stage's time and the regions by kind and size; `CADRS_SWEEP_STOP=1` stops
+     after the first round; `CADRS_SWEEP_PROBE=x,y,z,t` prints one point's faces and feet).
+     Neither comes out yet, for two reasons each:
+     - *Too coarse.* The boat at sides of a grid step: every corner has a maker, 837 regions
+       (57 start, 65 end, 565 contacts, 150 edges' sweeps) of 124 faces and 71 edges, 323
+       of the contacts' regions of ten corners or fewer; 906 of 1736 junctions are off their
+       sheets and halving the sides about them doubles the regions (1734) and the junctions
+       (4612) instead of settling. The thread: 197727 corners, 326 regions (29, 28, 66,
+       203), 196 of 590 junctions off. Wanted: regions under the sides' length found from
+       the body (which faces' contacts and edges' sweeps reach the boundary near a point)
+       rather than by halving the mesh until they show.
+     - *Too slow* for the bench's 60 s. The boat: makers 17 s, refining 34 s, the first
+       round done by 59 s, the second by 187 s. The thread (187000 corners for a body of 39
+       faces): makers 53 s, refining 80 s, the first round by 136 s, the second by 382 s
+       (halving the sides within four steps of its 78 junctions off their sheets makes
+       506000 corners), four rounds by 425 s. It turns in place, so a boundary point has
+       the body near it at 650 of the 2048 instants and the cover test (`Env::buried`) is
+       half of the time. Wanted: a starting mesh no finer than the body's features need
+       (`meshed_triangles` takes the meshed sweep's grid), the cover test from the
+       instants' intervals a neighbour already found, and the exact inside test
+       (`Env::outside`) without a search of the face's outline each time.
+     - *Junctions off their sheets.* The thread's first round has 189 without
+       `Env::at_vertex` and 78 with it (three sheets that all hold one vertex's path meet
+       where the path ends, a contact reaches the vertex or two edges' sweeps are tangent
+       there; used where the three sheets don't cross in a point). Of the 78, 34 are three
+       edges' sweeps with no common vertex: consecutive edges (2, 1, 9 through vertices 2
+       and 1) whose middle one sweeps a strip narrower than the sides; where two of the
+       three share a vertex and are one surface across its path, the junction is where that
+       path goes through the third (`Env::path_through`), which places 8. Four rounds leave 59
+       (23 of three edges, 8 of a start face and two edges, 6 of an end, a contact and a start, …),
+       and the body then stops at "the sheet of Face { face: 10, … } won't fit": 9 of its
+       118 fitted sheets fail (`CADRS_SWEEP_DEBUG=1` lists each), all contacts' and all but
+       one over a box stretched past their makers by the curves' points (makers at
+       t 0.49..0.73, box to 1.005; t to 0.9999, box to 1.19), so the off junctions come first.
+       The three-edge ones sit 1e-3 from two of their sheets and 1e-4 from the third in every
+       round: two sweeps a strip's width apart, a step the mesh's side (0.3) can't hold.
+       Corners no longer take makers at instants outside the motion (`Env::in_motion`), but
+       `Env::foot` still follows a sheet past the motion's ends: refusing such feet breaks
+       the block turned about two axes ("p-curve off the edge by 6.2e-2"), whose curves'
+       ends lean on them.
+   - *From the body, not the mesh* (the person, 2026-12-10: no substeps, the exact
+       mathematics; Adsul, Machchhar and Sohoni's solid sweeps, arXiv 1204.0908, 1305.7351,
+       1404.0119 and 1405.7457 for sharp edges). The contact set's cells are regions of each
+       entity's own parameters: an edge's of its (s, t), bounded by the curves where one of
+       its faces' leads is zero, its ends and the motion's (`Env::edge_loops`,
+       `sweep_contact.rs`; `CADRS_SWEEP_CONTACT=1` lists them: the thread's 124 on 52 of its
+       85 edges in 0.8 s, where the mesh's rounds find 251 pieces of them by 138 s), their
+       corners solved. A face's part is bounded by those curves of its edges
+       (`Env::lead_arcs`), which meet in pairs at the body's vertices, and by its contact
+       at the motion's start and end across the face (`Env::time_links`): every one of the
+       thread's 264 curves' ends has its partner, and each face's close into two or three
+       boundaries (`Env::face_cycles`). `Env::contact_body` makes the whole set a body
+       (`CADRS_SWEEP_CONTACT=body`, with `CADRS_SWEEP_USE=1` the sweep's result): a face for
+       each cell (the faces at the motion's ends that trail and lead too), joined along the
+       curves they share, each refined until its cubic follows it; a face's contact is a
+       sheet over its u or v and t, or, where it covers the face, over (u, v) with each
+       point at its instant (`Env::sheet_by_time`). The thread's: 271 faces on 574 curves,
+       every curve with its two faces, in 38 s, three p-curves 4e-6 to 5e-6 off their edges
+       (the tolerance is 3.6e-6). It crosses itself: of its 271 faces the body covers 37
+       whole and 72 in part. *The trimming*, two tries. By the
+       kernel's imprint (`Env::trimmed`, `CADRS_SWEEP_CONTACT=trim`): each face cut by the
+       others near it, 5 s a face and up to 450 s, 533 s in all, seven faces refused, the
+       pieces not sewn. By its own crossings (`Env::cut_by_crossings`, `sweep_trim.rs`,
+       `CADRS_SWEEP_CONTACT=cut`): where the cover changes across a face's grid the
+       crossing with the other face there is traced on the two surfaces, the faces split
+       along the traces (`split::split_face`) and the covered pieces dropped; a trace
+       that leaves a face by an edge goes on into the face beyond it, and a start on a
+       crossing already traced is passed over (one was traced 72 times): 125 crossings
+       and 18 points of three faces in 11 s after the cover's 16 s (asked at every fourth
+       node first), and 21 of 573 edges left with one face; the contact set before it
+       takes 21 s, its sheets fitted side by side. Known of that: the cover test (`Env::buried`) reads a point as
+       covered at its own instant of contact along stripes of an edge's sweep, so the
+       instant is passed over (`Env::buried_apart`, each cell's from `contact::Own`) and
+       a face's contact is asked on its own surface just before and after whether it
+       folds there; most crossings left with one face have their cut on both faces, so
+       one of the two faces dropped the piece beside it (the pieces are judged by the
+       cover at a few points inside, more than half deciding); a chain of cuts across a
+       face is dropped whole where one link is missing; two faces that touch along their
+       shared curve give no point of three faces with a third (the solve is singular);
+       a face crossing itself is not looked for; a face at the motion's start crossed by
+       the sweep of one of its own edges (cells 245 and 58) gives crossings that end a
+       hair apart on one edge, and `split_face` returns no piece of it. `CADRS_SWEEP_CELL=<n>` draws a
+       face's cover and lists its seeds, `CADRS_SWEEP_NAMES=1` names the cells. A crossing leaves a narrow face by the edge the
+       other surface meets nearest (it took the nearest edge, one it ran beside), and where
+       its faces touch it is carried on a few steps by the way it came. A face's fold is
+       the papers' θ (1305.7351, Theorem 39) as a second difference of the point's depth
+       under its own face just before and after. Ten of the thread's sheets are covered in
+       part and get no cut, most on faces that nearly slide in themselves (cell 215, face 0
+       at the start: its cover reads in stripes).
+       *The papers' own cases, first* (the person, 2026-12-10; `CADRS_SWEEP_ENVELOPE=first`
+       takes this route before the others, scratch test `ball_sweep`): a ball of four faces
+       (theirs has no seam) slid along an S gives a closed solid of 12 faces, volume
+       1670.690617 for 1670.690951, and swung a quarter turn 1001.361720 for 1001.361732,
+       each in 11 to 13 s. What they needed: a face's parameters taken in the face's own
+       turn of a closed surface and from its own curve along an edge (a projection has no u
+       at a pole); a contact that turns across its face fitted over (how far along the
+       contact, t), a spline through the contact at 17 instants cut in equal lengths with
+       each point brought down the lead's slope onto the contact (`Env::chord_of`, the
+       papers' Appendix E; a chord between the contact's ends has no slope at them when
+       the contact is half a circle); a pole's edge in a face at the motion's start or end.
+       Sweeps that cover their own contact close too: the ball swung 5.9 rad so that its
+       end overlaps its start, 886.125921 for 886.125893; the ball and a box along a helix
+       whose turns overlap, 1929.888156 for 1929.888159 and 622.827281 for 622.827189.
+       What they needed: two edges of the contact set that cross (a body's edge at the
+       motion's start and at its end, with a symmetry) cut at one node; a crossing carried
+       on into a face whose grid found it covered whole (a corner under the grid was not);
+       the last step of a crossing halved down to where it leaves, since an edge that lies
+       in the other surface gives the solve no point of its own (the thread's open edges
+       fell from 63 to 32 by it); a crossing ended on an edge its two faces share, and at
+       the vertex within a quarter step where the two surfaces touch (a face at the
+       motion's start, its funnel and the sheet of an edge of it all touch at the corner
+       where the face's contact curve meets that edge, and a crossing that runs into the
+       corner has no place of its own there: 32 to 21). The fold test is taken against the
+       whole body (against a face's surface carried on past its boundary it called the
+       last 0.002 of ten funnels covered; seeds fell from 2046 to 1260 and the trim from
+       26 s to 21 s). Crossings are now looked for between every face and
+       every other whose box holds one of its grid's nodes, where the other's surface
+       passes between two nodes, and an uncut cell is kept or dropped by points within it
+       (Rossignac et al., CAD 39, 2007, steps 6 and 7), in place of a grid of cover tests
+       and seeds where it changed, the ladder's volumes unchanged. The thread takes 3.9 s
+       in all (38 s before), by: an edge's leads read from its own curve in each face, one
+       foot a column of the (s, t) grid and one velocity a row (the edges' regions 2.3 s to
+       0.9 s, the boat's 131 s to 5 s); a sheet's fit given up at the first point with no
+       contact (three tries that fail took 50 core-seconds of the sheets' 19 s, now 1.7 s);
+       a passing looked for only where a node is within three steps of the other face's
+       own points (`Reach`, a grid of cells about them) and its foot within that face,
+       each node's foot sought from its neighbour's, the starts brought onto their
+       crossings side by side (2.4 s to 0.4 s, the boat's 182 s to 20 s); the pieces'
+       points asked side by side (the trim 5.4 s to 1.0 s). The contact set's edges and
+       p-curves are fitted without points crowding their ends (a point 3.5e-4 from a corner
+       and 5.7e-6 off it made a hook that `split_face` read as a cut on the wrong side).
+       *The thread closes*: 241 faces on 568 edges, each edge in two faces that run it
+       opposite ways, 4167.160586 mm³ in 4.1 s, its STEP 4.5 MB (the route in use: 136,381
+       facets, 157 MB, 4149.776, the union of its instants). By the case's own
+       inequalities, counted on a grid (a point is in where its slack in them reaches
+       zero over t, bounded by its rate): 4168.0 at 0.05 mm, 4163.1 to 4172.2 at 0.1 mm.
+       What its last edges needed: a crossing of a face's contact with that face at the
+       motion's end runs in beside the curve the two share and ends on it where the
+       contact folds (`parting`: where the sheets' own normals turn against each other
+       along the curve, or one stops bending away from the other; it had left its cell by
+       the polygon four vertex tolerances short of the curve and was ended on the edge it
+       came in by); a crossing that ends at a corner of its cell within the other cell
+       goes on along an edge of the contact set from that corner that lies in the other
+       cell, which is cut along the edge itself (an edge's sheet under a contact folded
+       back over it 7e-3 mm wide, the next cell starting along the fold's far edge), the
+       piece on that edge's own cell's side dropped as lying under it, and into the cells
+       round the corner that cross the other cell there.
+       *The route is the sweep's own* (`sweep_envelope::swept_exact`): `sweep_solid` takes
+       it for a rigid body of up to 100 faces (`EXACT_FACES`: the boat's 1454 take minutes
+       and don't close) once the closed-form routes decline, and keeps its solid only as
+       far as `Env::is_sweep` passes it: nothing in `Body::check`, a volume from the body's
+       up to that of the box the body's own box sweeps, and no face with more than half of
+       five points just out of it covered by the body at some instant; else the sweep is
+       meshed as before (`CADRS_SWEEP_MESHED=1` goes straight there). The thread by it: 241
+       faces, 4167.161035 mm³ in 4.2 s, nothing in its check. The case's own inequalities
+       counted on an octree (a cell in or out whole by its centre's slack and the slack's
+       steepest slope, else cut in eight, the last cells decided by their centres):
+       4167.345 at cells of 0.1 mm, 4167.197 at 0.05, 4167.167 at 0.025, 4167.162 at 0.0125.
+       What the check's 20 p-curves off their edges (6e-5 to 1.8e-2 mm) needed: a crossing's
+       points put closer until its cubic and its curves in both faces agree to a quarter of
+       the vertex tolerance between every two (`refine`; a new point is the two surfaces'
+       in the plane through the span's middle, `onto_in`, kept where it lies between its
+       neighbours in space and in each face's parameters: the surfaces' nearest common
+       point slides along the crossing out of the span, and a point on another fold of a
+       funnel sent a face's curve 13 units off in its parameters, a volume of 1e26 that
+       `Body::check` let by, hence the box's bound); a face's curve along an edge fitted
+       through the feet of the edge's own curve (`contact::curve_on`: a cubic in (u, v) is
+       no cubic in space, and the contact set's own curves were up to 8e-3 mm off near
+       their ends on the hull); an edge's tolerance raised to its faces' curves' measured
+       strays, up to the vertex tolerance (a sheet and a curve each within the fit of the
+       contact are up to twice that apart).
+       `Env::outside` by an edge: the faces' polygons (1e-3 mm) don't tell a foot within a
+       face that near its boundary, and a point just past a sharp end's edge is over a
+       third face, under it, and outside (the thread's tip cone, end plane and flank: a
+       kept face read as 3e-2 mm deep in the body). Within 0.002 mm of the nearest edge
+       (`RIM`), or nearer it than any face the point is over, the side is the wedge's of
+       the edge's two faces' tangent planes (the greater height at a convex edge, the
+       lesser at a concave one), and within reach of an end of the edge that of the
+       nearest of the vertex's faces' sectors, its edges' rays and the vertex itself, by
+       the angle-weighted normal (`Fan`, `about_vertex`).
+       *The body is cut first* (`swept_body`): faces closed on themselves in two
+       (`heal_split::split_closed`), faces and edges where a B-spline's second derivative
+       breaks (`heal_split::split_curvature`, each piece's surface restricted to its
+       stretch, so that it runs on past the piece as it is there), and B-spline curves and
+       surfaces reparametrised to about a millimetre a unit (`heal_split::unit_speed`).
+       Why: across a knot where only the tangent is continuous the lead's slope breaks, so
+       the contact turns a corner there (the march stood still on the boat's hull, 18 s,
+       and a sheet over the knot never fits, its miss halving a round); a glyph's outline
+       runs a metre a unit, and the kernel's bands in (u, v) (a face's boundary, 1e-3)
+       swallow a face 10 µm wide.
+       *The boat by its parts* (the person, 2026-12-10: turn parts off, sweep a degree;
+       scratch test `benchy_sweep`, a part written by the bench's runner with
+       `BENCHY_STAGE=<part> BREP_BODY=<file>`, `CADRS_UNTIL=0.002778` for 1° of the
+       tumble, `0.013889` for 5°). Solids that pass `Env::is_sweep` at both, each within
+       0.5% of the meshed sweep and all but a hawse bridge above it (its mesh lies within
+       the curved faces): the keel's glyph (12 faces in 0.2 s, 2.361544 mm³ at 1°; meshed
+       2.360917 with 55,760 facets in 1.4 s), a wall's glyph, both hawse bridges and the
+       bored one, the well's half, the stern limit (142225.080121 and 156058.137681;
+       meshed 142185.640320 and 156025.193540), the hull (39748.720401 and 43195.373666;
+       39649.443676 and 43088.497038) and the sharp one, the opened hull and the opened
+       sharp one, the rail's band (178 faces, 2.0 s, 3223.175194 at 1°; 3209.634527) and
+       the raw rail. The bow support passes at 1° and has 3 edges with one face at 5° (a
+       crossing ends within a face). Edges left with one face, at 1° and at 5°: the
+       stern's glyph 10 and 34 (2 refusals), the wheelhouse 14 and 47 (0 and 3 refusals;
+       12 and 17 edges of two faces that run the same way in both); none takes over 6 s. (The opened hull's side, fitted smooth round its chine with knots 2e-4 mm
+       apart, has a contact that bends there within a thousandth of the sheet's width: a
+       fit goes on past twelve rounds while every three more halve its worst miss, 16
+       here, 1.3 s for the 8 s it took to fail.) Through the whole tumble the keel's glyph
+       (4 faces) closes: 26 faces on 58 edges, 562.490298 mm³, 0.2 s (10.577366 at 10°,
+       116.130240 at 90°, 279.568188 at half the tumble); of 3000 points each way, one of
+       the body at an instant read outside it and three within it are in the body at no
+       instant, not traced. The others don't: the stern limit (8 faces) 33 of its 201
+       edges with one face and nothing refused, 1.0 s (it closes to 90°: 364479.190665);
+       a hawse bridge 12 of 749, its volume 0, 8.8 s (it closes to 30°: 245.445248); a
+       wall's glyph 235 of 727 with 67 that run the same way in both faces, 30 s, 20 of
+       them cutting pieces along crossings of 4000 steps that never leave their faces
+       (31802 seeds for 277 crossings); the wheelhouse 626 of 1697 with 175 refusals when
+       last measured, before the folds below were told apart. 19 of the stern limit's
+       crossings end within a face, two from either side a few thousandths apart, where a
+       sheet folds back (the papers' theta = 0: the crossing turns a cusp in space where it
+       runs on in the sheet's parameters, and the tracer's step, taken in space, has
+       nowhere to go). A sheet that crosses itself is not looked for either.
+       What the parts needed in the trim: a crossing carried into the face beyond an edge
+       is not followed back out by that edge (the funnel's surface carried on past its
+       boundary crosses the other face too, beside the true crossing: a cut of 0.46 mm the
+       face never had); a crossing's points are put closer where it or its curve in either
+       face bends between them (an edge's sheet whose edge runs along the motion has
+       three points 0.05 and 0.44 mm apart in space that are 0.57 and 0.06 apart in its
+       parameters); `split_face` goes on from the boundary by a cut wherever one leaves (a
+       sliver's tip leaves a corner 0.01 rad from the boundary and read as outside it); a
+       piece narrower than 32 vertex tolerances, or with a quarter to three quarters of
+       its points covered, is kept or dropped with the pieces beside it across the contact
+       set's own edges (a sliver 6.4e-3 mm wide lies within the cover's error of the body
+       that made its crossing).
+       *An edge's sweep touches itself* where the edge runs along its own motion (a
+       pinch: both its faces' leads are zero there). The parts of its contact on either
+       side have their leads' signs the other way round and are cells of their own that
+       meet at that one point (`edge_loops` joined them through a grid square into one
+       cell with one sense: the keel's glyph read a volume of 0 with 4 edges running the
+       same way in both faces); their crossing starts at the pinch and may be shorter
+       than the grid, so it is started beside the vertex the two cells share, the way the
+       sheet stands still there, and ends on it. A face's contact fitted over one of its
+       parameters and t takes the other from its neighbours inward over the box, not
+       from the nearest known point (a cylinder's lead has another zero half a turn on,
+       and Newton from 1.17 rad off lands on it: misses of 1.3 to 2.7 mm that no fit
+       closes). `Env::exposure` is the second derivative in t of how far out of the body
+       a contact's point lies (negative: the instants beside it cover it; zero on a
+       fold): nothing uses it yet but `CADRS_SWEEP_BODY_FACE=<n>`, which maps a face's
+       lead and exposure (`CADRS_SWEEP_BODY_EDGE=<n>` maps an edge's two leads). Open:
+       cells cut along their folds before the trim, the covered side left out.
+       *A face's contact folds* (the papers' theta = 0) wherever the edge of regression
+       of its positions' envelope runs within the face: the stern limit's 67 mm plane
+       does at 5°. Beyond the fold the sheet's own normal points into the sweep, so one
+       sense for the cell is wrong on one side: the trim asks the body's face for the way
+       a cell faces at a point (`facing`), turns a kept piece over that lies beyond a
+       fold (10 pieces on the thread, one on the stern limit, whose edges ran the same way
+       in two faces and whose volume read 0 though every edge had two faces), and drops a
+       piece that lies behind the body that made the other face at a crossing (the hull's
+       slivers at 1°, covered a tenth of a micron deep). At the motion's end the fold
+       meets the face's last position at the point where that position's own contact
+       stops being touched and starts being entered; a crossing of the two runs into it
+       along the contact, a third of the way out for each step back in time. A fold is
+       still within its cell: crossings are traced across it.
+       In the contact set: a strip of an edge's (s, t) narrower
+       than the grid is found where both leads change sign between two nodes alike
+       (`edge_loops`; the wheelhouse's patches meet at 1.6e-5 rad, their two leads change
+       sign 7e-3 mm apart, and the strip between was missed, which left 12 faces'
+       contacts open: 32 refusals at 1°).
+       The whole boat (1454 faces cut into 2448) ran through in 93 s at
+       1° before those changes: 2967 faces on 9272 edges, 2637 with one face, 255 refusals
+       (171 faces at the motion's ends whose boundary doesn't close, 84 contacts whose
+       curves don't close), one edge with a knot that is no number. By stage: the
+       edges' regions 5 s, the contacts at the ends 3 s, the sheets 10 s (9 s of it one fit
+       that fails), the passings 20 s, the pieces' points 47 s (a point's cover is scanned
+       at all 2048 samples when the whole motion moves the body a millimetre: the cost of
+       so short a motion, not of the boat). The whole motion (the boat as the bench
+       builds it now: 1388 faces cut into 2384) asks for 15489 sheets (10802 of edges,
+       4687 of faces; 58 refusals before fitting): the edges' regions take 13 s and the
+       sheets 28 s, of which 362 fits that fail take 125 core-seconds (one 17 s) and 12
+       of whole faces that fit 24; 18103 cells on 44256 shared curves, 182 refusals,
+       and the trim is not through 55 s later. What that took (the same run
+       was 55 s and 153 s, 870 of the fits' 1070 core-seconds on ones that fail): the
+       motion's rate at an instant written out (nalgebra's products of 3 by 3 matrices
+       are calls that are not inlined: 45% of the run) and without its second
+       derivative where only the first is read; an edge's region's roots by
+       `root_from`, not sixty halvings, with the edge's foot found once along a grid
+       line in t and the rate once along one in s; a fit given up when six rounds leave
+       its worst miss where it was, sixteen times what is asked or more; the faces
+       whose box holds a node from a tree of the boxes. Open: two edges a few millionths of their parameter long (3925, 4540) get
+       cells with instants of -500 to 100, which then don't fit; every cell is fitted
+       and crossed before any is known to be covered, though a concave edge's sweep and
+       a contact of negative exposure are covered wherever they are (to be left out
+       before the fitting); 95% of the trim's seeds find no crossing. A contact through
+       a corner of its face at the motion's
+       very start or end ends on that vertex (`time_links`; the stern limit's plane, whose
+       lead is exactly zero at a corner at t = 0).
+       A torus whole (one face closed both ways; brep-bench's tumbling torus is 25.275073
+       by the route in use, 0.25 s) is cut into four: along a helix its contact set is 16
+       cells with nothing refused, and the trim leaves 17 edges with one face (237.409441
+       by the route in use); slid along an S or swung, its quarters' contacts "have curves
+       that don't close" (not traced). Any body with a whole cylinder or cone face goes
+       this way (the benchy's holes).
+       Not closing: the ball swung about a line through it (the point of it on the axis
+       never moves, so its sheets are pinched to a point there for all t and the crossing
+       has no length; 195.761126 by the route in use); a box turned about z (its top and
+       bottom slide in their own planes: the lead is zero all over them, "a boundary that
+       doesn't close"); a box slid along an S (a panic in `nurbs.rs:31`). The papers'
+       implementation stops at sweeps that don't cross themselves (1405.7457 §8), and
+       Blackmore's trimming (CAD 31, 1999) is a mesh's: the tests are theirs, the exact
+       trim is not in them.
+       Not handled: a seam (an edge with one face on both sides is passed over: a ball of
+       one face gives one cell), a pole in contact throughout (a ball's poles square to a
+       flat motion), a contact closed within a face, a region with a hole.
+       The regions' curves are first read on a grid of (s, t), 64 by 256, each point then
+       put on its curve: a lead that changes sign twice between two nodes is missed, and
+       so is a region within one square of the grid.
+     `CADRS_SWEEP_NET=<file>` keeps the mesh's net as each round starts and starts from the
+     file where there is one, so the last stages run again in 35 s, not 470.
+     Of the thread's nine sheets that wouldn't fit, four were junctions merged into one
+     vertex whose makers, sought again from the vertex, ran on past the motion's end
+     (t 1.21); five are left, with about 19 junctions a round put at a body vertex up to
+     7.9 sides away (`CADRS_SWEEP_DEBUG=1`: "a junction at a vertex … of the side away").
+     What the boat needed so far: a contact sought on the faces across the edges near a
+     point; a point by an edge judged by the face whose foot is within it and square under
+     it (a spline surface's projection stops at its rim), else outside by its distance
+     from the edge; cover counted from the body's own edge tolerances (8e-4 mm) down; a
+     corner no sheet is found for (39 of 31650) given a neighbour's (`Net::adopt`).
 - **Known:** on the boat's meshed sweep (31322 vertices on a 3.2 mm grid) 239 of its 1454
   faces make the boundary. Vertices joined where the maker is the same and the instant within
   0.02 fall into about 2500 regions (115 of the start's faces, 116 of the end's, 1465 of
@@ -482,5 +815,6 @@ in `native::tol`.
 ## Housekeeping
 
 ### ☐ Work that exists only on this machine
-`claude/rolling-ball-surface` is not pushed. In `~/work/brep-bench` two new cadrs cases and a
-`Cargo.toml` path are uncommitted.
+`benchy_complete`'s commits after `38c3e7dc` are not pushed (the person, 2026-12-10: no more
+pushes there). In `~/work/brep-bench` the last commits are not pushed, and
+the runner's `Cargo.toml` path to this checkout and `kernels/cadrs/examples/` are uncommitted.

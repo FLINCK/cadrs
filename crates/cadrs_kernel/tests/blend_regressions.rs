@@ -5392,6 +5392,94 @@ fn rims_rounded_over_the_rounds_ends() {
     );
 }
 
+/// The same rail after its upper rims are rounded and its port side is cut to its support, the
+/// lower rims of both sides rounded 0.2 in one fillet (20 edges). A strip between two
+/// neighbours whose balls both roll onto its faces before their vertices is handed both rolls.
+/// (Handed one, it was taken for a rolled piece at its other end and left out, where a hash
+/// map's order had it so: "the fillet's ball is lost along the edge", and the boat not built.)
+#[test]
+fn fillet_a_rails_lower_rims_on_both_sides() {
+    let mut k = NativeKernel::new();
+    let b = k.insert(bodyio::read(include_bytes!("data/fillet_rail_lower_rims.body")).unwrap());
+    let rims: Vec<EdgeId> = [
+        3, 6, 7, 8, 9, 20, 21, 22, 25, 28, 30, 55, 56, 57, 59, 60, 61, 62, 64, 65,
+    ]
+    .map(EdgeId)
+    .to_vec();
+    let v0 = k.mass_properties(b).unwrap().volume;
+    let r = k.fillet(b, &rims, 0.2).unwrap().bodies[0];
+    assert!(k.get(r).unwrap().check_with(CheckLevel::Full).is_empty());
+    assert_eq!(k.faces(r).unwrap().len(), k.faces(b).unwrap().len() + 20);
+    // The rims' 162.24 mm times 0.2² (1 − π/4), less 1.2% round their bends.
+    let removed = v0 - k.mass_properties(r).unwrap().volume;
+    assert!((1.37..1.385).contains(&removed), "{removed}");
+}
+
+/// A rounded block's top cut aslant and its rim rounded: each strip's ball rolls onto the next
+/// side's face before the junction it climbs to, and the piece past the roll goes to that
+/// side's strip: one face a stretch (8 new ones), none a sliver. (An edge's own strip that ends
+/// at a roll was handed to the next edge's rolled piece, whose spine is the wrong one for it.)
+#[test]
+fn a_rim_cut_aslant_is_one_face_a_stretch() {
+    use nalgebra::{Point3, Vector3};
+    let mut k = NativeKernel::new();
+    let draw::Shape::Body(block) = k.box_(40.0, 30.0, 20.0).unwrap() else {
+        panic!("not a body")
+    };
+    let uprights: Vec<EdgeId> = k
+        .edges(block)
+        .unwrap()
+        .iter()
+        .filter(|e| (e.end.z - e.start.z).abs() > 1.0)
+        .map(|e| e.id)
+        .collect();
+    let rounded = k.fillet(block, &uprights, 8.0).unwrap().bodies[0];
+    let draw::Shape::Body(above) = k.box_at(-50.0, -50.0, 12.0, 150.0, 150.0, 50.0).unwrap() else {
+        panic!("not a body")
+    };
+    let lean = Motion::rotation(
+        &Axis::new(Point3::new(20.0, 15.0, 12.0), Vector3::new(1.0, -1.0, 0.0)),
+        0.2,
+    );
+    let above = k.transform_motion(above, &lean).unwrap().bodies[0];
+    let cut = k
+        .boolean(BoolOp::Subtract, rounded, &[above])
+        .unwrap()
+        .bodies[0];
+    let top = k
+        .faces(cut)
+        .unwrap()
+        .into_iter()
+        .max_by(|a, z| a.center.z.total_cmp(&z.center.z))
+        .unwrap()
+        .id;
+    let rim: Vec<EdgeId> = k
+        .edges(cut)
+        .unwrap()
+        .iter()
+        .filter(|e| e.faces.contains(&Some(top)))
+        .map(|e| e.id)
+        .collect();
+    assert_eq!(rim.len(), 8);
+    let before = k.faces(cut).unwrap().len();
+    let v0 = k.mass_properties(cut).unwrap().volume;
+    let r = k.fillet(cut, &rim, 1.0).unwrap();
+    let out = r.bodies[0];
+    assert!(k.get(out).unwrap().check().is_empty());
+    assert_eq!(k.faces(out).unwrap().len(), before + 8);
+    for e in &rim {
+        let own = |o: &Origin| matches!(o, Origin::FromEdge { edge, .. } if edge == e);
+        assert!(
+            r.history.generated.iter().any(|(_, o)| own(o)),
+            "no face from {e:?}"
+        );
+    }
+    // About the rim's length (127 mm) times the section between faces 78° to 102° apart
+    // (0.34 to 0.13 mm²).
+    let removed = v0 - k.mass_properties(out).unwrap().volume;
+    assert!((28.0..28.7).contains(&removed), "{removed}");
+}
+
 /// A plate's end face (face 21) whose rim runs round a sphere, a 2.8 mm arc on a cylinder and a
 /// longer one on another: the rounds of the sphere's rim and the longer arc's chain meet on the
 /// end face across the short arc, welded there, at one vertex where their shared rail leaves

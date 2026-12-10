@@ -618,8 +618,17 @@ pub fn split_face(surf: &Surface, flip: bool, boundary: &[Vec<Arc>], cuts: &[Arc
         let n = ends[k][1];
         let tie = tie_at(n);
         let din = arr[k];
+        // A cut lies within the face: from the boundary the way on is a cut wherever one
+        // leaves, though a cut that leaves a corner beside the boundary may read as outside
+        // it (a sliver's tip, the two a hundredth of a radian apart).
+        let cuts_only = !arcs[k].cut
+            && out_at[n].iter().filter(|&&c| !arcs[c].cut).count() == 1
+            && out_at[n].iter().any(|&c| arcs[c].cut);
         let mut best: Option<(f64, f64, usize)> = None;
         for &c in &out_at[n] {
+            if cuts_only && !arcs[c].cut {
+                continue;
+            }
             let d = dep[c];
             // Turning angle from the incoming direction, in (−π, π]; the reverse is π.
             let mut ang = cross2(&din, &d).atan2(din.dot(&d));
