@@ -512,12 +512,27 @@ impl Element {
         }
     }
 
-    /// The features whose parts this tab has: a Part Studio's feature list, a PCB Studio's
-    /// boards as Derived features ([`PcbStudio::part_features`]).
+    /// The features whose parts this tab has: a Part Studio's feature list without the
+    /// suppressed ones (by Suppress, by a variable or by its configuration), whatever its
+    /// rollback bar; a PCB Studio's boards as Derived features ([`PcbStudio::part_features`]).
+    /// The view of the studio itself builds [`Element::active_part_features`].
     pub fn part_features(&self) -> std::borrow::Cow<'_, [crate::document::Feature]> {
+        let off = match &self.kind {
+            ElementKind::PcbStudio(p) => return p.part_features().into(),
+            ElementKind::CamStudio(c) => return c.part_features().into(),
+            _ => self.all_suppressed(),
+        };
         match &self.kind {
-            ElementKind::PcbStudio(p) => p.part_features().into(),
-            ElementKind::CamStudio(c) => c.part_features().into(),
+            _ if !off.is_empty() => {
+                let mut out = self.studio_features();
+                out.extend(
+                    self.features()
+                        .iter()
+                        .filter(|f| !off.contains(&f.id))
+                        .cloned(),
+                );
+                out.into()
+            }
             // The Variable Studios' variables it names come first (see
             // `Element::features_to_build`).
             _ if self.studio_variables.iter().any(|v| v.used)
@@ -529,28 +544,10 @@ impl Element {
         }
     }
 
-    /// What an assembly's instance of the element builds: a Part Studio's features without the
-    /// suppressed ones (by Suppress, by a variable or by its configuration), whatever its
-    /// rollback bar (an assembly shows the whole studio, as Onshape's do), after the variables
-    /// it names ([`Element::studio_features`]); a PCB or CAM Studio's [`Element::part_features`].
+    /// What an assembly's instance of the element builds: [`Element::part_features`] (an
+    /// assembly shows the whole studio whatever its rollback bar, as Onshape's do).
     pub fn assembly_features(&self) -> std::borrow::Cow<'_, [crate::document::Feature]> {
-        match &self.kind {
-            ElementKind::PartStudio { .. } => {
-                let off = self.all_suppressed();
-                if off.is_empty() {
-                    return self.part_features();
-                }
-                let mut out = self.studio_features();
-                out.extend(
-                    self.features()
-                        .iter()
-                        .filter(|f| !off.contains(&f.id))
-                        .cloned(),
-                );
-                out.into()
-            }
-            _ => self.part_features(),
-        }
+        self.part_features()
     }
 
     /// [`Element::active_features`] of a Part Studio (above its rollback bar, not suppressed), a

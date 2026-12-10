@@ -77,7 +77,11 @@ impl Plugin for ExtrudePlugin {
             .add_plugins(crate::extrude_dialog::ExtrudeDialogPlugin)
             .add_systems(
                 Update,
-                (automatic_operation, flip_if_behind, show_references)
+                (
+                    (skip_unseen_parts, automatic_operation).chain(),
+                    flip_if_behind,
+                    show_references,
+                )
                     .after(crate::parts::PartsSet)
                     .run_if(in_state(AppState::Document)),
             );
@@ -204,11 +208,18 @@ pub fn begin_extrude(world: &mut World) {
     let Some(element) = doc.active_element().filter(|e| e.is_studio()).map(|e| e.id) else {
         return;
     };
+    let picks = world.resource::<Selection>().0.clone();
+    let pre = preselected(world, &picks);
+    begin_extrude_of(world, element, pre);
+}
+
+/// Starts a new extrude of `pre` ([`preselected`], worked out by the caller) in `element`.
+pub(crate) fn begin_extrude_of(world: &mut World, element: ElementId, pre: Option<Preselected>) {
     // Planar part faces, sketch regions and sketches selected before: they are what it
     // extrudes, a short step the way it can be seen (see `preselected`).
     let mut extrude = ExtrudeFeature::default();
     let mut cut = false;
-    if let Some(pre) = preselected(world) {
+    if let Some(pre) = pre {
         extrude.faces = pre.faces;
         extrude.regions = pre.regions;
         extrude.sketches = pre.sketches;
@@ -252,7 +263,7 @@ pub fn begin_extrude(world: &mut World) {
 const PRESELECTED_DEPTH: f64 = 5.0;
 
 /// What a new extrude takes from the selection.
-struct Preselected {
+pub(crate) struct Preselected {
     faces: Vec<FaceRef>,
     regions: Vec<RegionRef>,
     sketches: Vec<FeatureId>,
@@ -268,7 +279,7 @@ struct Preselected {
 /// faces).
 const HUGE_PART_FACES: usize = 10_000;
 
-fn preselected(world: &World) -> Option<Preselected> {
+pub(crate) fn preselected(world: &World, picks: &[Pick]) -> Option<Preselected> {
     let cache = world.resource::<PartCache>();
     let doc = world.get_resource::<ActiveDocument>();
     let mut out = Preselected {
@@ -281,7 +292,7 @@ fn preselected(world: &World) -> Option<Preselected> {
     let v = |p: [f64; 3]| Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32);
     // A point on each and its normal.
     let mut probes: Vec<(Vec3, Vec3)> = Vec::new();
-    for pick in &world.resource::<Selection>().0 {
+    for pick in picks {
         match *pick {
             Pick::Face(part, face) => {
                 let Some(p) = cache.part(part) else { continue };
@@ -887,7 +898,7 @@ fn take_pick_inner(world: &mut World, field: ExtrudeField, pick: Pick) -> Option
                     .get_resource::<ActiveDocument>()
                     .and_then(|d| {
                         cadrs_core::parts::plane_feature_ref(
-                            &d.active_element()?.part_features(),
+                            &d.active_element()?.active_part_features(),
                             f,
                         )
                     })
@@ -1080,6 +1091,51 @@ fn flip_if_behind(
     });
 }
 
+/// The parts out of sight that the body of the session's new feature touches: an Add that finds
+/// its parts by itself leaves them alone (#662), as the rebuild does once they are in the
+/// feature's `merge_skip`.
+pub(crate) fn unseen_touches(session: &ExtrudeSession, cache: &PartCache) -> Vec<PartId> {
+    if !session.is_new || cache.rebuilding {
+        return Vec::new();
+    }
+    cache
+        .contacts
+        .get(&session.feature)
+        .map(|c| {
+            c.touches
+                .iter()
+                .copied()
+                .filter(|p| cache.is_out_of_sight(*p))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// A new extrude's Add leaves the parts out of sight alone (#662).
+fn skip_unseen_parts(
+    session: Option<Res<ExtrudeSession>>,
+    cache: Res<PartCache>,
+    mut commands: Commands,
+) {
+    let Some(s) = session else { return };
+    let unseen = unseen_touches(&s, &cache);
+    if unseen.is_empty() {
+        return;
+    }
+    commands.queue(move |world: &mut World| {
+        let Some(mut e) = params(world) else { return };
+        let before = e.merge_skip.len();
+        for p in unseen {
+            if !e.merge_skip.contains(&p) {
+                e.merge_skip.push(p);
+            }
+        }
+        if e.merge_skip.len() != before {
+            set_params(world, e, "Leave hidden parts alone");
+        }
+    });
+}
+
 /// A new extrude picks New or Add by itself (PS5.2): Add once its body touches a part, New
 /// while it doesn't (until a tab is clicked).
 fn automatic_operation(
@@ -1096,7 +1152,7 @@ fn automatic_operation(
     let touches = cache
         .contacts
         .get(&s.feature)
-        .is_some_and(|c| !c.touches.is_empty());
+        .is_some_and(|c| c.touches.iter().any(|p| !cache.is_out_of_sight(*p)));
     let feature = s.feature;
     commands.queue(move |world: &mut World| {
         let Some(mut e) = params(world) else { return };
@@ -1133,9 +1189,13 @@ fn extrude_keys(
     q_menus: Query<(), With<cadrs_ui::menu::MenuDismissLayer>>,
     session: Option<Res<ExtrudeSession>>,
     sketch: Option<Res<crate::sketch::SketchSession>>,
+    mode: Option<Res<State<crate::sketch::PartStudioMode>>>,
     kind: Res<crate::viewport::ActiveKind>,
     mut commands: Commands,
 ) {
+    // The frame a sketch's own key ends it, its session is gone but the mode is still Sketching.
+    let sketching = sketch.is_some()
+        || mode.is_some_and(|m| *m.get() == crate::sketch::PartStudioMode::Sketching);
     let typing = focus.get().is_some_and(|e| q_fields.contains(e));
     let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     let ctrl = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
@@ -1145,7 +1205,7 @@ fn extrude_keys(
             || ctrl
             || !q_dialogs.is_empty()
             || !q_menus.is_empty()
-            || sketch.is_some()
+            || sketching
         {
             continue;
         }

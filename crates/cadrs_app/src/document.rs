@@ -1553,8 +1553,6 @@ fn rebuild_element_ui(
     });
     let rebuilt = new_toolbar != snapshot.toolbar;
     if rebuilt {
-        // The studio the toolbar was last built for.
-        let studio = snapshot.toolbar.map(|(id, ..)| id);
         snapshot.toolbar = new_toolbar;
         commands.entity(toolbar).despawn_children();
         commands.entity(lead).despawn_children();
@@ -1573,18 +1571,14 @@ fn rebuild_element_ui(
         if toolbar_tab.set != set {
             toolbar_tab.set = set;
         }
-        // A studio of instances alone opens on the Assembly tab, one without any leaves it.
-        if set == ToolbarSet::Model
+        // Each studio shows the tabs it was left on (#627); one not shown before opens on the
+        // Assembly tab if it has instances alone, else on the first.
+        if part_studio
             && let Some(el) = doc.active_element()
-            && studio != Some(el.id)
+            && toolbar_tab.studio != Some(el.id)
         {
             let instances = el.assembly_model().is_some() && !el.has_own_parts();
-            let on_assembly = toolbar_tab.active[set as usize] == ASSEMBLY_TAB;
-            if instances && !on_assembly {
-                toolbar_tab.active[set as usize] = ASSEMBLY_TAB;
-            } else if !instances && on_assembly && el.assembly_model().is_none() {
-                toolbar_tab.active[set as usize] = 0;
-            }
+            toolbar_tab.show_studio(el.id, instances);
         }
         let tab = toolbar_tab.active[set as usize];
         let shown = shown_tabs(&arranged.0, set);
@@ -1930,15 +1924,35 @@ impl ToolbarSet {
 
 /// The toolbar that shows and each toolbar's tab, kept while the toolbar is built anew (another
 /// tab of the document, a sketch).
-#[derive(Resource, Debug, Default, Clone, Copy)]
+#[derive(Resource, Debug, Default, Clone)]
 struct ToolbarTab {
     set: ToolbarSet,
     active: [usize; 3],
+    /// The studio whose tabs `active` are.
+    studio: Option<ElementId>,
+    /// The tabs of the studios shown before, as each was left.
+    left: std::collections::HashMap<ElementId, [usize; 3]>,
 }
 
 impl ToolbarTab {
     fn pick(&mut self, tab: usize) {
         self.active[self.set as usize] = tab;
+    }
+
+    /// The toolbar is now the studio `to`'s: the one it was keeps its tabs, and `to` shows
+    /// those it was left on, or, shown for the first time, the Assembly tab if it has
+    /// `instances` alone and each toolbar's first tab otherwise.
+    fn show_studio(&mut self, to: ElementId, instances: bool) {
+        if let Some(from) = self.studio.replace(to) {
+            self.left.insert(from, self.active);
+        }
+        self.active = self.left.get(&to).copied().unwrap_or_else(|| {
+            let mut first = [0; 3];
+            if instances {
+                first[ToolbarSet::Model as usize] = ASSEMBLY_TAB;
+            }
+            first
+        });
     }
 }
 
@@ -7014,5 +7028,31 @@ mod layout_tests {
             app.world().resource::<ActiveDocument>().history.redo_len(),
             1
         );
+    }
+}
+
+#[cfg(test)]
+mod toolbar_tab_tests {
+    use super::*;
+
+    /// #627: each studio comes back to the toolbar tab it was left on.
+    #[test]
+    fn a_studio_keeps_its_toolbar_tab() {
+        let (modelling, assembling) = (ElementId::new(), ElementId::new());
+        let mut tab = ToolbarTab::default();
+        tab.show_studio(modelling, false);
+        assert_eq!(tab.active, [0; 3]);
+        tab.pick(1);
+        tab.show_studio(assembling, true);
+        assert_eq!(tab.active[ToolbarSet::Model as usize], ASSEMBLY_TAB);
+        tab.pick(2);
+        tab.show_studio(modelling, false);
+        assert_eq!(tab.active[ToolbarSet::Model as usize], 1);
+        // (The toolbar built anew for the same studio keeps a tab picked since.)
+        tab.pick(3);
+        tab.show_studio(modelling, false);
+        assert_eq!(tab.active[ToolbarSet::Model as usize], 3);
+        tab.show_studio(assembling, true);
+        assert_eq!(tab.active[ToolbarSet::Model as usize], 2);
     }
 }

@@ -7,9 +7,10 @@
 //!
 //! - **Fix** ([`fix`]): loops closed (vertices of consecutive edges within the precision merged,
 //!   edges shorter than it dropped), each face's outer loop first and its sense agreeing with
-//!   its loops, each shell's faces oriented alike across their edges and closed shells pointing
-//!   out, p-curves refitted where they stray from their edges ([`same_parameter`]), and the
-//!   tolerances fitted to the gaps left, up to the largest allowed.
+//!   its loops (a face whose loops agree with neither sense dropped), each shell's faces
+//!   oriented alike across their edges and closed shells pointing out, p-curves refitted where
+//!   they stray from their edges ([`same_parameter`]), and the tolerances fitted to the gaps
+//!   left, up to the largest allowed.
 //! - **Small edges and gaps** ([`drop_small_edges`], [`fix_gaps`]): the vertex merging of Fix
 //!   on its own.
 //! - **Tolerances** ([`same_parameter`], [`update_tolerance`]).
@@ -713,35 +714,46 @@ pub fn same_parameter(b: &mut Body, tolerance: f64) {
 }
 
 /// The refitting of [`same_parameter`] alone: each p-curve that strays from its edge by more
-/// than the edge's tolerance (and `tolerance`) projected again where that strays less. The
-/// tolerances are left as they are.
+/// than the edge's tolerance (and `tolerance`) projected again where that strays less (each by
+/// itself, on the threads). The tolerances are left as they are.
 pub fn refit_pcurves(b: &mut Body, tolerance: f64) {
-    for fi in 0..b.faces.len() {
-        for li in 0..b.faces[fi].loops.len() {
-            for k in 0..b.faces[fi].loops[li].len() {
-                let f = &b.faces[fi];
-                let c = &f.loops[li][k];
-                let e = &b.edges[c.edge];
-                if e.degenerate {
-                    continue;
-                }
-                let gap = pc_gap(b, &f.surf, c);
-                if gap <= e.tol.max(tolerance) {
-                    continue;
-                }
-                let near = c.pc.point(e.mid_t());
-                let pc = super::pcurve::pcurve(
-                    &f.surf,
-                    &e.curve,
-                    e.t[0],
-                    e.t[1],
-                    Some(P2::new(near.x, near.y)),
-                );
-                let better = Coedge { pc, ..c.clone() };
-                if pc_gap(b, &f.surf, &better) < gap {
-                    b.faces[fi].loops[li][k] = better;
-                }
-            }
+    let coedges: Vec<(usize, usize, usize)> = b
+        .faces
+        .iter()
+        .enumerate()
+        .flat_map(|(fi, f)| {
+            f.loops
+                .iter()
+                .enumerate()
+                .flat_map(move |(li, l)| (0..l.len()).map(move |k| (fi, li, k)))
+        })
+        .collect();
+    let body = &*b;
+    let better = super::par::map(&coedges, |&(fi, li, k)| {
+        let f = &body.faces[fi];
+        let c = &f.loops[li][k];
+        let e = &body.edges[c.edge];
+        if e.degenerate {
+            return None;
+        }
+        let gap = pc_gap(body, &f.surf, c);
+        if gap <= e.tol.max(tolerance) {
+            return None;
+        }
+        let near = c.pc.point(e.mid_t());
+        let pc = super::pcurve::pcurve(
+            &f.surf,
+            &e.curve,
+            e.t[0],
+            e.t[1],
+            Some(P2::new(near.x, near.y)),
+        );
+        let better = Coedge { pc, ..c.clone() };
+        (pc_gap(body, &f.surf, &better) < gap).then_some(better)
+    });
+    for ((fi, li, k), c) in coedges.into_iter().zip(better) {
+        if let Some(c) = c {
+            b.faces[fi].loops[li][k] = c;
         }
     }
 }
@@ -996,22 +1008,44 @@ pub fn fix(b: &mut Body, precision: f64, max_tolerance: f64) -> Result<Vec<usize
             f.loops.swap(0, outer);
         }
     }
+    let mut unbounded = Vec::new();
     for fi in 0..b.faces.len() {
         let l = &b.faces[fi].loops;
         if l.is_empty() {
             continue;
         }
         let outer = loop_area(&b.edges, &l[0]);
+        if outer == 0.0 || (outer > 0.0) == b.faces[fi].sense {
+            continue;
+        }
         let holes_agree = l[1..].iter().all(|h| loop_area(&b.edges, h) * outer <= 0.0);
         // Loops that all run against the face's sense: the sense is what's wrong.
-        if outer.abs() > 0.0 && holes_agree && (outer > 0.0) != b.faces[fi].sense {
+        if holes_agree {
             b.faces[fi].sense = !b.faces[fi].sense;
+        } else if b.outer_loop_clockwise(fi).is_some() {
+            // An outer loop and a hole running the same way: neither sense suits both.
+            unbounded.push(fi);
         }
     }
     orient_shells(b);
     same_parameter(b, precision);
     b.fit_tolerances_searched(max_tolerance);
-    Ok(step)
+    if unbounded.is_empty() {
+        return Ok(step);
+    }
+    // The faces whose loops give no sense are dropped (which loop the file has wrong it doesn't
+    // say), and a solid that opens is a surface. Last, so their edges keep the tolerances their
+    // p-curves gave them: how closely the file's faces meet there.
+    for fi in unbounded {
+        b.faces[fi].loops.clear();
+    }
+    let keep = apply_merge(b, &mut Merge((0..b.verts.len()).collect()), &[]);
+    tidy(b);
+    orient_shells(b);
+    let shells = &b.shells;
+    b.solids
+        .retain(|s| s.shells.iter().all(|&sh| shells[sh].closed));
+    Ok(keep.iter().map(|&k| step[k]).collect())
 }
 
 /// The signed area in (u, v) of a loop (dense samples of its p-curves).
@@ -1616,6 +1650,56 @@ mod tests {
         assert_eq!(count_indirect(&h.body), 0);
         valid(&h.body);
         assert!((volume(&h.body) - volume(&b)).abs() < 1e-9);
+    }
+
+    /// A block with a hole through it, and one of its faces that has the hole, its outer loop
+    /// turned to run clockwise about the face's normal (the hole's loop as it was).
+    fn block_with_a_turned_outer_loop() -> (Body, usize) {
+        let mut k = NativeKernel::new();
+        let block = k.box_at(-5.0, -5.0, 1.0, 10.0, 10.0, 5.0).unwrap();
+        let pin = k.pcylinder(2.0, 8.0).unwrap();
+        let s = k.bcut(&block, &pin).unwrap();
+        let mut b = body_of(&k, s);
+        valid(&b);
+        let fi = b.faces.iter().position(|f| f.loops.len() == 2).unwrap();
+        let l = &mut b.faces[fi].loops[0];
+        l.reverse();
+        l.iter_mut().for_each(|c| c.fwd = !c.fwd);
+        (b, fi)
+    }
+
+    /// A face whose outer loop runs clockwise about its normal, round a hole running clockwise
+    /// too (it bounds what is outside it: an area below zero), fails the check.
+    #[test]
+    fn check_refuses_a_face_bounded_the_wrong_way_round() {
+        let (b, fi) = block_with_a_turned_outer_loop();
+        let sheet = crate::native::kernel::subset(&b, &[fi], false);
+        assert!(crate::native::mass::face_area(&sheet, 0).0 < 0.0);
+        let e = sheet.check();
+        assert!(
+            e.iter().any(|e| e.contains("outer loop runs clockwise")),
+            "{e:?}"
+        );
+    }
+
+    /// Fix can't say which of such a face's loops is wrong (they run the same way, so neither
+    /// sense suits both): the face is dropped, and its solid left a surface.
+    #[test]
+    fn fix_drops_a_face_bounded_the_wrong_way_round() {
+        let (b, fi) = block_with_a_turned_outer_loop();
+        let h = heal(
+            &b,
+            &[HealOp::Fix {
+                precision: TOL_MIN,
+                max_tolerance: TOL_MIN,
+            }],
+        )
+        .unwrap();
+        assert_eq!(h.body.check(), Vec::<String>::new());
+        assert_eq!(h.body.faces.len(), b.faces.len() - 1);
+        assert!(h.from.iter().all(|f| !f.contains(&fi)));
+        assert!(h.body.solids.is_empty());
+        assert!(h.body.shells.iter().all(|s| !s.closed));
     }
 
     /// Fix and the tolerance steps leave a sound body as it is (in volume and validity).

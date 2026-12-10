@@ -60,7 +60,8 @@ impl Plugin for SketchPlugin {
             .add_systems(
                 Update,
                 (
-                    (modeling_keys, repeat_sketch).run_if(in_state(PartStudioMode::Modeling)),
+                    (modeling_keys, repeat_sketch, extrude_accepted)
+                        .run_if(in_state(PartStudioMode::Modeling)),
                     (sketch_keys, sketch_picks, end_session_on_tab_change)
                         .run_if(in_state(PartStudioMode::Sketching)),
                     sync_session,
@@ -527,7 +528,7 @@ pub fn begin_sketch(world: &mut World) {
     // Or a selected Plane feature (P3.7).
     let feature_plane = selection.feature().and_then(|f| {
         let el = world.get_resource::<ActiveDocument>()?.active_element()?;
-        cadrs_core::parts::plane_feature_ref(&el.part_features(), f)
+        cadrs_core::parts::plane_feature_ref(&el.active_part_features(), f)
     });
     let plane = selection
         .plane()
@@ -1013,6 +1014,54 @@ fn repeat_sketch(repeat: Option<Res<RepeatSketch>>, mut commands: Commands) {
     }
 }
 
+/// Set by Shift+E in a sketch: what the extrude that follows the accepted sketch takes.
+#[derive(Resource)]
+struct ExtrudeAccepted {
+    element: ElementId,
+    pre: Option<crate::extrude::Preselected>,
+}
+
+/// Shift+E while sketching (#663): accepts the sketch and starts an extrude of its selected
+/// regions, or of the whole sketch with none selected.
+pub fn accept_and_extrude(world: &mut World) {
+    let Some(s) = world.get_resource::<SketchSession>().cloned() else {
+        return;
+    };
+    let mut picks: Vec<Pick> = world
+        .get_resource::<crate::region_select::SelectedRegions>()
+        .map(|r| {
+            r.0.iter()
+                .filter(|(f, _)| *f == s.feature)
+                .map(|(f, i)| Pick::Region(*f, *i as u32))
+                .collect()
+        })
+        .unwrap_or_default();
+    if picks.is_empty() {
+        picks.push(Pick::Feature(s.feature));
+    }
+    let pre = crate::extrude::preselected(world, &picks);
+    accept_sketch(world);
+    if !world.contains_resource::<SketchSession>() {
+        // The mode change lands next frame; begin once it has.
+        world.insert_resource(ExtrudeAccepted {
+            element: s.element,
+            pre,
+        });
+    }
+}
+
+fn extrude_accepted(pending: Option<Res<ExtrudeAccepted>>, mut commands: Commands) {
+    if pending.is_some() {
+        commands.queue(|world: &mut World| {
+            if let Some(a) = world.remove_resource::<ExtrudeAccepted>()
+                && !world.contains_resource::<crate::extrude::ExtrudeSession>()
+            {
+                crate::extrude::begin_extrude_of(world, a.element, a.pre);
+            }
+        });
+    }
+}
+
 /// Modeling mode: Shift+S starts a sketch; Esc clears the selection; Delete / Backspace delete
 /// the selected features (sketches), as one undo step, or else the selected parts.
 #[allow(clippy::too_many_arguments)]
@@ -1110,7 +1159,7 @@ pub fn delete_features(world: &mut World, features: &[FeatureId]) {
     doc.squash_since(mark, label);
 }
 
-/// Sketching: Enter accepts; Esc leaves the active tool, then clears the selection (it never
+/// Sketching: Enter accepts; Shift+E accepts and extrudes; Esc leaves the active tool, then clears the selection (it never
 /// cancels the sketch); tool shortcuts.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn sketch_keys(
@@ -1183,6 +1232,7 @@ pub(crate) fn sketch_keys(
                     }
                 })
             }
+            KeyCode::KeyE if shift => commands.queue(accept_and_extrude),
             // Enter or Esc ends a spline being drawn (it keeps its points).
             KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Escape
                 if matches!(draw.state, DrawState::Spline { .. }) =>
@@ -1268,7 +1318,7 @@ fn plane_of_pick(world: &mut World, pick: Pick) -> Option<PlaneRef> {
     match pick {
         Pick::Plane(k) => Some(k.plane_ref()),
         Pick::Feature(f) => {
-            let features = el.part_features();
+            let features = el.active_part_features();
             if crate::pattern::is_connector(&features, f) {
                 connector_plane(world, f)
             } else {

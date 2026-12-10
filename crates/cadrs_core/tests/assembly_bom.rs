@@ -130,9 +130,10 @@ fn the_ex3_fixture_is_current() {
         std::fs::write(&path, &text).unwrap();
     }
     let stored = cadrs_core::Store::load_path(&path).expect("the fixture loads");
-    assert_eq!(
-        stored.document, doc,
-        "fixtures/pneumatic_cylinder_ex3.cadrs is out of date"
+    crate::fixture::assert_current(
+        &stored.document,
+        &doc,
+        "fixtures/pneumatic_cylinder_ex3.cadrs is out of date",
     );
     // Instances (26) as `ex3-drawing.png` counts them: 12 rows at the top level plus the 14
     // fasteners in Hardware.

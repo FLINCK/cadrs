@@ -1495,6 +1495,11 @@ impl PartCache {
         self.index().hidden.contains(&id)
     }
 
+    /// True if the user put the part out of sight: Hide, or an isolation it is outside of.
+    pub fn is_out_of_sight(&self, id: PartId) -> bool {
+        self.is_hidden_part(id) || self.isolated.as_ref().is_some_and(|iso| !iso.contains(&id))
+    }
+
     /// The parts on screen (not hidden).
     pub fn shown(&self) -> impl Iterator<Item = &Part> {
         // (Nothing hidden: none is asked, one by one. Asking a million costs a pass that only
@@ -7390,7 +7395,9 @@ pub fn face_plane_of(
     } else {
         feature
     };
-    cadrs_core::parts::face_plane(&el.part_features(), feature, face)
+    // Not `part_features`: it keeps the features below the rollback bar, which the face was not
+    // built with.
+    cadrs_core::parts::face_plane(&el.active_part_features(), feature, face)
 }
 
 /// How a selection field names a picked entity, as Onshape does: "Face of Extrude 1" (the
@@ -7589,6 +7596,78 @@ mod tests {
         .unwrap();
         let el = doc.element(lb::STUDIO).unwrap();
         assert!(hidden_sketches(el, &with, None).contains(&derived.id));
+    }
+
+    /// A face made after a suppressed feature takes a sketch: the plane is looked for in the
+    /// features that are built, where a suppressed Transform has not moved the block from under
+    /// the cut.
+    #[test]
+    fn a_face_made_after_a_suppressed_feature_gives_a_sketch_plane() {
+        use cadrs_core::commands::{AddFeature, SetSuppressed};
+        use cadrs_core::samples::linked_block as lb;
+        let mut doc = lb::document().unwrap();
+        let mut h = cadrs_core::History::default();
+        let moved = FeatureId::from_u128(0x0660_0000_0000_0000_0000_0000_0000_0001);
+        let cut = FeatureId::from_u128(0x0660_0000_0000_0000_0000_0000_0000_0002);
+        h.execute(
+            &mut doc,
+            &AddFeature {
+                element: lb::STUDIO,
+                feature: moved,
+                base_name: "Transform".into(),
+                kind: cadrs_core::FeatureKind::Transform(cadrs_core::transform::TransformFeature {
+                    transform_type: cadrs_core::transform::TransformType::TranslateXyz,
+                    parts: vec![lb::PART],
+                    dz: 1000.0,
+                    dz_expr: "1000 mm".into(),
+                    ..Default::default()
+                }),
+            },
+        )
+        .unwrap();
+        let sketch = doc
+            .element(lb::STUDIO)
+            .unwrap()
+            .feature(lb::SKETCH)
+            .unwrap();
+        let regions = cadrs_core::samples::region_refs(
+            lb::SKETCH,
+            &sketch.sketch().unwrap().geometry,
+            &[cadrs_sketch::Vec2::new(lb::LENGTH / 2.0, lb::WIDTH / 2.0)],
+        );
+        h.execute(
+            &mut doc,
+            &AddFeature {
+                element: lb::STUDIO,
+                feature: cut,
+                base_name: "Extrude".into(),
+                kind: cadrs_core::FeatureKind::Extrude(cadrs_core::ExtrudeFeature {
+                    op: cadrs_core::BooleanOp::Remove,
+                    ..cadrs_core::samples::extrude_of(regions, 5.0)
+                }),
+            },
+        )
+        .unwrap();
+        h.execute(
+            &mut doc,
+            &SetSuppressed {
+                element: lb::STUDIO,
+                features: vec![moved],
+                suppressed: true,
+                label: "Suppress".into(),
+            },
+        )
+        .unwrap();
+        let el = doc.element(lb::STUDIO).unwrap();
+        let built = cadrs_core::rebuild::build(&el.active_features());
+        let floor = built
+            .parts
+            .iter()
+            .flat_map(|p| p.solid.faces.iter())
+            .find(|f| f.name.op == cut.0 && f.plane.is_some())
+            .expect("the cut leaves a flat face")
+            .name;
+        assert!(face_plane_of(el, lb::EXTRUDE, floor).is_some());
     }
 
     /// An assembly's placements of one part are drawn from one mesh, each at its placement:

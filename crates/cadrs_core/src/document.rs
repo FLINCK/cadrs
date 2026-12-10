@@ -1973,6 +1973,10 @@ pub struct ExtrudeFeature {
     /// (an Add then makes a new part), and no longer the parts found by themselves.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub merge_scope_set: bool,
+    /// Parts an Add that finds its parts by itself leaves alone: the ones hidden when its
+    /// dialog found the new body touching them (#662).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub merge_skip: Vec<PartId>,
     /// Faces of the result that lie on one surface across an edge are one face, as Fusion 360
     /// makes them: two lines drawn end to end along one line sweep one wall, and arcs of one
     /// circle one cylinder. Off (Onshape's way), each sketch curve keeps its own face. Set by
@@ -2066,6 +2070,7 @@ impl Default for ExtrudeFeature {
             merge_all: false,
             merge_scope: Vec::new(),
             merge_scope_set: false,
+            merge_skip: Vec::new(),
             merge_faces: false,
             end: EndType::Blind,
             depth: DEFAULT_DEPTH,
@@ -2312,6 +2317,9 @@ pub struct RevolveFeature {
     /// As [`ExtrudeFeature::merge_scope_set`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub merge_scope_set: bool,
+    /// As [`ExtrudeFeature::merge_skip`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub merge_skip: Vec<PartId>,
     /// The "Revolve axis" field.
     #[serde(default)]
     pub axis: Option<AxisRef>,
@@ -2351,6 +2359,7 @@ impl Default for RevolveFeature {
             merge_all: false,
             merge_scope: Vec::new(),
             merge_scope_set: false,
+            merge_skip: Vec::new(),
             axis: None,
             kind: RevolveType::Full,
             angle: DEFAULT_REVOLVE_ANGLE,
