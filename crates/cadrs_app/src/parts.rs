@@ -1073,6 +1073,8 @@ pub struct PartCache {
     pub connectors: HashMap<FeatureId, PlaneFrame>,
     /// Each curve feature's curve (a Helix, a Projected curve), where it built.
     pub curves: HashMap<FeatureId, cadrs_core::surfacing::CurveGeom>,
+    /// The curves the view draws ([`crate::plane_display::shown_curves`]): the ones picked.
+    pub shown_curves: Vec<FeatureId>,
     /// Whether the connectors are shown (K), so they can be picked.
     pub connectors_shown: bool,
     /// Whether the origin is hidden (Preferences › Interface › Origin), so it isn't picked in
@@ -6492,6 +6494,8 @@ pub struct PickFilter {
     pub sketch_points: bool,
     /// Plane features (P3.7), picked as [`Pick::Feature`].
     pub plane_features: bool,
+    /// Curve features (a Helix, a package's edges; #634), picked as [`Pick::Feature`].
+    pub curve_features: bool,
     /// Mate connector features (P3.8), picked as [`Pick::Feature`] at their origin.
     pub connectors: bool,
     /// The Skip dots of this pattern (P3.8), picked as [`Pick::Instance`].
@@ -6517,6 +6521,7 @@ impl PickFilter {
             sketch_curves: false,
             sketch_points: false,
             plane_features: false,
+            curve_features: false,
             connectors: false,
             dots: None,
             skip_op: None,
@@ -6539,6 +6544,7 @@ impl PickFilter {
             sketch_curves: true,
             sketch_points: false,
             plane_features: true,
+            curve_features: true,
             connectors: true,
             dots: None,
             skip_op: None,
@@ -7186,6 +7192,33 @@ pub fn pick_sketch_curve(
     near.into_iter().next().map(|(d, s, c, _)| (s, c, d))
 }
 
+/// The nearest shown curve feature within [`EDGE_PICK_PX`] of a screen offset, behind a part too
+/// (it is drawn over the parts).
+pub fn pick_curve_feature(
+    cache: &PartCache,
+    view: &ViewState,
+    offset: Vec2,
+) -> Option<(FeatureId, f32)> {
+    let mut best: Option<(FeatureId, f32)> = None;
+    for id in &cache.shown_curves {
+        let Some(g) = cache.curves.get(id) else {
+            continue;
+        };
+        for line in g.polylines() {
+            for w in line.windows(2) {
+                let (sa, sb) = (view.project(v3(w[0])), view.project(v3(w[1])));
+                let seg = sb - sa;
+                let t = ((offset - sa).dot(seg) / seg.length_squared().max(1e-9)).clamp(0.0, 1.0);
+                let d = offset.distance(sa + seg * t);
+                if d <= EDGE_PICK_PX && best.is_none_or(|(_, bd)| d < bd) {
+                    best = Some((*id, d));
+                }
+            }
+        }
+    }
+    best
+}
+
 /// What is under the pointer: the origin (within 6 px), else a part vertex or edge (if the
 /// filter allows them and no sketch region lies in front), else the nearest of the part faces
 /// and sketch regions allowed by `filter`, else a default plane.
@@ -7240,6 +7273,12 @@ pub fn pick_scene_selected(
         && let Some((s, c, _)) = pick_sketch_curve(cache, view, offset)
     {
         return Some(Pick::SketchCurve(s, c));
+    }
+    // A curve feature lies on the face it was made on: it wins over the face and its edges.
+    if filter.curve_features
+        && let Some((f, _)) = pick_curve_feature(cache, view, offset)
+    {
+        return Some(Pick::Feature(f));
     }
     if filter.edges {
         // A sketch on a face lies over its edges: its regions win there.
@@ -8119,6 +8158,51 @@ mod tests {
             ..ViewState::default()
         };
         assert_eq!(ids(&cache, &near), []);
+    }
+
+    /// Issue #634: a curve feature the view draws is picked where the pointer is on it, by the
+    /// fields that take one; hidden (not among the shown), it is not.
+    #[test]
+    fn a_shown_curve_feature_is_picked_in_the_view() {
+        let helix = FeatureId::new();
+        let g = cadrs_core::surfacing::HelixGeom {
+            origin: [0.0; 3],
+            axis: [0.0, 0.0, 1.0],
+            x: [1.0, 0.0, 0.0],
+            r0: 20.0,
+            r1: 20.0,
+            height: 40.0,
+            turns: 4.0,
+            start_angle: 0.0,
+            clockwise: false,
+        };
+        let on = v3(g.at(0.3).0);
+        let mut cache = PartCache::default();
+        cache
+            .curves
+            .insert(helix, cadrs_core::surfacing::CurveGeom::Helix(g));
+        cache.shown_curves = vec![helix];
+        let view = ViewState::standard(StandardView::Isometric);
+        let at = view.project(on);
+        let modeling = PickFilter::modeling([true; 3]);
+        assert_eq!(
+            pick_scene(&cache, &view, at, modeling),
+            Some(Pick::Feature(helix))
+        );
+        let path = PickFilter {
+            curve_features: true,
+            ..PickFilter::none()
+        };
+        assert_eq!(
+            pick_scene(&cache, &view, at, path),
+            Some(Pick::Feature(helix))
+        );
+        assert_eq!(pick_scene(&cache, &view, at, PickFilter::none()), None);
+        // Away from it by more than the pick distance.
+        let off = at + Vec2::new(0.0, 4.0 * EDGE_PICK_PX);
+        assert_eq!(pick_curve_feature(&cache, &view, off), None);
+        cache.shown_curves.clear();
+        assert_eq!(pick_scene(&cache, &view, at, path), None);
     }
 
     /// While a feature's dialog is open picks land on the ghost (the parts before the feature):

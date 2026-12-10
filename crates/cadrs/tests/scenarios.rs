@@ -639,6 +639,12 @@ fn scenario_preferences_scroll() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_curve_feature_pick() {
+    run_scenario("curve_feature_pick");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_cursors_tooltips() {
     run_scenario_images("cursors_tooltips");
 }

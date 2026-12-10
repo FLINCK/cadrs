@@ -133,6 +133,7 @@ pub(crate) fn items(
                     tr_with("common-curve-of", &[("name", &name_of(features, *sketch))])
                 }
                 PlaneEntity::Origin => tr("model-origin"),
+                PlaneEntity::Curve(f) => name_of(features, *f),
             })
             .collect(),
         (FeatureKind::Sweep(x), Role::SweepProfile) => {
