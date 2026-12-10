@@ -86,12 +86,17 @@ files; **Use file origin position** keeps the drawing where it is relative to it
 (untick it to centre it on the sketch origin). Lines, arcs, circles, polylines and splines come
 in joined at their ends, so they close regions.
 
-**Spline**, **Intersection** and **Insert image** are on the toolbar but not available yet.
+**Intersection** (beside **Use**) takes a plane: one of the default planes or a Plane feature
+made before the sketch, clicked in the feature list, or in the view where it is seen at an
+angle. It adds the line where that plane cuts the sketch plane. The line stays on the plane and
+follows it when it moves; its two ends are free to slide along it, so it can be dimensioned or
+trimmed to length. A plane parallel to the sketch has no such line.
+
+**Spline** and **Insert image** are on the toolbar but not available yet.
 
 | Tool | Status |
 | --- | --- |
 | **Spline** | Not available yet. Use **Bézier curve**, in the same menu. |
-| **Intersection** | Not available yet. |
 | **Insert image** | Not available in a sketch yet. To trace a picture, drop a PNG, JPEG or GIF file on the Part Studio while no sketch is open: it becomes an Image feature on the default plane that faces the view. |
 
 ### Inference
@@ -207,6 +212,10 @@ comes in as a point on its own; a curve comes in as a construction curve. Both c
 glyph, and the Constraint manager lists them under **External**. The **Dimension** tool
 measures to the same points and curves, and while you draw, the cursor snaps to another
 sketch's points and curves, so a line can start on another sketch's end point in one click.
+
+The shown planes work the same way with a constraint tool or **Dimension**: each shows in the
+sketch as the line where it cuts the sketch plane, and that line is picked like a line of the
+sketch, to put a point on a plane or dimension from it.
 
 Only sketches and parts made before the sketch can be picked, and a sketch that a feature has
 used up (hidden in the view) is left out: show it first. If the source of a reference is

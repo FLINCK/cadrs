@@ -1241,6 +1241,12 @@ pub struct Sketch {
     /// pattern that made them so it can be edited ([`pattern`]).
     #[serde(default, skip_serializing_if = "SlotMap::is_empty")]
     pub patterns: SlotMap<PatternId, pattern::SketchPattern>,
+    /// The line each used plane's line ([`Link::Plane`], Intersection) is held on, its ends free
+    /// along it as in Onshape: two points of it, in sketch coordinates. Moved by
+    /// [`Sketch::set_projected`] when the document regenerates; a used plane line without one
+    /// is held fixed like any used curve (sketches saved before, until they regenerate).
+    #[serde(default, skip_serializing_if = "slotmap::SecondaryMap::is_empty")]
+    pub carriers: slotmap::SecondaryMap<CurveId, (Vec2, Vec2)>,
 }
 
 /// A boundary imprinted from a part face's edge (S21): see [`Sketch::imprint`].
@@ -1346,6 +1352,11 @@ impl PartialEq for Sketch {
                 .patterns
                 .iter()
                 .all(|(k, v)| other.patterns.get(k) == Some(v))
+            && self.carriers.len() == other.carriers.len()
+            && self
+                .carriers
+                .iter()
+                .all(|(k, v)| other.carriers.get(k) == Some(v))
     }
 }
 
