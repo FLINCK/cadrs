@@ -109,7 +109,6 @@ preferences-mouse-controls = Mouse controls
 preferences-interface = Interface
 # How large the interface is drawn (a percentage).
 preferences-ui-scale = UI scale
-preferences-toolbar-rows = Toolbar rows
 preferences-toolbar-style = Toolbar style
 preferences-toolbar-style-buttons = Buttons only
 preferences-toolbar-style-labels = Buttons with labels

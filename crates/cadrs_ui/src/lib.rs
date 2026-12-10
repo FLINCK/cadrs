@@ -221,10 +221,11 @@ pub use toast::{
 };
 pub use toolbar::{
     Kbd, ShortcutHint, TOOL_ROW_GAP, TOOL_ROW_HEIGHT, ToolButton, ToolCaption, ToolFace, ToolKey,
-    ToolMenuPick, ToolSubmenu, ToolbarGrid, ToolbarGroup, ToolbarLabels, ToolbarLastRow,
-    ToolbarRows, ToolbarSection, ToolbarSeparator, ToolbarSpan, ToolbarTabBar, ToolbarTabMoved,
-    ToolbarTabPicked, ToolbarTabRenamed, ToolbarTabs, key_glyphs, pick_toolbar_tab, toolbar_grid,
-    toolbar_group, toolbar_section, toolbar_separator, toolbar_tabs,
+    ToolMenuPick, ToolSubmenu, ToolbarFlat, ToolbarGrid, ToolbarGroup, ToolbarLabels,
+    ToolbarLastRow, ToolbarRows, ToolbarSection, ToolbarSeparator, ToolbarSpan, ToolbarTabBar,
+    ToolbarTabMoved, ToolbarTabPicked, ToolbarTabRenamed, ToolbarTabs, key_glyphs,
+    pick_toolbar_tab, tool_names_shown, toolbar_grid, toolbar_group, toolbar_section,
+    toolbar_separator, toolbar_tabs,
 };
 pub use tooltip::{Tooltip, TooltipFigure, TooltipStyle};
 pub use tree::{TreeItem, TreeRowToggle, TreeRowToggled, TreeToggle, tree_guide};
@@ -300,6 +301,7 @@ impl Plugin for CadrsUiPlugin {
             .init_resource::<PendingWhy>()
             .init_resource::<ToolbarRows>()
             .init_resource::<ToolbarLabels>()
+            .init_resource::<ToolbarFlat>()
             .add_systems(
                 PostUpdate,
                 (

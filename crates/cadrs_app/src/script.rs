@@ -225,7 +225,8 @@ fn axis_of(what: &str) -> usize {
 ///   line, else 0. (`ExpectText` can't tell: it finds the text of rows that are not displayed.)
 /// - `cursor-badge line`: 1 while the icon of that name is shown beside the cursor, else 0;
 ///   `cursor-badge`: 1 while any is (#547);
-/// - `ui-named mate-offset-x`: how many things have that name (0: it isn't there).
+/// - `ui-named mate-offset-x`: how many things have that name (0: it isn't there);
+/// - `tool-names-shown`: how many of the toolbar's tools show their names under their icons.
 /// - `connector-x Mate connector 1`, `-y`, `-z` (mm): where that Mate connector feature is;
 ///   `local-connectors`: the shown studio's own connectors; `local-connector-x Mate connector
 ///   1`, `-y`, `-z`: where one is in the studio (#587).
@@ -234,6 +235,9 @@ fn probe(world: &mut World, query: &str) -> Result<f64, String> {
         Some((w, p)) => (w, Some(p.trim())),
         None => (query.trim(), None),
     };
+    if what == "tool-names-shown" {
+        return Ok(cadrs_ui::tool_names_shown(world) as f64);
+    }
     if what == "cursor-badge" {
         let shown = cadrs_ui::cursor::badge_shown(world);
         return Ok(f64::from(match part {

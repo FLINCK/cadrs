@@ -115,7 +115,6 @@ preferences-touch-hold = Berühren und halten
 preferences-touch-hold-note = Ohne Bewegung losgelassen ist es ein Rechtsklick, der das Menü öffnet. Gezogen ist es überall die linke Maustaste: ein Auswahlrahmen, ein Schieberegler, ein verschobener Dialog.
 preferences-interface = Benutzeroberfläche
 preferences-ui-scale = Skalierung der Oberfläche
-preferences-toolbar-rows = Werkzeugleistenzeilen
 preferences-toolbar-style = Stil der Werkzeugleiste
 preferences-toolbar-style-buttons = Nur Schaltflächen
 preferences-toolbar-style-labels = Schaltflächen mit Beschriftung

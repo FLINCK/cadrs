@@ -115,7 +115,6 @@ preferences-touch-hold = Raak en hou
 preferences-touch-hold-note = Gelig sonder om te beweeg, is dit 'n regsklik, wat die kieslys oopmaak. Gesleep, is dit oral die linkermuisknoppie: 'n kassie om mee te kies, 'n skuifbalk, 'n dialoog wat geskuif word.
 preferences-interface = Koppelvlak
 preferences-ui-scale = Skaal van die koppelvlak
-preferences-toolbar-rows = Nutsbalkrye
 preferences-toolbar-style = Nutsbalkstyl
 preferences-toolbar-style-buttons = Slegs knoppies
 preferences-toolbar-style-labels = Knoppies met byskrifte

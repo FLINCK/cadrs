@@ -23,7 +23,7 @@ use cadrs_core::part_numbering::{MAX_DIGITS, NumberKind, NumberingScheme};
 use cadrs_core::preferences::{
     ColorScheme, DisplayChoice, FrameStatsMode, GizmoStyle, GridStyle, IconStyle, IpList, Language,
     McpAccess, MousePreset, OriginStyle, PeerList, PeerListError, Preferences, SPACE_MOUSE_SPEEDS,
-    ScrollDevice, SpaceMouseZoom, TOOLBAR_ROWS, ToolbarStyle, TouchpadSwipe, UI_SCALES, ViewAction,
+    ScrollDevice, SpaceMouseZoom, ToolbarStyle, TouchpadSwipe, UI_SCALES, ViewAction,
 };
 use cadrs_ui::i18n::{tr, tr_with};
 use cadrs_ui::{
@@ -278,7 +278,6 @@ impl PrefsDialog {
             Section::Interface => {
                 p.color_scheme = d.color_scheme;
                 p.ui_scale = d.ui_scale;
-                p.toolbar_rows = d.toolbar_rows;
                 p.toolbar_style = d.toolbar_style;
                 p.show_shortcuts = d.show_shortcuts;
                 p.language = d.language;
@@ -704,15 +703,6 @@ fn groups(section: Section, s: &PrefsDialog, facts: &Facts) -> Vec<Group> {
                             tr("preferences-toolbar-style"),
                             "toolbar style buttons labels names text icons ribbon groups",
                             options(ToolbarStyle::ALL, toolbar_style_label, p.toolbar_style),
-                        ),
-                        Row::new(
-                            "pref-toolbar-rows",
-                            tr("preferences-toolbar-rows"),
-                            "toolbar rows height lines tools buttons",
-                            Control::Select(
-                                TOOLBAR_ROWS.map(|n| (n.to_string(), None)).collect(),
-                                usize::from(p.toolbar_row_count() - 1),
-                            ),
                         ),
                         Row::new(
                             "pref-show-shortcuts",
@@ -1757,7 +1747,6 @@ fn previewed(base: Preferences, draft: &Preferences, kept: &Preferences) -> Pref
     Preferences {
         color_scheme: draft.color_scheme,
         ui_scale: draft.ui_scale,
-        toolbar_rows: draft.toolbar_rows,
         toolbar_style: draft.toolbar_style,
         show_shortcuts: draft.show_shortcuts,
         grid: draft.grid,
@@ -1853,10 +1842,6 @@ fn on_select(
         },
         "pref-toolbar-style" => match ToolbarStyle::ALL.get(i) {
             Some(&v) => Box::new(move |s| s.draft.toolbar_style = v),
-            None => return,
-        },
-        "pref-toolbar-rows" => match TOOLBAR_ROWS.clone().nth(i) {
-            Some(v) => Box::new(move |s| s.draft.toolbar_rows = v),
             None => return,
         },
         "pref-language" => match key.as_deref().and_then(Language::from_code) {
