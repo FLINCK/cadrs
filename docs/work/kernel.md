@@ -401,9 +401,15 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
        corner has no place of its own there: 32 to 21). The fold test is taken against the
        whole body (against a face's surface carried on past its boundary it called the
        last 0.002 of ten funnels covered; seeds fell from 2046 to 1260 and the trim from
-       26 s to 21 s). Left on the thread: five sheets partly covered with no crossing
-       found (cells 126, 191, 201, 215, 268), and two cuts that end loose. Of the trim's
-       21 s the cover takes 14 s (296032 points) and 1177 of 1260 seeds find no crossing.
+       26 s to 21 s). Crossings are now looked for between every face and
+       every other whose box holds one of its grid's nodes, where the other's surface
+       passes between two nodes, and an uncut cell is kept or dropped by points within it
+       (Rossignac et al., CAD 39, 2007, steps 6 and 7), in place of a grid of cover tests
+       and seeds where it changed: the thread's trim fell from 21 s to 5.6 s (after 21 s
+       for the contact set), the ladder's volumes unchanged. Left on the thread: 21 of 573
+       edges with one face, three sheets partly covered with no crossing found (cells
+       191, 201, 268: maybe bounded by a fold, theta = 0, which is no crossing of two
+       sheets), and two cuts that end loose (cells 92, 107).
        A face closed on itself is not handled: brep-bench's tumbling torus (25.275073 by
        the route in use, 0.25 s) is one cell and no solid by the contact set, since its
        contact curves close round the torus and reach no edge. With a seam taken as an

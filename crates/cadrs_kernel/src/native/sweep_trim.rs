@@ -17,6 +17,9 @@ const NODES: usize = 40;
 /// The nodes between those the cover is first asked at.
 const COARSE: usize = 4;
 
+/// Every which node of a face's grid another face's surface is looked for at.
+const FINE: usize = 2;
+
 /// How many steps a crossing is carried on where its faces touch.
 const TOUCHING: usize = 64;
 
@@ -189,7 +192,6 @@ impl Env<'_> {
                 for q in polys[fi].iter().flatten() {
                     bb.add(&s.eval(q.x, q.y));
                 }
-                let at = |i: usize, j: usize| j * (NODES + 1) + i;
                 let inside: Vec<bool> = (0..=NODES)
                     .flat_map(|j| (0..=NODES).map(move |i| (i, j)))
                     .map(|(i, j)| {
@@ -201,55 +203,11 @@ impl Env<'_> {
                         inside
                     })
                     .collect();
-                // Asked at every fourth node each way, then at the nodes between where
-                // those four differ or the face's boundary passes.
-                let mut flags: Vec<Option<bool>> = vec![None; inside.len()];
-                let mut asked = vec![false; inside.len()];
-                let ask =
-                    |flags: &mut Vec<Option<bool>>, asked: &mut Vec<bool>, i: usize, j: usize| {
-                        if inside[at(i, j)] && !asked[at(i, j)] {
-                            asked[at(i, j)] = true;
-                            flags[at(i, j)] = Some(covered(fi, &node(fi, i, j)));
-                        }
-                    };
-                for j in (0..=NODES).step_by(COARSE) {
-                    for i in (0..=NODES).step_by(COARSE) {
-                        ask(&mut flags, &mut asked, i, j);
-                    }
-                }
-                for j in (0..NODES).step_by(COARSE) {
-                    for i in (0..NODES).step_by(COARSE) {
-                        let corners = [
-                            (i, j),
-                            (i + COARSE, j),
-                            (i, j + COARSE),
-                            (i + COARSE, j + COARSE),
-                        ];
-                        let first = flags[at(i, j)];
-                        let same = first.is_some()
-                            && corners.iter().all(|&(a, z)| flags[at(a, z)] == first);
-                        let whole =
-                            (j..=j + COARSE).all(|z| (i..=i + COARSE).all(|a| inside[at(a, z)]));
-                        for z in j..=j + COARSE {
-                            for a in i..=i + COARSE {
-                                if same && whole {
-                                    if !asked[at(a, z)] {
-                                        flags[at(a, z)] = first;
-                                    }
-                                } else {
-                                    ask(&mut flags, &mut asked, a, z);
-                                }
-                            }
-                        }
-                    }
-                }
+                let flags: Vec<Option<bool>> = vec![None; inside.len()];
                 (flags, bb.grow(0.01 * self.size))
             })
             .collect();
-        let live: Vec<bool> = cover
-            .iter()
-            .map(|c| !c.0.iter().flatten().all(|&under| under))
-            .collect();
+        let live = vec![true; nf];
         if debug {
             eprintln!(
                 "  crossings: the cover at {} points of {nf} faces, {} not covered whole, by {:.1} s",
@@ -432,310 +390,328 @@ impl Env<'_> {
         let mut short = 0;
         let why = std::cell::RefCell::new(std::collections::BTreeMap::<&str, usize>::new());
         let mut lost_on = vec![0usize; nf];
-        for fi in (0..nf).filter(|&fi| live[fi]) {
+        // Where each face's grid finds another face's surface passing between two of its
+        // nodes (Rossignac et al., CAD 39, 2007, step 6: every patch against all others).
+        let passes: Vec<Vec<(P2, usize, P2)>> = (0..nf)
+            .into_par_iter()
+            .map(|fi| {
+                let sf = &shell.faces[fi].surf;
+                let n = NODES / FINE;
+                let at = |i: usize, j: usize| j * (n + 1) + i;
+                // Per node: the faces whose box holds it, how far off their surface it is
+                // (signed) and where its foot is.
+                let off: Vec<Vec<(usize, f64, P2)>> = (0..=n)
+                    .flat_map(|j| (0..=n).map(move |i| (i, j)))
+                    .map(|(i, j)| {
+                        let q = node(fi, i * FINE, j * FINE);
+                        if !within(&polys[fi], &q) {
+                            return Vec::new();
+                        }
+                        let p = sf.eval(q.x, q.y);
+                        (0..nf)
+                            .filter(|&g| g != fi && cover[g].1.contains(&p))
+                            .map(|g| {
+                                let sg = &shell.faces[g].surf;
+                                let (u, v) = sg.project(&p, None);
+                                (g, (p - sg.eval(u, v)).dot(&sg.normal(u, v)), P2::new(u, v))
+                            })
+                            .collect()
+                    })
+                    .collect();
+                let mut found = Vec::new();
+                for j in 0..=n {
+                    for i in 0..=n {
+                        for (i2, j2) in [(i + 1, j), (i, j + 1)] {
+                            if i2 > n || j2 > n {
+                                continue;
+                            }
+                            let (qa, qz) =
+                                (node(fi, i * FINE, j * FINE), node(fi, i2 * FINE, j2 * FINE));
+                            for &(g, da, ua) in &off[at(i, j)] {
+                                let Some(&(_, dz, uz)) = off[at(i2, j2)].iter().find(|o| o.0 == g)
+                                else {
+                                    continue;
+                                };
+                                if da * dz >= 0.0 || da.abs() + dz.abs() <= vtol {
+                                    continue;
+                                }
+                                let s = da.abs() / (da.abs() + dz.abs());
+                                found.push((qa + (qz - qa) * s, g, ua + (uz - ua) * s));
+                            }
+                        }
+                    }
+                }
+                found
+            })
+            .collect();
+        for fi in 0..nf {
             let sf = &shell.faces[fi].surf;
             let (lo, hi) = boxes[fi];
             let span = hi - lo;
             let scaled = |q: &P2| P2::new((q.x - lo.x) / span.x, (q.y - lo.y) / span.y);
-            let flag = |i: usize, j: usize| cover[fi].0[j * (NODES + 1) + i];
-            for j in 0..=NODES {
-                for i in 0..=NODES {
-                    for (i2, j2) in [(i + 1, j), (i, j + 1)] {
-                        if i2 > NODES || j2 > NODES {
-                            continue;
-                        }
-                        let (Some(a), Some(z)) = (flag(i, j), flag(i2, j2)) else {
-                            continue;
-                        };
-                        if a == z {
-                            continue;
-                        }
-                        let (mut qa, mut qz) = (node(fi, i, j), node(fi, i2, j2));
-                        let mid = scaled(&nalgebra::center(&qa, &qz));
-                        // (A crossing already traced by here.)
-                        let near = on_face[fi].iter().any(|&(t, slot)| {
-                            traces[t].q[slot].windows(2).any(|w| {
-                                let (a, z) = (scaled(&w[0]), scaled(&w[1]));
-                                let d = z - a;
-                                let s = ((mid - a).dot(&d) / d.norm_squared().max(tol::TINY))
-                                    .clamp(0.0, 1.0);
-                                (a + d * s - mid).norm() <= 2.0 / NODES as f64
-                            })
-                        });
-                        if near {
-                            continue;
-                        }
-                        seeds += 1;
-                        for _ in 0..8 {
-                            let m = nalgebra::center(&qa, &qz);
-                            if covered(fi, &m) == a {
-                                qa = m;
-                            } else {
-                                qz = m;
-                            }
-                        }
-                        let q0 = nalgebra::center(&qa, &qz);
-                        let p0 = sf.eval(q0.x, q0.y);
-                        // The face that crosses this one there: the nearest that does.
-                        let mut others: Vec<(f64, usize, P2)> = (0..nf)
-                            .filter(|&g| g != fi && live[g] && cover[g].1.contains(&p0))
-                            .filter_map(|g| {
-                                let sg = &shell.faces[g].surf;
-                                let (u, v) = sg.project(&p0, None);
-                                let d = (sg.eval(u, v) - p0).norm();
-                                (d <= 0.02 * self.size && within(&polys[g], &P2::new(u, v)))
-                                    .then_some((d, g, P2::new(u, v)))
-                            })
-                            .collect();
-                        others.sort_by(|a, z| a.0.total_cmp(&z.0));
+            for &(q0, g0, qg0) in &passes[fi] {
+                let mid = scaled(&q0);
+                // (A crossing with that face already traced by here.)
+                let near = on_face[fi].iter().any(|&(t, slot)| {
+                    traces[t].f.contains(&g0)
+                        && traces[t].q[slot].windows(2).any(|w| {
+                            let (a, z) = (scaled(&w[0]), scaled(&w[1]));
+                            let d = z - a;
+                            let s = ((mid - a).dot(&d) / d.norm_squared().max(tol::TINY))
+                                .clamp(0.0, 1.0);
+                            (a + d * s - mid).norm() <= 2.0 * FINE as f64 / NODES as f64
+                        })
+                });
+                if near {
+                    continue;
+                }
+                seeds += 1;
+                let p0 = sf.eval(q0.x, q0.y);
+                let mut others: Vec<(f64, usize, P2)> = vec![(0.0, g0, qg0)];
+                others.sort_by(|a, z| a.0.total_cmp(&z.0));
+                if shown == Some(fi) {
+                    let mut all: Vec<(f64, usize, bool)> = (0..nf)
+                        .filter(|&g| g != fi)
+                        .map(|g| {
+                            let sg = &shell.faces[g].surf;
+                            let (u, v) = sg.project(&p0, None);
+                            (
+                                (sg.eval(u, v) - p0).norm(),
+                                g,
+                                within(&polys[g], &P2::new(u, v)),
+                            )
+                        })
+                        .collect();
+                    all.sort_by(|a, z| a.0.total_cmp(&z.0));
+                    eprintln!(
+                        "    seed at {q0:?} = {p0:?}: nearest faces (distance, face, within, live) {:?}",
+                        all.iter()
+                            .take(6)
+                            .map(|a| (a.0, a.1, a.2, live[a.1]))
+                            .collect::<Vec<_>>()
+                    );
+                }
+                if others.is_empty() {
+                    *why.borrow_mut().entry("no face near").or_default() += 1;
+                }
+                let start = others.into_iter().find_map(|(_, g, mut qg)| {
+                    let sg = &shell.faces[g].surf;
+                    let mut qf = q0;
+                    let note = |w: &'static str| {
+                        *why.borrow_mut().entry(w).or_default() += 1;
                         if shown == Some(fi) {
-                            let mut all: Vec<(f64, usize, bool)> = (0..nf)
-                                .filter(|&g| g != fi)
-                                .map(|g| {
-                                    let sg = &shell.faces[g].surf;
-                                    let (u, v) = sg.project(&p0, None);
-                                    (
-                                        (sg.eval(u, v) - p0).norm(),
-                                        g,
-                                        within(&polys[g], &P2::new(u, v)),
-                                    )
-                                })
-                                .collect();
-                            all.sort_by(|a, z| a.0.total_cmp(&z.0));
+                            eprintln!("      face {g}: {w}");
+                        }
+                    };
+                    let Some(p) = onto(sf, sg, &mut qf, &mut qg, close) else {
+                        note("not brought together");
+                        return None;
+                    };
+                    if along(sf, sg, &qf, &qg).is_none() {
+                        note("touching");
+                        return None;
+                    }
+                    let shared = face_edges[fi]
+                        .iter()
+                        .filter(|e| face_edges[g].contains(e))
+                        .any(|&e| {
+                            let e = &shell.edges[e];
+                            let s = e.curve.closest(&p, e.t[0], e.t[1]);
+                            (e.curve.point(s) - p).norm() <= 4.0 * vtol
+                        });
+                    if shared {
+                        note("on a shared edge");
+                    } else if (p - p0).norm() > 0.02 * self.size {
+                        note("far");
+                    } else if !within(&polys[fi], &qf) {
+                        note("off this face");
+                    } else if !within(&polys[g], &qg) {
+                        note("off the other");
+                    }
+                    ((p - p0).norm() <= 0.02 * self.size
+                        && !shared
+                        && within(&polys[fi], &qf)
+                        && within(&polys[g], &qg))
+                    .then_some((g, qf, qg, p))
+                });
+                let Some(first) = start else {
+                    lost += 1;
+                    lost_on[fi] += 1;
+                    continue;
+                };
+                // The crossing there, then on across each edge it leaves a face by.
+                let mut jobs = std::collections::VecDeque::from([(
+                    fi, first.0, first.1, first.2, first.3, None, None,
+                )]);
+                for _ in 0..400 {
+                    let Some((fa, g, qf0, qg0, p0, came, entry)) = jobs.pop_front() else {
+                        break;
+                    };
+                    let sf = &shell.faces[fa].surf;
+                    // (Two faces meet along an edge they share: no crossing.)
+                    let beside = face_edges[fa]
+                        .iter()
+                        .filter(|e| face_edges[g].contains(e))
+                        .any(|&e| {
+                            let e = &shell.edges[e];
+                            let s = e.curve.closest(&p0, e.t[0], e.t[1]);
+                            (e.curve.point(s) - p0).norm() <= 4.0 * vtol
+                        });
+                    if shown == Some(fa) || shown == Some(g) {
+                        eprintln!(
+                            "    job: cells {fa} and {g} at {p0:.4?}, on a shared edge {beside}"
+                        );
+                        for &e in face_edges[fa].iter().filter(|e| face_edges[g].contains(e)) {
+                            let ed = &shell.edges[e];
+                            let s = ed.curve.closest(&p0, ed.t[0], ed.t[1]);
                             eprintln!(
-                                "    seed at {q0:?} = {p0:?}: nearest faces (distance, face, within, live) {:?}",
-                                all.iter()
-                                    .take(6)
-                                    .map(|a| (a.0, a.1, a.2, live[a.1]))
-                                    .collect::<Vec<_>>()
+                                "      shared edge {e} over {:?}: nearest at {s:.4}, {:.2e} away; its ends {:.2e} and {:.2e} away",
+                                ed.t,
+                                (ed.curve.point(s) - p0).norm(),
+                                (shell.verts[ed.v[0]].p - p0).norm(),
+                                (shell.verts[ed.v[1]].p - p0).norm()
                             );
                         }
-                        if others.is_empty() {
-                            *why.borrow_mut().entry("no face near").or_default() += 1;
+                    }
+                    if beside || fa == g {
+                        *jobs_why.entry("on a shared edge").or_default() += 1;
+                        continue;
+                    }
+                    // (The crossing may be traced already, from a seed off it.)
+                    let again = on_face[fa].iter().any(|&(t, _)| {
+                        traces[t].f.contains(&g)
+                            && traces[t].p.windows(2).any(|w| {
+                                let d = w[1] - w[0];
+                                let s = ((p0 - w[0]).dot(&d) / d.norm_squared().max(tol::TINY))
+                                    .clamp(0.0, 1.0);
+                                (w[0] + d * s - p0).norm() <= 0.5 * h
+                            })
+                    });
+                    if again {
+                        *jobs_why.entry("traced already").or_default() += 1;
+                        if shown == Some(fa) || shown == Some(g) {
+                            eprintln!("      traced already");
                         }
-                        let start = others.into_iter().find_map(|(_, g, mut qg)| {
-                            let sg = &shell.faces[g].surf;
-                            let mut qf = q0;
-                            let note = |w: &'static str| {
-                                *why.borrow_mut().entry(w).or_default() += 1;
-                                if shown == Some(fi) {
-                                    eprintln!("      face {g}: {w}");
+                        continue;
+                    }
+                    let sg = &shell.faces[g].surf;
+                    // Each way along it to where it leaves a face.
+                    let mut ways: Vec<(Vec<(P2, P2, P3)>, usize)> = Vec::new();
+                    let mut closed = false;
+                    for way in [1.0, -1.0] {
+                        if closed {
+                            break;
+                        }
+                        let mut run: Vec<(P2, P2, P3)> = Vec::new();
+                        let (mut qf, mut qg, mut p) = (qf0, qg0, p0);
+                        // (Where the faces touch at the start, a crossing that came
+                        // here across an edge goes on the way it came.)
+                        let mut dir = match (along(sf, sg, &qf, &qg), came) {
+                            (Some(t), Some(d)) if way > 0.0 => {
+                                if t.dot(&d) < 0.0 {
+                                    -t
+                                } else {
+                                    t
                                 }
-                            };
-                            let Some(p) = onto(sf, sg, &mut qf, &mut qg, close) else {
-                                note("not brought together");
-                                return None;
-                            };
-                            if along(sf, sg, &qf, &qg).is_none() {
-                                note("touching");
-                                return None;
                             }
-                            let shared = face_edges[fi]
-                                .iter()
-                                .filter(|e| face_edges[g].contains(e))
-                                .any(|&e| {
-                                    let e = &shell.edges[e];
-                                    let s = e.curve.closest(&p, e.t[0], e.t[1]);
-                                    (e.curve.point(s) - p).norm() <= 4.0 * vtol
-                                });
-                            if shared {
-                                note("on a shared edge");
-                            } else if (p - p0).norm() > 0.02 * self.size {
-                                note("far");
-                            } else if !within(&polys[fi], &qf) {
-                                note("off this face");
-                            } else if !within(&polys[g], &qg) {
-                                note("off the other");
+                            (Some(t), Some(d)) => {
+                                if t.dot(&d) < 0.0 {
+                                    t
+                                } else {
+                                    -t
+                                }
                             }
-                            ((p - p0).norm() <= 0.02 * self.size
-                                && !shared
-                                && within(&polys[fi], &qf)
-                                && within(&polys[g], &qg))
-                            .then_some((g, qf, qg, p))
-                        });
-                        let Some(first) = start else {
-                            lost += 1;
-                            lost_on[fi] += 1;
-                            continue;
+                            (Some(t), None) => t * way,
+                            (None, Some(d)) if way > 0.0 => d,
+                            _ => continue,
                         };
-                        // The crossing there, then on across each edge it leaves a face by.
-                        let mut jobs = std::collections::VecDeque::from([(
-                            fi, first.0, first.1, first.2, first.3, None, None,
-                        )]);
-                        for _ in 0..400 {
-                            let Some((fa, g, qf0, qg0, p0, came, entry)) = jobs.pop_front() else {
-                                break;
-                            };
-                            let sf = &shell.faces[fa].surf;
-                            // (Two faces meet along an edge they share: no crossing.)
-                            let beside = face_edges[fa]
-                                .iter()
-                                .filter(|e| face_edges[g].contains(e))
-                                .any(|&e| {
-                                    let e = &shell.edges[e];
-                                    let s = e.curve.closest(&p0, e.t[0], e.t[1]);
-                                    (e.curve.point(s) - p0).norm() <= 4.0 * vtol
-                                });
-                            if shown == Some(fa) || shown == Some(g) {
-                                eprintln!(
-                                    "    job: cells {fa} and {g} at {p0:.4?}, on a shared edge {beside}"
-                                );
-                                for &e in
-                                    face_edges[fa].iter().filter(|e| face_edges[g].contains(e))
+                        let mut end = None;
+                        let mut touching = 0;
+                        for n in 0..4000 {
+                            let mut tried = None;
+                            let mut len = h;
+                            for _ in 0..6 {
+                                let (Some(df), Some(dg)) =
+                                    (step_of(sf, &qf, &dir), step_of(sg, &qg, &dir))
+                                else {
+                                    break;
+                                };
+                                let (mut nf_, mut ng) = (qf + df * len, qg + dg * len);
+                                if let Some(np) = onto(sf, sg, &mut nf_, &mut ng, close)
+                                    && (np - p).norm() <= 2.0 * len
+                                    && (np - p).dot(&dir) > 0.0
                                 {
-                                    let ed = &shell.edges[e];
-                                    let s = ed.curve.closest(&p0, ed.t[0], ed.t[1]);
-                                    eprintln!(
-                                        "      shared edge {e} over {:?}: nearest at {s:.4}, {:.2e} away; its ends {:.2e} and {:.2e} away",
-                                        ed.t,
-                                        (ed.curve.point(s) - p0).norm(),
-                                        (shell.verts[ed.v[0]].p - p0).norm(),
-                                        (shell.verts[ed.v[1]].p - p0).norm()
-                                    );
-                                }
-                            }
-                            if beside || fa == g {
-                                *jobs_why.entry("on a shared edge").or_default() += 1;
-                                continue;
-                            }
-                            // (The crossing may be traced already, from a seed off it.)
-                            let again = on_face[fa].iter().any(|&(t, _)| {
-                                traces[t].f.contains(&g)
-                                    && traces[t].p.windows(2).any(|w| {
-                                        let d = w[1] - w[0];
-                                        let s = ((p0 - w[0]).dot(&d)
-                                            / d.norm_squared().max(tol::TINY))
-                                        .clamp(0.0, 1.0);
-                                        (w[0] + d * s - p0).norm() <= 0.5 * h
-                                    })
-                            });
-                            if again {
-                                *jobs_why.entry("traced already").or_default() += 1;
-                                if shown == Some(fa) || shown == Some(g) {
-                                    eprintln!("      traced already");
-                                }
-                                continue;
-                            }
-                            let sg = &shell.faces[g].surf;
-                            // Each way along it to where it leaves a face.
-                            let mut ways: Vec<(Vec<(P2, P2, P3)>, usize)> = Vec::new();
-                            let mut closed = false;
-                            for way in [1.0, -1.0] {
-                                if closed {
+                                    tried = Some((nf_, ng, np));
                                     break;
                                 }
-                                let mut run: Vec<(P2, P2, P3)> = Vec::new();
-                                let (mut qf, mut qg, mut p) = (qf0, qg0, p0);
-                                // (Where the faces touch at the start, a crossing that came
-                                // here across an edge goes on the way it came.)
-                                let mut dir = match (along(sf, sg, &qf, &qg), came) {
-                                    (Some(t), Some(d)) if way > 0.0 => {
-                                        if t.dot(&d) < 0.0 {
-                                            -t
-                                        } else {
-                                            t
-                                        }
-                                    }
-                                    (Some(t), Some(d)) => {
-                                        if t.dot(&d) < 0.0 {
-                                            t
-                                        } else {
-                                            -t
-                                        }
-                                    }
-                                    (Some(t), None) => t * way,
-                                    (None, Some(d)) if way > 0.0 => d,
-                                    _ => continue,
+                                len *= 0.5;
+                            }
+                            let Some((mut nq, mut ng, mut np)) = tried else {
+                                break;
+                            };
+                            // (Beside the edge it came in by, the face's polygon
+                            // can't tell which side a point is on.)
+                            let outside = |nq: &P2, ng: &P2| {
+                                let entering = || {
+                                    entry.is_some_and(|e: usize| {
+                                        let e = &shell.edges[e];
+                                        let x = sf.eval(nq.x, nq.y);
+                                        let s = e.curve.closest(&x, e.t[0], e.t[1]);
+                                        (e.curve.point(s) - x).norm() <= 0.02 * h
+                                    })
                                 };
-                                let mut end = None;
-                                let mut touching = 0;
-                                for n in 0..4000 {
-                                    let mut tried = None;
-                                    let mut len = h;
-                                    for _ in 0..6 {
-                                        let (Some(df), Some(dg)) =
-                                            (step_of(sf, &qf, &dir), step_of(sg, &qg, &dir))
-                                        else {
-                                            break;
-                                        };
-                                        let (mut nf_, mut ng) = (qf + df * len, qg + dg * len);
-                                        if let Some(np) = onto(sf, sg, &mut nf_, &mut ng, close)
-                                            && (np - p).norm() <= 2.0 * len
-                                            && (np - p).dot(&dir) > 0.0
-                                        {
-                                            tried = Some((nf_, ng, np));
-                                            break;
-                                        }
-                                        len *= 0.5;
+                                [
+                                    !within(&polys[fa], nq) && !entering(),
+                                    !within(&polys[g], ng),
+                                ]
+                            };
+                            let mut out = outside(&nq, &ng);
+                            if out[0] || out[1] {
+                                // The step halved down to where it leaves: an edge that
+                                // lies in the other surface gives the solve no point
+                                // of its own.
+                                let (mut lo, mut hi) = (0.0, len);
+                                for _ in 0..40 {
+                                    if hi - lo <= 0.25 * vtol {
+                                        break;
                                     }
-                                    let Some((mut nq, mut ng, mut np)) = tried else {
+                                    let mid = 0.5 * (lo + hi);
+                                    let (Some(df), Some(dg)) =
+                                        (step_of(sf, &qf, &dir), step_of(sg, &qg, &dir))
+                                    else {
                                         break;
                                     };
-                                    // (Beside the edge it came in by, the face's polygon
-                                    // can't tell which side a point is on.)
-                                    let outside = |nq: &P2, ng: &P2| {
-                                        let entering = || {
-                                            entry.is_some_and(|e: usize| {
-                                                let e = &shell.edges[e];
-                                                let x = sf.eval(nq.x, nq.y);
-                                                let s = e.curve.closest(&x, e.t[0], e.t[1]);
-                                                (e.curve.point(s) - x).norm() <= 0.02 * h
-                                            })
-                                        };
-                                        [
-                                            !within(&polys[fa], nq) && !entering(),
-                                            !within(&polys[g], ng),
-                                        ]
+                                    let (mut mf, mut mg) = (qf + df * mid, qg + dg * mid);
+                                    let Some(mp) = onto(sf, sg, &mut mf, &mut mg, close) else {
+                                        break;
                                     };
-                                    let mut out = outside(&nq, &ng);
-                                    if out[0] || out[1] {
-                                        // The step halved down to where it leaves: an edge that
-                                        // lies in the other surface gives the solve no point
-                                        // of its own.
-                                        let (mut lo, mut hi) = (0.0, len);
-                                        for _ in 0..40 {
-                                            if hi - lo <= 0.25 * vtol {
-                                                break;
-                                            }
-                                            let mid = 0.5 * (lo + hi);
-                                            let (Some(df), Some(dg)) =
-                                                (step_of(sf, &qf, &dir), step_of(sg, &qg, &dir))
-                                            else {
-                                                break;
-                                            };
-                                            let (mut mf, mut mg) = (qf + df * mid, qg + dg * mid);
-                                            let Some(mp) = onto(sf, sg, &mut mf, &mut mg, close)
-                                            else {
-                                                break;
-                                            };
-                                            let o = outside(&mf, &mg);
-                                            if o[0] || o[1] {
-                                                (hi, nq, ng, np, out) = (mid, mf, mg, mp, o);
-                                            } else {
-                                                lo = mid;
-                                            }
-                                        }
-                                        if (shown == Some(fa) || shown == Some(g)) && n < 3 {
-                                            eprintln!(
-                                                "      step {n}: out {out:?} at {:.3e} from the start, step {len:.3e}, dir {dir:.3?}, came {came:.3?}, along {:.3?}",
-                                                (np - p0).norm(),
-                                                along(sf, sg, &qf, &qg)
-                                            );
-                                        }
-                                        // (Past both at one step: the face it leaves first,
-                                        // the one whose boundary it meets nearer.)
-                                        let first = if out[0] && out[1] {
-                                            let far = |x: usize, y: usize, qy: P2| {
-                                                leave(x, y, &np, qy, &dir)
-                                                    .map_or(f64::INFINITY, |e| (e.0 - p).norm())
-                                            };
-                                            far(fa, g, ng) <= far(g, fa, nq)
-                                        } else {
-                                            out[0]
-                                        };
-                                        let (x, y, qy) =
-                                            if first { (fa, g, ng) } else { (g, fa, nq) };
-                                        end = leave(x, y, &np, qy, &dir).map(|(p, at, qx, qy)| {
+                                    let o = outside(&mf, &mg);
+                                    if o[0] || o[1] {
+                                        (hi, nq, ng, np, out) = (mid, mf, mg, mp, o);
+                                    } else {
+                                        lo = mid;
+                                    }
+                                }
+                                if (shown == Some(fa) || shown == Some(g)) && n < 3 {
+                                    eprintln!(
+                                        "      step {n}: out {out:?} at {:.3e} from the start, step {len:.3e}, dir {dir:.3?}, came {came:.3?}, along {:.3?}",
+                                        (np - p0).norm(),
+                                        along(sf, sg, &qf, &qg)
+                                    );
+                                }
+                                // (Past both at one step: the face it leaves first,
+                                // the one whose boundary it meets nearer.)
+                                let first = if out[0] && out[1] {
+                                    let far = |x: usize, y: usize, qy: P2| {
+                                        leave(x, y, &np, qy, &dir)
+                                            .map_or(f64::INFINITY, |e| (e.0 - p).norm())
+                                    };
+                                    far(fa, g, ng) <= far(g, fa, nq)
+                                } else {
+                                    out[0]
+                                };
+                                let (x, y, qy) = if first { (fa, g, ng) } else { (g, fa, nq) };
+                                end = leave(x, y, &np, qy, &dir).map(|(p, at, qx, qy)| {
                                             // (On across the edge: the face beyond it there.)
                                             if shown == Some(x) || shown == Some(y) {
                                                 eprintln!(
@@ -776,124 +752,119 @@ impl Env<'_> {
                                             let (ef, eg) = if first { (qx, qy) } else { (qy, qx) };
                                             (ef, eg, p, at)
                                         });
-                                        break;
-                                    }
-                                    if n > 2 && (np - p0).norm() <= 0.75 * len && way > 0.0 {
-                                        closed = true;
-                                        break;
-                                    }
-                                    // (Where the faces touch the crossing has no direction of
-                                    // its own: the one it came by carries it a few steps.)
-                                    if let Some(t) = along(sf, sg, &nq, &ng) {
-                                        dir = if t.dot(&dir) < 0.0 { -t } else { t };
-                                        touching = 0;
-                                    } else {
-                                        dir = (np - p).normalize();
-                                        touching += 1;
-                                        if touching > TOUCHING {
-                                            break;
-                                        }
-                                    }
-                                    run.push((nq, ng, np));
-                                    (qf, qg, p) = (nq, ng, np);
-                                }
-                                let at = match end {
-                                    Some((ef, eg, ep, at)) => {
-                                        // (Points nearer the end than a step's tenth would
-                                        // make the curve through them fold.)
-                                        while run
-                                            .last()
-                                            .is_some_and(|l| (l.2 - ep).norm() < 0.1 * h)
-                                        {
-                                            run.pop();
-                                        }
-                                        run.push((ef, eg, ep));
-                                        node_at(&mut nodes, vtol, ep, at)
-                                    }
-                                    None if closed => node_at(&mut nodes, vtol, p0, At::Free),
-                                    None => {
-                                        open += 1;
-                                        node_at(&mut nodes, vtol, p, At::Free)
-                                    }
-                                };
-                                if shown == Some(fa) || shown == Some(g) {
-                                    eprintln!(
-                                        "      way {way}: {} points to {:.4?}, node {at} {:?}, start within {:?}",
-                                        run.len(),
-                                        run.last().map(|r| r.2),
-                                        nodes[at].1,
-                                        [within(&polys[fa], &qf0), within(&polys[g], &qg0)]
-                                    );
-                                }
-                                ways.push((run, at));
+                                break;
                             }
-                            if ways.is_empty() {
-                                *jobs_why.entry("touching at the start").or_default() += 1;
-                                continue;
+                            if n > 2 && (np - p0).norm() <= 0.75 * len && way > 0.0 {
+                                closed = true;
+                                break;
                             }
-                            let mut all: Vec<(P2, P2, P3)> = Vec::new();
-                            let ends = if closed {
-                                all.push((qf0, qg0, p0));
-                                all.extend(ways[0].0.iter().copied());
-                                all.push((qf0, qg0, p0));
-                                [ways[0].1, ways[0].1]
-                            } else if ways.len() == 2 {
-                                all.extend(ways[1].0.iter().rev().copied());
-                                all.push((qf0, qg0, p0));
-                                all.extend(ways[0].0.iter().copied());
-                                [ways[1].1, ways[0].1]
+                            // (Where the faces touch the crossing has no direction of
+                            // its own: the one it came by carries it a few steps.)
+                            if let Some(t) = along(sf, sg, &nq, &ng) {
+                                dir = if t.dot(&dir) < 0.0 { -t } else { t };
+                                touching = 0;
                             } else {
-                                all.push((qf0, qg0, p0));
-                                all.extend(ways[0].0.iter().copied());
-                                let first = node_at(&mut nodes, vtol, p0, At::Free);
-                                [first, ways[0].1]
-                            };
-                            if all.len() < 2 {
-                                continue;
+                                dir = (np - p).normalize();
+                                touching += 1;
+                                if touching > TOUCHING {
+                                    break;
+                                }
                             }
-                            // (Along the boundaries of both its faces it is where their
-                            // edges run together, no crossing.)
-                            let hugs = |face: usize| {
-                                let inner = &all[1..all.len() - 1];
-                                let on = inner
-                                    .iter()
-                                    .filter(|a| {
-                                        face_edges[face].iter().any(|&e| {
-                                            let e = &shell.edges[e];
-                                            !e.degenerate && {
-                                                let s = e.curve.closest(&a.2, e.t[0], e.t[1]);
-                                                (e.curve.point(s) - a.2).norm() <= 4.0 * vtol
-                                            }
-                                        })
-                                    })
-                                    .count();
-                                2 * on > inner.len()
-                            };
-                            // (Kept either way, so that it is not traced again.)
-                            let mut dead = hugs(fa) && hugs(g);
-                            if dead {
-                                hugging += 1;
-                            }
-                            // (Out from a vertex and back to it: a corner's sliver.)
-                            if !closed && ends[0] == ends[1] {
-                                short += 1;
-                                dead = true;
-                            }
-                            on_face[fa].push((traces.len(), 0));
-                            on_face[g].push((traces.len(), 1));
-                            traces.push(Trace {
-                                f: [fa, g],
-                                q: [
-                                    all.iter().map(|a| a.0).collect(),
-                                    all.iter().map(|a| a.1).collect(),
-                                ],
-                                p: all.iter().map(|a| a.2).collect(),
-                                ends,
-                                cuts: Vec::new(),
-                                dead,
-                            });
+                            run.push((nq, ng, np));
+                            (qf, qg, p) = (nq, ng, np);
                         }
+                        let at = match end {
+                            Some((ef, eg, ep, at)) => {
+                                // (Points nearer the end than a step's tenth would
+                                // make the curve through them fold.)
+                                while run.last().is_some_and(|l| (l.2 - ep).norm() < 0.1 * h) {
+                                    run.pop();
+                                }
+                                run.push((ef, eg, ep));
+                                node_at(&mut nodes, vtol, ep, at)
+                            }
+                            None if closed => node_at(&mut nodes, vtol, p0, At::Free),
+                            None => {
+                                open += 1;
+                                node_at(&mut nodes, vtol, p, At::Free)
+                            }
+                        };
+                        if shown == Some(fa) || shown == Some(g) {
+                            eprintln!(
+                                "      way {way}: {} points to {:.4?}, node {at} {:?}, start within {:?}",
+                                run.len(),
+                                run.last().map(|r| r.2),
+                                nodes[at].1,
+                                [within(&polys[fa], &qf0), within(&polys[g], &qg0)]
+                            );
+                        }
+                        ways.push((run, at));
                     }
+                    if ways.is_empty() {
+                        *jobs_why.entry("touching at the start").or_default() += 1;
+                        continue;
+                    }
+                    let mut all: Vec<(P2, P2, P3)> = Vec::new();
+                    let ends = if closed {
+                        all.push((qf0, qg0, p0));
+                        all.extend(ways[0].0.iter().copied());
+                        all.push((qf0, qg0, p0));
+                        [ways[0].1, ways[0].1]
+                    } else if ways.len() == 2 {
+                        all.extend(ways[1].0.iter().rev().copied());
+                        all.push((qf0, qg0, p0));
+                        all.extend(ways[0].0.iter().copied());
+                        [ways[1].1, ways[0].1]
+                    } else {
+                        all.push((qf0, qg0, p0));
+                        all.extend(ways[0].0.iter().copied());
+                        let first = node_at(&mut nodes, vtol, p0, At::Free);
+                        [first, ways[0].1]
+                    };
+                    if all.len() < 2 {
+                        continue;
+                    }
+                    // (Along the boundaries of both its faces it is where their
+                    // edges run together, no crossing.)
+                    let hugs = |face: usize| {
+                        let inner = &all[1..all.len() - 1];
+                        let on = inner
+                            .iter()
+                            .filter(|a| {
+                                face_edges[face].iter().any(|&e| {
+                                    let e = &shell.edges[e];
+                                    !e.degenerate && {
+                                        let s = e.curve.closest(&a.2, e.t[0], e.t[1]);
+                                        (e.curve.point(s) - a.2).norm() <= 4.0 * vtol
+                                    }
+                                })
+                            })
+                            .count();
+                        2 * on > inner.len()
+                    };
+                    // (Kept either way, so that it is not traced again.)
+                    let mut dead = hugs(fa) && hugs(g);
+                    if dead {
+                        hugging += 1;
+                    }
+                    // (Out from a vertex and back to it: a corner's sliver.)
+                    if !closed && ends[0] == ends[1] {
+                        short += 1;
+                        dead = true;
+                    }
+                    on_face[fa].push((traces.len(), 0));
+                    on_face[g].push((traces.len(), 1));
+                    traces.push(Trace {
+                        f: [fa, g],
+                        q: [
+                            all.iter().map(|a| a.0).collect(),
+                            all.iter().map(|a| a.1).collect(),
+                        ],
+                        p: all.iter().map(|a| a.2).collect(),
+                        ends,
+                        cuts: Vec::new(),
+                        dead,
+                    });
                 }
             }
         }
@@ -1398,17 +1369,17 @@ impl Env<'_> {
             };
             if cuts.is_empty() {
                 whole += 1;
-                let flags = cover[fi].0.iter().flatten();
-                if debug {
-                    let (c, n) = (flags.clone().filter(|&&u| u).count(), flags.clone().count());
-                    if 10 * c > n && 10 * c < 9 * n {
-                        eprintln!(
-                            "    cell {fi}: uncut with {c} of {n} nodes covered, {} cuts pruned",
-                            cuts_on[fi].len()
-                        );
-                    }
+                // (Rossignac's step 7: a cell is kept or dropped whole, by points within it.)
+                let inside = super::super::boolean::interior_points_of_polys(&polys[fi]);
+                let under = inside.iter().filter(|q| covered(fi, q)).count();
+                if debug && under > 0 && under < inside.len() {
+                    eprintln!(
+                        "    cell {fi}: uncut with {under} of {} points covered, {} cuts pruned",
+                        inside.len(),
+                        cuts_on[fi].len()
+                    );
                 }
-                if 2 * flags.clone().filter(|&&u| u).count() < flags.count().max(1) {
+                if 2 * under < inside.len().max(1) {
                     out.faces.push(as_face(&boundary));
                     made_from.push(fi);
                     kept += 1;
