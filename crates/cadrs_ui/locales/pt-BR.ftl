@@ -115,7 +115,6 @@ preferences-touch-hold = Tocar e segurar
 preferences-touch-hold-note = Solto sem mover, é um clique com o botão direito, que abre o menu. Arrastado, é o botão esquerdo do mouse em qualquer lugar: uma caixa de seleção, um controle deslizante, uma caixa de diálogo movida.
 preferences-interface = Interface
 preferences-ui-scale = Escala da interface
-preferences-toolbar-rows = Linhas da barra de ferramentas
 preferences-toolbar-style = Estilo da barra de ferramentas
 preferences-toolbar-style-buttons = Somente botões
 preferences-toolbar-style-labels = Botões com rótulos

@@ -115,7 +115,6 @@ preferences-touch-hold = 长按
 preferences-touch-hold-note = 不移动就抬起，相当于右键单击，会打开菜单。拖动时，在任何地方都相当于鼠标左键：框选、滑块、移动对话框。
 preferences-interface = 界面
 preferences-ui-scale = 界面缩放
-preferences-toolbar-rows = 工具栏行数
 preferences-toolbar-style = 工具栏样式
 preferences-toolbar-style-buttons = 仅按钮
 preferences-toolbar-style-labels = 带标签的按钮

@@ -13,6 +13,7 @@ What is outstanding, one file per area, kept true by the commits that change it
 | CAM | [cam.md](cam.md) |
 | Drawings | [drawing.md](drawing.md) |
 | The one studio (parts, instances and mates in one tab; its node view) | [studio.md](studio.md) |
+| The interface (toolbars, preferences, dialogs) | [interface.md](interface.md) |
 
 ## Shape of an entry
 
