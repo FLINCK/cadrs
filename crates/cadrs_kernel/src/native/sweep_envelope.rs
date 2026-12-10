@@ -1450,6 +1450,13 @@ impl Env<'_> {
         fit: f64,
     ) -> Option<super::nurbs::NurbsSurface> {
         if !(lo.x < hi.x && lo.y < hi.y) {
+            if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+                eprintln!(
+                    "  sheet of {:?}: an empty box {lo:?}..{hi:?}, {} makers",
+                    makers[0],
+                    makers.len()
+                );
+            }
             return None;
         }
         let failed = std::sync::atomic::AtomicBool::new(false);
@@ -1527,7 +1534,8 @@ impl Env<'_> {
             }
             _ => None,
         };
-        if crate::native::env_flag!("CADRS_SWEEP_DEBUG") && makers.len() > 100 {
+        let bad = surface.is_none() || failed.load(std::sync::atomic::Ordering::Relaxed);
+        if crate::native::env_flag!("CADRS_SWEEP_DEBUG") && (makers.len() > 100 || bad) {
             let ts: Vec<f64> = makers
                 .iter()
                 .filter_map(|m| match *m {
@@ -1543,6 +1551,12 @@ impl Env<'_> {
                 makers.len(),
                 surface.is_some(),
                 failed.load(std::sync::atomic::Ordering::Relaxed)
+            );
+        }
+        if crate::native::env_flag!("CADRS_SWEEP_DEBUG") && bad {
+            eprintln!(
+                "    by_u {by_u}, makers {:?}",
+                &makers[..makers.len().min(12)]
             );
         }
         surface.filter(|_| !failed.load(std::sync::atomic::Ordering::Relaxed))

@@ -316,7 +316,12 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
        three share a vertex and are one surface across its path, the junction is where that
        path goes through the third (`Env::path_through`), which places 8. Four rounds leave 59
        (23 of three edges, 8 of a start face and two edges, 6 of an end, a contact and a start, …),
-       and the body then stops at "the sheet of Face { face: 10, … } won't fit".
+       and the body then stops at "the sheet of Face { face: 10, … } won't fit": 9 of its
+       118 fitted sheets fail (`CADRS_SWEEP_DEBUG=1` lists each), all contacts' and all but
+       one over a box stretched past their makers by the curves' points (makers at
+       t 0.49..0.73, box to 1.005; t to 0.9999, box to 1.19), so the off junctions come first.
+       The three-edge ones sit 1e-3 from two of their sheets and 1e-4 from the third in every
+       round: two sweeps a strip's width apart, a step the mesh's side (0.3) can't hold.
        Corners no longer take makers at instants outside the motion (`Env::in_motion`), but
        `Env::foot` still follows a sheet past the motion's ends: refusing such feet breaks
        the block turned about two axes ("p-curve off the edge by 6.2e-2"), whose curves'
