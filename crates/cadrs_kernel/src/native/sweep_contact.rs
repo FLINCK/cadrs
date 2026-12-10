@@ -923,6 +923,13 @@ enum Shared {
     Link(usize),
 }
 
+/// A cell to fit a sheet to: an edge's loop with its boundary, or a face's contact with its
+/// curves (each: the shared curve, the way round, its points in the face's (u, v) and t).
+enum Plan {
+    Edge(usize, Vec<Use>),
+    Face(usize, Vec<(usize, bool, Vec<(P2, f64)>)>),
+}
+
 /// A cell's use of a shared curve: which, the way round, and the curve's points in the cell's
 /// own parameters, in the curve's order.
 struct Use {
@@ -1111,6 +1118,7 @@ impl Env<'_> {
         let mut cells: Vec<(Surface, bool, Vec<Vec<Use>>, bool)> = Vec::new();
         let mut owns: Vec<Own> = Vec::new();
         let mut names: Vec<String> = Vec::new();
+        let mut plans: Vec<Plan> = Vec::new();
         let mut refused: Vec<String> = Vec::new();
         // An edge at the motion's start or end from one of its points to another, by pieces.
         let rim = |curve: &mut dyn FnMut(Shared, &dyn Fn() -> Vec<P3>) -> usize,
@@ -1187,44 +1195,7 @@ impl Env<'_> {
                     }
                 }
             }
-            let (mut lo, mut hi) = (l.arcs[0].pts[0], l.arcs[0].pts[0]);
-            for p in l.arcs.iter().flat_map(|a| &a.pts) {
-                (lo, hi) = (lo.inf(p), hi.sup(p));
-            }
-            let pad = (hi - lo) * 0.01;
-            let seed = Maker::Edge {
-                edge: l.edge,
-                s: lo.x,
-                t: lo.y,
-            };
-            let Some(sheet) = self.sheet_over(&[seed], true, lo - pad, hi + pad, fit) else {
-                refused.push(format!(
-                    "the sweep of edge {} over {lo:?}..{hi:?} won't fit",
-                    l.edge
-                ));
-                continue;
-            };
-            let surf = Surface::Nurbs(Rc::new(sheet));
-            // Facing as the body does there: between the edge's faces' normals.
-            let mid = l
-                .arcs
-                .iter()
-                .flat_map(|a| &a.pts)
-                .fold(V2::zeros(), |sum, p| sum + p.coords)
-                / l.arcs.iter().map(|a| a.pts.len()).sum::<usize>() as f64;
-            let pe = e.curve.point(mid.x);
-            let outward = self.motion.place(mid.y).0
-                * self.edge_faces[l.edge]
-                    .iter()
-                    .map(|&f| {
-                        let (u, v) = self.b.faces[f].surf.project(&pe, None);
-                        self.out(f, P2::new(u, v))
-                    })
-                    .sum::<V3>();
-            let (_, su, sv) = surf.d1(mid.x, mid.y);
-            cells.push((surf, su.cross(&sv).dot(&outward) > 0.0, vec![uses], false));
-            owns.push(Own::Second);
-            names.push(format!("edge {} over {lo:?}..{hi:?}", l.edge));
+            plans.push(Plan::Edge(li, uses));
         }
         // The faces' cells: over (u or v, t).
         for face in 0..self.b.faces.len() {
@@ -1272,112 +1243,179 @@ impl Env<'_> {
                         ));
                     }
                 }
-                let makers: Vec<Maker> = run
-                    .iter()
-                    .flat_map(|r| &r.2)
-                    .map(|&(uv, t)| Maker::Face { face, uv, t })
-                    .collect();
-                if std::env::var("CADRS_SWEEP_CELL")
-                    .ok()
-                    .and_then(|v| v.parse().ok())
-                    == Some(face)
-                {
-                    for r in &run {
-                        let n = r.2.len();
-                        eprintln!(
-                            "    cell of face {face}: curve {} fwd {} of {n} points: {:?}",
-                            r.0,
-                            r.1,
-                            (0..=8)
-                                .map(|k| {
-                                    let (q, t) = r.2[k * (n - 1) / 8];
-                                    format!("({:.3} {:.3} {:.4})", q.x, q.y, t)
+                plans.push(Plan::Face(face, run));
+            }
+        }
+        // Each cell's sheet, all at once: the fitting is most of the work.
+        let fitted: Vec<Result<(Surface, bool, Vec<Vec<Use>>, Own, String), String>> = {
+            use rayon::prelude::*;
+            plans
+                .into_par_iter()
+                .map(|plan| match plan {
+                    Plan::Edge(li, uses) => {
+                        let l = &loops[li];
+                        let e = &self.b.edges[l.edge];
+                        let (mut lo, mut hi) = (l.arcs[0].pts[0], l.arcs[0].pts[0]);
+                        for p in l.arcs.iter().flat_map(|a| &a.pts) {
+                            (lo, hi) = (lo.inf(p), hi.sup(p));
+                        }
+                        let pad = (hi - lo) * 0.01;
+                        let seed = Maker::Edge {
+                            edge: l.edge,
+                            s: lo.x,
+                            t: lo.y,
+                        };
+                        let Some(sheet) = self.sheet_over(&[seed], true, lo - pad, hi + pad, fit)
+                        else {
+                            return Err(format!(
+                                "the sweep of edge {} over {lo:?}..{hi:?} won't fit",
+                                l.edge
+                            ));
+                        };
+                        let surf = Surface::Nurbs(Rc::new(sheet));
+                        // Facing as the body does there: between the edge's faces' normals.
+                        let mid = l
+                            .arcs
+                            .iter()
+                            .flat_map(|a| &a.pts)
+                            .fold(V2::zeros(), |sum, p| sum + p.coords)
+                            / l.arcs.iter().map(|a| a.pts.len()).sum::<usize>() as f64;
+                        let pe = e.curve.point(mid.x);
+                        let outward = self.motion.place(mid.y).0
+                            * self.edge_faces[l.edge]
+                                .iter()
+                                .map(|&f| {
+                                    let (u, v) = self.b.faces[f].surf.project(&pe, None);
+                                    self.out(f, P2::new(u, v))
                                 })
-                                .collect::<Vec<_>>()
-                        );
+                                .sum::<V3>();
+                        let (_, su, sv) = surf.d1(mid.x, mid.y);
+                        Ok((
+                            surf,
+                            su.cross(&sv).dot(&outward) > 0.0,
+                            vec![uses],
+                            Own::Second,
+                            format!("edge {} over {lo:?}..{hi:?}", l.edge),
+                        ))
                     }
-                }
-                // (Over the face's u or v and t, or over the face: whichever the sheet fits.)
-                let first = self.by_u(&makers);
-                let mut made = false;
-                for over in [Some(first), Some(!first), None] {
-                    let on = |q: &(P2, f64)| match over {
-                        Some(true) => P2::new(q.0.x, q.1),
-                        Some(false) => P2::new(q.0.y, q.1),
-                        None => q.0,
-                    };
-                    let mut uses: Vec<Use> = run
-                        .iter()
-                        .map(|r| Use {
-                            curve: r.0,
-                            fwd: r.1,
-                            uv: r.2.iter().map(on).collect(),
-                        })
-                        .collect();
-                    // (Anticlockwise in the sheet's parameters: the cycle was followed either way.)
-                    let ring: Vec<P2> = uses
-                        .iter()
-                        .flat_map(|u| {
-                            let mut q = u.uv.clone();
-                            if !u.fwd {
-                                q.reverse();
+                    Plan::Face(face, run) => {
+                        let makers: Vec<Maker> = run
+                            .iter()
+                            .flat_map(|r| &r.2)
+                            .map(|&(uv, t)| Maker::Face { face, uv, t })
+                            .collect();
+                        if std::env::var("CADRS_SWEEP_CELL")
+                            .ok()
+                            .and_then(|v| v.parse().ok())
+                            == Some(face)
+                        {
+                            for r in &run {
+                                let n = r.2.len();
+                                eprintln!(
+                                    "    cell of face {face}: curve {} fwd {} of {n} points: {:?}",
+                                    r.0,
+                                    r.1,
+                                    (0..=8)
+                                        .map(|k| {
+                                            let (q, t) = r.2[k * (n - 1) / 8];
+                                            format!("({:.3} {:.3} {:.4})", q.x, q.y, t)
+                                        })
+                                        .collect::<Vec<_>>()
+                                );
                             }
-                            q
-                        })
-                        .collect();
-                    let area: f64 = (0..ring.len())
-                        .map(|k| {
-                            let (p, q) = (ring[k], ring[(k + 1) % ring.len()]);
-                            p.x * q.y - q.x * p.y
-                        })
-                        .sum();
-                    if area < 0.0 {
-                        uses.reverse();
-                        for u in &mut uses {
-                            u.fwd = !u.fwd;
                         }
-                    }
-                    let (mut lo, mut hi) = (ring[0], ring[0]);
-                    for p in &ring {
-                        (lo, hi) = (lo.inf(p), hi.sup(p));
-                    }
-                    let pad = (hi - lo) * 0.01;
-                    let sheet = match over {
-                        Some(by_u) => self.sheet_over(&makers, by_u, lo - pad, hi + pad, fit),
-                        None => {
-                            let seeds: Vec<(P2, f64)> =
-                                run.iter().flat_map(|r| r.2.iter().copied()).collect();
-                            self.sheet_by_time(face, &seeds, lo - pad, hi + pad, fit)
+                        // (Over the face's u or v and t, or over the face: whichever the sheet fits.)
+                        let first = self.by_u(&makers);
+                        for over in [Some(first), Some(!first), None] {
+                            let on = |q: &(P2, f64)| match over {
+                                Some(true) => P2::new(q.0.x, q.1),
+                                Some(false) => P2::new(q.0.y, q.1),
+                                None => q.0,
+                            };
+                            let mut uses: Vec<Use> = run
+                                .iter()
+                                .map(|r| Use {
+                                    curve: r.0,
+                                    fwd: r.1,
+                                    uv: r.2.iter().map(on).collect(),
+                                })
+                                .collect();
+                            // (Anticlockwise in the sheet's parameters: the cycle was followed either way.)
+                            let ring: Vec<P2> = uses
+                                .iter()
+                                .flat_map(|u| {
+                                    let mut q = u.uv.clone();
+                                    if !u.fwd {
+                                        q.reverse();
+                                    }
+                                    q
+                                })
+                                .collect();
+                            let area: f64 = (0..ring.len())
+                                .map(|k| {
+                                    let (p, q) = (ring[k], ring[(k + 1) % ring.len()]);
+                                    p.x * q.y - q.x * p.y
+                                })
+                                .sum();
+                            if area < 0.0 {
+                                uses.reverse();
+                                for u in &mut uses {
+                                    u.fwd = !u.fwd;
+                                }
+                            }
+                            let (mut lo, mut hi) = (ring[0], ring[0]);
+                            for p in &ring {
+                                (lo, hi) = (lo.inf(p), hi.sup(p));
+                            }
+                            let pad = (hi - lo) * 0.01;
+                            let sheet = match over {
+                                Some(by_u) => {
+                                    self.sheet_over(&makers, by_u, lo - pad, hi + pad, fit)
+                                }
+                                None => {
+                                    let seeds: Vec<(P2, f64)> =
+                                        run.iter().flat_map(|r| r.2.iter().copied()).collect();
+                                    self.sheet_by_time(face, &seeds, lo - pad, hi + pad, fit)
+                                }
+                            };
+                            let Some(sheet) = sheet else {
+                                continue;
+                            };
+                            let surf = Surface::Nurbs(Rc::new(sheet));
+                            let at = on(&run[0].2[run[0].2.len() / 2]);
+                            let (_, su, sv) = surf.d1(at.x, at.y);
+                            let m = makers[run[0].2.len() / 2];
+                            return Ok((
+                                surf,
+                                su.cross(&sv).dot(&self.normal(&m)) > 0.0,
+                                vec![uses],
+                                match over {
+                                    Some(_) => Own::Face(face),
+                                    None => Own::Solved {
+                                        face,
+                                        seeds: run
+                                            .iter()
+                                            .flat_map(|r| r.2.iter().copied())
+                                            .collect(),
+                                        span: hi - lo,
+                                    },
+                                },
+                                format!("face {face} over {over:?} {lo:?}..{hi:?}"),
+                            ));
                         }
-                    };
-                    let Some(sheet) = sheet else {
-                        continue;
-                    };
-                    let surf = Surface::Nurbs(Rc::new(sheet));
-                    let at = on(&run[0].2[run[0].2.len() / 2]);
-                    let (_, su, sv) = surf.d1(at.x, at.y);
-                    let m = makers[run[0].2.len() / 2];
-                    cells.push((
-                        surf,
-                        su.cross(&sv).dot(&self.normal(&m)) > 0.0,
-                        vec![uses],
-                        false,
-                    ));
-                    names.push(format!("face {face} over {over:?} {lo:?}..{hi:?}"));
-                    owns.push(match over {
-                        Some(_) => Own::Face(face),
-                        None => Own::Solved {
-                            face,
-                            seeds: run.iter().flat_map(|r| r.2.iter().copied()).collect(),
-                            span: hi - lo,
-                        },
-                    });
-                    made = true;
-                    break;
+                        Err(format!("a contact of face {face} won't fit"))
+                    }
+                })
+                .collect()
+        };
+        for f in fitted {
+            match f {
+                Ok((surf, sense, rings, own, name)) => {
+                    cells.push((surf, sense, rings, false));
+                    owns.push(own);
+                    names.push(name);
                 }
-                if !made {
-                    refused.push(format!("a contact of face {face} won't fit"));
-                }
+                Err(e) => refused.push(e),
             }
         }
         // The faces where the motion starts and ends: the parts that trail and that lead.

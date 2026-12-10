@@ -14,6 +14,9 @@ use std::sync::Arc as Rc;
 /// The nodes across a face's box where the sweep's cover is asked.
 const NODES: usize = 40;
 
+/// The nodes between those the cover is first asked at.
+const COARSE: usize = 4;
+
 /// Whether q is inside the polygons (inside an odd number of them).
 fn within(polys: &[Vec<P2>], q: &P2) -> bool {
     let mut odd = false;
@@ -182,16 +185,60 @@ impl Env<'_> {
                 for q in polys[fi].iter().flatten() {
                     bb.add(&s.eval(q.x, q.y));
                 }
-                let flags = (0..=NODES)
+                let at = |i: usize, j: usize| j * (NODES + 1) + i;
+                let inside: Vec<bool> = (0..=NODES)
                     .flat_map(|j| (0..=NODES).map(move |i| (i, j)))
                     .map(|(i, j)| {
                         let q = node(fi, i, j);
-                        within(&polys[fi], &q).then(|| {
+                        let inside = within(&polys[fi], &q);
+                        if inside {
                             bb.add(&s.eval(q.x, q.y));
-                            covered(fi, &q)
-                        })
+                        }
+                        inside
                     })
                     .collect();
+                // Asked at every fourth node each way, then at the nodes between where
+                // those four differ or the face's boundary passes.
+                let mut flags: Vec<Option<bool>> = vec![None; inside.len()];
+                let mut asked = vec![false; inside.len()];
+                let ask =
+                    |flags: &mut Vec<Option<bool>>, asked: &mut Vec<bool>, i: usize, j: usize| {
+                        if inside[at(i, j)] && !asked[at(i, j)] {
+                            asked[at(i, j)] = true;
+                            flags[at(i, j)] = Some(covered(fi, &node(fi, i, j)));
+                        }
+                    };
+                for j in (0..=NODES).step_by(COARSE) {
+                    for i in (0..=NODES).step_by(COARSE) {
+                        ask(&mut flags, &mut asked, i, j);
+                    }
+                }
+                for j in (0..NODES).step_by(COARSE) {
+                    for i in (0..NODES).step_by(COARSE) {
+                        let corners = [
+                            (i, j),
+                            (i + COARSE, j),
+                            (i, j + COARSE),
+                            (i + COARSE, j + COARSE),
+                        ];
+                        let first = flags[at(i, j)];
+                        let same = first.is_some()
+                            && corners.iter().all(|&(a, z)| flags[at(a, z)] == first);
+                        let whole =
+                            (j..=j + COARSE).all(|z| (i..=i + COARSE).all(|a| inside[at(a, z)]));
+                        for z in j..=j + COARSE {
+                            for a in i..=i + COARSE {
+                                if same && whole {
+                                    if !asked[at(a, z)] {
+                                        flags[at(a, z)] = first;
+                                    }
+                                } else {
+                                    ask(&mut flags, &mut asked, a, z);
+                                }
+                            }
+                        }
+                    }
+                }
                 (flags, bb.grow(0.01 * self.size))
             })
             .collect();
@@ -488,7 +535,9 @@ impl Env<'_> {
                                 eprintln!(
                                     "    job: cells {fa} and {g} at {p0:.4?}, on a shared edge {beside}"
                                 );
-                                for &e in face_edges[fa].iter().filter(|e| face_edges[g].contains(e)) {
+                                for &e in
+                                    face_edges[fa].iter().filter(|e| face_edges[g].contains(e))
+                                {
                                     let ed = &shell.edges[e];
                                     let s = ed.curve.closest(&p0, ed.t[0], ed.t[1]);
                                     eprintln!(
@@ -1042,9 +1091,17 @@ impl Env<'_> {
                         "    piece of {} arcs ({} cuts, edges {:?}): covered at {under} of {} points {:?}",
                         loops.iter().map(|l| l.len()).sum::<usize>(),
                         loops.iter().flatten().filter(|a| a.cut).count(),
-                        loops.iter().flatten().filter(|a| a.cut).map(|a| a.edge).collect::<Vec<_>>(),
+                        loops
+                            .iter()
+                            .flatten()
+                            .filter(|a| a.cut)
+                            .map(|a| a.edge)
+                            .collect::<Vec<_>>(),
                         inside.len(),
-                        inside.iter().map(|q| (format!("{:.3} {:.3}", q.x, q.y), covered(fi, q))).collect::<Vec<_>>()
+                        inside
+                            .iter()
+                            .map(|q| (format!("{:.3} {:.3}", q.x, q.y), covered(fi, q)))
+                            .collect::<Vec<_>>()
                     );
                 }
                 if 2 * under < inside.len().max(1) {

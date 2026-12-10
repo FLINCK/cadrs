@@ -354,8 +354,9 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
        along the traces (`split::split_face`) and the covered pieces dropped; a trace
        that leaves a face by an edge goes on into the face beyond it, and a start on a
        crossing already traced is passed over (one was traced 72 times): 125 crossings
-       and 29 points of three faces in 7 s after the cover's 38 s, and 143 of 605 edges
-       left with one face. Known of that: the cover test (`Env::buried`) reads a point as
+       and 18 points of three faces in 11 s after the cover's 16 s (asked at every fourth
+       node first), and 139 of 611 edges left with one face; the contact set before it
+       takes 21 s, its sheets fitted side by side. Known of that: the cover test (`Env::buried`) reads a point as
        covered at its own instant of contact along stripes of an edge's sweep, so the
        instant is passed over (`Env::buried_apart`, each cell's from `contact::Own`) and
        a face's contact is asked on its own surface just before and after whether it
@@ -364,8 +365,9 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
        cover at a few points inside, more than half deciding); a chain of cuts across a
        face is dropped whole where one link is missing; two faces that touch along their
        shared curve give no point of three faces with a third (the solve is singular);
-       a face crossing itself is not looked for; the cover at the grids' 290 000 points
-       takes 38 s. `CADRS_SWEEP_CELL=<n>` draws a
+       a face crossing itself is not looked for; a face at the motion's start crossed by
+       the sweep of one of its own edges (cells 245 and 58) gives crossings that end a
+       hair apart on one edge, and `split_face` returns no piece of it. `CADRS_SWEEP_CELL=<n>` draws a
        face's cover and lists its seeds, `CADRS_SWEEP_NAMES=1` names the cells. Not handled: a seam, a contact closed within a face, a region with a hole.
        The regions' curves are first read on a grid of (s, t), 64 by 256, each point then
        put on its curve: a curve between the grid's nodes would be missed.
