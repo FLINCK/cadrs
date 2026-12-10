@@ -621,11 +621,40 @@ impl Env<'_> {
                                         }
                                         len *= 0.5;
                                     }
-                                    let Some((nq, ng, np)) = tried else {
+                                    let Some((mut nq, mut ng, mut np)) = tried else {
                                         break;
                                     };
-                                    let out = [!within(&polys[fa], &nq), !within(&polys[g], &ng)];
+                                    let outside = |nq: &P2, ng: &P2| {
+                                        [!within(&polys[fa], nq), !within(&polys[g], ng)]
+                                    };
+                                    let mut out = outside(&nq, &ng);
                                     if out[0] || out[1] {
+                                        // The step halved down to where it leaves: an edge that
+                                        // lies in the other surface gives the solve no point
+                                        // of its own.
+                                        let (mut lo, mut hi) = (0.0, len);
+                                        for _ in 0..40 {
+                                            if hi - lo <= 0.25 * vtol {
+                                                break;
+                                            }
+                                            let mid = 0.5 * (lo + hi);
+                                            let (Some(df), Some(dg)) =
+                                                (step_of(sf, &qf, &dir), step_of(sg, &qg, &dir))
+                                            else {
+                                                break;
+                                            };
+                                            let (mut mf, mut mg) = (qf + df * mid, qg + dg * mid);
+                                            let Some(mp) = onto(sf, sg, &mut mf, &mut mg, close)
+                                            else {
+                                                break;
+                                            };
+                                            let o = outside(&mf, &mg);
+                                            if o[0] || o[1] {
+                                                (hi, nq, ng, np, out) = (mid, mf, mg, mp, o);
+                                            } else {
+                                                lo = mid;
+                                            }
+                                        }
                                         // (Past both at one step: the face it leaves first,
                                         // the one whose boundary it meets nearer.)
                                         let first = if out[0] && out[1] {

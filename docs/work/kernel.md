@@ -355,7 +355,7 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
        that leaves a face by an edge goes on into the face beyond it, and a start on a
        crossing already traced is passed over (one was traced 72 times): 125 crossings
        and 18 points of three faces in 11 s after the cover's 16 s (asked at every fourth
-       node first), and 62 of 591 edges left with one face; the contact set before it
+       node first), and 32 of 584 edges left with one face; the contact set before it
        takes 21 s, its sheets fitted side by side. Known of that: the cover test (`Env::buried`) reads a point as
        covered at its own instant of contact along stripes of an edge's sweep, so the
        instant is passed over (`Env::buried_apart`, each cell's from `contact::Own`) and
@@ -386,9 +386,23 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
        each point brought down the lead's slope onto the contact (`Env::chord_of`, the
        papers' Appendix E; a chord between the contact's ends has no slope at them when
        the contact is half a circle); a pole's edge in a face at the motion's start or end.
-       The ball swung about a line through it (it covers its own contact, 195.761126 by the
-       route in use) leaves 15 of 32 edges with one face: the smallest case of the
-       trimming. Next the papers' capsule along a helix (one trim curve) and cone.
+       Sweeps that cover their own contact close too: the ball swung 5.9 rad so that its
+       end overlaps its start, 886.125921 for 886.125893; the ball and a box along a helix
+       whose turns overlap, 1929.888156 for 1929.888159 and 622.827281 for 622.827189.
+       What they needed: two edges of the contact set that cross (a body's edge at the
+       motion's start and at its end, with a symmetry) cut at one node; a crossing carried
+       on into a face whose grid found it covered whole (a corner under the grid was not);
+       the last step of a crossing halved down to where it leaves, since an edge that lies
+       in the other surface gives the solve no point of its own (the thread's open edges
+       fell from 63 to 32 by it). The ball's cut edges' p-curves are up to 1.7e-4 off.
+       Not closing: the ball swung about a line through it (the point of it on the axis
+       never moves, so its sheets are pinched to a point there for all t and the crossing
+       has no length; 195.761126 by the route in use); a box turned about z (its top and
+       bottom slide in their own planes: the lead is zero all over them, "a boundary that
+       doesn't close"); a box slid along an S (a panic in `nurbs.rs:31`). The papers'
+       implementation stops at sweeps that don't cross themselves (1405.7457 §8), and
+       Blackmore's trimming (CAD 31, 1999) is a mesh's: the tests are theirs, the exact
+       trim is not in them.
        Not handled: a seam (an edge with one face on both sides is passed over: a ball of
        one face gives one cell), a pole in contact throughout (a ball's poles square to a
        flat motion), a contact closed within a face, a region with a hole.
