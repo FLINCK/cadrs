@@ -39,6 +39,11 @@ A part's is kept for that configuration alone: one rule for both (#490).
 - **Known:** two documents open on the same element ask for each other's rebuilds; an export, a
   BOM or a drawing source made before a placed studio was first built has none of its own parts.
 
+### ☐ A configured subassembly's property without a column is the studio's in every configuration
+A part's is kept for that configuration alone (#490).
+
+- **Wanted:** one rule for both.
+
 ## The list and the node view
 
 ### ◐ One list for parts and instances, with folders across both

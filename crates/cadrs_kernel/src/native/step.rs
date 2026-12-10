@@ -2106,8 +2106,6 @@ fn frame_affine(f: &Frame) -> Affine {
 
 struct Model<'a> {
     f: &'a StepFile,
-    /// Unit factors by context record.
-    units: HashMap<u64, (f64, f64)>,
     styles: Styles,
     /// How much larger than the file says its lengths are read ([`Model::boost_of`]): 1 but
     /// for a small model.
@@ -2181,10 +2179,7 @@ impl<'a> Model<'a> {
     }
 
     /// (length → mm, angle → radians) for a representation context.
-    fn context_units(&mut self, ctx: u64) -> (f64, f64) {
-        if let Some(u) = self.units.get(&ctx) {
-            return *u;
-        }
+    fn context_units(&self, ctx: u64) -> (f64, f64) {
         let mut out = (1.0, 1.0);
         if let Some(units) = self
             .rec(ctx)
@@ -2206,7 +2201,6 @@ impl<'a> Model<'a> {
             }
         }
         out.0 *= self.boost;
-        self.units.insert(ctx, out);
         out
     }
 
@@ -2262,7 +2256,7 @@ impl<'a> Model<'a> {
         }
     }
 
-    fn rep_units(&mut self, rep: u64) -> (f64, f64) {
+    fn rep_units(&self, rep: u64) -> (f64, f64) {
         let ctx = self
             .rec(rep)
             .and_then(|r| r.parts.iter().find_map(|p| p.1.get(2)?.as_ref()));
@@ -2273,7 +2267,7 @@ impl<'a> Model<'a> {
     }
 
     /// The representation's distance uncertainty (the file's modelling precision), in mm.
-    fn rep_uncertainty(&mut self, rep: u64) -> Option<f64> {
+    fn rep_uncertainty(&self, rep: u64) -> Option<f64> {
         let ctx = self
             .rec(rep)
             .and_then(|r| r.parts.iter().find_map(|p| p.1.get(2)?.as_ref()))?;
@@ -2299,7 +2293,7 @@ impl<'a> Model<'a> {
             .reduce(f64::max)
     }
 
-    fn geo(&mut self, rep: u64) -> Geo<'a> {
+    fn geo(&self, rep: u64) -> Geo<'a> {
         let (ls, angle) = self.rep_units(rep);
         Geo {
             f: self.f,
@@ -2323,7 +2317,7 @@ impl<'a> Model<'a> {
     /// The shape items reachable from a representation, each with its placement in the
     /// representation's coordinates and the representation that holds it (for its units).
     fn rep_shapes(
-        &mut self,
+        &self,
         rep: u64,
         seen: &mut HashSet<u64>,
         out: &mut Vec<(u64, u64, Affine)>,
@@ -2419,7 +2413,7 @@ impl<'a> Model<'a> {
     }
 
     /// A NAUO's placement of its child in its parent, by its context-dependent representation.
-    fn nauo_placement(&mut self, nauo: u64, child_reps: &[u64]) -> Affine {
+    fn nauo_placement(&self, nauo: u64, child_reps: &[u64]) -> Affine {
         let mut out = Affine::identity();
         for &pds in self.ids("PRODUCT_DEFINITION_SHAPE") {
             if self.rec(pds).and_then(|r| r.params().get(2)?.as_ref()) != Some(nauo) {
@@ -2507,7 +2501,7 @@ impl<'a> Model<'a> {
     }
 
     fn build_part(
-        &mut self,
+        &self,
         reps: &[u64],
         warnings: &mut Vec<String>,
     ) -> Option<(Body, Vec<Option<Rgba>>)> {
@@ -2530,7 +2524,7 @@ const FIT_UNCERTAINTY: f64 = 10.0;
 /// Builds shape items (each with the representation holding it and a placement) into one body,
 /// with its faces' colours (empty when the file styles none).
 fn build_shapes(
-    m: &mut Model,
+    m: &Model,
     shapes: &[(u64, u64, Affine)],
     warnings: &mut Vec<String>,
 ) -> Option<(Body, Vec<Option<Rgba>>)> {
@@ -2641,7 +2635,10 @@ fn build_shapes(
         .filter(|(_, (w, t))| !**w && !**t)
         .map(|((it, rep, at), _)| (*rep, *at, vec![*it]))
         .collect();
-    for (rep, at, items) in groups {
+    // (Each a function of its item alone: built on the threads, joined in the items' order.)
+    let built = super::par::map(&groups, |(rep, at, items)| {
+        let (rep, at) = (*rep, *at);
+        let mut warnings = Vec::new();
         let g = m.geo(rep);
         let mut prof = super::boolean::Prof::new();
         let mut tr = TopoReader {
@@ -2653,7 +2650,7 @@ fn build_shapes(
             errors: Vec::new(),
             faces_of: HashMap::new(),
         };
-        for &it in &items {
+        for &it in items {
             if let Err(e) = tr.item(it) {
                 tr.errors.push(e);
             }
@@ -2743,6 +2740,10 @@ fn build_shapes(
         } else {
             b.transformed(&at)
         };
+        (b, cols, warnings)
+    });
+    for (b, cols, w) in built {
+        warnings.extend(w);
         body.append(&b);
         colors.extend(cols);
     }
@@ -2767,15 +2768,71 @@ fn build_shapes(
     }
 }
 
+/// A read's progress, told to a hook that may stop it: the fraction done, from 0 to 1 in
+/// hundredths, each told once and in rising order from whichever thread gets there; the hook
+/// answers whether to go on.
+pub struct Progress<'a> {
+    hook: &'a (dyn Fn(f64) -> bool + Sync),
+    /// The hundredths last told (none yet: -1), and whether the hook has said to stop.
+    told: std::sync::Mutex<(i32, bool)>,
+}
+
+impl<'a> Progress<'a> {
+    pub fn new(hook: &'a (dyn Fn(f64) -> bool + Sync)) -> Self {
+        Progress {
+            hook,
+            told: std::sync::Mutex::new((-1, false)),
+        }
+    }
+
+    /// The read is `fraction` done: told to the hook when that is a hundredth past the last
+    /// told. False once the hook has said to stop.
+    pub fn at(&self, fraction: f64) -> bool {
+        let hundredths = (fraction * 100.0 + tol::REL).floor() as i32;
+        let mut told = self.told.lock().unwrap_or_else(|e| e.into_inner());
+        if hundredths > told.0 && !told.1 {
+            told.0 = hundredths;
+            told.1 = !(self.hook)(f64::from(hundredths) / 100.0);
+        }
+        !told.1
+    }
+
+    /// Whether the hook has said to stop.
+    pub fn stopped(&self) -> bool {
+        self.told.lock().unwrap_or_else(|e| e.into_inner()).1
+    }
+
+    /// `k` of `n` steps that take the read from `from` to `to` are done ([`Self::at`]).
+    pub fn step(&self, from: f64, to: f64, k: usize, n: usize) -> bool {
+        self.at(from + (to - from) * k as f64 / n.max(1) as f64)
+    }
+}
+
+/// The share of a read's time that parsing the file takes, about: the hook is told of it once,
+/// when the file is parsed.
+const PARSED: f64 = 0.02;
+
+/// ... and where its parts are all built (the rest is the importer's checks of them).
+pub const BUILT: f64 = 0.85;
+
 /// Reads a STEP file's parts and assembly structure.
 pub fn read(bytes: &[u8]) -> Result<ReadModel, String> {
+    read_with(bytes, &Progress::new(&|_| true)).map(|m| m.expect("nothing stops the read"))
+}
+
+/// [`read`], the parts built on the threads (each a function of the file alone, and taken in
+/// the file's order: the same model whatever the threads). `progress` is told of the file
+/// parsed and of each part built; None when it said to stop: no part is started after that.
+pub fn read_with(bytes: &[u8], progress: &Progress) -> Result<Option<ReadModel>, String> {
     let mut prof = super::boolean::Prof::new();
     let f = parse(bytes)?;
     prof.mark("parse");
     prof.report("STEP file");
+    if !progress.at(PARSED) {
+        return Ok(None);
+    }
     let mut m = Model {
         f: &f,
-        units: HashMap::new(),
         styles: Styles::read(&f),
         boost: 1.0,
     };
@@ -2803,7 +2860,6 @@ pub fn read(bytes: &[u8]) -> Result<ReadModel, String> {
             is_child.insert(c);
         }
     }
-    let mut part_of: HashMap<u64, Option<usize>> = HashMap::new();
     let roots: Vec<u64> = pds
         .iter()
         .copied()
@@ -2815,38 +2871,19 @@ pub fn read(bytes: &[u8]) -> Result<ReadModel, String> {
         .rev()
         .map(|&r| (r, Affine::identity(), m.product_name(r), 0, None))
         .collect();
-    let mut useful_roots = Vec::new();
+    // The products as the walk meets them (each with whether it is a root), and each once in
+    // the order it first does: its part's place in the model.
+    let mut met = Vec::new();
+    let mut firsts: Vec<u64> = Vec::new();
+    let mut seen: HashSet<u64> = HashSet::new();
     while let Some((pd, at, name, depth, color)) = stack.pop() {
         if depth > 32 {
             continue;
         }
-        let reps = m.reps_of(pd);
-        let part = match part_of.get(&pd) {
-            Some(p) => *p,
-            None => {
-                let p = m.build_part(&reps, &mut warnings).map(|(body, colors)| {
-                    out.parts.push(ReadPart {
-                        body,
-                        name: m.product_name(pd),
-                        colors,
-                    });
-                    out.parts.len() - 1
-                });
-                part_of.insert(pd, p);
-                p
-            }
-        };
-        if depth == 0 && (part.is_some() || children.contains_key(&pd)) {
-            useful_roots.push(pd);
+        if seen.insert(pd) {
+            firsts.push(pd);
         }
-        if let Some(p) = part {
-            out.occurrences.push(ReadOccurrence {
-                part: p,
-                placement: at,
-                name: name.clone(),
-                color,
-            });
-        }
+        met.push((pd, at, name, depth == 0, color));
         if let Some(ch) = children.get(&pd).cloned() {
             for &(nauo, c) in ch.iter().rev() {
                 let creps = m.reps_of(c);
@@ -2863,6 +2900,48 @@ pub fn read(bytes: &[u8]) -> Result<ReadModel, String> {
                 let c_color = m.styles.occurrences.get(&nauo).copied().or(color);
                 stack.push((c, compose(&at, &pl), nm, depth + 1, c_color));
             }
+        }
+    }
+    let done = std::sync::atomic::AtomicUsize::new(0);
+    let built = super::par::map(&firsts, |&pd| {
+        if progress.stopped() {
+            return None;
+        }
+        let mut warnings = Vec::new();
+        let part = m.build_part(&m.reps_of(pd), &mut warnings);
+        let k = done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        progress.step(PARSED, BUILT, k, firsts.len());
+        Some((part, warnings))
+    });
+    let mut part_of: HashMap<u64, Option<usize>> = HashMap::new();
+    for (&pd, built) in firsts.iter().zip(built) {
+        let Some((part, w)) = built.filter(|_| !progress.stopped()) else {
+            return Ok(None);
+        };
+        warnings.extend(w);
+        let p = part.map(|(body, colors)| {
+            out.parts.push(ReadPart {
+                body,
+                name: m.product_name(pd),
+                colors,
+            });
+            out.parts.len() - 1
+        });
+        part_of.insert(pd, p);
+    }
+    let mut useful_roots = Vec::new();
+    for (pd, placement, name, root, color) in met {
+        let part = part_of[&pd];
+        if root && (part.is_some() || children.contains_key(&pd)) {
+            useful_roots.push(pd);
+        }
+        if let Some(part) = part {
+            out.occurrences.push(ReadOccurrence {
+                part,
+                placement,
+                name,
+                color,
+            });
         }
     }
     if useful_roots.len() == 1 {
@@ -2898,7 +2977,7 @@ pub fn read(bytes: &[u8]) -> Result<ReadModel, String> {
                 }
             }
         }
-        if let Some((body, colors)) = build_shapes(&mut m, &shapes, &mut warnings) {
+        if let Some((body, colors)) = build_shapes(&m, &shapes, &mut warnings) {
             out.parts.push(ReadPart {
                 body,
                 name: String::new(),
@@ -2933,7 +3012,7 @@ pub fn read(bytes: &[u8]) -> Result<ReadModel, String> {
         }
     }
     out.warnings = warnings;
-    Ok(out)
+    Ok(progress.at(BUILT).then_some(out))
 }
 
 // ---------------------------------------------------------------------------------------------

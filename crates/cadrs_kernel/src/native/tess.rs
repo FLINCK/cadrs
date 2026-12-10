@@ -1488,14 +1488,15 @@ fn classify(cdt: &Cdt, flip: &FastSet<(usize, usize)>) -> Vec<bool> {
 }
 
 /// Which inner faces of the triangulation are inside the face: those around whose centroid the
-/// boundary segments `cons` (between `verts`) wind.
-fn classify_winding(cdt: &Cdt, verts: &[Vx], cons: &[[usize; 2]]) -> Vec<bool> {
+/// boundary segments `cons` (between its vertices) wind.
+fn classify_winding(cdt: &Cdt, cons: &[[usize; 2]]) -> Vec<bool> {
     let mut inside = vec![false; cdt.num_inner_faces() + 1];
+    let at = |i: usize| cdt.vertex(FixedVertexHandle::from_index(i)).position();
     // The segments by the band of y they span, in buckets: a centroid's count runs over the
     // segments of its bucket (only a segment spanning its y can count), not every segment.
     let (ylo, yhi) = cons
         .iter()
-        .flat_map(|c| c.map(|i| verts[i].at.y))
+        .flat_map(|c| c.map(|i| at(i).y))
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), y| {
             (l.min(y), h.max(y))
         });
@@ -1510,7 +1511,7 @@ fn classify_winding(cdt: &Cdt, verts: &[Vx], cons: &[[usize; 2]]) -> Vec<bool> {
     };
     let mut buckets: Vec<Vec<usize>> = vec![Vec::new(); nb];
     for (k, &[i, j]) in cons.iter().enumerate() {
-        let (a, b) = (verts[i].at.y, verts[j].at.y);
+        let (a, b) = (at(i).y, at(j).y);
         // (A segment with a coordinate that isn't a number counts for no point.)
         if a.is_nan() || b.is_nan() {
             continue;
@@ -1532,7 +1533,7 @@ fn classify_winding(cdt: &Cdt, verts: &[Vx], cons: &[[usize; 2]]) -> Vec<bool> {
         let mut w = 0i32;
         for &k in &buckets[bucket(y)] {
             let [i, j] = cons[k];
-            let (p, q) = (verts[i].at, verts[j].at);
+            let (p, q) = (at(i), at(j));
             let side = (q.x - p.x) * (y - p.y) - (x - p.x) * (q.y - p.y);
             if p.y <= y && q.y > y && side > 0.0 {
                 w += 1;
@@ -1938,14 +1939,62 @@ struct Setup<'a> {
     prof: Option<web_time::Instant>,
 }
 
+/// The constrained Delaunay triangulation of `verts` with the segments `cons` (pairs of their
+/// indices), and which of its vertices each of `verts` is: the triangulation numbers them in
+/// its own order. `conflict` is told each segment left out for crossing one before it. Vertices
+/// at one place are one vertex of it, the first's. None when a point can't be put in.
+///
+/// The points are bulk loaded alone and the segments put in after, in their order, so the same
+/// input gives the same triangulation, its vertices and triangles numbered the same. The bulk
+/// load of points and segments together doesn't: it sets aside the points that lie on the line
+/// of the hull's side they would join, and the segments to them, in hash sets seeded anew each
+/// time, and takes them up again in the sets' order. A flat face with three vertices along one
+/// straight side came out with its triangles in another order from one call to the next.
+fn load_cdt(
+    verts: &[Vx],
+    cons: &[[usize; 2]],
+    mut conflict: impl FnMut([usize; 2]),
+) -> Option<(Cdt, Vec<usize>)> {
+    let mut cdt = Cdt::bulk_load(verts.to_vec()).ok()?;
+    // (−0 is where 0 is.)
+    let key = |q: SPoint<f64>| ((q.x + 0.0).to_bits(), (q.y + 0.0).to_bits());
+    let mut placed: HashMap<(u64, u64), usize> =
+        HashMap::with_capacity_and_hasher(verts.len(), Default::default());
+    for v in cdt.vertices() {
+        placed.insert(key(v.position()), v.fix().index());
+    }
+    let at: Vec<usize> = verts
+        .iter()
+        .map(|v| placed.get(&key(v.at)).copied())
+        .collect::<Option<_>>()?;
+    if cdt.num_vertices() < verts.len() {
+        // Several at one place: the vertex there holds whichever went in last, the first
+        // here.
+        let mut first = vec![true; cdt.num_vertices()];
+        for (v, &k) in verts.iter().zip(&at) {
+            if std::mem::take(&mut first[k]) {
+                *cdt.vertex_data_mut(FixedVertexHandle::from_index(k)) = *v;
+            }
+        }
+    }
+    for &[a, b] in cons {
+        let (ha, hb) = (
+            FixedVertexHandle::from_index(at[a]),
+            FixedVertexHandle::from_index(at[b]),
+        );
+        if cdt.try_add_constraint(ha, hb).is_empty() {
+            conflict([a, b]);
+        }
+    }
+    Some((cdt, at))
+}
+
 /// The constrained Delaunay triangulation of a face, refined to the controls when `refine`.
 fn triangulate(s: &Setup, p: &TessParams, refine: bool) -> FaceMesh {
     let Setup {
         dom,
         f,
         ref verts,
-        ref cons,
-        ref flip,
         n_boundary,
         scale,
         extent,
@@ -1958,7 +2007,7 @@ fn triangulate(s: &Setup, p: &TessParams, refine: bool) -> FaceMesh {
     if verts
         .iter()
         .any(|v| !(v.at.x.is_finite() && v.at.y.is_finite()))
-        || cons
+        || s.cons
             .iter()
             .any(|&[a, b]| a == b || verts[a].at == verts[b].at)
     {
@@ -1967,13 +2016,17 @@ fn triangulate(s: &Setup, p: &TessParams, refine: bool) -> FaceMesh {
         }
         return FaceMesh::default();
     }
-    let Ok(mut cdt): std::result::Result<Cdt, _> =
-        ConstrainedDelaunayTriangulation::try_bulk_load_cdt(verts.clone(), cons.clone(), |c| {
-            conflicts.push(c)
-        })
-    else {
+    let Some((mut cdt, at)) = load_cdt(verts, &s.cons, |c| conflicts.push(c)) else {
         return FaceMesh::default();
     };
+    // From here on by the triangulation's numbers: the segments, those that bound, and which
+    // vertices are on the boundary.
+    let cons: Vec<[usize; 2]> = s.cons.iter().map(|c| c.map(|i| at[i])).collect();
+    let flip: FastSet<(usize, usize)> = s.flip.iter().map(|&(a, b)| pair(at[a], at[b])).collect();
+    let mut on_boundary = vec![false; cdt.num_vertices()];
+    for &k in &at[..n_boundary] {
+        on_boundary[k] = true;
+    }
     // The refinement's budget: as many points again as the seeding gave, at least 10 000 and at
     // most 100 000 (a chord far below the face's size would ask for millions; the seeding is
     // already within a few times of the chord, so the bound is only reached there).
@@ -1997,9 +2050,9 @@ fn triangulate(s: &Setup, p: &TessParams, refine: bool) -> FaceMesh {
         .collect();
     let sides = |cdt: &Cdt| {
         if conflicts.is_empty() && split.is_empty() {
-            classify(cdt, flip)
+            classify(cdt, &flip)
         } else {
-            classify_winding(cdt, verts, cons)
+            classify_winding(cdt, &cons)
         }
     };
     if s.prof.is_some() && !conflicts.is_empty() {
@@ -2030,13 +2083,9 @@ fn triangulate(s: &Setup, p: &TessParams, refine: bool) -> FaceMesh {
         );
         if cdt.num_constraints() != k0 {
             // A boundary segment was split after all: start again without it.
-            match ConstrainedDelaunayTriangulation::try_bulk_load_cdt(
-                verts.clone(),
-                cons.clone(),
-                |_| {},
-            ) {
-                Ok(c) => cdt = c,
-                Err(_) => return FaceMesh::default(),
+            match load_cdt(verts, &s.cons, |_| {}) {
+                Some((c, _)) => cdt = c,
+                None => return FaceMesh::default(),
             }
         } else {
             for i in n0..cdt.num_vertices() {
@@ -2189,7 +2238,7 @@ fn triangulate(s: &Setup, p: &TessParams, refine: bool) -> FaceMesh {
                 out.uvs.push(P2::new(u, v));
                 (out.positions.len() - 1) as u32
             };
-            map[hi] = if hi < n_boundary {
+            map[hi] = if on_boundary.get(hi) == Some(&true) {
                 *weld
                     .entry([d.p.x.to_bits(), d.p.y.to_bits(), d.p.z.to_bits()])
                     .or_insert_with(push)
