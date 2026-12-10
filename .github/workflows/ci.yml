@@ -4,8 +4,15 @@ name: CI
 # tests in the release profile. The workflows this replaces are in .github/workflows_backup.
 on:
   push:
-    branches: [fast_ci]
+    branches: [main]
+  pull_request:
+  # A merge queue runs the required checks on the merged result.
+  merge_group:
   workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
 
 jobs:
   test:
