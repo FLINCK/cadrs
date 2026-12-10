@@ -300,11 +300,35 @@ impl Env<'_> {
             }
             let at = e.curve.point(s);
             for k in 0..2 {
-                if (shell.verts[e.v[k]].p - at).norm() <= vtol {
+                if (shell.verts[e.v[k]].p - at).norm() <= 4.0 * vtol {
                     let on = c.pc.point(e.t[k]);
                     let p = shell.verts[e.v[k]].p;
                     let (u, v) = sy.project(&p, Some((q.x, q.y)));
                     return Some((p, At::Vertex(e.v[k]), P2::new(on.x, on.y), P2::new(u, v)));
+                }
+            }
+            // Where the other face's boundary passes there too, the two meet at a vertex
+            // (two of a face's curves that touch at one run together a little way).
+            let edges_y = || {
+                shell.faces[y]
+                    .loops
+                    .iter()
+                    .flatten()
+                    .map(|c| &shell.edges[c.edge])
+                    .filter(|e| !e.degenerate)
+            };
+            let on_both = edges_y().any(|e| {
+                let s = e.curve.closest(&at, e.t[0], e.t[1]);
+                (e.curve.point(s) - at).norm() <= 4.0 * vtol
+            });
+            if on_both {
+                for k in 0..2 {
+                    let p = shell.verts[e.v[k]].p;
+                    if (p - at).norm() <= 64.0 * vtol && edges_y().any(|o| o.v.contains(&e.v[k])) {
+                        let on = c.pc.point(e.t[k]);
+                        let (u, v) = sy.project(&p, Some((q.x, q.y)));
+                        return Some((p, At::Vertex(e.v[k]), P2::new(on.x, on.y), P2::new(u, v)));
+                    }
                 }
             }
             let on = c.pc.point(s);
@@ -451,6 +475,34 @@ impl Env<'_> {
                                 break;
                             };
                             let sf = &shell.faces[fa].surf;
+                            // (Two faces meet along an edge they share: no crossing.)
+                            let beside = face_edges[fa]
+                                .iter()
+                                .filter(|e| face_edges[g].contains(e))
+                                .any(|&e| {
+                                    let e = &shell.edges[e];
+                                    let s = e.curve.closest(&p0, e.t[0], e.t[1]);
+                                    (e.curve.point(s) - p0).norm() <= 4.0 * vtol
+                                });
+                            if shown == Some(fa) || shown == Some(g) {
+                                eprintln!(
+                                    "    job: cells {fa} and {g} at {p0:.4?}, on a shared edge {beside}"
+                                );
+                                for &e in face_edges[fa].iter().filter(|e| face_edges[g].contains(e)) {
+                                    let ed = &shell.edges[e];
+                                    let s = ed.curve.closest(&p0, ed.t[0], ed.t[1]);
+                                    eprintln!(
+                                        "      shared edge {e} over {:?}: nearest at {s:.4}, {:.2e} away; its ends {:.2e} and {:.2e} away",
+                                        ed.t,
+                                        (ed.curve.point(s) - p0).norm(),
+                                        (shell.verts[ed.v[0]].p - p0).norm(),
+                                        (shell.verts[ed.v[1]].p - p0).norm()
+                                    );
+                                }
+                            }
+                            if beside || fa == g {
+                                continue;
+                            }
                             // (The crossing may be traced already, from a seed off it.)
                             let again = on_face[fa].iter().any(|&(t, _)| {
                                 traces[t].f.contains(&g)
@@ -508,6 +560,18 @@ impl Env<'_> {
                                             if out[0] { (fa, g, ng) } else { (g, fa, nq) };
                                         end = leave(x, y, &np, qy).map(|(p, at, qx, qy)| {
                                             // (On across the edge: the face beyond it there.)
+                                            if shown == Some(x) || shown == Some(y) {
+                                                eprintln!(
+                                                    "      leaves cell {x} at {at:?}, its faces and whether live {:?}",
+                                                    match at {
+                                                        At::Edge(e, _) => edge_faces[e]
+                                                            .iter()
+                                                            .map(|&f| (f, live[f]))
+                                                            .collect(),
+                                                        _ => Vec::new(),
+                                                    }
+                                                );
+                                            }
                                             if let At::Edge(e, s) = at
                                                 && let Some(&beyond) = edge_faces[e]
                                                     .iter()
@@ -915,6 +979,25 @@ impl Env<'_> {
                     break;
                 }
             }
+            if shown == Some(fi) {
+                for c in &cuts_on[fi] {
+                    let other: Vec<usize> = traces
+                        .iter()
+                        .filter(|t| t.f.contains(&fi) && t.ends.iter().any(|e| c.2.contains(e)))
+                        .map(|t| if t.f[0] == fi { t.f[1] } else { t.f[0] })
+                        .collect();
+                    eprintln!(
+                        "    cut {} ({:.3} long) from node {} {:?} to node {} {:?}, kept {}, with one of cells {other:?}",
+                        c.0,
+                        c.3,
+                        c.2[0],
+                        nodes[c.2[0]].1,
+                        c.2[1],
+                        nodes[c.2[1]].1,
+                        cuts.iter().any(|x| x.edge == c.0)
+                    );
+                }
+            }
             let as_face = |loops: &[Vec<Piece>]| Face {
                 surf: f.surf.clone(),
                 sense: f.sense,
@@ -954,6 +1037,16 @@ impl Env<'_> {
                     .collect();
                 let inside = super::super::boolean::interior_points_of_polys(&polys);
                 let under = inside.iter().filter(|q| covered(fi, q)).count();
+                if shown == Some(fi) {
+                    eprintln!(
+                        "    piece of {} arcs ({} cuts, edges {:?}): covered at {under} of {} points {:?}",
+                        loops.iter().map(|l| l.len()).sum::<usize>(),
+                        loops.iter().flatten().filter(|a| a.cut).count(),
+                        loops.iter().flatten().filter(|a| a.cut).map(|a| a.edge).collect::<Vec<_>>(),
+                        inside.len(),
+                        inside.iter().map(|q| (format!("{:.3} {:.3}", q.x, q.y), covered(fi, q))).collect::<Vec<_>>()
+                    );
+                }
                 if 2 * under < inside.len().max(1) {
                     out.faces.push(as_face(&loops));
                     made_from.push(fi);
