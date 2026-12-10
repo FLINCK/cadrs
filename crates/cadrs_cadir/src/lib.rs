@@ -2199,6 +2199,7 @@ impl<'a> Builder<'a> {
                 _ => (count, false),
             }
         };
+        let mut swapped = false;
         let mut first = s(lay, &["first"]).ok_or("its first direction is not read")?;
         let mut second_dir = s(lay, &["second"]);
         // (a first direction of one instance, the pattern all along the second: the second
@@ -2209,6 +2210,7 @@ impl<'a> Builder<'a> {
         {
             first = sd;
             second_dir = None;
+            swapped = true;
         }
         let (dir, flip) = dir_of(self, first).ok_or("its direction is not an axis")?;
         let (count, pitch) = run_of(self, first).ok_or("its spacing is not read")?;
@@ -2250,6 +2252,25 @@ impl<'a> Builder<'a> {
                 ..LinearDirection::default()
             };
         }
+        // (the instances left out: CADIR counts each from the seed, cadrs from the run's start)
+        let place = |d: &LinearDirection, from_seed: i64| {
+            let shift = if d.centered {
+                (d.count.max(1) - 1) / 2
+            } else {
+                0
+            };
+            u32::try_from(from_seed + i64::from(shift)).ok()
+        };
+        x.skipped = arr(v, &["instances", "value"])
+            .iter()
+            .filter(|i| st(i, &["change", "kind"]) == Some("skipped"))
+            .filter_map(|i| {
+                let at = |k: usize| i["index"].get(k).and_then(Value::as_i64).unwrap_or(0);
+                let (a, b) = if swapped { (at(1), 0) } else { (at(0), at(1)) };
+                Some([place(&x.first, a)?, place(&x.second, b)?])
+            })
+            .collect();
+        x.skip_on = !x.skipped.is_empty();
         let id = self.add(f, name, "Pattern", FeatureKind::Pattern(x.clone()))?;
         let mut partial = None;
         if !seed_sets.is_empty()
