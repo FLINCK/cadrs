@@ -65,6 +65,20 @@ fn along(sf: &Surface, sg: &Surface, qf: &P2, qg: &P2) -> Option<V3> {
     (t.norm() > 0.002).then(|| t.normalize())
 }
 
+/// The node at p on `at`, a new one unless one is there.
+fn node_at(nodes: &mut Vec<(P3, At)>, vtol: f64, p: P3, at: At) -> usize {
+    let same = nodes.iter().position(|n| match (n.1, at) {
+        (At::Vertex(a), At::Vertex(z)) => a == z,
+        (At::Edge(a, _), At::Edge(z, _)) => a == z && (n.0 - p).norm() <= vtol,
+        (At::Free, At::Free) => (n.0 - p).norm() <= vtol,
+        _ => false,
+    });
+    same.unwrap_or_else(|| {
+        nodes.push((p, at));
+        nodes.len() - 1
+    })
+}
+
 /// Where a crossing ends or is cut.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum At {
@@ -212,6 +226,33 @@ impl Env<'_> {
                 eprintln!("    |{row}|");
             }
         }
+        if let Some(fi) = shown.filter(|&fi| fi < nf) {
+            let mut told = 0;
+            for j in (0..=NODES).step_by(7) {
+                for i in 0..=NODES {
+                    if cover[fi].0[j * (NODES + 1) + i] == Some(true) && told < 8 {
+                        told += 1;
+                        let q = node(fi, i, j);
+                        let p = shell.faces[fi].surf.eval(q.x, q.y);
+                        let reach = 4.0 * self.defl;
+                        let dips = self.dips_in(&p, reach, &self.scan(&p, reach, None));
+                        eprintln!(
+                            "    node ({i}, {j}) at {q:?}: slack {:.2e}, defl {:.2e}, dips (mesh, t, exact) {:?}",
+                            self.slack,
+                            self.defl,
+                            dips.iter()
+                                .map(|d| format!(
+                                    "({:.2e} {:.5} {:.2e})",
+                                    d.0,
+                                    d.1,
+                                    self.outside(d.1, &p)
+                                ))
+                                .collect::<Vec<_>>()
+                        );
+                    }
+                }
+            }
+        }
         let face_edges: Vec<Vec<usize>> = shell
             .faces
             .iter()
@@ -219,18 +260,6 @@ impl Env<'_> {
             .collect();
         // The nodes: where they are and on what.
         let mut nodes: Vec<(P3, At)> = Vec::new();
-        let mut node_at = |p: P3, at: At| -> usize {
-            let same = nodes.iter().position(|n| match (n.1, at) {
-                (At::Vertex(a), At::Vertex(z)) => a == z,
-                (At::Edge(a, _), At::Edge(z, _)) => a == z && (n.0 - p).norm() <= vtol,
-                (At::Free, At::Free) => (n.0 - p).norm() <= vtol,
-                _ => false,
-            });
-            same.unwrap_or_else(|| {
-                nodes.push((p, at));
-                nodes.len() - 1
-            })
-        };
         // A crossing's end where it leaves face x (y the other): on x's boundary.
         let leave = |x: usize, y: usize, p: &P3, qy: P2| -> Option<(P3, At, P2, P2)> {
             let sy = &shell.faces[y].surf;
@@ -281,6 +310,7 @@ impl Env<'_> {
             let on = c.pc.point(s);
             Some((at, At::Edge(c.edge, s), P2::new(on.x, on.y), q))
         };
+        let edge_faces = shell.edge_faces();
         let mut traces: Vec<Trace> = Vec::new();
         let mut on_face: Vec<Vec<(usize, usize)>> = vec![Vec::new(); nf];
         let (mut seeds, mut lost, mut open) = (0, 0, 0);
@@ -407,124 +437,170 @@ impl Env<'_> {
                                 && within(&polys[g], &qg))
                             .then_some((g, qf, qg, p))
                         });
-                        let Some((g, qf0, qg0, p0)) = start else {
+                        let Some(first) = start else {
                             lost += 1;
                             lost_on[fi] += 1;
                             continue;
                         };
-                        let sg = &shell.faces[g].surf;
-                        // Each way along it to where it leaves a face.
-                        let mut ways: Vec<(Vec<(P2, P2, P3)>, usize)> = Vec::new();
-                        let mut closed = false;
-                        for way in [1.0, -1.0] {
-                            if closed {
+                        // The crossing there, then on across each edge it leaves a face by.
+                        let mut jobs = std::collections::VecDeque::from([(
+                            fi, first.0, first.1, first.2, first.3,
+                        )]);
+                        for _ in 0..400 {
+                            let Some((fa, g, qf0, qg0, p0)) = jobs.pop_front() else {
                                 break;
-                            }
-                            let mut run: Vec<(P2, P2, P3)> = Vec::new();
-                            let (mut qf, mut qg, mut p) = (qf0, qg0, p0);
-                            let mut dir = match along(sf, sg, &qf, &qg) {
-                                Some(t) => t * way,
-                                None => continue,
                             };
-                            let mut end = None;
-                            for n in 0..4000 {
-                                let mut tried = None;
-                                let mut len = h;
-                                for _ in 0..6 {
-                                    let (Some(df), Some(dg)) =
-                                        (step_of(sf, &qf, &dir), step_of(sg, &qg, &dir))
-                                    else {
+                            let sf = &shell.faces[fa].surf;
+                            // (The crossing may be traced already, from a seed off it.)
+                            let again = on_face[fa].iter().any(|&(t, _)| {
+                                traces[t].f.contains(&g)
+                                    && traces[t].p.windows(2).any(|w| {
+                                        let d = w[1] - w[0];
+                                        let s = ((p0 - w[0]).dot(&d)
+                                            / d.norm_squared().max(tol::TINY))
+                                        .clamp(0.0, 1.0);
+                                        (w[0] + d * s - p0).norm() <= 0.5 * h
+                                    })
+                            });
+                            if again {
+                                continue;
+                            }
+                            let sg = &shell.faces[g].surf;
+                            // Each way along it to where it leaves a face.
+                            let mut ways: Vec<(Vec<(P2, P2, P3)>, usize)> = Vec::new();
+                            let mut closed = false;
+                            for way in [1.0, -1.0] {
+                                if closed {
+                                    break;
+                                }
+                                let mut run: Vec<(P2, P2, P3)> = Vec::new();
+                                let (mut qf, mut qg, mut p) = (qf0, qg0, p0);
+                                let mut dir = match along(sf, sg, &qf, &qg) {
+                                    Some(t) => t * way,
+                                    None => continue,
+                                };
+                                let mut end = None;
+                                for n in 0..4000 {
+                                    let mut tried = None;
+                                    let mut len = h;
+                                    for _ in 0..6 {
+                                        let (Some(df), Some(dg)) =
+                                            (step_of(sf, &qf, &dir), step_of(sg, &qg, &dir))
+                                        else {
+                                            break;
+                                        };
+                                        let (mut nf_, mut ng) = (qf + df * len, qg + dg * len);
+                                        if let Some(np) = onto(sf, sg, &mut nf_, &mut ng, close)
+                                            && (np - p).norm() <= 2.0 * len
+                                            && (np - p).dot(&dir) > 0.0
+                                        {
+                                            tried = Some((nf_, ng, np));
+                                            break;
+                                        }
+                                        len *= 0.5;
+                                    }
+                                    let Some((nq, ng, np)) = tried else {
                                         break;
                                     };
-                                    let (mut nf_, mut ng) = (qf + df * len, qg + dg * len);
-                                    if let Some(np) = onto(sf, sg, &mut nf_, &mut ng, close)
-                                        && (np - p).norm() <= 2.0 * len
-                                        && (np - p).dot(&dir) > 0.0
-                                    {
-                                        tried = Some((nf_, ng, np));
+                                    let out = [!within(&polys[fa], &nq), !within(&polys[g], &ng)];
+                                    if out[0] || out[1] {
+                                        let (x, y, qy) =
+                                            if out[0] { (fa, g, ng) } else { (g, fa, nq) };
+                                        end = leave(x, y, &np, qy).map(|(p, at, qx, qy)| {
+                                            // (On across the edge: the face beyond it there.)
+                                            if let At::Edge(e, s) = at
+                                                && let Some(&beyond) = edge_faces[e]
+                                                    .iter()
+                                                    .find(|&&f| f != x && live[f])
+                                                && let Some(c) = shell.faces[beyond]
+                                                    .loops
+                                                    .iter()
+                                                    .flatten()
+                                                    .find(|c| c.edge == e)
+                                            {
+                                                let on = c.pc.point(s);
+                                                jobs.push_back((
+                                                    beyond,
+                                                    y,
+                                                    P2::new(on.x, on.y),
+                                                    qy,
+                                                    p,
+                                                ));
+                                            }
+                                            let (ef, eg) = if out[0] { (qx, qy) } else { (qy, qx) };
+                                            (ef, eg, p, at)
+                                        });
                                         break;
                                     }
-                                    len *= 0.5;
-                                }
-                                let Some((nq, ng, np)) = tried else {
-                                    break;
-                                };
-                                let out = [!within(&polys[fi], &nq), !within(&polys[g], &ng)];
-                                if out[0] || out[1] {
-                                    let (x, y, qy) = if out[0] { (fi, g, ng) } else { (g, fi, nq) };
-                                    end = leave(x, y, &np, qy).map(|(p, at, qx, qy)| {
-                                        let (ef, eg) = if out[0] { (qx, qy) } else { (qy, qx) };
-                                        (ef, eg, p, at)
-                                    });
-                                    break;
-                                }
-                                if n > 2 && (np - p0).norm() <= 0.75 * len && way > 0.0 {
-                                    closed = true;
-                                    break;
-                                }
-                                if let Some(t) = along(sf, sg, &nq, &ng) {
-                                    dir = if t.dot(&dir) < 0.0 { -t } else { t };
-                                } else {
-                                    break;
-                                }
-                                run.push((nq, ng, np));
-                                (qf, qg, p) = (nq, ng, np);
-                            }
-                            let at = match end {
-                                Some((ef, eg, ep, at)) => {
-                                    // (Points nearer the end than a step's tenth would
-                                    // make the curve through them fold.)
-                                    while run.last().is_some_and(|l| (l.2 - ep).norm() < 0.1 * h) {
-                                        run.pop();
+                                    if n > 2 && (np - p0).norm() <= 0.75 * len && way > 0.0 {
+                                        closed = true;
+                                        break;
                                     }
-                                    run.push((ef, eg, ep));
-                                    node_at(ep, at)
+                                    if let Some(t) = along(sf, sg, &nq, &ng) {
+                                        dir = if t.dot(&dir) < 0.0 { -t } else { t };
+                                    } else {
+                                        break;
+                                    }
+                                    run.push((nq, ng, np));
+                                    (qf, qg, p) = (nq, ng, np);
                                 }
-                                None if closed => node_at(p0, At::Free),
-                                None => {
-                                    open += 1;
-                                    node_at(p, At::Free)
-                                }
+                                let at = match end {
+                                    Some((ef, eg, ep, at)) => {
+                                        // (Points nearer the end than a step's tenth would
+                                        // make the curve through them fold.)
+                                        while run
+                                            .last()
+                                            .is_some_and(|l| (l.2 - ep).norm() < 0.1 * h)
+                                        {
+                                            run.pop();
+                                        }
+                                        run.push((ef, eg, ep));
+                                        node_at(&mut nodes, vtol, ep, at)
+                                    }
+                                    None if closed => node_at(&mut nodes, vtol, p0, At::Free),
+                                    None => {
+                                        open += 1;
+                                        node_at(&mut nodes, vtol, p, At::Free)
+                                    }
+                                };
+                                ways.push((run, at));
+                            }
+                            if ways.is_empty() {
+                                continue;
+                            }
+                            let mut all: Vec<(P2, P2, P3)> = Vec::new();
+                            let ends = if closed {
+                                all.push((qf0, qg0, p0));
+                                all.extend(ways[0].0.iter().copied());
+                                all.push((qf0, qg0, p0));
+                                [ways[0].1, ways[0].1]
+                            } else if ways.len() == 2 {
+                                all.extend(ways[1].0.iter().rev().copied());
+                                all.push((qf0, qg0, p0));
+                                all.extend(ways[0].0.iter().copied());
+                                [ways[1].1, ways[0].1]
+                            } else {
+                                all.push((qf0, qg0, p0));
+                                all.extend(ways[0].0.iter().copied());
+                                let first = node_at(&mut nodes, vtol, p0, At::Free);
+                                [first, ways[0].1]
                             };
-                            ways.push((run, at));
+                            if all.len() < 2 {
+                                continue;
+                            }
+                            on_face[fa].push((traces.len(), 0));
+                            on_face[g].push((traces.len(), 1));
+                            traces.push(Trace {
+                                f: [fa, g],
+                                q: [
+                                    all.iter().map(|a| a.0).collect(),
+                                    all.iter().map(|a| a.1).collect(),
+                                ],
+                                p: all.iter().map(|a| a.2).collect(),
+                                ends,
+                                cuts: Vec::new(),
+                            });
                         }
-                        if ways.is_empty() {
-                            lost += 1;
-                            continue;
-                        }
-                        let mut all: Vec<(P2, P2, P3)> = Vec::new();
-                        let ends = if closed {
-                            all.push((qf0, qg0, p0));
-                            all.extend(ways[0].0.iter().copied());
-                            all.push((qf0, qg0, p0));
-                            [ways[0].1, ways[0].1]
-                        } else if ways.len() == 2 {
-                            all.extend(ways[1].0.iter().rev().copied());
-                            all.push((qf0, qg0, p0));
-                            all.extend(ways[0].0.iter().copied());
-                            [ways[1].1, ways[0].1]
-                        } else {
-                            all.push((qf0, qg0, p0));
-                            all.extend(ways[0].0.iter().copied());
-                            let first = node_at(p0, At::Free);
-                            [first, ways[0].1]
-                        };
-                        if all.len() < 2 {
-                            lost += 1;
-                            continue;
-                        }
-                        on_face[fi].push((traces.len(), 0));
-                        on_face[g].push((traces.len(), 1));
-                        traces.push(Trace {
-                            f: [fi, g],
-                            q: [
-                                all.iter().map(|a| a.0).collect(),
-                                all.iter().map(|a| a.1).collect(),
-                            ],
-                            p: all.iter().map(|a| a.2).collect(),
-                            ends,
-                            cuts: Vec::new(),
-                        });
                     }
                 }
             }
@@ -545,6 +621,33 @@ impl Env<'_> {
                 "",
                 t0.elapsed().as_secs_f64()
             );
+        }
+        if debug {
+            let mut by: std::collections::BTreeMap<(usize, usize), Vec<usize>> = Default::default();
+            for (k, t) in traces.iter().enumerate() {
+                by.entry((t.f[0].min(t.f[1]), t.f[0].max(t.f[1])))
+                    .or_default()
+                    .push(k);
+            }
+            for (pair, ts) in by.iter().filter(|b| b.1.len() > 1).take(12) {
+                eprintln!(
+                    "    faces {pair:?} have {} crossings: {:?}",
+                    ts.len(),
+                    ts.iter()
+                        .map(|&k| {
+                            let t = &traces[k];
+                            format!(
+                                "{} points from {:?} {:.3?} to {:?} {:.3?}",
+                                t.p.len(),
+                                nodes[t.ends[0]].1,
+                                t.p[0],
+                                nodes[t.ends[1]].1,
+                                t.p[t.p.len() - 1]
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                );
+            }
         }
         // Where two crossings of a face cross: a point of three faces.
         let mut triples = 0;
@@ -571,6 +674,17 @@ impl Env<'_> {
                     for (i, s, j, t) in found {
                         let (g, hh) = (traces[ta].f[1 - sa], traces[tz].f[1 - sz]);
                         if g == hh {
+                            continue;
+                        }
+                        // (Two crossings leaving a node they share cross by their chords
+                        // beside it: the node is their point of three faces.)
+                        let about = traces[ta].p[i] + (traces[ta].p[i + 1] - traces[ta].p[i]) * s;
+                        let shared = traces[ta]
+                            .ends
+                            .iter()
+                            .filter(|n| traces[tz].ends.contains(n))
+                            .any(|&n| (nodes[n].0 - about).norm() <= 3.0 * h);
+                        if shared {
                             continue;
                         }
                         let lerp = |v: &[P2], k: usize, s: f64| v[k] + (v[k + 1] - v[k]) * s;
@@ -615,7 +729,7 @@ impl Env<'_> {
                             continue;
                         };
                         // (At a crossing's own end the node is there already.)
-                        let id = node_at(p, At::Free);
+                        let id = node_at(&mut nodes, vtol, p, At::Free);
                         triples += 1;
                         let mut put = |t: usize, k: usize, s: f64, qs: [P2; 2]| {
                             let tr = &mut traces[t];
@@ -721,6 +835,8 @@ impl Env<'_> {
         }
         let mut parts: HashMap<(usize, usize), usize> = HashMap::new();
         let (mut pieces, mut kept, mut whole) = (0, 0, 0);
+        let mut made_from: Vec<usize> = Vec::new();
+        let mut pruned: Vec<(usize, usize)> = Vec::new();
         for fi in (0..nf).filter(|&fi| live[fi]) {
             let f = &shell.faces[fi];
             let mut boundary: Vec<Vec<Piece>> = Vec::new();
@@ -788,7 +904,12 @@ impl Env<'_> {
                 }
                 let before = cuts.len();
                 cuts.retain(|c| {
-                    c.v[0] != c.v[1] && c.v.iter().all(|v| anchored.contains(v) || uses[v] > 1)
+                    let keep =
+                        c.v[0] != c.v[1] && c.v.iter().all(|v| anchored.contains(v) || uses[v] > 1);
+                    if !keep {
+                        pruned.push((fi, c.edge));
+                    }
+                    keep
                 });
                 if cuts.len() == before {
                     break;
@@ -815,6 +936,7 @@ impl Env<'_> {
                 let flags = cover[fi].0.iter().flatten();
                 if 2 * flags.clone().filter(|&&u| u).count() < flags.count().max(1) {
                     out.faces.push(as_face(&boundary));
+                    made_from.push(fi);
                     kept += 1;
                 }
                 pieces += 1;
@@ -834,7 +956,74 @@ impl Env<'_> {
                 let under = inside.iter().filter(|q| covered(fi, q)).count();
                 if 2 * under < inside.len().max(1) {
                     out.faces.push(as_face(&loops));
+                    made_from.push(fi);
                     kept += 1;
+                }
+            }
+        }
+        if debug {
+            let cut_edges: std::collections::HashSet<usize> =
+                cuts_on.iter().flatten().map(|c| c.0).collect();
+            let mut uses = vec![0usize; out.edges.len()];
+            for c in out.faces.iter().flat_map(|f| f.loops.iter().flatten()) {
+                uses[c.edge] += 1;
+            }
+            let mut by: std::collections::BTreeMap<(bool, usize), usize> = Default::default();
+            for (e, &u) in uses.iter().enumerate() {
+                *by.entry((cut_edges.contains(&e), u)).or_default() += 1;
+            }
+            eprintln!("  crossings: edges by (a crossing, its faces): {by:?}");
+            let mut lone: std::collections::BTreeMap<usize, (usize, usize)> = Default::default();
+            for (k, f) in out.faces.iter().enumerate() {
+                for c in f.loops.iter().flatten().filter(|c| uses[c.edge] == 1) {
+                    let l = lone.entry(made_from[k]).or_default();
+                    if cut_edges.contains(&c.edge) {
+                        l.1 += 1;
+                    } else {
+                        l.0 += 1;
+                    }
+                }
+            }
+            eprintln!("  crossings: cells with edges of one face (its own, crossings): {lone:?}");
+            for (fi, cuts) in cuts_on.iter().enumerate() {
+                for c in cuts.iter().filter(|c| uses[c.0] == 1) {
+                    let other: Vec<usize> = (0..nf)
+                        .filter(|&g| g != fi && cuts_on[g].iter().any(|x| x.0 == c.0))
+                        .collect();
+                    if other.iter().all(|&g| g > fi) {
+                        eprintln!(
+                            "    crossing of cells {fi} and {other:?} from {:?} to {:?}, {:.3} long, has one face, of cell {:?}; pruned on {:?}",
+                            nodes[c.2[0]],
+                            nodes[c.2[1]],
+                            c.3,
+                            out.faces
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, f)| f.loops.iter().flatten().any(|x| x.edge == c.0))
+                                .map(|(k, _)| made_from[k])
+                                .collect::<Vec<_>>(),
+                            pruned
+                                .iter()
+                                .filter(|p| p.1 == c.0)
+                                .map(|p| p.0)
+                                .collect::<Vec<_>>()
+                        );
+                    }
+                }
+            }
+            for (k, f) in out.faces.iter().enumerate() {
+                let many = f
+                    .loops
+                    .iter()
+                    .flatten()
+                    .filter(|c| uses[c.edge] > 2)
+                    .count();
+                if many > 0 {
+                    eprintln!(
+                        "    kept face {k} from cell {}: {many} of its {} edges have over two faces",
+                        made_from[k],
+                        f.loops.iter().flatten().count()
+                    );
                 }
             }
         }

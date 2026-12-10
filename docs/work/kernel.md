@@ -351,16 +351,21 @@ STEP of 157 MB that the bench neither keeps nor draws, so its page shows no soli
        pieces not sewn. By its own crossings (`Env::cut_by_crossings`, `sweep_trim.rs`,
        `CADRS_SWEEP_CONTACT=cut`): where the cover changes across a face's grid the
        crossing with the other face there is traced on the two surfaces, the faces split
-       along the traces (`split::split_face`) and the covered pieces dropped: 200
-       crossings in 15 s, but nine seeds in ten find no crossing and 246 of 712 edges are
+       along the traces (`split::split_face`) and the covered pieces dropped; a trace
+       that leaves a face by an edge goes on into the face beyond it, and a start on a
+       crossing already traced is passed over (one was traced 72 times): 125 crossings
+       and 29 points of three faces in 7 s after the cover's 38 s, and 143 of 605 edges
        left with one face. Known of that: the cover test (`Env::buried`) reads a point as
        covered at its own instant of contact along stripes of an edge's sweep, so the
-       instant is passed over (`Env::buried_apart`, each cell's from `contact::Own`); a
-       face that slides nearly in itself (face 0, cells 124 to 126) still reads in
-       stripes; a face's contact that folds near a concave edge crosses the neighbour it
-       touches along their shared curve, where the solve lands on the shared curve
-       ("touching", "on a shared edge"); a face crossing itself is not looked for; the
-       cover at the grids' 290 000 points takes 31 s. `CADRS_SWEEP_CELL=<n>` draws a
+       instant is passed over (`Env::buried_apart`, each cell's from `contact::Own`) and
+       a face's contact is asked on its own surface just before and after whether it
+       folds there; most crossings left with one face have their cut on both faces, so
+       one of the two faces dropped the piece beside it (the pieces are judged by the
+       cover at a few points inside, more than half deciding); a chain of cuts across a
+       face is dropped whole where one link is missing; two faces that touch along their
+       shared curve give no point of three faces with a third (the solve is singular);
+       a face crossing itself is not looked for; the cover at the grids' 290 000 points
+       takes 38 s. `CADRS_SWEEP_CELL=<n>` draws a
        face's cover and lists its seeds, `CADRS_SWEEP_NAMES=1` names the cells. Not handled: a seam, a contact closed within a face, a region with a hole.
        The regions' curves are first read on a grid of (s, t), 64 by 256, each point then
        put on its curve: a curve between the grid's nodes would be missed.
