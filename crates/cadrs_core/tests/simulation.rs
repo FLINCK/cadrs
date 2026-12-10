@@ -331,8 +331,9 @@ fn the_simulation_fixture_is_current() {
         std::fs::write(&path, &text).unwrap();
     }
     let stored = cadrs_core::Store::load_path(&path).expect("the fixture loads");
-    assert_eq!(
-        stored.document, doc,
-        "fixtures/simulation_halves.cadrs is out of date"
+    crate::fixture::assert_current(
+        &stored.document,
+        &doc,
+        "fixtures/simulation_halves.cadrs is out of date",
     );
 }

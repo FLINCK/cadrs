@@ -204,11 +204,18 @@ pub fn begin_extrude(world: &mut World) {
     let Some(element) = doc.active_element().filter(|e| e.is_studio()).map(|e| e.id) else {
         return;
     };
+    let picks = world.resource::<Selection>().0.clone();
+    let pre = preselected(world, &picks);
+    begin_extrude_of(world, element, pre);
+}
+
+/// Starts a new extrude of `pre` ([`preselected`], worked out by the caller) in `element`.
+pub(crate) fn begin_extrude_of(world: &mut World, element: ElementId, pre: Option<Preselected>) {
     // Planar part faces, sketch regions and sketches selected before: they are what it
     // extrudes, a short step the way it can be seen (see `preselected`).
     let mut extrude = ExtrudeFeature::default();
     let mut cut = false;
-    if let Some(pre) = preselected(world) {
+    if let Some(pre) = pre {
         extrude.faces = pre.faces;
         extrude.regions = pre.regions;
         extrude.sketches = pre.sketches;
@@ -252,7 +259,7 @@ pub fn begin_extrude(world: &mut World) {
 const PRESELECTED_DEPTH: f64 = 5.0;
 
 /// What a new extrude takes from the selection.
-struct Preselected {
+pub(crate) struct Preselected {
     faces: Vec<FaceRef>,
     regions: Vec<RegionRef>,
     sketches: Vec<FeatureId>,
@@ -268,7 +275,7 @@ struct Preselected {
 /// faces).
 const HUGE_PART_FACES: usize = 10_000;
 
-fn preselected(world: &World) -> Option<Preselected> {
+pub(crate) fn preselected(world: &World, picks: &[Pick]) -> Option<Preselected> {
     let cache = world.resource::<PartCache>();
     let doc = world.get_resource::<ActiveDocument>();
     let mut out = Preselected {
@@ -281,7 +288,7 @@ fn preselected(world: &World) -> Option<Preselected> {
     let v = |p: [f64; 3]| Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32);
     // A point on each and its normal.
     let mut probes: Vec<(Vec3, Vec3)> = Vec::new();
-    for pick in &world.resource::<Selection>().0 {
+    for pick in picks {
         match *pick {
             Pick::Face(part, face) => {
                 let Some(p) = cache.part(part) else { continue };
@@ -1133,9 +1140,13 @@ fn extrude_keys(
     q_menus: Query<(), With<cadrs_ui::menu::MenuDismissLayer>>,
     session: Option<Res<ExtrudeSession>>,
     sketch: Option<Res<crate::sketch::SketchSession>>,
+    mode: Option<Res<State<crate::sketch::PartStudioMode>>>,
     kind: Res<crate::viewport::ActiveKind>,
     mut commands: Commands,
 ) {
+    // The frame a sketch's own key ends it, its session is gone but the mode is still Sketching.
+    let sketching = sketch.is_some()
+        || mode.is_some_and(|m| *m.get() == crate::sketch::PartStudioMode::Sketching);
     let typing = focus.get().is_some_and(|e| q_fields.contains(e));
     let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     let ctrl = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
@@ -1145,7 +1156,7 @@ fn extrude_keys(
             || ctrl
             || !q_dialogs.is_empty()
             || !q_menus.is_empty()
-            || sketch.is_some()
+            || sketching
         {
             continue;
         }
