@@ -56,6 +56,9 @@ Onshape-style CAD in Rust + Bevy (main, 0.21-dev). Notes in `docs/` (tracked): t
   `is_file`, `is_dir`, not `Path`'s), tells the time with `web_time`, and starts threads with
   `cadrs_core::background::spawn` (inline in a page); kernel jobs run inline there. CI's
   "Check (browser)" job compiles it.
+- A build knows its git branch and commit (`crates/cadrs/build.rs` → `cadrs_app::build_info`):
+  the app menu, crash reports and `cadrs --version` say `0.2.11 (main 53928d6e1a)`.
+  `CADRS_BUILD_BRANCH` and `CADRS_BUILD_COMMIT` override what git says (the release builds).
 - Release: bump `version` in the root `Cargo.toml`, write `tools/release/notes/v<version>.md`,
   then push the tag `v<version>`; `.github/workflows/release.yml` builds the Linux and Windows
   archives and the macOS disk images (Apple silicon and Intel, one each, ad-hoc signed; only on GitHub's macOS runner),
