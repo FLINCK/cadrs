@@ -715,7 +715,7 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        where it lies under its own fold, cell 294 of `part-rail_raw`: its kept piece
        has 3 of 11 points covered, and the sheet's crossing with itself, which would
        cut that piece, is not looked for), the bow support 15 of
-       782, the well's half 21 of 395, open_sharp 37 of 379, hull_sharp 40 of 234,
+       782, the well's half 21 of 397, open_sharp 37 of 379, hull_sharp 40 of 234,
        the bore 66 of 415, the hull 70 of 282, the opened hull 77 of 400, the wall's
        glyph 82 of 513, the stern's glyph 123 of 1870, the wheelhouse 438 of 2384.
        A crossing stepped out of a cell it was never in, with no way out found, is
@@ -737,13 +737,27 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        tip where the contact leaves the face along an edge, where the instant goes
        as the square of the distance from the tip and the chart's rows near it are
        shorter than the contact there (hull_sharp's face 7: a point 2.3e-6 before
-       the tip and 0.009 mm from the row's end). A chart whose second parameter is
-       the instant with zero slope at such a tip is untried: tried together with a
-       slip that left the tip curves out of the rings, it looked worse. Where a sheet
-       won't fit (the well's half 4, hull_sharp 6, the hull 10, the opened hull 7
-       and 4 that don't close, the wheelhouse 13 and 10, the bore 3, open_sharp 3)
-       its edges are most of the open ones, and at ten times the fit's tolerance the
-       same sheets are refused. What the bow support and the wheelhouse gained: a crossing's leaving
+       the tip and 0.009 mm from the row's end). At a tip where the sides part as
+       the root of the time the chart's second parameter is the instant through a
+       square (`warped`, flat at the tip; the trim reads the instant through it,
+       `Own::Chord`): one more of the well's half's sheets fits. Cutting a cell in
+       three along the contact at the instant it touches an edge (a lead arc's
+       turn in t: from the touching point both ways across the face to where the
+       contact runs off, the lead arcs cut there for every cell that uses them)
+       took the well's half from 21 open edges to 11, but cutting the lead arcs
+       alone, with no cell cut, took hull_sharp from 40 to 56 (the trim does worse
+       with an edge in pieces), and cut cells can fit worse than whole ones (a side
+       with a corner). Cut only where a face won't fit whole, in a second pass over
+       the contact set, it took the well's half to 12, the opened hull and
+       open_sharp up 2 each, and the hull's time from 7 s to 29 s, refitting every
+       sheet: the patch waits on reusing the first pass's sheets for the faces it
+       doesn't cut. Fitting is most of a part's time (the hull's sheets 6.3 s of
+       7 s), most of it in charts that fail (its tries over (u, t) within the cell
+       16 s of one core, none fitted). Where a sheet won't fit (the well's half 3,
+       hull_sharp 6, the hull 10, the opened hull 7 and 4 that don't close, the
+       wheelhouse 13 and 10, the bore 3, open_sharp 3) its edges are most of the
+       open ones, and at ten times the fit's tolerance the same sheets are
+       refused. What the bow support and the wheelhouse gained: a crossing's leaving
        point is taken within four steps of where it stepped out (an edge 0.9 mm off
        met the other sheet again 27 mm along, and the crossing was run there
        through neither cell), and a step counts as entering by the edge it came in

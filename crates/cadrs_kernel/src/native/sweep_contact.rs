@@ -1408,6 +1408,66 @@ pub(crate) enum Own {
         seeds: Vec<(P2, f64)>,
         span: V2,
     },
+    /// This face's, the cell's second parameter the instant through [`warped`].
+    Chord {
+        face: usize,
+        span: [f64; 2],
+        warp: [bool; 2],
+    },
+}
+
+/// The instant at a chart's second parameter y (0 to 1 over `span`): flat at a warped end,
+/// a tip where the contact leaves the face along its edge and the instant goes as the
+/// square of the distance from it; past an end that is not, on at the end's slope.
+pub(crate) fn warped(span: [f64; 2], warp: [bool; 2], y: f64) -> f64 {
+    let w = match warp {
+        [false, false] => y,
+        [true, false] if y > 1.0 => 1.0 + 2.0 * (y - 1.0),
+        [true, false] => y.max(0.0).powi(2),
+        [false, true] if y < 0.0 => 2.0 * y,
+        [false, true] => 1.0 - (1.0 - y).max(0.0).powi(2),
+        [true, true] => {
+            let y = y.clamp(0.0, 1.0);
+            y * y * (3.0 - 2.0 * y)
+        }
+    };
+    span[0] + (span[1] - span[0]) * w
+}
+
+/// [`warped`]'s y at an instant.
+fn unwarped(span: [f64; 2], warp: [bool; 2], t: f64) -> f64 {
+    let x = (t - span[0]) / (span[1] - span[0]);
+    match warp {
+        [false, false] => x,
+        _ if x <= 0.0 => {
+            if warp[0] {
+                0.0
+            } else {
+                0.5 * x
+            }
+        }
+        _ if x >= 1.0 => {
+            if warp[1] {
+                1.0
+            } else {
+                1.0 + 0.5 * (x - 1.0)
+            }
+        }
+        [true, false] => x.sqrt(),
+        [false, true] => 1.0 - (1.0 - x).sqrt(),
+        [true, true] => {
+            let (mut a, mut z) = (0.0, 1.0);
+            for _ in 0..60 {
+                let mid = 0.5 * (a + z);
+                if mid * mid * (3.0 - 2.0 * mid) < x {
+                    a = mid;
+                } else {
+                    z = mid;
+                }
+            }
+            0.5 * (a + z)
+        }
+    }
 }
 
 /// A curve of the contact set that its cells share.
@@ -1501,6 +1561,8 @@ struct Chord {
     span: [f64; 2],
     /// Whether the contact at the span's first and last instant is one point.
     poles: [bool; 2],
+    /// Whether the second parameter is the instant [`warped`] at the span's ends.
+    warp: [bool; 2],
     seed: super::super::nurbs::NurbsSurface,
     uvs: Vec<Vec<P2>>,
 }
@@ -1980,12 +2042,8 @@ impl Env<'_> {
             };
             self.onto_contact(face, t, a.1 + (z.1 - a.1) * w)
         };
-        // The contact at instants across the span, each cut in equal lengths: a seed.
-        let (n, m) = CHORD_GRID;
-        let mut grid: Vec<P3> = Vec::with_capacity((n + 3) * (m + 3));
-        let mut poles = [false; 2];
-        for j in 0..=m {
-            let t = span[0] + (span[1] - span[0]) * j as f64 / m as f64;
+        // The contact at t from one side to the other, with its lengths along.
+        let row = |t: f64| -> Option<(Vec<P3>, Vec<f64>)> {
             let (from, to) = (at(&sides[0], t), at(&sides[1], t));
             let end = surf.eval(to.x, to.y);
             let mut line: Vec<P3> = self
@@ -1994,11 +2052,8 @@ impl Env<'_> {
                 .map(|q| surf.eval(q.x, q.y))
                 .collect();
             // (To its end on the other side: where it comes nearest, then that end.)
-            let Some(nearest) = (0..line.len())
-                .min_by(|&a, &z| (line[a] - end).norm().total_cmp(&(line[z] - end).norm()))
-            else {
-                return none(format!("no contact across at t {t}"));
-            };
+            let nearest = (0..line.len())
+                .min_by(|&a, &z| (line[a] - end).norm().total_cmp(&(line[z] - end).norm()))?;
             line.truncate(nearest + 1);
             if line.len() > 1
                 && (line[line.len() - 2] - end).dot(&(line[line.len() - 1] - end)) < 0.0
@@ -2010,13 +2065,32 @@ impl Env<'_> {
             for w in line.windows(2) {
                 len.push(len[len.len() - 1] + (w[1] - w[0]).norm());
             }
+            Some((line, len))
+        };
+        let length = |t: f64| row(t).map_or(0.0, |r| r.1[r.1.len() - 1]);
+        // (At the span's first or last instant the sides may meet: a tip, the sheet's pole.)
+        let poles = span.map(|t| length(t) <= tol::REL_POINT * self.size);
+        // (A tip where the contact leaves the face along an edge has its length the root of
+        // the time from it, where the sides meet at an angle the time itself: only the first
+        // is warped.)
+        let warp = [0, 1].map(|k| {
+            let d = (span[1] - span[0]) / 64.0 * if k == 0 { 1.0 } else { -1.0 };
+            let (near, far) = (length(span[k] + 0.25 * d), length(span[k] + d));
+            poles[k] && near > 0.0 && far < 3.0 * near
+        });
+        // The contact at instants across the span, each cut in equal lengths: a seed.
+        let (n, m) = CHORD_GRID;
+        let mut grid: Vec<P3> = Vec::with_capacity((n + 3) * (m + 3));
+        for j in 0..=m {
+            let t = warped(span, warp, j as f64 / m as f64);
+            let Some((line, len)) = row(t) else {
+                return none(format!("no contact across at t {t}"));
+            };
             let whole = len[len.len() - 1];
-            // (At the span's first or last instant the sides may meet: a tip, the sheet's pole.)
             if whole <= tol::REL_POINT * self.size {
-                if j != 0 && j != m {
+                if !(j == 0 && poles[0] || j == m && poles[1]) {
                     return none(format!("a contact of no length at t {t}"));
                 }
-                poles[(j == m) as usize] = true;
                 grid.extend(std::iter::repeat_n(line[0], n + 1));
                 continue;
             }
@@ -2060,6 +2134,7 @@ impl Env<'_> {
         let mut chord = Chord {
             span,
             poles,
+            warp,
             seed,
             uvs: Vec::new(),
         };
@@ -2106,7 +2181,8 @@ impl Env<'_> {
                             r.3.as_ref().map(|e| e.0)
                         ));
                     };
-                    uv[k] = P2::new(uv[i].x, at_pole(uv[k].y).unwrap_or(uv[k].y));
+                    let t = at_pole(uv[k].y).unwrap_or(uv[k].y);
+                    uv[k] = P2::new(uv[i].x, unwarped(span, warp, t));
                 }
             }
             chord.uvs.push(uv);
@@ -2115,22 +2191,21 @@ impl Env<'_> {
     }
 
     /// The seed's point at (how far along, t): on the spline through the grid's points.
-    fn chord_seed(chord: &Chord, on: f64, t: f64) -> P3 {
-        chord
-            .seed
-            .point(on, (t - chord.span[0]) / (chord.span[1] - chord.span[0]))
+    fn chord_seed(chord: &Chord, on: f64, y: f64) -> P3 {
+        chord.seed.point(on, y)
     }
 
     /// The face's point in contact at t that the seed's point there is brought to: down its
     /// lead's slope over the face.
-    fn on_chord(&self, face: usize, chord: &Chord, on: f64, t: f64) -> Option<P2> {
+    fn on_chord(&self, face: usize, chord: &Chord, on: f64, y: f64) -> Option<P2> {
+        let t = warped(chord.span, chord.warp, y);
         let surf = &self.b.faces[face].surf;
         let onto = |p: &P3, hint: Option<(f64, f64)>| {
             // (Past the surface's range too: a side on its edge was reached by steps beyond it.)
             let (u, v) = surf.project_extended(p, hint);
             self.in_face(face, P2::new(u, v))
         };
-        let mut q = onto(&Self::chord_seed(chord, on, t), None);
+        let mut q = onto(&Self::chord_seed(chord, on, y), None);
         let lead = |q: &P2| {
             let p = surf.eval(q.x, q.y);
             self.lead(face, *q, t) / self.speed(t, &p).norm().max(tol::TINY)
@@ -2169,16 +2244,17 @@ impl Env<'_> {
         t: f64,
         start: Option<f64>,
     ) -> Option<P2> {
+        let y = unwarped(chord.span, chord.warp, t);
         let surf = &self.b.faces[face].surf;
         let (n, _) = CHORD_GRID;
         let at = |on: f64| {
-            self.on_chord(face, chord, on, t)
+            self.on_chord(face, chord, on, y)
                 .map(|q| surf.eval(q.x, q.y))
         };
         let mut on = match start {
             Some(on) => on,
             None => (0..=n).map(|i| i as f64 / n as f64).min_by(|a, z| {
-                let off = |on: f64| (Self::chord_seed(chord, on, t) - x).norm();
+                let off = |on: f64| (Self::chord_seed(chord, on, y) - x).norm();
                 off(*a).total_cmp(&off(*z))
             })?,
         };
@@ -2198,7 +2274,7 @@ impl Env<'_> {
                 || (x - p).norm() <= tol::REL_CONFUSION * self.size
                     && along.norm() <= tol::REL_POINT * self.size
             {
-                return Some(P2::new(on, t));
+                return Some(P2::new(on, y));
             }
         }
         None
@@ -2218,8 +2294,8 @@ impl Env<'_> {
         }
         let surf = &self.b.faces[face].surf;
         let failed = std::sync::atomic::AtomicBool::new(false);
-        let point = |on: f64, t: f64| match self.on_chord(face, chord, on, t) {
-            Some(q) => self.world(&surf.eval(q.x, q.y), t),
+        let point = |on: f64, y: f64| match self.on_chord(face, chord, on, y) {
+            Some(q) => self.world(&surf.eval(q.x, q.y), warped(chord.span, chord.warp, y)),
             None => {
                 failed.store(true, std::sync::atomic::Ordering::Relaxed);
                 P3::origin()
@@ -2760,8 +2836,8 @@ impl Env<'_> {
                                     // curve of one point.)
                                     let tip = |a: &Use, z: &Use| {
                                         let (from, to) = (ends_of(a).1, ends_of(z).0);
-                                        let at_pole = c.poles.iter().zip(c.span).any(|(&pole, t)| {
-                                            pole && from.y == t && to.y == t
+                                        let at_pole = c.poles.iter().zip([0.0, 1.0]).any(|(&pole, y)| {
+                                            pole && from.y == y && to.y == y
                                         });
                                         (at_pole && (from.x - to.x).abs() > tol::REL_POINT).then(|| Use {
                                             curve: TIP,
@@ -2946,7 +3022,15 @@ impl Env<'_> {
                                     .chain(hole_rings.into_iter().map(|h| h.0))
                                     .collect(),
                                 match over {
-                                    Over::U(_) | Over::Chord => Own::Face(face),
+                                    Over::U(_) => Own::Face(face),
+                                    Over::Chord => match &chord {
+                                        Some(c) => Own::Chord {
+                                            face,
+                                            span: c.span,
+                                            warp: c.warp,
+                                        },
+                                        None => Own::Face(face),
+                                    },
                                     Over::Face => Own::Solved {
                                         face,
                                         seeds,

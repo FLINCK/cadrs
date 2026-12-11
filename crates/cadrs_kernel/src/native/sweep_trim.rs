@@ -410,6 +410,9 @@ impl Env<'_> {
             let (at, face) = match &own[fi] {
                 contact::Own::Edge(_) => (Some(q.y), None),
                 contact::Own::Face(face) => (Some(q.y), Some(*face)),
+                contact::Own::Chord { face, span, warp } => {
+                    (Some(contact::warped(*span, *warp, q.y)), Some(*face))
+                }
                 contact::Own::At(t) => (Some(*t), None),
                 contact::Own::Solved { face, seeds, span } => {
                     (self.instant_over(*face, seeds, *span, *q), Some(*face))
@@ -487,6 +490,9 @@ impl Env<'_> {
                 );
                 let own_at = match &own[fi] {
                     contact::Own::Edge(_) | contact::Own::Face(_) => Some(v),
+                    contact::Own::Chord { span, warp, .. } => {
+                        Some(contact::warped(*span, *warp, v))
+                    }
                     contact::Own::At(t) => Some(*t),
                     contact::Own::Solved { face, seeds, span } => {
                         self.instant_over(*face, seeds, *span, P2::new(u, v))
@@ -527,6 +533,7 @@ impl Env<'_> {
                                 contact::Own::Face(f) => format!("face {f}"),
                                 contact::Own::At(t) => format!("at {t}"),
                                 contact::Own::Solved { face, .. } => format!("face {face}, solved"),
+                                contact::Own::Chord { face, .. } => format!("face {face}, along"),
                             },
                             within(&polys, &P2::new(a, b))
                         );
@@ -541,6 +548,9 @@ impl Env<'_> {
             let f = &shell.faces[fi];
             let (face, t) = match &own[fi] {
                 contact::Own::Face(face) => (*face, Some(q.y)),
+                contact::Own::Chord { face, span, warp } => {
+                    (*face, Some(contact::warped(*span, *warp, q.y)))
+                }
                 contact::Own::Solved { face, seeds, span } => {
                     (*face, self.instant_over(*face, seeds, *span, *q))
                 }
@@ -691,7 +701,12 @@ impl Env<'_> {
             let folds: Vec<(usize, usize, usize)> = (0..nf)
                 .into_par_iter()
                 .filter(|&fi| {
-                    matches!(own[fi], contact::Own::Face(_) | contact::Own::Solved { .. })
+                    matches!(
+                        own[fi],
+                        contact::Own::Face(_)
+                            | contact::Own::Solved { .. }
+                            | contact::Own::Chord { .. }
+                    )
                 })
                 .map(|fi| {
                     let (f, (lo, hi)) = (&shell.faces[fi], boxes[fi]);
