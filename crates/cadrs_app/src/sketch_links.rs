@@ -27,18 +27,21 @@
 use bevy::picking::hover::HoverMap;
 use bevy::picking::pointer::{PointerAction, PointerButton, PointerId, PointerInput};
 use bevy::prelude::*;
-use cadrs_core::links::{LinkContext, face_edges, silhouettes};
+use cadrs_core::links::{LinkContext, face_edges, plane_line, plane_trace, silhouettes};
 use cadrs_core::{Feature, FeatureId, Solid};
 use cadrs_sketch::projection::Projected;
 use cadrs_sketch::{
-    ConstraintKind, ConstraintOf, Link, PlaneFrame, PointRef, SketchEntity, SketchOp,
+    ConstraintKind, ConstraintOf, Link, PlaneFrame, PlaneRef, PointRef, SketchEntity, SketchOp,
 };
 
-use crate::camera::ViewState;
+use crate::camera::{ViewState, ray_square};
 use crate::parts::{FaceOutlineGizmos, PartCache, pick_face, pick_vertex};
 use crate::sketch::{ActiveSketchTool, PartStudioMode, SketchSession, SketchTool};
 use crate::sketch_tools::{SketchSelection, SketchToolsSet, execute, over_viewport};
-use crate::viewport::{ViewportArea, ViewportRect, ViewportView};
+use crate::viewport::{
+    PLANE_HALF, Pick, PickRequest, PlaneKind, PlanesVisible, ViewportArea, ViewportRect,
+    ViewportView,
+};
 use crate::{ActiveDocument, AppState};
 
 pub struct SketchLinksPlugin;
@@ -49,6 +52,14 @@ impl Plugin for SketchLinksPlugin {
             .add_systems(
                 Update,
                 link_pointer
+                    .in_set(SketchToolsSet)
+                    .after(crate::sketch_tools::sketch_pointer)
+                    .run_if(in_state(PartStudioMode::Sketching))
+                    .run_if(in_state(AppState::Document)),
+            )
+            .add_systems(
+                Update,
+                plane_picks
                     .in_set(SketchToolsSet)
                     .after(crate::sketch_tools::sketch_pointer)
                     .run_if(in_state(PartStudioMode::Sketching))
@@ -522,6 +533,163 @@ pub fn outside_refs(
     refs
 }
 
+/// The planes a sketch can take (#216): the default planes shown (`shown`,
+/// [`PlanesVisible`]) and the shown Plane features made before it, each with the centre and
+/// half-size of the square it is drawn as.
+pub fn planes_before(
+    el: &cadrs_core::Element,
+    sketch: FeatureId,
+    cache: &PartCache,
+    shown: [bool; 3],
+) -> Vec<(PlaneRef, [f64; 3], f32)> {
+    let features = el.features();
+    let i = features
+        .iter()
+        .position(|f| f.id == sketch)
+        .unwrap_or(features.len());
+    PlaneKind::ALL
+        .into_iter()
+        .filter(|k| shown[k.index()])
+        .map(|k| (k.plane_ref(), [0.0; 3], PLANE_HALF))
+        .chain(
+            features[..i]
+                .iter()
+                .filter(|f| el.sketch_visibility(f.id) != Some(false))
+                .filter_map(|f| {
+                    let frame = cache.planes.get(&f.id)?;
+                    let (center, half) = cache.plane_square(frame);
+                    let plane = PlaneRef::Feature(cadrs_sketch::FeaturePlane::new(f.id.0, *frame));
+                    Some((plane, center, half))
+                }),
+        )
+        .collect()
+}
+
+/// A plane's line in the sketch on `frame`: where its drawn square cuts the sketch plane, else
+/// 100 mm of it nearest the sketch origin; `None` for a plane parallel to the sketch.
+pub fn plane_shape(
+    plane: PlaneRef,
+    center: [f64; 3],
+    half: f32,
+    frame: &PlaneFrame,
+) -> Option<Projected> {
+    let p = plane.frame();
+    cadrs_core::links::plane_line_in_square(&p, center, half as f64, frame)
+        .or_else(|| plane_line(&p, frame))
+}
+
+/// The lines of [`planes_before`] in the sketch on `frame`, as references a constraint tool or
+/// Dimension picks ([`outside_refs`]); the planes the sketch's own axes lie in are left out.
+pub fn plane_refs(
+    planes: &[(PlaneRef, [f64; 3], f32)],
+    frame: &PlaneFrame,
+) -> Vec<(Projected, Link)> {
+    const EPS: f64 = 1e-6;
+    planes
+        .iter()
+        .filter_map(|(plane, center, half)| {
+            let line = plane_shape(*plane, *center, *half, frame)?;
+            let Projected::Line(a, b) = line else {
+                return None;
+            };
+            let on_axis =
+                (a.y.abs() < EPS && b.y.abs() < EPS) || (a.x.abs() < EPS && b.x.abs() < EPS);
+            (!on_axis).then_some((line, Link::Plane(*plane)))
+        })
+        .collect()
+}
+
+/// The nearest of `planes` under the pointer that cuts the sketch plane, where no part is in
+/// front of it.
+fn plane_under(
+    planes: &[(PlaneRef, [f64; 3], f32)],
+    frame: &PlaneFrame,
+    cache: &PartCache,
+    view: &ViewState,
+    rect: &ViewportRect,
+    cursor: Vec2,
+) -> Option<(PlaneRef, [f64; 3], f32)> {
+    let at = rect.offset(cursor);
+    if pick_vertex(cache, view, at).is_some()
+        || crate::parts::pick_edge(cache, view, at).is_some()
+        || pick_face(cache, view, at).is_some()
+    {
+        return None;
+    }
+    let (o, d) = view.ray(at);
+    planes
+        .iter()
+        .filter_map(|x| {
+            let p = x.0.frame();
+            plane_trace(&p, frame)?;
+            let t = ray_square(o, d, v3(x.1), v3(p.u), v3(p.v), x.2)?;
+            Some((t, *x))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, x)| x)
+}
+
+/// Intersection with a plane picked in the feature list (the view's are [`link_pointer`]'s):
+/// the line where it cuts the sketch plane.
+fn plane_picks(
+    mut picks: MessageReader<PickRequest>,
+    session: Option<Res<SketchSession>>,
+    doc: Option<Res<ActiveDocument>>,
+    tool: Res<ActiveSketchTool>,
+    cache: Res<PartCache>,
+    theme: Res<cadrs_ui::Theme>,
+    mut commands: Commands,
+) {
+    let (Some(s), Some(doc)) = (session.as_deref(), doc.as_deref()) else {
+        picks.clear();
+        return;
+    };
+    if tool.tool != SketchTool::Intersection || s.waiting_for_plane {
+        picks.clear();
+        return;
+    }
+    let Some(el) = doc.doc.element(s.element) else {
+        picks.clear();
+        return;
+    };
+    let Some(frame) = el
+        .feature(s.feature)
+        .and_then(|f| f.sketch()?.plane)
+        .map(|p| p.frame())
+    else {
+        picks.clear();
+        return;
+    };
+    // (Picked by name: hidden planes too.)
+    let planes = planes_before(el, s.feature, &cache, [true; 3]);
+    for p in picks.read() {
+        let found = match p.0 {
+            Some(Pick::Plane(k)) => planes.iter().find(|x| x.0 == k.plane_ref()),
+            Some(Pick::Feature(id)) => planes
+                .iter()
+                .find(|x| matches!(x.0, PlaneRef::Feature(fp) if fp.feature == id.0)),
+            _ => None,
+        };
+        let Some(&(plane, center, half)) = found else {
+            continue;
+        };
+        match plane_shape(plane, center, half, &frame) {
+            Some(line) => execute(
+                &mut commands,
+                (s.element, s.feature),
+                use_op(vec![(line, Link::Plane(plane))], tool.construction),
+            ),
+            None => {
+                cadrs_ui::show_toast(
+                    &mut commands,
+                    &theme,
+                    cadrs_ui::i18n::tr("sketch-plane-parallel"),
+                );
+            }
+        }
+    }
+}
+
 /// [`vertex_at`] in the plane of the edited sketch, for
 /// [`cadrs_sketch::constraint::fit_op`].
 pub fn sketch_vertex_at<'a>(
@@ -600,10 +768,12 @@ fn link_pointer(
     mut selection: ResMut<SketchSelection>,
     mut pick: ResMut<LinkPick>,
     pattern: Res<crate::sketch_pattern::PatternTool>,
+    planes: Res<PlanesVisible>,
     mut commands: Commands,
 ) {
     let pierce = tool.tool == SketchTool::Constrain(ConstraintKind::Pierce);
     let using = tool.tool == SketchTool::Use;
+    let intersecting = tool.tool == SketchTool::Intersection;
     // A sketch pattern's direction field taking a pick: a straight part edge will do.
     let direction = pattern.draft.as_ref().is_some_and(|d| {
         matches!(
@@ -619,7 +789,7 @@ fn link_pointer(
         inputs.clear();
         return;
     };
-    if !(pierce || using || direction) || s.waiting_for_plane {
+    if !(pierce || using || intersecting || direction) || s.waiting_for_plane {
         inputs.clear();
         if pick.hover.is_some() {
             pick.hover = None;
@@ -694,6 +864,23 @@ fn link_pointer(
         Some(c) if using => use_hover(
             features, s.feature, frame, &cache, &view.view, &rect, c, &shown,
         ),
+        // A plane seen at an angle, where nothing of the sketch is: its line in it.
+        Some(c) if intersecting => (|| {
+            own_point(c).is_none().then_some(())?;
+            let planes = planes_before(el, s.feature, &cache, planes.0);
+            let (p, center, half) = plane_under(&planes, &frame, &cache, &view.view, &rect, c)?;
+            let line = plane_shape(p, center, half, &frame)?;
+            let Projected::Line(a, b) = line else {
+                return None;
+            };
+            let w = |q: cadrs_sketch::Vec2| v3(frame.to_world(q));
+            Some(LinkHover {
+                source: vec![vec![w(a), w(b)]],
+                items: vec![(line, Link::Plane(p))],
+                frame,
+                face: None,
+            })
+        })(),
         // (The sketch's own lines and axes are picked as ever.)
         Some(c) if direction => match own_point(c) {
             None => edge_line_hover(
@@ -725,7 +912,7 @@ fn link_pointer(
             }
             return;
         }
-        if using {
+        if using || intersecting {
             if let Some(h) = pick.hover.clone() {
                 execute(&mut commands, target, use_op(h.items, tool.construction));
             }

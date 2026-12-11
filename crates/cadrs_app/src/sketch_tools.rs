@@ -368,9 +368,9 @@ pub struct ExternalSnap {
         Sketch,
         Option<cadrs_sketch::external::External>,
     )>,
-    /// What else the copy was made from: with the parts' edges or not, the parts' version and
-    /// the sketches hidden.
-    key: (bool, u64, usize),
+    /// What else the copy was made from: with the parts' edges or not, the parts' version, the
+    /// sketches hidden and the planes taken.
+    key: (bool, u64, usize, u64),
 }
 
 impl ExternalSnap {
@@ -390,6 +390,7 @@ fn sync_external_snap(
     doc: Option<Res<ActiveDocument>>,
     cache: Res<crate::parts::PartCache>,
     tool: Res<ActiveSketchTool>,
+    planes_shown: Res<crate::viewport::PlanesVisible>,
     mut snap: ResMut<ExternalSnap>,
 ) {
     let Some(sketch) = session_sketch(session.as_deref(), doc.as_deref()) else {
@@ -408,7 +409,31 @@ fn sync_external_snap(
         SketchTool::Dimension => true,
         _ => false,
     };
-    let key = (wide, cache.parts.version(), cache.hidden_sketches.len());
+    // The shown planes too (#216), as the lines where they cut the sketch.
+    let planes = doc
+        .as_deref()
+        .zip(session.as_deref())
+        .and_then(|(d, s)| d.doc.element(s.element))
+        .filter(|_| wide)
+        .map(|el| crate::sketch_links::planes_before(el, feature, &cache, planes_shown.0))
+        .unwrap_or_default();
+    let planes_key = planes.iter().fold(planes.len() as u64, |k, (p, c, h)| {
+        let f = p.frame();
+        f.origin
+            .iter()
+            .chain(&f.u)
+            .chain(&f.v)
+            .chain(c)
+            .fold(k.rotate_left(7) ^ h.to_bits() as u64, |k, x| {
+                k.rotate_left(5) ^ x.to_bits()
+            })
+    });
+    let key = (
+        wide,
+        cache.parts.version(),
+        cache.hidden_sketches.len(),
+        planes_key,
+    );
     if snap.key == key
         && snap
             .made
@@ -441,7 +466,11 @@ fn sync_external_snap(
                 .find(|f| f.id == feature)
                 .and_then(|f| f.sketch()?.plane)
                 .map(|p| {
-                    crate::sketch_links::outside_refs(features, feature, &p.frame(), &cache, wide)
+                    let frame = p.frame();
+                    let mut refs =
+                        crate::sketch_links::outside_refs(features, feature, &frame, &cache, wide);
+                    refs.extend(crate::sketch_links::plane_refs(&planes, &frame));
+                    refs
                 })
                 .unwrap_or_default();
             cadrs_sketch::external::External::with(sketch, &refs)

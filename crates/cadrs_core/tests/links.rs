@@ -1781,3 +1781,82 @@ fn a_used_curve_follows_its_sketch_transformed() {
     .unwrap();
     assert!(center(&d).distance(Vec2::new(40.0, 5.0)) < 1e-9);
 }
+
+/// #216: a Top sketch's line end made coincident with a Plane 25 mm off Right, picked as the
+/// line where it cuts the sketch, uses the plane first (a construction line) and follows it
+/// to 40 mm.
+#[test]
+fn a_point_constrained_to_a_plane_follows_it() {
+    use cadrs_core::commands::{AddFeature, SetFeature};
+    use cadrs_core::document::FeatureKind;
+    use cadrs_core::links::plane_line;
+    use cadrs_core::plane::{PlaneEntity, PlaneFeature, PlaneType};
+    use cadrs_sketch::external::External;
+    use cadrs_sketch::{ConstraintKind, SketchEntity, constraint::FitOp};
+    let mut d = Doc::new();
+    let plane = FeatureId::new();
+    let offset = |offset: f64| {
+        FeatureKind::Plane(PlaneFeature {
+            kind: PlaneType::Offset,
+            entities: vec![PlaneEntity::Plane(PlaneRef::Right)],
+            offset,
+            offset_expr: format!("{offset} mm"),
+            ..PlaneFeature::default()
+        })
+    };
+    d.h.execute(
+        &mut d.d,
+        &AddFeature {
+            element: d.el,
+            feature: plane,
+            base_name: "Plane".into(),
+            kind: offset(25.0),
+        },
+    )
+    .unwrap();
+    let s = d.sketch(PlaneRef::Top);
+    d.edit(
+        s,
+        SketchOp::AddPolyline {
+            points: vec![Vec2::new(0.0, 0.0), Vec2::new(10.0, 10.0)],
+            closed: false,
+            construction: false,
+            label: "Add line",
+        },
+    );
+    let g = d.g(s).clone();
+    let line = g.curves.keys().next().unwrap();
+    let (_, end) = g.curve_ends(line).unwrap();
+    let plane_ref = cadrs_core::parts::plane_feature_ref(&d.features(), plane).unwrap();
+    let link = Link::Plane(plane_ref);
+    let top = PlaneRef::Top.frame();
+    let refs = vec![(plane_line(&plane_ref.frame(), &top).unwrap(), link)];
+    let ext = External::with(&g, &refs).unwrap();
+    let outside = ext
+        .sketch
+        .curves
+        .keys()
+        .find(|k| !g.curves.contains_key(*k))
+        .unwrap();
+    let sel = [SketchEntity::Point(end), SketchEntity::Curve(outside)];
+    let FitOp::Complete(op) = ext.fit_op(&g, ConstraintKind::Coincident, &sel, |_| None) else {
+        panic!("a point and a plane's line fit Coincident");
+    };
+    d.edit(s, *op);
+    let x = |d: &Doc| d.g(s).pos(end).x;
+    assert!((x(&d).abs() - 25.0).abs() < 1e-6, "x = {}", x(&d));
+    let used = d.g(s).linked_curve(link).expect("the plane is used");
+    assert!(d.g(s).curves[used].construction);
+    assert!(d.g(s).carriers.contains_key(used));
+    d.h.execute(
+        &mut d.d,
+        &SetFeature {
+            element: d.el,
+            feature: plane,
+            kind: offset(40.0),
+            label: "Edit Plane".into(),
+        },
+    )
+    .unwrap();
+    assert!((x(&d).abs() - 40.0).abs() < 1e-6, "x = {}", x(&d));
+}

@@ -96,6 +96,10 @@ three. Which planes are hidden is saved with the document, for each Part Studio,
 step like hiding a part. The origin's eye is a preference instead (**Preferences › Interface ›
 Origin**), the same in every document.
 
+Right-click a plane, in the view or in the list, for **Show all planes** and **Hide all planes**:
+the three default planes and every Plane feature of the Part Studio, in one undo step. A
+feature's menu has **Show all sketches** and **Hide all sketches** for the sketches.
+
 A drawing and a Variable Studio have no list on the left.
 
 ## Update all references

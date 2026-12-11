@@ -6,7 +6,8 @@
 //!   pointer when it is over the sketch plane.
 //! - **Show dimensions** / **Hide dimensions**: a sketch that isn't being edited shows its
 //!   dimensions in the view.
-//! - **Show** / **Hide** a sketch (a Plane or Form too), **Show all sketches** (one undo step).
+//! - **Show** / **Hide** a sketch (a Plane or Form too), **Show all sketches** and **Hide all
+//!   sketches**, and on a Plane **Show all planes** and **Hide all planes** (one undo step each).
 //! - **Zoom to selection**: fits the view to what the feature made (its faces), or to the
 //!   sketch.
 //! - **Dynamic suppression ▸**: suppression driven by a variable (`crate::suppress_variable`)
@@ -184,14 +185,13 @@ pub fn set_sketch_visible(world: &mut World, id: FeatureId, visible: bool) {
     });
 }
 
-/// Show all sketches: every hidden sketch of the Part Studio shown, as one undo step.
-pub fn show_all_sketches(world: &mut World) {
-    let hidden: Vec<FeatureId> = world
+/// Show all sketches / Hide all sketches: every sketch of the Part Studio above the rollback
+/// bar shown or hidden, as one undo step.
+pub fn set_all_sketches_visible(world: &mut World, visible: bool) {
+    let hidden = world
         .resource::<crate::parts::PartCache>()
         .hidden_sketches
-        .iter()
-        .copied()
-        .collect();
+        .clone();
     let Some(mut doc) = world.get_resource_mut::<ActiveDocument>() else {
         return;
     };
@@ -207,7 +207,10 @@ pub fn show_all_sketches(world: &mut World) {
         .iter()
         .enumerate()
         .filter(|(i, f)| {
-            f.sketch().is_some() && *i < bar && hidden.contains(&f.id) && !off.contains(&f.id)
+            f.sketch().is_some()
+                && *i < bar
+                && hidden.contains(&f.id) == visible
+                && !off.contains(&f.id)
         })
         .map(|(_, f)| f.id)
         .collect();
@@ -219,10 +222,107 @@ pub fn show_all_sketches(world: &mut World) {
         let _ = doc.execute(&SetSketchVisibility {
             element,
             sketch,
-            visible: Some(true),
+            visible: Some(visible),
         });
     }
-    doc.squash_element_since(mark, element, "Show all sketches");
+    let label = if visible {
+        "Show all sketches"
+    } else {
+        "Hide all sketches"
+    };
+    doc.squash_element_since(mark, element, label);
+}
+
+/// The Plane features of a Part Studio above the rollback bar and the planes its Derived
+/// features brought in (`cache`, drawn as they are: `plane_display`), each with whether it is
+/// shown.
+pub fn plane_features(
+    el: &cadrs_core::Element,
+    cache: &crate::parts::PartCache,
+) -> Vec<(FeatureId, bool)> {
+    let bar = el.rollback_index();
+    let off = el.all_suppressed();
+    let live = |i: usize, f: &cadrs_core::Feature| i < bar && !off.contains(&f.id);
+    let own = el
+        .features()
+        .iter()
+        .enumerate()
+        .filter(|(i, f)| matches!(f.kind, cadrs_core::FeatureKind::Plane(_)) && live(*i, f))
+        .map(|(_, f)| f.id);
+    let derived = el
+        .features()
+        .iter()
+        .enumerate()
+        .filter(|(i, f)| live(*i, f))
+        .filter_map(|(_, f)| cache.derived.get(&f.id))
+        .flat_map(|d| d.planes.iter().map(|(id, _)| *id));
+    own.chain(derived)
+        .map(|id| (id, el.sketch_visibility(id) != Some(false)))
+        .collect()
+}
+
+/// Whether any plane of a Part Studio is shown, and whether any is hidden: its default planes
+/// and its Plane features, Derived ones too (#216).
+pub fn planes_shown_hidden(
+    el: &cadrs_core::Element,
+    cache: &crate::parts::PartCache,
+) -> (bool, bool) {
+    let shown: Vec<bool> = el
+        .hidden_planes()
+        .iter()
+        .map(|h| !h)
+        .chain(plane_features(el, cache).iter().map(|f| f.1))
+        .collect();
+    (shown.iter().any(|v| *v), shown.iter().any(|v| !v))
+}
+
+/// Show all planes / Hide all planes (#216): the default planes and every Plane feature of the
+/// Part Studio, as one undo step.
+pub fn set_all_planes_visible(world: &mut World, visible: bool) {
+    let features = world
+        .get_resource::<ActiveDocument>()
+        .and_then(|d| d.active_element())
+        .map(|el| plane_features(el, world.resource::<crate::parts::PartCache>()))
+        .unwrap_or_default();
+    let shown = crate::viewport::PlanesVisible([visible; 3]);
+    let defaults_change = *world.resource::<crate::viewport::PlanesVisible>() != shown;
+    if let Some(mut doc) = world.get_resource_mut::<ActiveDocument>()
+        && let Some(element) = doc.active_element().map(|e| e.id)
+    {
+        let mut commands: Vec<Box<dyn cadrs_core::Command>> = features
+            .iter()
+            .filter(|(_, v)| *v != visible)
+            .map(|(sketch, _)| {
+                Box::new(SetSketchVisibility {
+                    element,
+                    sketch: *sketch,
+                    visible: Some(visible),
+                }) as Box<dyn cadrs_core::Command>
+            })
+            .collect();
+        if defaults_change {
+            commands.push(Box::new(cadrs_core::commands::SetPlanesHidden {
+                element,
+                hidden: [!visible; 3],
+            }));
+        }
+        if !commands.is_empty() {
+            let label = if visible {
+                "Show all planes"
+            } else {
+                "Hide all planes"
+            };
+            let _ = doc.execute(&cadrs_core::command::Batch {
+                label: label.into(),
+                scope: cadrs_core::Scope::Element(element),
+                commands,
+            });
+        }
+    }
+    // Shown at once (and, where the document can't be edited, as a view setting).
+    world
+        .resource_mut::<crate::viewport::PlanesVisible>()
+        .set_if_neq(shown);
 }
 
 /// Whether a sketch is shown in the view, or a Plane or a curve feature (by its own setting

@@ -846,6 +846,7 @@ shell-doc-flat-sketch = 在展开图上新建草图
 shell-doc-flat-export = 导出展开图的 DXF/DWG…
 shell-doc-add-to-folder = 将所选内容添加到文件夹…
 shell-doc-show-all-sketches = 显示所有草图
+shell-doc-hide-all-sketches = 隐藏所有草图
 shell-doc-section-view-ellipsis = 剖视图…
 shell-doc-dynamic-suppression = 动态压缩
 shell-doc-suppress-by-variable = 按变量压缩…
@@ -1290,6 +1291,7 @@ view-shortcut-new-folder = 将所选特征放入新文件夹
 
 ## crates/cadrs_app/src/sketch.rs
 sketch-tool-use = 使用
+sketch-tool-intersection = 交线
 sketch-tool-line = 直线
 sketch-tool-midpoint-line = 中点线
 sketch-tool-corner-rectangle = 边角矩形
@@ -1448,6 +1450,8 @@ view-ctx-sketch-appearance = 编辑草图外观…
 view-ctx-curve-appearance = 编辑曲线外观…
 view-ctx-hide-planes = 隐藏平面
 view-ctx-show-planes = 显示平面
+view-ctx-show-all-planes = 显示所有平面
+view-ctx-hide-all-planes = 隐藏所有平面
 sketch-menu-confirm-named = 确认 { $name }
 sketch-menu-copy = 复制草图
 sketch-menu-show-all = 全部显示
@@ -1467,6 +1471,7 @@ view-repair-edit-healthy = 编辑 { $name } 的正常状态…
 sketch-constraint-not-applicable = { $constraint } 不适用于所选内容
 sketch-normal-pick-line-first = 请先选择一条直线，再选择平面
 sketch-normal-plane-parallel = 法向：该平面与草图平行
+sketch-plane-parallel = 该平面与草图平行
 sketch-glyph-select-geometry = 选择几何体
 sketch-glyph-hide = 隐藏约束
 sketch-glyph-escape = 退出约束
@@ -2068,12 +2073,14 @@ model-measure-empty = 选择要测量的图元
 
 ## crates/cadrs_app/src/mass_props.rs
 model-mass-override = 覆盖
+model-mass-override-tip = 使用输入的质量而不是材料的质量
 model-mass-inertia-heading = 质量惯性矩（{ $units }）
 model-mass-title = 质量和截面属性
 model-mass-faces = 要测量的面
 model-mass-centroid = 形心
 model-mass-reference-frame = 参考坐标系的连接器
 model-mass-show-variance = 显示计算偏差
+model-mass-variance-unsupported = 内核尚不支持
 model-mass = 质量
 model-mass-unit = 质量单位
 model-mass-volume = 体积

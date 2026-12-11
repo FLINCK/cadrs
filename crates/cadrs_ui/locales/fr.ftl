@@ -846,6 +846,7 @@ shell-doc-flat-sketch = Nouvelle esquisse sur la mise à plat
 shell-doc-flat-export = Exporter la mise à plat en DXF/DWG…
 shell-doc-add-to-folder = Ajouter la sélection au dossier…
 shell-doc-show-all-sketches = Afficher toutes les esquisses
+shell-doc-hide-all-sketches = Masquer toutes les esquisses
 shell-doc-section-view-ellipsis = Vue en coupe…
 shell-doc-dynamic-suppression = Désactivation dynamique
 shell-doc-suppress-by-variable = Désactiver par variable…
@@ -1290,6 +1291,7 @@ view-shortcut-new-folder = Placer les fonctions sélectionnées dans un nouveau 
 
 ## crates/cadrs_app/src/sketch.rs
 sketch-tool-use = Utiliser
+sketch-tool-intersection = Intersection
 sketch-tool-line = Ligne
 sketch-tool-midpoint-line = Ligne par le milieu
 sketch-tool-corner-rectangle = Rectangle par coins
@@ -1448,6 +1450,8 @@ view-ctx-sketch-appearance = Modifier l'apparence de l'esquisse…
 view-ctx-curve-appearance = Modifier l'apparence de la courbe…
 view-ctx-hide-planes = Masquer les plans
 view-ctx-show-planes = Afficher les plans
+view-ctx-show-all-planes = Afficher tous les plans
+view-ctx-hide-all-planes = Masquer tous les plans
 sketch-menu-confirm-named = Valider { $name }
 sketch-menu-copy = Copier l'esquisse
 sketch-menu-show-all = Tout afficher
@@ -1467,6 +1471,7 @@ view-repair-edit-healthy = Modifier l'état valide de { $name }…
 sketch-constraint-not-applicable = { $constraint } ne s'applique pas à la sélection
 sketch-normal-pick-line-first = Choisissez d'abord une ligne, puis le plan
 sketch-normal-plane-parallel = Normale : le plan est parallèle à l'esquisse
+sketch-plane-parallel = Le plan est parallèle à l'esquisse
 sketch-glyph-select-geometry = Sélectionner la géométrie
 sketch-glyph-hide = Masquer les contraintes
 sketch-glyph-escape = Quitter la contrainte
@@ -2068,12 +2073,14 @@ model-measure-empty = Sélectionnez des entités à mesurer
 
 ## crates/cadrs_app/src/mass_props.rs
 model-mass-override = Remplacer
+model-mass-override-tip = Utiliser une masse saisie au lieu de celle des matériaux
 model-mass-inertia-heading = Moments d'inertie de masse ({ $units })
 model-mass-title = Propriétés de masse et de section
 model-mass-faces = Faces à mesurer
 model-mass-centroid = Centre de gravité
 model-mass-reference-frame = Connecteur du repère de référence
 model-mass-show-variance = Afficher l'écart de calcul
+model-mass-variance-unsupported = Pas encore pris en charge par le noyau
 model-mass = Masse
 model-mass-unit = Unité de masse
 model-mass-volume = Volume

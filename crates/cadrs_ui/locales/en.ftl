@@ -1404,6 +1404,7 @@ shell-doc-flat-sketch = New sketch on flat pattern
 shell-doc-flat-export = Export DXF/DWG of flat pattern…
 shell-doc-add-to-folder = Add selection to folder…
 shell-doc-show-all-sketches = Show all sketches
+shell-doc-hide-all-sketches = Hide all sketches
 shell-doc-section-view-ellipsis = Section view…
 # Suppression that follows a variable or a configuration.
 shell-doc-dynamic-suppression = Dynamic suppression
@@ -1989,6 +1990,7 @@ view-shortcut-no-inferencing = Hold to turn off inferencing
 ## crates/cadrs_app/src/sketch.rs
 # Sketch tools: their names (toolbar menus, Search tools, the Keyboard shortcuts dialog).
 sketch-tool-use = Use
+sketch-tool-intersection = Intersection
 sketch-tool-line = Line
 sketch-tool-midpoint-line = Midpoint line
 sketch-tool-corner-rectangle = Corner rectangle
@@ -2174,6 +2176,9 @@ view-ctx-sketch-appearance = Edit sketch appearance…
 view-ctx-curve-appearance = Edit curve appearance…
 view-ctx-hide-planes = Hide planes
 view-ctx-show-planes = Show planes
+# Every plane of the Part Studio: its three default planes and its Plane features.
+view-ctx-show-all-planes = Show all planes
+view-ctx-hide-all-planes = Hide all planes
 # The sketch's context menu while it is edited; { $name } is the sketch's name.
 sketch-menu-confirm-named = Confirm { $name }
 sketch-menu-copy = Copy sketch
@@ -2198,6 +2203,7 @@ view-repair-edit-healthy = Edit healthy moment of { $name }…
 sketch-constraint-not-applicable = { $constraint } does not apply to the selection
 sketch-normal-pick-line-first = Pick a line first, then the plane
 sketch-normal-plane-parallel = Normal: the plane is parallel to the sketch
+sketch-plane-parallel = The plane is parallel to the sketch
 # A constraint glyph's context menu.
 sketch-glyph-select-geometry = Select geometry
 sketch-glyph-hide = Hide constraints
@@ -3105,6 +3111,7 @@ model-measure-empty = Select entities to measure
 ## crates/cadrs_app/src/mass_props.rs
 # A checkbox: a value typed in is used instead of the computed one.
 model-mass-override = Override
+model-mass-override-tip = Use a typed mass instead of the materials'
 # { $units } are the units of the values ("kg mm²").
 model-mass-inertia-heading = Mass moments of inertia ({ $units })
 model-mass-title = Mass and section properties
@@ -3113,6 +3120,7 @@ model-mass-faces = Faces to measure
 model-mass-centroid = Centroid
 model-mass-reference-frame = Connector for reference frame
 model-mass-show-variance = Show calculation variance
+model-mass-variance-unsupported = Not supported by the kernel yet
 model-mass = Mass
 model-mass-unit = Mass unit
 model-mass-volume = Volume

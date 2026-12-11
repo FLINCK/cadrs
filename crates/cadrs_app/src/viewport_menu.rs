@@ -131,6 +131,16 @@ pub fn open_modeling_menu(world: &mut World, at: Vec2, pick: Option<Pick>) {
         _ => false,
     };
     let planes_shown = world.resource::<PlanesVisible>().any();
+    // Any plane shown, any hidden: the default planes and the Plane features (#216).
+    let all_planes = world
+        .get_resource::<crate::ActiveDocument>()
+        .and_then(|d| d.active_element())
+        .map_or((false, false), |el| {
+            crate::feature_menu::planes_shown_hidden(
+                el,
+                world.resource::<crate::parts::PartCache>(),
+            )
+        });
     // A shortcut for the bottom-right Section view tool (Exit section view while one is on).
     let section = MenuItem::new(
         "viewport-section-view",
@@ -162,6 +172,14 @@ pub fn open_modeling_menu(world: &mut World, at: Vec2, pick: Option<Pick>) {
                     PlaneKind::Right => "view-ctx-hide-right-plane",
                 }),
             ))
+            .item(
+                MenuItem::new("viewport-show-all-planes", tr("view-ctx-show-all-planes"))
+                    .disabled(!all_planes.1),
+            )
+            .item(
+                MenuItem::new("viewport-hide-all-planes", tr("view-ctx-hide-all-planes"))
+                    .disabled(!all_planes.0),
+            )
             .item(section.clone())
             .separator()
             .item(MenuItem::new(
@@ -458,6 +476,10 @@ fn act(world: &mut World, target: MenuTarget, item: &str) {
             world.resource_mut::<PlanesVisible>().set(k, false);
         }
         ("viewport-toggle-planes", _) => world.resource_mut::<PlanesVisible>().toggle_all(),
+        ("viewport-show-all-planes", _) => crate::feature_menu::set_all_planes_visible(world, true),
+        ("viewport-hide-all-planes", _) => {
+            crate::feature_menu::set_all_planes_visible(world, false)
+        }
         ("viewport-create-selection", _) => crate::create_selection::open(world),
         ("viewport-zoom-to-fit", _) => crate::viewport::zoom_to_fit(world),
         // P3E.3a: whatever is selected (what was right-clicked is).

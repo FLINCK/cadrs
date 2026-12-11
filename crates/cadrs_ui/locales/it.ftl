@@ -846,6 +846,7 @@ shell-doc-flat-sketch = Nuovo schizzo sullo sviluppo
 shell-doc-flat-export = Esporta DXF/DWG dello sviluppo…
 shell-doc-add-to-folder = Aggiungi selezione alla cartella…
 shell-doc-show-all-sketches = Mostra tutti gli schizzi
+shell-doc-hide-all-sketches = Nascondi tutti gli schizzi
 shell-doc-section-view-ellipsis = Vista in sezione…
 shell-doc-dynamic-suppression = Soppressione dinamica
 shell-doc-suppress-by-variable = Sopprimi tramite variabile…
@@ -1290,6 +1291,7 @@ view-shortcut-new-folder = Metti le feature selezionate in una nuova cartella
 
 ## crates/cadrs_app/src/sketch.rs
 sketch-tool-use = Usa
+sketch-tool-intersection = Intersezione
 sketch-tool-line = Linea
 sketch-tool-midpoint-line = Linea dal punto medio
 sketch-tool-corner-rectangle = Rettangolo per vertici
@@ -1448,6 +1450,8 @@ view-ctx-sketch-appearance = Modifica aspetto dello schizzo…
 view-ctx-curve-appearance = Modifica aspetto della curva…
 view-ctx-hide-planes = Nascondi piani
 view-ctx-show-planes = Mostra piani
+view-ctx-show-all-planes = Mostra tutti i piani
+view-ctx-hide-all-planes = Nascondi tutti i piani
 sketch-menu-confirm-named = Conferma { $name }
 sketch-menu-copy = Copia schizzo
 sketch-menu-show-all = Mostra tutto
@@ -1467,6 +1471,7 @@ view-repair-edit-healthy = Modifica l'ultimo stato valido di { $name }…
 sketch-constraint-not-applicable = { $constraint } non è applicabile alla selezione
 sketch-normal-pick-line-first = Scegliere prima una linea, poi il piano
 sketch-normal-plane-parallel = Normale: il piano è parallelo allo schizzo
+sketch-plane-parallel = Il piano è parallelo allo schizzo
 sketch-glyph-select-geometry = Seleziona geometria
 sketch-glyph-hide = Nascondi vincoli
 sketch-glyph-escape = Esci dal vincolo
@@ -2068,12 +2073,14 @@ model-measure-empty = Selezionare le entità da misurare
 
 ## crates/cadrs_app/src/mass_props.rs
 model-mass-override = Sostituisci
+model-mass-override-tip = Usa una massa inserita invece di quella dei materiali
 model-mass-inertia-heading = Momenti di inerzia di massa ({ $units })
 model-mass-title = Proprietà di massa e di sezione
 model-mass-faces = Facce da misurare
 model-mass-centroid = Baricentro
 model-mass-reference-frame = Connettore come sistema di riferimento
 model-mass-show-variance = Mostra varianza del calcolo
+model-mass-variance-unsupported = Non ancora supportato dal kernel
 model-mass = Massa
 model-mass-unit = Unità di massa
 model-mass-volume = Volume

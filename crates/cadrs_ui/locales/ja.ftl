@@ -846,6 +846,7 @@ shell-doc-flat-sketch = 展開図に新しいスケッチ
 shell-doc-flat-export = 展開図の DXF/DWG をエクスポート…
 shell-doc-add-to-folder = 選択項目をフォルダーに追加…
 shell-doc-show-all-sketches = すべてのスケッチを表示
+shell-doc-hide-all-sketches = すべてのスケッチを非表示
 shell-doc-section-view-ellipsis = 断面ビュー…
 shell-doc-dynamic-suppression = 動的抑制
 shell-doc-suppress-by-variable = 変数で抑制…
@@ -1290,6 +1291,7 @@ view-shortcut-new-folder = 選択したフィーチャーを新しいフォル�
 
 ## crates/cadrs_app/src/sketch.rs
 sketch-tool-use = 使用
+sketch-tool-intersection = 交差
 sketch-tool-line = 線分
 sketch-tool-midpoint-line = 中点線分
 sketch-tool-corner-rectangle = コーナー矩形
@@ -1448,6 +1450,8 @@ view-ctx-sketch-appearance = スケッチの外観を編集…
 view-ctx-curve-appearance = 曲線の外観を編集…
 view-ctx-hide-planes = 平面を非表示
 view-ctx-show-planes = 平面を表示
+view-ctx-show-all-planes = すべての平面を表示
+view-ctx-hide-all-planes = すべての平面を非表示
 sketch-menu-confirm-named = { $name }を確定
 sketch-menu-copy = スケッチをコピー
 sketch-menu-show-all = すべて表示
@@ -1467,6 +1471,7 @@ view-repair-edit-healthy = { $name }の正常な時点を編集…
 sketch-constraint-not-applicable = { $constraint }は選択項目に適用できません
 sketch-normal-pick-line-first = 先に線分を選択し、次に平面を選択してください
 sketch-normal-plane-parallel = 法線：平面がスケッチと平行です
+sketch-plane-parallel = 平面がスケッチと平行です
 sketch-glyph-select-geometry = ジオメトリを選択
 sketch-glyph-hide = 拘束を非表示
 sketch-glyph-escape = 拘束を終了
@@ -2068,12 +2073,14 @@ model-measure-empty = 測定するエンティティを選択してください
 
 ## crates/cadrs_app/src/mass_props.rs
 model-mass-override = 上書き
+model-mass-override-tip = 材料の代わりに入力した質量を使用
 model-mass-inertia-heading = 慣性モーメント ({ $units })
 model-mass-title = 質量特性と断面特性
 model-mass-faces = 測定する面
 model-mass-centroid = 図心
 model-mass-reference-frame = 基準座標系のコネクタ
 model-mass-show-variance = 計算の誤差を表示
+model-mass-variance-unsupported = カーネルはまだ対応していません
 model-mass = 質量
 model-mass-unit = 質量の単位
 model-mass-volume = 体積

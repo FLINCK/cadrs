@@ -1033,6 +1033,12 @@ fn scenario_constrain_to_other_sketch() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_sketch_intersection_planes() {
+    run_scenario("sketch_intersection_planes");
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_sketch_pattern_rotate() {
     run_scenario("sketch_pattern_rotate");
 }
@@ -1624,6 +1630,13 @@ fn scenario_course_insp_feature_menu() {
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_insp_suppress_by_variable() {
     run_scenario("course_insp_suppress_by_variable");
+}
+
+// #216: Show all planes, Hide all planes, Hide all sketches.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_all_planes_and_sketches_visibility() {
+    run_scenario("all_planes_and_sketches_visibility");
 }
 
 #[test]

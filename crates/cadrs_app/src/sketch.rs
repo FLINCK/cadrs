@@ -156,6 +156,9 @@ pub enum SketchTool {
     #[default]
     Select,
     Use,
+    /// A plane picked makes the line where it cuts the sketch plane, held on it with its ends
+    /// free ([`cadrs_sketch::Sketch::carriers`]).
+    Intersection,
     Line,
     MidpointLine,
     CornerRectangle,
@@ -213,6 +216,7 @@ impl SketchTool {
         match self {
             SketchTool::Select => "common-select",
             SketchTool::Use => "sketch-tool-use",
+            SketchTool::Intersection => "sketch-tool-intersection",
             SketchTool::Line => "sketch-tool-line",
             SketchTool::MidpointLine => "sketch-tool-midpoint-line",
             SketchTool::CornerRectangle => "sketch-tool-corner-rectangle",
@@ -251,6 +255,7 @@ impl SketchTool {
         match self {
             SketchTool::Select => "cursor",
             SketchTool::Use => "use",
+            SketchTool::Intersection => "intersection",
             SketchTool::Point => "point",
             SketchTool::Text => "text",
             SketchTool::Mirror => "mirror",
@@ -1058,7 +1063,7 @@ fn extrude_accepted(pending: Option<Res<ExtrudeAccepted>>, mut commands: Command
 }
 
 /// Modeling mode: Shift+S starts a sketch; Esc clears the selection; Delete / Backspace delete
-/// the selected features (sketches), as one undo step.
+/// the selected features (sketches), as one undo step, or else the selected parts.
 #[allow(clippy::too_many_arguments)]
 fn modeling_keys(
     mut keys_in: MessageReader<KeyboardInput>,
@@ -1102,6 +1107,22 @@ fn modeling_keys(
                 if !features.is_empty() {
                     selection.0.retain(|p| !matches!(p, Pick::Feature(_)));
                     commands.queue(move |world: &mut World| delete_features(world, &features));
+                } else {
+                    // Selected parts (the Parts list, or the view): a Delete part feature, as
+                    // their menu's Delete… makes.
+                    let parts: Vec<_> = selection
+                        .0
+                        .iter()
+                        .filter_map(|p| match p {
+                            Pick::Part(id) => Some(*id),
+                            _ => None,
+                        })
+                        .collect();
+                    if !parts.is_empty() {
+                        commands.queue(move |world: &mut World| {
+                            crate::parts_list::delete_parts(world, parts)
+                        });
+                    }
                 }
             }
             _ => {}
@@ -2650,7 +2671,7 @@ pub fn sketch_toolbar(tb: &mut ChildSpawnerCommands, t: &Theme) {
                 "intersection",
                 false,
                 "sketch-toolbar-intersection",
-                B::Other("Intersection"),
+                B::Tool(T::Intersection),
             ),
         ],
         &[
@@ -3675,6 +3696,39 @@ mod tests {
         w.resource_mut::<ActiveDocument>().undo();
         assert_eq!(w.resource::<ActiveDocument>().doc, before);
     }
+
+    /// Delete with a part selected (and no feature) adds a Delete part feature, as the Parts
+    /// list's Delete… does, in one undo step.
+    #[test]
+    fn delete_key_deletes_the_selected_parts() {
+        use bevy::input::keyboard::{Key, KeyboardInput};
+        use cadrs_core::samples::step_stool as ss;
+        let mut active = ActiveDocument::new(ss::document().unwrap());
+        active.active = Some(ss::LARGE_STUDIO);
+        let count = active.active_element().unwrap().features().len();
+        let mut app = App::new();
+        app.add_message::<KeyboardInput>()
+            .insert_resource(active)
+            .insert_resource(Selection(vec![Pick::Part(ss::LARGE_FRAME_BAR)]))
+            .insert_resource(crate::viewport::ActiveKind::PartStudio)
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<InputFocus>()
+            .add_systems(Update, modeling_keys);
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::Delete,
+            logical_key: Key::Delete,
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        });
+        app.update();
+        let d = app.world().resource::<ActiveDocument>();
+        let features = d.active_element().unwrap().features();
+        assert_eq!(features.len(), count + 1);
+        assert_eq!(d.history.undo_len(), 1);
+        assert!(app.world().resource::<Selection>().0.is_empty());
+    }
 }
 
 #[cfg(test)]
@@ -3723,6 +3777,7 @@ mod toolbar_tests {
             T::Constrain(ConstraintKind::Normal),
             // T5.
             T::Use,
+            T::Intersection,
             T::Text,
             T::Constrain(ConstraintKind::Pierce),
             // #346.
@@ -3752,7 +3807,6 @@ mod toolbar_tests {
         // T3: Shift+F is the sketch fillet, Shift+S the point.
         assert_eq!(SketchTool::from_key(KeyCode::KeyF, true), Some(T::Fillet));
         assert_eq!(SketchTool::from_key(KeyCode::KeyS, true), Some(T::Point));
-        assert!(!SketchToolButton::Other("Intersection").implemented());
         assert!(SketchToolButton::Construction.implemented());
         // T4: M is Trim, X Extend, Shift+K Normal.
         assert_eq!(SketchTool::from_key(KeyCode::KeyM, false), Some(T::Trim));
