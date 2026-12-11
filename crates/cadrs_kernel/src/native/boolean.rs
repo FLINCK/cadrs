@@ -648,7 +648,40 @@ fn drop_slits(l: &mut Vec<(usize, bool, Curve)>) {
     }
 }
 
+/// How far `p` is from a box (zero within it).
+fn box_distance(bb: &Bbox, p: &P3) -> f64 {
+    (0..3)
+        .map(|k| (bb.min[k] - p[k]).max(p[k] - bb.max[k]).max(0.0))
+        .fold(0.0, f64::hypot)
+}
+
+/// The edge of `edges` nearest `p` (the first of several as near), none of them degenerate: an
+/// edge whose box is farther than the nearest so far is not asked for its nearest point.
+fn nearest_edge(pool: &Pool, edges: &[usize], p: &P3) -> Option<usize> {
+    let mut best: Option<(f64, usize)> = None;
+    for &e in edges {
+        let ed = &pool.edges[e];
+        if ed.degenerate {
+            continue;
+        }
+        let (a, b) = (ed.t[0].min(ed.t[1]), ed.t[0].max(ed.t[1]));
+        if best.is_some_and(|(d, _)| box_distance(&curve_bbox(&ed.curve, a, b), p) > d) {
+            continue;
+        }
+        let d = (ed.curve.point(ed.curve.closest(p, a, b)) - p).norm();
+        if best.is_none_or(|(least, _)| d.total_cmp(&least).is_lt()) {
+            best = Some((d, e));
+        }
+    }
+    best.map(|(_, e)| e)
+}
+
 fn on_curve(c: &Curve, t0: f64, t1: f64, p: &P3, tol: f64) -> Option<f64> {
+    // (A spline lies within its poles' box: a point farther from that is on no part of it,
+    // and its samples, made for each curve a point is tried on, were a seventh of a build.)
+    if matches!(c, Curve::Nurbs(_)) && box_distance(&curve_bbox(c, t0, t1), p) >= tol {
+        return None;
+    }
     let t = match c {
         Curve::Circle { .. } | Curve::Ellipse { .. } => {
             let t = c.closest(p, t0, t1);
@@ -6943,17 +6976,7 @@ fn duplicates_edge(
     run_tol: f64,
 ) -> bool {
     let pm = c.point(0.5 * (ta + tb));
-    let dist = |e: usize, p: &P3| {
-        let ed = &pool.edges[e];
-        let (a, b) = (ed.t[0].min(ed.t[1]), ed.t[0].max(ed.t[1]));
-        (ed.curve.point(ed.curve.closest(p, a, b)) - p).norm()
-    };
-    let Some(e) = edges
-        .iter()
-        .copied()
-        .filter(|&e| !pool.edges[e].degenerate)
-        .min_by(|&x, &y| dist(x, &pm).total_cmp(&dist(y, &pm)))
-    else {
+    let Some(e) = nearest_edge(pool, edges, &pm) else {
         return false;
     };
     let ed = &pool.edges[e];
@@ -6987,16 +7010,7 @@ fn touches_along_edge(
         ed.curve.point(ed.curve.closest(p, a, b))
     };
     let pm = c.point(0.5 * (ta + tb));
-    let Some(e) = edges
-        .iter()
-        .copied()
-        .filter(|&e| !pool.edges[e].degenerate)
-        .min_by(|&x, &y| {
-            (at(x, &pm) - pm)
-                .norm()
-                .total_cmp(&(at(y, &pm) - pm).norm())
-        })
-    else {
+    let Some(e) = nearest_edge(pool, edges, &pm) else {
         return false;
     };
     let on = tol.max(pool.edges[e].tol);

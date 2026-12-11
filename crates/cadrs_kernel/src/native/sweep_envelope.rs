@@ -1151,6 +1151,27 @@ impl<'a> Env<'a> {
         }
     }
 
+    /// A sample of the motion at which the body's mesh holds w deeper than `depth` (`first`
+    /// tried before the others): all within `depth`, less the mesh's error, of w is in the
+    /// body then. None says nothing.
+    pub(super) fn deep_at(&self, w: &P3, depth: f64, first: Option<usize>) -> Option<usize> {
+        let far = |k: usize| self.md.distance(&Self::seat(&self.places[k], w));
+        if let Some(k) = first.filter(|&k| far(k) < -depth) {
+            return Some(k);
+        }
+        // (A sample on, w has moved no farther in the body's frame.)
+        let moved = (self.stride.0 * w.coords.norm() + self.stride.1).max(tol::TINY);
+        let mut k = 0;
+        while k < self.places.len() {
+            let d = far(k);
+            if d < -depth {
+                return Some(k);
+            }
+            k += (((d + depth) / moved) as usize).max(1);
+        }
+        None
+    }
+
     /// Whether the body covers w at some instant: w is inside the sweep, not on its boundary.
     fn buried(&self, w: &P3) -> bool {
         self.buried_under(w, None)
@@ -1164,8 +1185,8 @@ impl<'a> Env<'a> {
         v
     }
 
-    /// [`Env::buried`] for a point the body touches at `own`: the instants about that one are
-    /// passed over but for one each side, where the body has moved off the point or over it.
+    /// [`Env::buried`] for a point the body touches at `own`: about that instant it is
+    /// within the body only deeper than its sheet's fit.
     fn buried_apart(&self, w: &P3, own: f64) -> bool {
         self.buried_under_(w, None, Some(own))
     }
@@ -1174,17 +1195,16 @@ impl<'a> Env<'a> {
         let deep = -self.slack;
         let dt = 1.0 / SAMPLES as f64;
         let reach = 4.0 * self.defl;
-        let mut dips = self.dips_in(w, reach, &self.scan(w, reach, under));
-        if let Some(own) = own {
-            let apart = 4.0 * dt;
-            dips.retain(|d| (d.1 - own).abs() > apart);
-            if [own - apart, own + apart]
-                .into_iter()
-                .any(|t| (0.0..=1.0).contains(&t) && self.outside(t, w) < deep)
-            {
-                return true;
-            }
-        }
+        let dips = self.dips_in(w, reach, &self.scan(w, reach, under));
+        // About the point's own instant the body is the sheet's fit off it at most: only
+        // deeper than that and the slack is it within the body there. (Do not pass over
+        // the instants about it instead: a body smaller than their movement is past the
+        // point by then, and what covers it there is never seen.)
+        let own_deep = -(self.slack + 2.0 * tol::REL_CONFUSION * self.size);
+        let deep_at = |t: f64| match own {
+            Some(own) if (t - own).abs() <= 4.0 * dt => own_deep,
+            _ => deep,
+        };
         if dips.iter().any(|d| d.0 < -4.0 * self.defl) {
             return true;
         }
@@ -1194,7 +1214,7 @@ impl<'a> Env<'a> {
             .filter(|d| d.0 <= 2.0 * self.defl)
             .map(|(_, t)| (t, self.outside(t, w)))
             .collect();
-        if near.iter().any(|n| n.1 < deep) {
+        if near.iter().any(|n| n.1 < deep_at(n.0)) {
             return true;
         }
         near.sort_by(|p, q| p.0.total_cmp(&q.0));
@@ -1213,6 +1233,7 @@ impl<'a> Env<'a> {
             let mut h = 0.5 * dt;
             let mut at = t;
             let mut f0 = first;
+            let deep = deep_at(t);
             for _ in 0..4 {
                 if f0 < deep {
                     return true;
@@ -1629,6 +1650,20 @@ impl Env<'_> {
         hi: P2,
         fit: f64,
     ) -> Option<super::nurbs::NurbsSurface> {
+        self.sheet_asked(makers, by_u, lo, hi, fit, None)
+    }
+
+    /// [`Env::sheet_over`] of a contact asked for over a part of the box only (`ask`): the
+    /// rest need have no contact.
+    pub(crate) fn sheet_asked(
+        &self,
+        makers: &[Maker],
+        by_u: bool,
+        lo: P2,
+        hi: P2,
+        fit: f64,
+        ask: Option<&(dyn Fn(f64, f64) -> super::sweep_pipe::Ask + Sync)>,
+    ) -> Option<super::nurbs::NurbsSurface> {
         if !(lo.x < hi.x && lo.y < hi.y) {
             if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
                 eprintln!(
@@ -1732,23 +1767,34 @@ impl Env<'_> {
                             .map(|s| s.1)
                     })
                 };
-                let point = |w: f64, t: f64| {
+                let found = |w: f64, t: f64| {
                     let from = seed(&P2::new(w, t)).unwrap_or(0.0);
-                    let Some(other) = solve(w, t, from) else {
-                        failed.store(true, std::sync::atomic::Ordering::Relaxed);
-                        return P3::origin();
-                    };
-                    let uv = uv_of(w, other);
+                    let uv = uv_of(w, solve(w, t, from)?);
                     let pl = self.motion.place(t);
-                    P3::from(pl.0 * surf.eval(uv.x, uv.y).coords + pl.1)
+                    Some(P3::from(pl.0 * surf.eval(uv.x, uv.y).coords + pl.1))
                 };
-                super::sweep_pipe::fit_patch_while(
-                    &point,
-                    ((lo.x, hi.x), (lo.y, hi.y)),
-                    (8, 8),
-                    fit,
-                    &|| !failed.load(std::sync::atomic::Ordering::Relaxed),
-                )
+                let point = |w: f64, t: f64| {
+                    found(w, t).unwrap_or_else(|| {
+                        failed.store(true, std::sync::atomic::Ordering::Relaxed);
+                        P3::origin()
+                    })
+                };
+                match ask {
+                    Some(ask) => super::sweep_pipe::fit_patch_asked(
+                        &found,
+                        ask,
+                        ((lo.x, hi.x), (lo.y, hi.y)),
+                        (8, 8),
+                        fit,
+                    ),
+                    None => super::sweep_pipe::fit_patch_while(
+                        &point,
+                        ((lo.x, hi.x), (lo.y, hi.y)),
+                        (8, 8),
+                        fit,
+                        &|| !failed.load(std::sync::atomic::Ordering::Relaxed),
+                    ),
+                }
             }
             _ => None,
         };
@@ -2717,7 +2763,14 @@ impl Env<'_> {
     /// covers no more than half at any instant).
     fn is_sweep(&self, solid: &Body) -> Result<(), String> {
         use rayon::prelude::*;
-        if let Some(problem) = solid.check().first() {
+        let problems = solid.check();
+        if let Some(problem) = problems.first() {
+            if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+                eprintln!("  the solid has {} problems:", problems.len());
+                for p in problems.iter().take(12) {
+                    eprintln!("    {p}");
+                }
+            }
             return Err(format!("its faces make no valid solid: {problem}"));
         }
         let (volume, least) = (

@@ -380,14 +380,46 @@ pub(super) fn fit_patch(
 /// [`fit_patch`] given up as soon as `sound` says a point asked for was not found: fitting on
 /// through points that are not the surface's halves its sites to the last, at ten seconds a
 /// sheet.
-#[allow(clippy::type_complexity)]
 pub(super) fn fit_patch_while(
     at: &(dyn Fn(f64, f64) -> P3 + Sync),
+    bx: ((f64, f64), (f64, f64)),
+    n: (usize, usize),
+    tol: f64,
+    sound: &(dyn Fn() -> bool + Sync),
+) -> Option<super::nurbs::NurbsSurface> {
+    fit_patch_asked(
+        &|u, v| {
+            let p = at(u, v);
+            sound().then_some(p)
+        },
+        &|_, _| Ask::Must,
+        bx,
+        n,
+        tol,
+    )
+}
+
+/// What a fit asks of a point of its box: the surface's point there (none ends the fit), its
+/// point if it has one, or nothing.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Ask {
+    Must,
+    May,
+    No,
+}
+
+/// [`fit_patch`] of a surface with points over a part of the box only, as `ask` says: the
+/// fit keeps within `tol` of the points there are, and runs on smoothly over the rest.
+#[allow(clippy::type_complexity)]
+pub(super) fn fit_patch_asked(
+    at: &(dyn Fn(f64, f64) -> Option<P3> + Sync),
+    ask: &(dyn Fn(f64, f64) -> Ask + Sync),
     ((u0, u1), (v0, v1)): ((f64, f64), (f64, f64)),
     (nu, nv): (usize, usize),
     tol: f64,
-    sound: &dyn Fn() -> bool,
 ) -> Option<super::nurbs::NurbsSurface> {
+    use rayon::prelude::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
     let sites = |lo: f64, hi: f64, n: usize| -> Vec<f64> {
         (0..=n)
             .map(|i| lo + (hi - lo) * i as f64 / n as f64)
@@ -408,6 +440,44 @@ pub(super) fn fit_patch_while(
                     .collect::<Vec<_>>()
             );
         }
+    };
+    // The surface's points asked for so far: a round's sites are the last's and the points
+    // midway it was checked at.
+    let key = |u: f64, v: f64| (u.to_bits(), v.to_bits());
+    let have: std::cell::RefCell<std::collections::HashMap<(u64, u64), Option<P3>>> =
+        Default::default();
+    let unsound = AtomicBool::new(false);
+    let one = |u: f64, v: f64| match ask(u, v) {
+        Ask::No => None,
+        Ask::May => at(u, v),
+        Ask::Must => {
+            let p = at(u, v);
+            if p.is_none() {
+                unsound.store(true, Ordering::Relaxed);
+            }
+            p
+        }
+    };
+    let take = |pts: Vec<(f64, f64)>| {
+        let new: Vec<(f64, f64)> = {
+            let have = have.borrow();
+            pts.into_iter()
+                .filter(|&(u, v)| !have.contains_key(&key(u, v)))
+                .collect()
+        };
+        let got: Vec<Option<P3>> = new
+            .par_iter()
+            .map(|&(u, v)| {
+                if unsound.load(Ordering::Relaxed) {
+                    None
+                } else {
+                    one(u, v)
+                }
+            })
+            .collect();
+        have.borrow_mut()
+            .extend(new.iter().map(|&(u, v)| key(u, v)).zip(got));
+        !unsound.load(Ordering::Relaxed)
     };
     // Twelve rounds, and on while each three more halve the worst miss: a bend a thousandth of
     // the patch wide (a hull's chine, fitted smooth) takes sixteen halvings of the sites
@@ -434,15 +504,58 @@ pub(super) fn fit_patch_while(
                 return None;
             }
         }
-        let surf = tensor(at, &us, &vs);
-        if !sound() {
+        if !take(
+            vs.iter()
+                .flat_map(|&v| us.iter().map(move |&u| (u, v)))
+                .collect(),
+        ) {
             return None;
         }
+        let grid: Vec<Option<P3>> = {
+            let have = have.borrow();
+            vs.iter()
+                .flat_map(|&v| us.iter().map(move |&u| (u, v)))
+                .map(|(u, v)| have[&key(u, v)])
+                .collect()
+        };
+        let grid = filled(grid, &us, &vs)?;
+        let index = |x: &[f64], at: f64| x.partition_point(|s| *s < at).min(x.len() - 1);
+        let surf = tensor(
+            &|u, v| grid[index(&vs, v) * us.len() + index(&us, u)],
+            &us,
+            &vs,
+        );
         rounds
             .borrow_mut()
             .push((us.len(), vs.len(), 0.0, 0.0, 0.0));
+        let mid = |x: &[f64], i: usize| 0.5 * (x[i] + x[i + 1]);
+        if !take(
+            (0..us.len() - 1)
+                .flat_map(|i| vs.iter().map(move |&v| (i, v)))
+                .map(|(i, v)| (mid(&us, i), v))
+                .chain(
+                    (0..vs.len() - 1)
+                        .flat_map(|j| us.iter().map(move |&u| (u, j)))
+                        .map(|(u, j)| (u, mid(&vs, j))),
+                )
+                .collect(),
+        ) {
+            return None;
+        }
         let bad = |u: f64, v: f64| {
-            let miss = (surf.point(u, v) - at(u, v)).norm();
+            let known = have.borrow().get(&key(u, v)).copied();
+            let p = match known {
+                Some(p) => p,
+                None => {
+                    let p = one(u, v);
+                    have.borrow_mut().insert(key(u, v), p);
+                    p
+                }
+            };
+            let Some(p) = p else {
+                return false;
+            };
+            let miss = (surf.point(u, v) - p).norm();
             if let Some(r) = rounds.borrow_mut().last_mut()
                 && miss > r.2
             {
@@ -450,7 +563,6 @@ pub(super) fn fit_patch_while(
             }
             miss > tol
         };
-        let mid = |x: &[f64], i: usize| 0.5 * (x[i] + x[i + 1]);
         let mut split_u: Vec<bool> = (0..us.len() - 1)
             .map(|i| vs.iter().any(|&v| bad(mid(&us, i), v)))
             .collect();
@@ -466,7 +578,7 @@ pub(super) fn fit_patch_while(
                 split_v[j] = true;
             }
         }
-        if !sound() {
+        if unsound.load(Ordering::Relaxed) {
             return None;
         }
         if !split_u.iter().chain(&split_v).any(|s| *s) {
@@ -492,6 +604,123 @@ pub(super) fn fit_patch_while(
     }
     give_up("too many rounds");
     None
+}
+
+/// A grid of points over the sites `us` by `vs` (a row for each of `vs`) with its gaps
+/// filled: each from the points nearest it along its row and its column, by the cubic through
+/// the four at that end carried on a bounded way, the nearer end weighing more. None of a
+/// grid with no point.
+fn filled(mut grid: Vec<Option<P3>>, us: &[f64], vs: &[f64]) -> Option<Vec<P3>> {
+    if grid.iter().all(|p| p.is_some()) {
+        return Some(grid.into_iter().flatten().collect());
+    }
+    let (nu, nv) = (us.len(), vs.len());
+    // What a line's points carry on to its site `i` from `k`, the nearest of them on one
+    // side: (weight, value).
+    let carried = |x: &[f64], get: &dyn Fn(usize) -> Option<P3>, i: usize, k: usize| {
+        let away: isize = if k < i { -1 } else { 1 };
+        let mut xs: Vec<(f64, P3)> = Vec::with_capacity(4);
+        let mut n = k as isize;
+        while xs.len() < 4 && n >= 0 && (n as usize) < x.len() {
+            let Some(p) = get(n as usize) else {
+                break;
+            };
+            xs.push((x[n as usize], p));
+            n += away;
+        }
+        let span = x[x.len() - 1] - x[0];
+        // (As far again as its points reach as it is, and twice that at the most: carried
+        // on further, a cubic through points a thousandth of the box apart is of any size.)
+        let width = (xs[xs.len() - 1].0 - xs[0].0).abs();
+        let d = x[i] - x[k];
+        let past = d.abs() - width;
+        let to = if past <= 0.0 {
+            x[i]
+        } else {
+            x[k] + d.signum() * (width + width * (past / width).tanh())
+        };
+        let mut value = V3::zeros();
+        for (a, (xa, pa)) in xs.iter().enumerate() {
+            let mut w = 1.0;
+            for (b, (xb, _)) in xs.iter().enumerate() {
+                if a != b {
+                    w *= (to - xb) / (xa - xb);
+                }
+            }
+            value += pa.coords * w;
+        }
+        let near = d / span;
+        (1.0 / (near * near), value)
+    };
+    for _ in 0..nu + nv {
+        if grid.iter().all(|p| p.is_some()) {
+            break;
+        }
+        // Each site's nearest point before and after it, along its row and its column.
+        let mut beside: Vec<[Option<usize>; 4]> = vec![[None; 4]; nu * nv];
+        for j in 0..nv {
+            let mut last = None;
+            for i in 0..nu {
+                beside[j * nu + i][0] = last;
+                if grid[j * nu + i].is_some() {
+                    last = Some(i);
+                }
+            }
+            let mut last = None;
+            for i in (0..nu).rev() {
+                beside[j * nu + i][1] = last;
+                if grid[j * nu + i].is_some() {
+                    last = Some(i);
+                }
+            }
+        }
+        for i in 0..nu {
+            let mut last = None;
+            for j in 0..nv {
+                beside[j * nu + i][2] = last;
+                if grid[j * nu + i].is_some() {
+                    last = Some(j);
+                }
+            }
+            let mut last = None;
+            for j in (0..nv).rev() {
+                beside[j * nu + i][3] = last;
+                if grid[j * nu + i].is_some() {
+                    last = Some(j);
+                }
+            }
+        }
+        let mut found: Vec<(usize, P3)> = Vec::new();
+        for j in 0..nv {
+            for i in 0..nu {
+                if grid[j * nu + i].is_some() {
+                    continue;
+                }
+                let (mut weight, mut sum) = (0.0, V3::zeros());
+                let on = beside[j * nu + i];
+                for k in [on[0], on[1]].into_iter().flatten() {
+                    let (w, p) = carried(us, &|n| grid[j * nu + n], i, k);
+                    weight += w;
+                    sum += p * w;
+                }
+                for k in [on[2], on[3]].into_iter().flatten() {
+                    let (w, p) = carried(vs, &|n| grid[n * nu + i], j, k);
+                    weight += w;
+                    sum += p * w;
+                }
+                if weight > 0.0 {
+                    found.push((j * nu + i, P3::from(sum / weight)));
+                }
+            }
+        }
+        if found.is_empty() {
+            return None;
+        }
+        for (k, p) in found {
+            grid[k] = Some(p);
+        }
+    }
+    grid.into_iter().collect()
 }
 
 /// The curve through `at` from a to b by its own parameter, within `tol`: a quintic B-spline
