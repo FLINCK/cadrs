@@ -1181,7 +1181,13 @@ impl Env<'_> {
                         - surf.eval(uvs[uvs.len() - 2].x, uvs[uvs.len() - 2].y))
                     .norm()
                 } else {
-                    0.0
+                    // (A contact shorter than a step, by a corner: a step's length, a
+                    // hundredth of the face's box.)
+                    let polys = self.polys[face].iter().flatten();
+                    let (lo, hi) = polys.fold((last, last), |(lo, hi), p| (lo.inf(p), hi.sup(p)));
+                    0.01 * (surf.eval(hi.x, hi.y) - surf.eval(lo.x, lo.y))
+                        .norm()
+                        .max((surf.eval(hi.x, lo.y) - surf.eval(lo.x, hi.y)).norm())
                 };
                 // The other end it reaches: the nearest of the face's others then.
                 let to = ends
@@ -1259,13 +1265,19 @@ impl Env<'_> {
         let partner = |i: usize, k: usize| -> Option<(usize, usize)> {
             match arcs[i].ends[k] {
                 ArcEnd::Closed => Some((i, k)),
+                // (The nearest: two edges' curves find a vertex's instant 1.3e-6 apart.)
                 ArcEnd::Vertex(v, t) => mine
                     .iter()
                     .flat_map(|&j| [(j, 0), (j, 1)])
                     .filter(|&(j, e)| (j, e) != (i, k))
-                    .find(|&(j, e)| {
-                        matches!(arcs[j].ends[e], ArcEnd::Vertex(w, at) if w == v && (at - t).abs() <= tol::DIFF_STEP)
+                    .filter_map(|(j, e)| match arcs[j].ends[e] {
+                        ArcEnd::Vertex(w, at) if w == v && (at - t).abs() <= 100.0 * tol::DIFF_STEP => {
+                            Some(((j, e), (at - t).abs()))
+                        }
+                        _ => None,
                     })
+                    .min_by(|a, z| a.1.total_cmp(&z.1))
+                    .map(|x| x.0)
                     .or_else(|| linked(i, k)),
                 ArcEnd::Crossing(p) => mine
                     .iter()

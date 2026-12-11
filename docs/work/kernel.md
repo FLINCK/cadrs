@@ -740,8 +740,11 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        fine the rail closes), the bow support 14 of
        781, the well's half 21 of 397, open_sharp 37 of 379, hull_sharp 40 of 234,
        the bore 66 of 415, the hull 70 of 282, the wall's glyph 76 of 516, the
-       opened hull 77 of 400, the stern's glyph 123 of 1870, the wheelhouse 464 of
-       2377. These counts move with changes of a feet's place under a millionth of
+       opened hull 73 of 402, the stern's glyph 117 of 1870, the wheelhouse 439 of
+       2387 (none of their contacts left open since a vertex's end is joined to the
+       nearest at that vertex within 1e-4 in time, two edges' curves finding its
+       instant 1.3e-6 apart, and a contact at the motion's start or end shorter
+       than a step, 0.0007 mm by a corner, joins the nearest end within one). These counts move with changes of a feet's place under a millionth of
        a millimetre (a projection's last Newton step taken rather than halved:
        the wheelhouse 438 to 464, the wall's glyph 82 to 76).
        A crossing stepped out of a cell it was never in, with no way out found, is
@@ -784,9 +787,8 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        sites didn't shrink); what is left is fits that converge too slowly at the
        box's margin (hull_sharp: two of 3.6 and 4 s, out at 0.2 % of the box past
        the cell, a third of the miss each round). Where a sheet won't fit (the well's half 3,
-       hull_sharp 6, the hull 10, the opened hull 7 and 4 that don't close, the
-       wheelhouse 13 and 10, the bore 3, open_sharp 3) its edges are most of the
-       open ones, and at ten times the fit's tolerance the same sheets are
+       hull_sharp 6, the hull 10, the opened hull 9, the wheelhouse 13, the bore 3,
+       open_sharp 3) its edges are most of the open ones, and at ten times the fit's tolerance the same sheets are
        refused. The wheelhouse's 13 (quarter turns of rounds, cylinders, and
        faces of 0.12 by 0.53 mm) are faces touched twice in time: along an
        edge the contact's instant rises and comes back (face 80's edge 22 up to
