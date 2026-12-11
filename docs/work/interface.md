@@ -26,21 +26,24 @@ keeps the tab only while the document is open).
 - **Open:** whether it is saved in the document (it then syncs to collaborators) or beside the
   preferences, as the tabs' arrangement is (default: beside the preferences).
 
-### ☐ A computer with no graphics card driver crashes in its first frame
-On Windows with only the "Microsoft Basic Render Driver" (DirectX 12 in software), cadrs 0.2.11
-panics 28 s after starting: `Failed to get mapped range for buffer created with
-mapped_at_creation` (issue #687).
+### ◐ The graphics-trouble messages are untried on a real software renderer
+A start on a software renderer opens *No graphics card driver*, and a renderer out of memory
+ends in a message box, not a panic (issue #687, `cadrs_app::gpu_trouble`); neither has run on
+Windows' "Microsoft Basic Render Driver", where the issue's crash was.
 
-- **Wanted:** a start on a software adapter tells the person that no graphics card driver was
-  found and what to do, and a renderer that runs out of memory shows that, not a crash report.
-- **Done when:** a run forced onto a software adapter (`WGPU_ADAPTER_NAME`, llvmpipe or WARP)
-  shows the message, and a failed buffer or texture allocation ends in a dialog.
-- **Known:** the first error is wgpu's `Out of Memory` creating a texture in
-  `prepare_assets<GpuImage>`, 133 of them in the first drawn frame; every later error is a use
-  of those invalid textures and buffers. Bevy's `DeviceErrorHandler` only records the error
-  for the next frame's extract, so `create_buffer_init` panics on the invalid buffer in the
-  same frame (wgpu 30.0.1 `util/device.rs:72`). `cadrs_gpu` already refuses
-  `DeviceType::Cpu` adapters; the app does not look.
-- **Open:** why WARP on Windows 10 19041 runs out of memory in the first frame (which
-  texture, what size), which needs that machine or a Windows VM; whether the person's start
-  was moved to DirectX 12 by `crash.rs` after a Vulkan start that ended early.
+- **Wanted:** on that machine, the dialog at start, and the message box where 0.2.11 panicked
+  with `Failed to get mapped range for buffer created with mapped_at_creation`.
+- **Done when:** a person's run on a Windows machine with no graphics driver (a VM will do)
+  shows both, and why it runs out of memory is known.
+- **Known:** the issue's first error is wgpu's `Out of Memory` creating a texture in
+  `prepare_assets<GpuImage>`, 28 s after the start, 133 of them in one frame; every later
+  error is a use of those invalid textures and buffers. Bevy's `DeviceErrorHandler` only
+  records the error for the next frame's extract, so `create_buffer_init` panics on the
+  invalid buffer in the same frame (wgpu 30.0.1 `util/device.rs:72`); `gpu_trouble::guard`
+  holds that panic until the extract. Tested here: the guard's holding and letting go
+  (`gpu_trouble::guard::tests`) and the dialog (scenario `software_gpu_dialog`), not a real
+  out-of-memory.
+- **Open:** which texture WARP on Windows 10 19041 cannot allocate, and its size; whether the
+  person's start was moved to DirectX 12 by `crash.rs` after a Vulkan start that ended early
+  (asked on the issue); whether the dialog should offer "don't show again" (it shows at every
+  such start now).
