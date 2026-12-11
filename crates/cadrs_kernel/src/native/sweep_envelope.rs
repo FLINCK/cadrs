@@ -2816,7 +2816,20 @@ impl Env<'_> {
                     .take(5)
                     .filter(|q| self.buried(&out_of(q)))
                     .count();
-                let is = 2 * covered > points.len().min(5);
+                // (A part of a face under the sweep, a lens two sheets close between two of
+                // their crossings, is held deeper than the mesh's error at any point of it.)
+                let deep = off + 4.0 * self.defl + self.slack;
+                let held = points
+                    .iter()
+                    .take(16)
+                    .find(|q| self.deep_at(&out_of(q), deep, None).is_some());
+                if let Some(q) = held.filter(|_| debug) {
+                    eprintln!(
+                        "  the sweep's face {fi}: a point just out of it at {:.4?} is held deeper than {deep:.2e}",
+                        out_of(q)
+                    );
+                }
+                let is = 2 * covered > points.len().min(5) || held.is_some();
                 if is && debug {
                     let w = out_of(&points[0]);
                     let reach = 4.0 * self.defl;

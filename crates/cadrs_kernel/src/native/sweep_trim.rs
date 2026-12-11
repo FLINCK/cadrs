@@ -1206,6 +1206,7 @@ impl Env<'_> {
                 let apart = cover[fi].1.diagonal() / n as f64;
                 for poly in &polys[fi] {
                     let mut round: Vec<(P2, Vec<(usize, f64, P2)>)> = Vec::new();
+                    let mut ways: Vec<V2> = Vec::new();
                     let (mut since, mut from) = (0.0, None::<P3>);
                     for k in 0..poly.len() {
                         let (a, z) = (poly[k], poly[(k + 1) % poly.len()]);
@@ -1222,6 +1223,7 @@ impl Env<'_> {
                             since = 0.0;
                             let here = offs(&p, round.last().map(|l| &l.1));
                             round.push((q, here));
+                            ways.push(z - a);
                         }
                     }
                     for k in 0..round.len() {
@@ -1239,6 +1241,62 @@ impl Env<'_> {
                                 .any(|u| within(&polys[g], u))
                             {
                                 found.push(passing(g, (*qa, da, ua), (*qz, dz, uz)));
+                            }
+                        }
+                    }
+                    // Where another cell runs along the rim, nearer than the fit tells sides
+                    // apart, a crossing that leaves the rim into the cell (between two of
+                    // their crossings a strip narrower than the grid) changes sign on a ring
+                    // just inside it.
+                    let (lo, hi) = boxes[fi];
+                    let span = hi - lo;
+                    for inset in [0.25, 0.0625] {
+                        let ring: Vec<Option<(P2, Vec<(usize, f64, P2)>)>> = round
+                            .iter()
+                            .zip(&ways)
+                            .map(|((q, here), way)| {
+                                let hugs: Vec<&(usize, f64, P2)> =
+                                    here.iter().filter(|o| o.1.abs() <= 4.0 * vtol).collect();
+                                if hugs.is_empty() {
+                                    return None;
+                                }
+                                let w = V2::new(way.x / span.x, way.y / span.y)
+                                    .try_normalize(tol::TINY)?;
+                                let d = V2::new(-w.y * span.x, w.x * span.y) * (inset / n as f64);
+                                let qi = [q + d, q - d]
+                                    .into_iter()
+                                    .find(|qi| within(&polys[fi], qi))?;
+                                let p = sf.eval(qi.x, qi.y);
+                                let at = hugs
+                                    .iter()
+                                    .map(|&&(g, _, hint)| {
+                                        let sg = &shell.faces[g].surf;
+                                        let (u, v) = sg.project(&p, Some((hint.x, hint.y)));
+                                        let foot = turned(sg, &boxes[g], P2::new(u, v));
+                                        let off = (p - sg.eval(foot.x, foot.y))
+                                            .dot(&sg.normal(foot.x, foot.y));
+                                        (g, off, foot)
+                                    })
+                                    .collect();
+                                Some((qi, at))
+                            })
+                            .collect();
+                        for k in 0..ring.len() {
+                            let (Some((qa, was)), Some((qz, here))) =
+                                (&ring[k], &ring[(k + 1) % ring.len()])
+                            else {
+                                continue;
+                            };
+                            for &(g, da, ua) in was {
+                                let Some(&(_, dz, uz)) = here.iter().find(|o| o.0 == g) else {
+                                    continue;
+                                };
+                                if da * dz >= 0.0 || da.abs() + dz.abs() <= vtol {
+                                    continue;
+                                }
+                                if [ua, uz].iter().any(|u| within(&polys[g], u)) {
+                                    found.push(passing(g, (*qa, da, ua), (*qz, dz, uz)));
+                                }
                             }
                         }
                     }

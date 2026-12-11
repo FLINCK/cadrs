@@ -547,8 +547,8 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        its sides, two points 0.015 mm apart are 0.15 apart in u, and the curve through
        them was 2.4e-3 off the sheet); and a curve's own in a sheet is refined past a
        foot the sheet is a hair off (a lead curve 6.2e-7 off its sheet for a fit of
-       6.16e-7 left the span beside it 1.4e-3 out). The stern limit (8 faces) closes:
-       81 faces, 1167392.978896 mm³, 0.7 s. The band (the hull's upper strake) closes:
+       6.16e-7 left the span beside it 1.4e-3 out). The stern limit (8 faces) closes,
+       81 faces in 0.7 s, but is not the sweep (below: a lens of it is outside). The band (the hull's upper strake) closes:
        408 faces on 1018 edges, 182835.479099 mm³, 7.7 s. What it needed: where no
        edge near a crossing's way out meets the other sheet by the solve, the
        crossing ends at a corner of both cells within a quarter step (the two sheets
@@ -713,14 +713,29 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        a step (the bridge 8 open edges to 4, the wall's glyph 97 to 88, the boat 3131
        to 3117). A refused solid's problems are all listed in the debug output.
        The parts through the whole tumble, edges with one face of all (2026-12-11):
-       the keel's glyph, the stern limit, both bridges and the band close; the rail
+       the keel's glyph, both bridges and the band close; the stern limit closes
+       and is refused, rightly: a face's point just out of it is held by the body
+       deeper than the mesh's error (`is_sweep` now looks at 16 points of each face
+       for one, not only for most of 5 covered: before, a lens of 46 mm³ between
+       its cells 12 and 50, which the body holds through a tenth of the motion,
+       passed, its faces covered over 3 % of their area). Cells 12 and 50 touch
+       along 12's edge 57, within 1e-6 mm, and cross inside it in a strip 1.45 mm
+       wide that the grid's 3 mm steps over; where another cell runs along a cell's
+       rim the trim now also looks on rings a quarter and a sixteenth of a step
+       inside it, which finds that crossing. What is left there: the point
+       (128.31, 35.18, 55.83) on cell 50, held through 0.578 to 0.785, in a band of
+       the cell that faces the body's way between two bands turned over (an
+       unturned layer under its own folds, 5 of the piece's 12 points covered): no
+       crossing with another cell cuts it off, and the cell crosses itself nowhere
+       on its grid (no node turned over lies inside the unturned layer). The rail
        4 of 1036 (the band with its rail's fillets, no sheet refused: 15 before a
        crossing's own end points were left out of the count of its points along
        both cells' edges, which had made one of 0.004 mm from one cell's edge to
        the other's no crossing; the 4 are about the contact of the rail's fillet
        where it lies under its own fold, cell 294 of `part-rail_raw`: its kept piece
-       has 3 of 11 points covered, and the sheet's crossing with itself, which would
-       cut that piece, is not looked for), the bow support 14 of
+       has 3 of 11 points covered; 216 of its 235 nodes are turned over, all but
+       its last row, so it crosses itself nowhere either; with the grid twice as
+       fine the rail closes), the bow support 14 of
        781, the well's half 21 of 397, open_sharp 37 of 379, hull_sharp 40 of 234,
        the bore 66 of 415, the hull 70 of 282, the wall's glyph 76 of 516, the
        opened hull 77 of 400, the stern's glyph 123 of 1870, the wheelhouse 464 of
