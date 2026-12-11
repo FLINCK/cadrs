@@ -19,6 +19,7 @@ pub mod auto_export;
 pub mod awake;
 pub mod bench;
 pub mod boolean;
+pub mod build_info;
 pub mod camera;
 pub mod change_preview;
 pub mod collab;
