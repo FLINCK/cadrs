@@ -1227,6 +1227,7 @@ view-shortcut-search-tools = Поиск инструментов
 view-shortcut-look-here = «Взгляните сюда»: показать место всем в общем документе
 view-shortcut-shortcut-toolbar = Панель быстрого доступа
 view-shortcut-tab-manager = Диспетчер вкладок
+view-shortcut-document-tab = Вкладка документа 1–9
 view-shortcut-cycle-tabs = Переключение недавних вкладок
 view-shortcut-delete-features = Удалить выбранные элементы
 view-shortcut-fillet = Скругление

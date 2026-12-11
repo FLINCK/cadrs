@@ -19,7 +19,8 @@ creates a new one:
 
 Double-click a tab to rename it. Right-click it to duplicate, delete, copy it, or move it to
 another document. **+ › Create folder** groups tabs in folders, and tabs can be dragged into
-them.
+them. **Ctrl+1** to **Ctrl+9** open the first nine tabs of the bar; on a folder they open its
+list, and close it again.
 
 ## A Part Studio's features
 

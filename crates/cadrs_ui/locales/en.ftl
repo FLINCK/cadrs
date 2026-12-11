@@ -1922,6 +1922,7 @@ view-shortcut-search-tools = Search tools
 view-shortcut-look-here = Look here: point it out to everyone in a shared document
 view-shortcut-shortcut-toolbar = Shortcut toolbar
 view-shortcut-tab-manager = Tab manager
+view-shortcut-document-tab = Document tab 1 to 9
 view-shortcut-cycle-tabs = Cycle recent tabs
 view-shortcut-delete-features = Delete selected features
 view-shortcut-fillet = Fillet

@@ -1227,6 +1227,7 @@ view-shortcut-search-tools = Pesquisar ferramentas
 view-shortcut-look-here = Olhe aqui: aponte para todos em um documento compartilhado
 view-shortcut-shortcut-toolbar = Barra de atalhos
 view-shortcut-tab-manager = Gerenciador de guias
+view-shortcut-document-tab = Aba 1 a 9 do documento
 view-shortcut-cycle-tabs = Alternar entre guias recentes
 view-shortcut-delete-features = Excluir recursos selecionados
 view-shortcut-fillet = Filete

@@ -1227,6 +1227,7 @@ view-shortcut-search-tools = ツールを検索
 view-shortcut-look-here = ここを見て：共有ドキュメントの全員に場所を示します
 view-shortcut-shortcut-toolbar = ショートカットツールバー
 view-shortcut-tab-manager = タブマネージャー
+view-shortcut-document-tab = ドキュメントのタブ 1～9
 view-shortcut-cycle-tabs = 最近のタブを順に切り替え
 view-shortcut-delete-features = 選択したフィーチャーを削除
 view-shortcut-fillet = フィレット

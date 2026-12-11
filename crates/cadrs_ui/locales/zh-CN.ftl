@@ -1227,6 +1227,7 @@ view-shortcut-search-tools = 搜索工具
 view-shortcut-look-here = 请看这里：在共享文档中向所有人指出该处
 view-shortcut-shortcut-toolbar = 快捷工具栏
 view-shortcut-tab-manager = 选项卡管理器
+view-shortcut-document-tab = 文档选项卡 1 到 9
 view-shortcut-cycle-tabs = 循环切换最近的选项卡
 view-shortcut-delete-features = 删除所选特征
 view-shortcut-fillet = 圆角

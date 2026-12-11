@@ -1227,6 +1227,7 @@ view-shortcut-search-tools = Functies zoeken
 view-shortcut-look-here = Kijk hier: wijs het iedereen aan in een gedeeld document
 view-shortcut-shortcut-toolbar = Snelwerkbalk
 view-shortcut-tab-manager = Tabbladbeheer
+view-shortcut-document-tab = Documenttabblad 1 tot 9
 view-shortcut-cycle-tabs = Door recente tabbladen bladeren
 view-shortcut-delete-features = Geselecteerde features verwijderen
 view-shortcut-fillet = Afronden

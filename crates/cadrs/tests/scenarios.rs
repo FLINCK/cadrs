@@ -2014,6 +2014,13 @@ fn scenario_course_td_tab_folders() {
     run_scenario("course_td_tab_folders");
 }
 
+// #669: Ctrl+1 to Ctrl+9 open the tab bar's tabs.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_tab_shortcuts() {
+    run_scenario("tab_shortcuts");
+}
+
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_td_many_tabs() {
