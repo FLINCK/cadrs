@@ -10,17 +10,26 @@ use super::tol;
 /// How many pieces [`Curve::closest`] samples its range in before Newton.
 pub const CLOSEST_SAMPLES: usize = 64;
 
-/// Spline samples ([`Curve::spline_samples`]) a thread made last, by curve and range: a traced
+/// Spline samples ([`Curve::spline_samples`]) a thread made, by curve and range: a traced
 /// intersection curve of thousands of spans is asked for one closest point after another (each
 /// point of a boolean's classification, each vertex put on it), and its samples, four or more to
-/// a span, took most of a blend tool's boolean when made again for each.
-type SampleCache = Vec<(std::sync::Weak<NurbsCurve>, u64, u64, Arc<Vec<(f64, P3)>>)>;
+/// a span, took most of a blend tool's boolean when made again for each. The weak reference
+/// holds the curve's allocation, so no other curve takes its address while it keys an entry.
+type SampleCache = std::collections::HashMap<
+    (usize, u64, u64),
+    (std::sync::Weak<NurbsCurve>, Arc<Vec<(f64, P3)>>, u64),
+>;
 
-/// Entries [`cached_samples`] keeps on each thread.
-const SAMPLE_CACHE: usize = 32;
+/// Entries [`cached_samples`] keeps on each thread: a boolean asks of some 700 curves in turn,
+/// which a cache of 32 lost before it came back to each.
+const SAMPLE_CACHE: usize = 1024;
+
+/// Samples [`cached_samples`] keeps on each thread, all entries together (32 MB).
+const SAMPLE_POINTS: usize = 1 << 20;
 
 thread_local! {
-    static SAMPLES: std::cell::RefCell<SampleCache> = const { std::cell::RefCell::new(Vec::new()) };
+    static SAMPLES: std::cell::RefCell<(SampleCache, u64, usize)> =
+        std::cell::RefCell::new((SampleCache::new(), 0, 0));
 }
 
 /// `make()`, the samples of `n` over [lo, hi], from this thread's cache where it made them
@@ -32,28 +41,37 @@ fn cached_samples(
     hi: f64,
     make: impl FnOnce() -> Vec<(f64, P3)>,
 ) -> Arc<Vec<(f64, P3)>> {
-    let (lb, hb) = (lo.to_bits(), hi.to_bits());
-    let ptr = Arc::as_ptr(n);
+    let key = (Arc::as_ptr(n) as usize, lo.to_bits(), hi.to_bits());
     if let Some(hit) = SAMPLES.with(|c| {
-        let mut c = c.borrow_mut();
-        let i = c
-            .iter()
-            .position(|(w, a, b, _)| *a == lb && *b == hb && std::ptr::eq(w.as_ptr(), ptr))?;
-        // (Most recent last.)
-        let e = c.remove(i);
-        let s = Arc::clone(&e.3);
-        c.push(e);
-        Some(s)
+        let (map, clock, _) = &mut *c.borrow_mut();
+        *clock += 1;
+        let e = map.get_mut(&key)?;
+        e.2 = *clock;
+        Some(Arc::clone(&e.1))
     }) {
         return hit;
     }
     let s = Arc::new(make());
     SAMPLES.with(|c| {
-        let mut c = c.borrow_mut();
-        if c.len() >= SAMPLE_CACHE {
-            c.remove(0);
+        let (map, clock, points) = &mut *c.borrow_mut();
+        if map.len() >= SAMPLE_CACHE || *points + s.len() > SAMPLE_POINTS {
+            // The curves gone, then the older half.
+            map.retain(|_, e| e.0.strong_count() > 0);
+            if map.len() >= SAMPLE_CACHE / 2 || *points + s.len() > SAMPLE_POINTS {
+                let mut stamps: Vec<u64> = map.values().map(|e| e.2).collect();
+                if !stamps.is_empty() {
+                    let half = stamps.len() / 2;
+                    let (_, mid, _) = stamps.select_nth_unstable(half);
+                    let mid = *mid;
+                    map.retain(|_, e| e.2 > mid);
+                }
+            }
+            *points = map.values().map(|e| e.1.len()).sum();
         }
-        c.push((Arc::downgrade(n), lb, hb, Arc::clone(&s)));
+        *points += s.len();
+        if let Some(old) = map.insert(key, (Arc::downgrade(n), Arc::clone(&s), *clock)) {
+            *points -= old.1.len();
+        }
     });
     s
 }

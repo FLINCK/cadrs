@@ -146,6 +146,12 @@ edge's choice (640,000 misses of the 32 samples kept per thread made 55 million 
 by a runner that goes round these (`kernels/cadrs/src/shared/benchy` in the bench checkout);
 none is a test of the kernel's yet.
 
+- **Known:** built in 6.8 to 8.0 s by the bench's release runner (4 cores, 2026-12-10) when the
+  pads, parts, openings, fittings and lettering each go in one boolean (`cut_all`, `union_all`;
+  in no pushed runner yet), 16.1 to 16.7 s one at a time, with the same measures. Of what is
+  left, projection onto surfaces (`Surface::project_grid`) takes 31%, surface intersections
+  21%, fillets 8% and the check after each boolean 8% (perf, inclusive).
+
 - **Wanted:** each built, or refused for a reason a person can act on.
 - **Known:** `BENCHY_STAGE=<stage> BENCHY_DEBUG=1 brep-bench-cadrs integration/benchy out.stl`
   builds one part (stages in `shared/benchy/mod.rs`).
