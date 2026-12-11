@@ -1085,8 +1085,8 @@ impl Plugin for CadrsAppPlugin {
                 identity::IdentityPlugin,
                 app_menu::AppMenuPlugin,
                 crash::CrashPlugin,
-                gpu_trouble::GpuTroublePlugin,
             ))
+            .add_plugins(gpu_trouble::GpuTroublePlugin)
             .add_plugins((
                 parts::PartsPlugin,
                 parts_list::PartsListPlugin,
