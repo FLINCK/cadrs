@@ -686,7 +686,8 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        sheet refused or left out), 600 a cell's edge whose other cell that choice left
        untrimmed, 853 a cell's edge and 950 a crossing with the piece across dropped,
        18 others. 72 of them run within the vertex tolerance of another and 185
-       within ten of it (the debug output says so): a sew within a tolerance closes
+       within ten of it (the boat after the band's fixes: 2714 faces on 8978 edges,
+       3193 with one face, 209 problems, 765, 606, 854 and 946 by why) (the debug output says so): a sew within a tolerance closes
        none of the rest. Trimming the untrimmed cells that are bare at a point of an
        edge they share with a trimmed one (589 of them) leaves 30 edges of that kind
        and 3174 open, the pieces beside those edges being dropped, for 220 s more.
@@ -701,11 +702,30 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        to 3117). A refused solid's problems are all listed in the debug output.
        The parts through the whole tumble, edges with one face of all (2026-12-11):
        the keel's glyph, the stern limit, both bridges and the band close; the rail
-       15 of 1037 (the band with its rail's fillets: no sheet refused, 8 a cell's
-       edge and 7 a crossing with the piece across dropped), the bow support 15 of
-       783, the well's half 29 of 392, open_sharp 47 of 379, hull_sharp 48 of 233,
+       4 of 1036 (the band with its rail's fillets, no sheet refused: 15 before a
+       crossing's own end points were left out of the count of its points along
+       both cells' edges, which had made one of 0.004 mm from one cell's edge to
+       the other's no crossing; the 4 are about the contact of the rail's fillet
+       where it lies under its own fold, cell 294 of `part-rail_raw`: its kept piece
+       has 3 of 11 points covered, and the sheet's crossing with itself, which would
+       cut that piece, is not looked for), the bow support 15 of
+       782, the well's half 29 of 392, open_sharp 47 of 379, hull_sharp 48 of 233,
        the bore 68 of 413, the hull 78 of 281, the opened hull 87 of 392, the wall's
-       glyph 82 of 513, the stern's glyph 123 of 1870, the wheelhouse 447 of 2383. Where a sheet won't fit (the well's
+       glyph 82 of 513, the stern's glyph 123 of 1870, the wheelhouse 445 of 2382.
+       A crossing stepped out of a cell it was never in, with no way out found, is
+       dropped (from a start 0.4 mm outside a cell one was stepped on 3 mm beside it
+       as if it had come to a fold; dropping every crossing that steps out with no
+       way out found loses the ones that do come to a fold: hull_sharp 48 to 59).
+       Why a contact has no chart over (how far along it, t), of the sheets that
+       won't fit (`CADRS_SWEEP_CHORD=1`): a side of its boundary turns back in t (by
+       2e-6 to 0.01 of the motion; the well's half's face 12 has a notch in its
+       edge 41, which the contact crosses twice from t 0.0697 to 0.0794: one
+       stretch of contact there becomes two, and neither (u, t) nor (v, t) has a
+       contact at every point of the cell's box), a contact of no length at an
+       instant, or a point of the boundary the seed has no place for. A chart that
+       measures along the contact from one side alone (a side that goes on in t all
+       the way), with the other side only an outline of what is asked, would take
+       the first kind without cutting the cell. Where a sheet won't fit (the well's
        half 5, hull_sharp 7, the hull 11, the opened hull 11 and 4 that don't close,
        the wheelhouse 14 and 10) its edges are most of the open ones (23 of the
        well's half's 29), and at ten times the fit's tolerance the same sheets are

@@ -1602,6 +1602,7 @@ impl Env<'_> {
                         };
                         let mut end = None;
                         let mut touching = 0;
+                        let mut left = false;
                         let mut pinch: Option<(usize, P2, P2)> = None;
                         // (A step as long as the crossing's turning allows, to an eighth of
                         // the smaller cell: at one length a glyph's crossings of a
@@ -1819,6 +1820,7 @@ impl Env<'_> {
                                             let (ef, eg) = if first { (qx, qy) } else { (qy, qx) };
                                             (ef, eg, p, at)
                                         });
+                                left = end.is_none();
                                 break;
                             }
                             // (Back at its start: within a step's three quarters of this
@@ -1902,6 +1904,15 @@ impl Env<'_> {
                                 }
                             }
                             end = Some((ef, eg, shell.verts[v].p, At::Vertex(v)));
+                        }
+                        // (Out of a cell it was never in, with no way out found, it has
+                        // not stopped within both: from a start 0.4 mm outside a cell one
+                        // was stepped on 3 mm beside it as if it had come to a fold.)
+                        if left
+                            && end.is_none()
+                            && !(within(&polys[fa], &qf) && within(&polys[g], &qg))
+                        {
+                            continue;
                         }
                         let at = match end {
                             Some((ef, eg, ep, at)) => {
@@ -2168,8 +2179,14 @@ impl Env<'_> {
                     }
                     // (Along the boundaries of both its faces it is where their
                     // edges run together, no crossing.)
+                    // (Counting no point at an end: a crossing of 0.004 mm from one
+                    // cell's edge to the other's had its start for its one point between.)
                     let hugs = |face: usize| {
-                        let inner = &all[1..all.len() - 1];
+                        let ends = [all[0].2, all[all.len() - 1].2];
+                        let inner: Vec<_> = all[1..all.len() - 1]
+                            .iter()
+                            .filter(|a| ends.iter().all(|e| (e - a.2).norm() > 4.0 * vtol))
+                            .collect();
                         let on = inner
                             .iter()
                             .filter(|a| {
