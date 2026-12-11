@@ -75,7 +75,8 @@ Onshape-style CAD in Rust + Bevy (main, 0.21-dev). Notes in `docs/` (tracked): t
   Bevy's defaults to compare (`cadrs_harness::default_plugins`).
 - Crash reports: a person's runs log to `<data dir>/logs/` and keep crash reports in `crashes/`;
   the next start offers to report one (`cadrs_app::crash`). `CADRS_CRASH=panic|abort` crashes
-  a run to try them.
+  a run to try them; `CADRS_CRASH=gpu-memory` runs the renderer out of memory, which closes the
+  app with a message and no report (`cadrs_app::gpu_trouble`), `render-panic` only panics there.
 - App debugging: `CADRS_SLOW_FRAMES=<ms>` logs every frame slower than that with its slowest
   systems (`cadrs_app::debug_tools`; add further env-switched aids there). `CADRS_NO_VSYNC=1`
   shows a frame's real cost; `CADRS_UI_CHANGES=1` names the UI nodes that change every frame

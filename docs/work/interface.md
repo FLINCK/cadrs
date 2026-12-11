@@ -25,3 +25,26 @@ keeps the tab only while the document is open).
   alone, like the feature list's split (`FeatureSplit`).
 - **Open:** whether it is saved in the document (it then syncs to collaborators) or beside the
   preferences, as the tabs' arrangement is (default: beside the preferences).
+
+### ◐ The graphics-trouble messages are untried on Windows' software renderer
+A start on a software renderer opens *No graphics card driver*, and a renderer out of memory
+ends in a message box, not a panic (issue #687, `cadrs_app::gpu_trouble`); neither has run on
+Windows' "Microsoft Basic Render Driver", where the issue's crash was.
+
+- **Wanted:** on that machine, the dialog at start, and the message box where 0.2.11 panicked
+  with `Failed to get mapped range for buffer created with mapped_at_creation`.
+- **Done when:** a person's run on a Windows machine with no graphics driver (a VM will do)
+  shows both, and why it runs out of memory is known.
+- **Known:** the issue's first error is wgpu's `Out of Memory` creating a texture in
+  `prepare_assets<GpuImage>`, 28 s after the start, 133 of them in one frame; every later
+  error is a use of those invalid textures and buffers. Bevy's `DeviceErrorHandler` only
+  records the error for the next frame's extract, so `create_buffer_init` panics on the
+  invalid buffer in the same frame (wgpu 30.0.1 `util/device.rs:72`); `gpu_trouble::guard`
+  holds that panic until the extract. Seen working on Linux with llvmpipe under Xvfb
+  (2026-12-11): the dialog at start, `CADRS_CRASH=gpu-memory` (a 137 GB texture, then a
+  panic) closing with the message box, exit code 1 and no crash report, and
+  `CADRS_CRASH=render-panic` still crashing with one.
+- **Open:** which texture WARP on Windows 10 19041 cannot allocate, and its size; whether the
+  person's start was moved to DirectX 12 by `crash.rs` after a Vulkan start that ended early
+  (asked on the issue); whether the dialog should offer "don't show again" (it shows at every
+  such start now).

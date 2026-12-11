@@ -61,6 +61,7 @@ pub mod gallery;
 pub mod gear_ui;
 pub mod gestures;
 pub mod github;
+pub mod gpu_trouble;
 pub mod ground_grid;
 pub mod help;
 pub mod hidden_edges;
@@ -1085,6 +1086,7 @@ impl Plugin for CadrsAppPlugin {
                 app_menu::AppMenuPlugin,
                 crash::CrashPlugin,
             ))
+            .add_plugins(gpu_trouble::GpuTroublePlugin)
             .add_plugins((
                 parts::PartsPlugin,
                 parts_list::PartsListPlugin,
