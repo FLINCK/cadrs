@@ -681,6 +681,45 @@ impl Env<'_> {
                 t0.elapsed().as_secs_f64()
             );
         }
+        if debug {
+            // A face's contact folds where its sheet turns over against the face: at 12 by
+            // 12 points of its box within it.
+            let folds: Vec<(usize, usize, usize)> = (0..nf)
+                .into_par_iter()
+                .filter(|&fi| {
+                    matches!(own[fi], contact::Own::Face(_) | contact::Own::Solved { .. })
+                })
+                .map(|fi| {
+                    let (f, (lo, hi)) = (&shell.faces[fi], boxes[fi]);
+                    let (mut with, mut against) = (0, 0);
+                    for i in 0..12 {
+                        for j in 0..12 {
+                            let w = V2::new((i as f64 + 0.5) / 12.0, (j as f64 + 0.5) / 12.0);
+                            let q = lo + (hi - lo).component_mul(&w);
+                            if !within(&polys[fi], &q) {
+                                continue;
+                            }
+                            let n = f.surf.normal(q.x, q.y) * if f.sense { 1.0 } else { -1.0 };
+                            if n.dot(&facing(fi, &q)) > 0.0 {
+                                with += 1;
+                            } else {
+                                against += 1;
+                            }
+                        }
+                    }
+                    (fi, with, against)
+                })
+                .collect();
+            let folded: Vec<_> = folds.iter().filter(|f| f.1 > 0 && f.2 > 0).collect();
+            eprintln!(
+                "  crossings: of {} faces' contacts {} fold ({} of them live), {} lie all turned over; the first {:?}",
+                folds.len(),
+                folded.len(),
+                folded.iter().filter(|f| live[f.0]).count(),
+                folds.iter().filter(|f| f.1 == 0 && f.2 > 0).count(),
+                folded.iter().take(12).collect::<Vec<_>>()
+            );
+        }
         let shown: Option<usize> = std::env::var("CADRS_SWEEP_CELL")
             .ok()
             .and_then(|v| v.parse().ok());
@@ -879,8 +918,12 @@ impl Env<'_> {
                         q -= V2::new(step[1], step[2]);
                     }
                     let span = e.t[1] - e.t[0];
-                    (met && s >= e.t[0] - 0.001 * span && s <= e.t[1] + 0.001 * span)
-                        .then(|| ((e.curve.point(s) - p).norm(), c, s, q))
+                    // (Not where the edge meets the other surface again, 27 mm along it.)
+                    let far = (e.curve.point(s) - p).norm();
+                    (met && s >= e.t[0] - 0.001 * span
+                        && s <= e.t[1] + 0.001 * span
+                        && far <= reach)
+                        .then_some((far, c, s, q))
                 })
                 .min_by(|a, z| a.0.total_cmp(&z.0))?;
             let e = &shell.edges[c.edge];
@@ -1570,8 +1613,15 @@ impl Env<'_> {
                             // can't tell which side a point is on; back the way it
                             // came it is out of the face.)
                             let outside = |nq: &P2, ng: &P2| {
+                                // (Only by the cell's own parameters: its sheet carried
+                                // on four boxes past them ran back along that edge.)
+                                let (lo, hi) = boxes[fa];
+                                let margin = (hi - lo) * 0.05;
+                                let by = (lo - margin, hi + margin);
+                                let beside = (0..2).all(|k| nq[k] >= by.0[k] && nq[k] <= by.1[k]);
                                 let entering = || {
                                     way > 0.0
+                                        && beside
                                         && entry.is_some_and(|e: usize| {
                                             let e = &shell.edges[e];
                                             let x = sf.eval(nq.x, nq.y);
@@ -2962,8 +3012,9 @@ impl Env<'_> {
                             .sum();
                         if shown == Some(*fi) {
                             eprintln!(
-                                "    piece's crossing {} with cell {g}: leans {lean:.3e} out of it",
-                                a.edge
+                                "    piece's crossing {} with cell {g}, {:.3e} long: leans {lean:.3e} out of it",
+                                a.edge,
+                                a.t[1] - a.t[0]
                             );
                         }
                         lean < -5.0 * tol::ANGULAR_POINT

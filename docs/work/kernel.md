@@ -544,7 +544,7 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        6.16e-7 left the span beside it 1.4e-3 out). The stern limit (8 faces) closes:
        81 faces, 1167392.978896 mm³, 0.7 s. The others don't:
        the bridges' bore 73 of 413, 33 of them at refused sheets; a
-       wall's glyph 83 of 525, 2.7 s (30 s
+       wall's glyph 91 of 519, 2.7 s (30 s
        while its crossings, a hundred times the glyph long, were stepped at one length
        and ended at their 4000th point: a step now grows by half, to 64 of the first
        or an eighth of the smaller cell, while the crossing turns under 0.02 a step and
@@ -552,9 +552,11 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        with 175 refusals when
        last measured, before the folds below were told apart. Why an edge has one kept
        piece is counted in the debug output (`edges with one kept piece, by why`): of
-       the wall's glyph's, 42 are a cell's edge whose other cell was left out as within
+       the wall's glyph's, 41 are a cell's edge whose other cell was left out as within
        the sweep (the piece beside such a cell should be dropped too: a crossing is
-       missing from it), 40 have the piece across them dropped. The stern limit's
+       missing from it), 49 have the piece across them dropped (five of its crossings
+       run 1e-4 mm beside an edge for hundreds of points and ended where that edge
+       met the other sheet far along it; they end within their cells now). The stern limit's
        crossings that ended within a face (16) all end at a fold of a face's contact
        (the papers' theta = 0: the crossing turns a cusp in space where it runs on in
        the sheet's parameters): halved steps now bring such an end within the vertex
@@ -655,16 +657,16 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        (`BY_PAIRS`) only the cells with a node of their grid that no instant covers
        are trimmed, 2926 of them: the boat goes through in 327 s (the contact set 46,
        the cover 81, the passings 157, 7254 crossings traced from 881,227 seeds in 2,
-       10985 pieces cut in 4, sewn in 19) and is no solid: 2697 faces on 8937 edges,
-       3185 of them with one face, and 208 problems in its faces, the first a curve
+       10988 pieces cut in 4, sewn in 19) and is no solid: 2714 faces on 8977 edges,
+       3184 of them with one face, and 208 problems in its faces, the first a curve
        1.6e-4 off its edge in face 261 (990 before two crossings that cross beside
        one's end stopped sharing that end: 782 cuts were over ten tolerances off
        their edges at an end, 12 are, and 68 more edges are open, at the small pieces
        between such a point and the end). Of
-       the edges with one kept piece, 760 are a cell's edge with no other cell (a
-       sheet refused or left out), 597 a cell's edge whose other cell that choice left
-       untrimmed, 865 a cell's edge and 944 a crossing with the piece across dropped,
-       19 others. 71 of them run within the vertex tolerance of another and 169
+       the edges with one kept piece, 763 are a cell's edge with no other cell (a
+       sheet refused or left out), 600 a cell's edge whose other cell that choice left
+       untrimmed, 853 a cell's edge and 950 a crossing with the piece across dropped,
+       18 others. 72 of them run within the vertex tolerance of another and 185
        within ten of it (the debug output says so): a sew within a tolerance closes
        none of the rest. Trimming the untrimmed cells that are bare at a point of an
        edge they share with a trimmed one (589 of them) leaves 30 edges of that kind
@@ -678,6 +680,25 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        out: a crossing headed for a corner both cells have ends there from as far as
        a step (the bridge 8 open edges to 4, the wall's glyph 97 to 88, the boat 3131
        to 3117). A refused solid's problems are all listed in the debug output.
+       The parts through the whole tumble, edges with one face of all (2026-12-11):
+       the keel's glyph, the stern limit and both bridges close; the bow support 14
+       of 788, the band 28 of 1017, the well's half 29 of 392, open_sharp 47 of 379,
+       hull_sharp 51 of 229, the rail 64 of 1035, the bore 73 of 413, the hull 79 of
+       276, the opened hull 87 of 392, the wall's glyph 91 of 519, the stern's glyph
+       123 of 1872, the wheelhouse 453 of 2386. Where a sheet won't fit (the well's
+       half 5, hull_sharp 7, the hull 11, the opened hull 11 and 4 that don't close,
+       the wheelhouse 14 and 10) its edges are most of the open ones (23 of the
+       well's half's 29), and at ten times the fit's tolerance the same sheets are
+       refused. What the bow support and the wheelhouse gained: a crossing's leaving
+       point is taken within four steps of where it stepped out (an edge 0.9 mm off
+       met the other sheet again 27 mm along, and the crossing was run there
+       through neither cell), and a step counts as entering by the edge it came in
+       by only within the cell's own parameters (a sheet carried on four boxes past
+       them ran back along that edge). Of the boat's 2123 faces' contacts 120 fold
+       (their sheets turn over within the cell, the debug output counts them) and 38
+       of those are trimmed. Of the boat's 1803 open edges that have a dropped piece
+       beside them, 614 are a crossing with one cell's two pieces, one kept and one
+       covered and behind, and nothing of the other cell (its cut pruned).
        A face's contact with a hole in it is one cell with the hole
        (`Env::holes_among`: a boundary within another in the face's parameters, at
        the instants that one's contact reaches there), where it was two cells, one
