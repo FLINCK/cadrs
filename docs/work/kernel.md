@@ -751,9 +751,13 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        the contact set, it took the well's half to 12, the opened hull and
        open_sharp up 2 each, and the hull's time from 7 s to 29 s, refitting every
        sheet: the patch waits on reusing the first pass's sheets for the faces it
-       doesn't cut. Fitting is most of a part's time (the hull's sheets 6.3 s of
-       7 s), most of it in charts that fail (its tries over (u, t) within the cell
-       16 s of one core, none fitted). Where a sheet won't fit (the well's half 3,
+       doesn't cut. Fitting is most of a part's time (the hull's sheets 5.6 s of
+       6.2 s), most of it in charts that fail. A fit three rounds a hundred thousand
+       tolerances off without halving is given up after four rounds, not six (a jump
+       to another branch of the contact: misses of 1 to 10000 mm that 257 by 257
+       sites didn't shrink); what is left is fits that converge too slowly at the
+       box's margin (hull_sharp: two of 3.6 and 4 s, out at 0.2 % of the box past
+       the cell, a third of the miss each round). Where a sheet won't fit (the well's half 3,
        hull_sharp 6, the hull 10, the opened hull 7 and 4 that don't close, the
        wheelhouse 13 and 10, the bore 3, open_sharp 3) its edges are most of the
        open ones, and at ten times the fit's tolerance the same sheets are
