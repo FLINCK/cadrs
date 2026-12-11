@@ -691,6 +691,17 @@ impl Surface {
                     break;
                 }
                 let here = r.norm_squared();
+                // (A short Newton step whose gain is under the rounding of the distance has
+                // converged: checked, it comes no closer, and is halved 32 times.)
+                let gain = -(fu * (nu - u) + fv * (nv - v));
+                let moved = (nu - u).abs() * d[1].norm() + (nv - v).abs() * d[2].norm();
+                if gain >= 0.0
+                    && gain <= 4.0 * f64::EPSILON * here.sqrt() * (1.0 + p.coords.norm())
+                    && moved <= tol::ROUNDOFF * (1.0 + p.coords.norm())
+                {
+                    (u, v) = (nu, nv);
+                    break;
+                }
                 let closer = |nu: f64, nv: f64| (self.eval(nu, nv) - p).norm_squared() < here;
                 // (A Newton step uphill (the distance's Hessian not positive, far off the
                 // surface) halved never comes closer: 30 evaluations wasted before the

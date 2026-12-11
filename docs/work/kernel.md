@@ -692,8 +692,14 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        sheet refused or left out), 600 a cell's edge whose other cell that choice left
        untrimmed, 853 a cell's edge and 950 a crossing with the piece across dropped,
        18 others. 72 of them run within the vertex tolerance of another and 185
-       within ten of it (the boat after the band's fixes: 2714 faces on 8978 edges,
-       3193 with one face, 209 problems, 765, 606, 854 and 946 by why) (the debug output says so): a sew within a tolerance closes
+       within ten of it (the boat now: 2736 faces on 8753 edges, 3011 with one face,
+       513, 601, 964 and 909 by why, in 320 s: the sheets 33, the cover 75, the
+       passings 160; of the wheelhouse's passings, 96 of 108 s of cores go to its
+       nodes' feet on the faces near them, 6.8 million projections, of which 3.9
+       million are within a step of the face; a projection's last Newton step,
+       too short to come measurably closer, was halved 32 times before it was
+       given up, and is now taken: 274 million distances to 136 million for the
+       part, its passings 99 s of cores to 75) (the debug output says so): a sew within a tolerance closes
        none of the rest. Trimming the untrimmed cells that are bare at a point of an
        edge they share with a trimmed one (589 of them) leaves 30 edges of that kind
        and 3174 open, the pieces beside those edges being dropped, for 220 s more.
@@ -714,10 +720,13 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        the other's no crossing; the 4 are about the contact of the rail's fillet
        where it lies under its own fold, cell 294 of `part-rail_raw`: its kept piece
        has 3 of 11 points covered, and the sheet's crossing with itself, which would
-       cut that piece, is not looked for), the bow support 15 of
-       782, the well's half 21 of 397, open_sharp 37 of 379, hull_sharp 40 of 234,
-       the bore 66 of 415, the hull 70 of 282, the opened hull 77 of 400, the wall's
-       glyph 82 of 513, the stern's glyph 123 of 1870, the wheelhouse 438 of 2384.
+       cut that piece, is not looked for), the bow support 14 of
+       781, the well's half 21 of 397, open_sharp 37 of 379, hull_sharp 40 of 234,
+       the bore 66 of 415, the hull 70 of 282, the wall's glyph 76 of 516, the
+       opened hull 77 of 400, the stern's glyph 123 of 1870, the wheelhouse 464 of
+       2377. These counts move with changes of a feet's place under a millionth of
+       a millimetre (a projection's last Newton step taken rather than halved:
+       the wheelhouse 438 to 464, the wall's glyph 82 to 76).
        A crossing stepped out of a cell it was never in, with no way out found, is
        dropped (from a start 0.4 mm outside a cell one was stepped on 3 mm beside it
        as if it had come to a fold; dropping every crossing that steps out with no
