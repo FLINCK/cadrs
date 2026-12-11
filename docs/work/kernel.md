@@ -730,18 +730,14 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        on its grid (no node turned over lies inside the unturned layer, and no
        grid edge passes through a triangle of the cell apart from it): its turned
        band lies 0.5 mm over its unturned one without crossing it. The rail
-       4 of 1036 (the band with its rail's fillets, no sheet refused: 15 before a
-       crossing's own end points were left out of the count of its points along
-       both cells' edges, which had made one of 0.004 mm from one cell's edge to
-       the other's no crossing; the 4 are about the contact of the rail's fillet
-       where it lies under its own fold, cell 294 of `part-rail_raw`: its kept piece
-       has 3 of 11 points covered; 216 of its 235 nodes are turned over, all but
-       its last row, so it crosses itself nowhere either; with the grid twice as
-       fine the rail closes), the bow support 14 of
+       closes (414 faces, 7.8 s): a seed brought onto a crossing outside its cell
+       left a trace of one point at the cell's edge, which passed for the crossing
+       traced in from the neighbour, so the neighbour's stretch was never traced;
+       open edges: the bow support 14 of
        781, the well's half 21 of 397, open_sharp 37 of 379, hull_sharp 40 of 234,
        the bore 66 of 415, the hull 70 of 282, the wall's glyph 76 of 516, the
-       opened hull 73 of 402, the stern's glyph 117 of 1870, the wheelhouse 439 of
-       2387 (none of their contacts left open since a vertex's end is joined to the
+       opened hull 73 of 402, the stern's glyph 117 of 1869, the wheelhouse 422 of
+       2390 (none of their contacts left open since a vertex's end is joined to the
        nearest at that vertex within 1e-4 in time, two edges' curves finding its
        instant 1.3e-6 apart, and a contact at the motion's start or end shorter
        than a step, 0.0007 mm by a corner, joins the nearest end within one). These counts move with changes of a feet's place under a millionth of

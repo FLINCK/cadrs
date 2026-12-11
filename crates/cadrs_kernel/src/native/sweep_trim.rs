@@ -1600,6 +1600,12 @@ impl Env<'_> {
                         *jobs_why.entry("on a shared edge").or_default() += 1;
                         continue;
                     }
+                    // (A seed brought onto the crossing outside a cell traces nothing, and its
+                    // one point there would pass for the crossing traced in from a neighbour.)
+                    if came.is_none() && !(within(&polys[fa], &qf0) && within(&polys[g], &qg0)) {
+                        *jobs_why.entry("off a cell at the start").or_default() += 1;
+                        continue;
+                    }
                     // (The crossing may be traced already, from a seed off it.)
                     let again = on_face[fa].iter().any(|&(t, _)| {
                         traces[t].f.contains(&g)
