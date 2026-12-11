@@ -209,7 +209,14 @@ fn onto_in(
 
 /// A crossing's points (in each face and in space) with more between them, until its cubic
 /// and its curves in the two faces lie within `tol` of one another between every two.
-fn refine(sf: &Surface, sg: &Surface, run: &mut Vec<(P2, P2, P3)>, tol: f64, close: f64) {
+fn refine(
+    sf: &Surface,
+    sg: &Surface,
+    cells: [&[Vec<P2>]; 2],
+    run: &mut Vec<(P2, P2, P3)>,
+    tol: f64,
+    close: f64,
+) {
     let curve = |pts: Vec<P3>, at: &[f64]| {
         NurbsCurve::interpolate(&pts, at, 3.min(at.len() - 1), None, None)
     };
@@ -259,15 +266,32 @@ fn refine(sf: &Surface, sg: &Surface, run: &mut Vec<(P2, P2, P3)>, tol: f64, clo
                     && (qf - mid_f).norm() <= span_f
                     && (qg - mid_g).norm() <= span_g
             };
-            let (mut qf, mut qg) = (mid_f, mid_g);
-            let crossed = d
-                .try_normalize(tol::TINY)
-                .and_then(|along| {
-                    let m = nalgebra::center(&pa, &pz);
-                    onto_in(sf, sg, &mut qf, &mut qg, (&m, &along), close)
-                })
-                .map(|p| (qf, qg, p))
-                .filter(between);
+            // (From the middle of the ends' parameters, or half the span's way from either
+            // end, to a point within both cells: where a sheet all but folds, its
+            // parameters between two points near in space are far from both ends'.)
+            let stepped = |from: &(P2, P2, P3), way: f64| {
+                let (len, dir) = (0.5 * d.norm(), d.try_normalize(tol::TINY)? * way);
+                Some((
+                    from.0 + step_of(sf, &from.0, &dir)? * len,
+                    from.1 + step_of(sg, &from.1, &dir)? * len,
+                    true,
+                ))
+            };
+            let crossed = [
+                Some((mid_f, mid_g, false)),
+                stepped(&run[k], 1.0),
+                stepped(&run[k + 1], -1.0),
+            ]
+            .into_iter()
+            .flatten()
+            .find_map(|(mut qf, mut qg, held)| {
+                let along = d.try_normalize(tol::TINY)?;
+                let m = nalgebra::center(&pa, &pz);
+                let p = onto_in(sf, sg, &mut qf, &mut qg, (&m, &along), close)?;
+                (!held || (within(cells[0], &qf) && within(cells[1], &qg)))
+                    .then_some((qf, qg, p))
+                    .filter(between)
+            });
             // Where the faces all but touch that plane's point is lost: the cubic's foot
             // in one face, where the other is within `tol` of it.
             let found = crossed.or_else(|| {
@@ -827,8 +851,17 @@ impl Env<'_> {
                             let s = parting(x, y, c, p)?;
                             ((e.curve.point(s) - p).norm(), s)
                         };
-                        let (u, v) = sy.project(&e.curve.point(s), Some((qy.x, qy.y)));
-                        return Some((d, c, s, P2::new(u, v)));
+                        // (By the other cell's own curve along the edge: where its sheet
+                        // is laid nearly flat on itself the nearest point of it to the
+                        // edge's is another, and the cut ends off the edge's vertex.)
+                        let on = shell.faces[y]
+                            .loops
+                            .iter()
+                            .flatten()
+                            .find(|o| o.edge == c.edge)?
+                            .pc
+                            .point(s);
+                        return Some((d, c, s, P2::new(on.x, on.y)));
                     }
                     let mut q = qy;
                     let mut met = false;
@@ -2212,10 +2245,25 @@ impl Env<'_> {
                                 .find(|e| (e.0 - p).norm() <= 0.25 * h)
                                 .map(|e| e.1)
                         };
-                        let id = match ending(ta).or(ending(tz)) {
-                            Some(id) => id,
+                        // (Only an end that is itself on all three faces: the crossing cut
+                        // there runs through its point, as far as 0.05 mm from this one.)
+                        let at_end = ending(ta).or(ending(tz)).and_then(|id| {
+                            let n = nodes[id].0;
+                            let foot = |s: &Surface, q: P2| {
+                                let (u, v) = s.project(&n, Some((q.x, q.y)));
+                                ((s.eval(u, v) - n).norm() <= vtol).then_some(P2::new(u, v))
+                            };
+                            Some((id, n, foot(sf, qf)?, foot(sg, qg)?, foot(sh, qh)?))
+                        });
+                        let id = match at_end {
+                            Some((id, n, ..)) if (n - p).norm() <= vtol => id,
+                            Some((id, _, f, g, h)) => {
+                                (qf, qg, qh) = (f, g, h);
+                                id
+                            }
                             None => node_at(&mut nodes, vtol, p, At::Free),
                         };
+                        let p = nodes[id].0;
                         triples += 1;
                         let mut put = |t: usize, k: usize, s: f64, qs: [P2; 2]| {
                             let tr = &mut traces[t];
@@ -2417,6 +2465,7 @@ impl Env<'_> {
                 refine(
                     &shell.faces[tr.f[0]].surf,
                     &shell.faces[tr.f[1]].surf,
+                    [&polys[tr.f[0]], &polys[tr.f[1]]],
                     &mut run,
                     0.25 * vtol,
                     close,

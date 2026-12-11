@@ -2763,7 +2763,14 @@ impl Env<'_> {
     /// covers no more than half at any instant).
     fn is_sweep(&self, solid: &Body) -> Result<(), String> {
         use rayon::prelude::*;
-        if let Some(problem) = solid.check().first() {
+        let problems = solid.check();
+        if let Some(problem) = problems.first() {
+            if crate::native::env_flag!("CADRS_SWEEP_DEBUG") {
+                eprintln!("  the solid has {} problems:", problems.len());
+                for p in problems.iter().take(12) {
+                    eprintln!("    {p}");
+                }
+            }
             return Err(format!("its faces make no valid solid: {problem}"));
         }
         let (volume, least) = (

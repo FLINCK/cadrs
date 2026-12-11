@@ -109,39 +109,34 @@ pub(super) fn curve_on(
     let through =
         |uv: &[P3], at: &[f64]| NurbsCurve::interpolate(uv, at, 3.min(uv.len() - 1), None, None);
     let (mut at, mut uv) = (at.to_vec(), uv);
-    // (A point whose foot is itself farther than `within`: the surface is, not the curve.)
-    let mut far = vec![false; at.len()];
+    // How far the surface is from the curve at each foot found: between two of them the
+    // curve's own in it comes no nearer than that. (Do not stop at every foot past `within`
+    // instead: one a hundredth past it left the span beside it 2000 times out.)
+    let mut off = vec![0.0_f64; at.len()];
     let mut pc = through(&uv, &at);
     for _ in 0..8 {
-        let mut more: Vec<(usize, f64, P3, bool)> = Vec::new();
+        let mut more: Vec<(usize, f64, P3, f64)> = Vec::new();
         for k in 0..at.len() - 1 {
-            if far[k] || far[k + 1] {
-                continue;
-            }
+            let allowed = within.max(2.0 * off[k].max(off[k + 1]));
             let strays = [0.25, 0.5, 0.75].into_iter().any(|s| {
                 let t = at[k] + (at[k + 1] - at[k]) * s;
                 let q = pc.point(t);
-                (surf.eval(q.x, q.y) - curve.point(t)).norm() > within
+                (surf.eval(q.x, q.y) - curve.point(t)).norm() > allowed
             });
             if strays {
                 let t = 0.5 * (at[k] + at[k + 1]);
                 let (q, p) = (pc.point(t), curve.point(t));
                 let (u, v) = surf.project(&p, Some((q.x, q.y)));
-                more.push((
-                    k + 1,
-                    t,
-                    P3::new(u, v, 0.0),
-                    (surf.eval(u, v) - p).norm() > within,
-                ));
+                more.push((k + 1, t, P3::new(u, v, 0.0), (surf.eval(u, v) - p).norm()));
             }
         }
         if more.is_empty() {
             break;
         }
-        for (k, t, q, off) in more.into_iter().rev() {
+        for (k, t, q, far) in more.into_iter().rev() {
             at.insert(k, t);
             uv.insert(k, q);
-            far.insert(k, off);
+            off.insert(k, far);
         }
         pc = through(&uv, &at);
     }
