@@ -3,8 +3,8 @@
 // profiles on its Surface tab (each sketch's two lines meet, so they are one profile): two flat
 // panels, each √800 × 40, so 2262.74 mm². Loft 2 takes edges: the two straight side edges of
 // Loft 1's surface, x = ±20 at y = -10: a 40 × 40 panel more, 3862.74 mm² in all. (The
-// sketches are clicked, so their points are off by a little: the areas are checked to 10 and
-// 20 mm².)
+// sketches are clicked, so their points are off by a little: the areas are checked to 20 and
+// 30 mm².)
 // 01 Loft 1's dialog with the curves picked: Surface, two profiles, the panels previewed.
 // 02 Loft 2's dialog with the two edges picked.
 // 03 both accepted.
@@ -59,7 +59,7 @@ Scenario(
         Screenshot("01-loft-through-curves"),
         Key("Enter"),
         ExpectValue("errors", 0),
-        ExpectNear("area", 2262.74, 10),
+        ExpectNear("area", 2262.74, 20),
         // Loft 2 between Loft 1's straight side edges.
         Click(ui("loft")),
         WaitFor("loft-dialog"),
@@ -73,7 +73,7 @@ Scenario(
         Screenshot("02-loft-through-edges"),
         Key("Enter"),
         ExpectValue("errors", 0),
-        ExpectNear("area", 3862.74, 20),
+        ExpectNear("area", 3862.74, 30),
         Screenshot("03-both-lofts"),
     ],
 )

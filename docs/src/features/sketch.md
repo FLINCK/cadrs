@@ -29,9 +29,11 @@ cancelled.
 If a plane was already selected when you started, it becomes the sketch plane straight away.
 Until the sketch has a plane, its row is red and the sketch toolbar is greyed out.
 
-The view doesn't turn by itself unless you ask it to: press <kbd>N</kbd> to look straight at the
-sketch plane, or turn on **View normal to the sketch plane** in
-[Preferences](../reference/preferences.md) › Navigation to have it turn whenever a sketch opens.
+Once the sketch has its plane, and when you open a sketch again, the view turns to look straight
+at the plane with the sketch's axes level and upright on the screen, by the shortest turn from
+where you were looking. <kbd>N</kbd> turns it back there at any time. To keep the view where it
+is, turn off **View normal to the sketch plane** in
+[Preferences](../reference/preferences.md) › Navigation.
 
 ## The sketch dialog
 

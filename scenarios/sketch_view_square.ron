@@ -1,0 +1,53 @@
+// #673: a sketch that gets its plane, or is opened again, turns the view square to the plane
+// with the sketch's axes along the screen's, by the least turn from where the view was.
+Scenario(
+    start: Some("document"),
+    steps: [
+        WaitFor("document-shell"),
+        ExpectValue("view-azimuth", 30),
+        ExpectValue("view-elevation", 30),
+        // Shift+S, then the plane.
+        Key("Shift+S"),
+        WaitFor("sketch-dialog"),
+        ExpectValue("view-elevation", 30),
+        Click(ui("feature-front")),
+        Wait(40),
+        ExpectNear("view-azimuth", 0, 0.01),
+        ExpectNear("view-elevation", 0, 0.01),
+        ExpectNear("view-roll", 0, 0.01),
+        Click(ui("sketch-dialog-accept")),
+        // The plane selected, then Shift+S.
+        Click(ui("feature-top")),
+        Key("Shift+S"),
+        WaitFor("sketch-dialog"),
+        Wait(40),
+        ExpectText("sketch-plane-field", "Top"),
+        ExpectNear("view-azimuth", 0, 0.01),
+        ExpectNear("view-elevation", 90, 0.01),
+        Click(ui("sketch-dialog-accept")),
+        // From the right, a double-click opens the Top sketch with Y to the screen's right.
+        Hover(ui("viewport-area")),
+        Key("Numpad3"),
+        Wait(40),
+        ExpectNear("view-azimuth", 90, 0.01),
+        ExpectNear("view-elevation", 0, 0.01),
+        DoubleClick(ui("feature-sketch-2")),
+        WaitFor("sketch-dialog"),
+        Wait(40),
+        ExpectNear("view-azimuth", 90, 0.01),
+        ExpectNear("view-elevation", 90, 0.01),
+        Click(ui("sketch-dialog-accept")),
+        // From the right again, right-click › Edit opens the Front sketch upright.
+        Hover(ui("viewport-area")),
+        Key("Numpad3"),
+        Wait(40),
+        RightClick(ui("feature-sketch-1")),
+        WaitFor("feature-edit"),
+        Click(ui("feature-edit")),
+        WaitFor("sketch-dialog"),
+        Wait(40),
+        ExpectNear("view-azimuth", 0, 0.01),
+        ExpectNear("view-elevation", 0, 0.01),
+        ExpectNear("view-roll", 0, 0.01),
+    ],
+)

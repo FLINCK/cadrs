@@ -69,6 +69,9 @@ Scenario(
         Wait(10),
         ExpectText("sketch-plane-field", "Mate connector 1"),
         ExpectValue("features", 4.0),
+        // (The view is still square to the side face's connector: undo doesn't turn it back.)
+        Key("N"),
+        Wait(40),
         Key("C"),
         Click(xyz(30, 20, 20)),
         Click(xyz(40, 20, 20)),

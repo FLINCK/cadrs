@@ -13,3 +13,10 @@ first sketch or says unasked that a shape doesn't close or a dimension over-cons
 ### ◐ A sketch as SVG, and printed at 1:1
 A sketch's menu exports DXF and DWG (`viewport-export-sketch`, `export_dialog::Fmt::FLAT`); there
 is no SVG and no printing.
+
+### ☐ Undoing a sketch's change of plane leaves the view square to the plane undone
+A sketch moved from one plane to another turns the view square to the new one (#673); Ctrl+Z puts
+the sketch back and the view stays, so the plane can be edge-on until `N` is pressed
+(`scenarios/sketch_connector_undo.ron` presses it).
+
+- **Open:** whether undo should turn the view back; today it never moves the view.

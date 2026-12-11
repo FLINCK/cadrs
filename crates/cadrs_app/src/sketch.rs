@@ -7,11 +7,11 @@
 //!    the sketch toolbar, greyed out. [`PartStudioMode`] becomes `Sketching`. A plane that was
 //!    already selected becomes the sketch plane right away.
 //! 2. Clicking a plane in the viewport or its row in the feature list fills the field ("Top
-//!    plane ✕"). The view does **not** rotate; a larger rectangle labelled with the sketch's
-//!    name marks the sketch plane and the sketch toolbar becomes active. `N` turns the view
-//!    normal to the sketch plane; with Preferences › Navigation › *View normal to the sketch
-//!    plane* on (issue #265, [`turn_to_sketch_plane`]), the view turns so by itself, here and
-//!    when a sketch is opened for editing.
+//!    plane ✕"). A larger rectangle labelled with the sketch's name marks the sketch plane and
+//!    the sketch toolbar becomes active. The view turns normal to the sketch plane, the
+//!    sketch's axes along the screen's ([`turn_to_sketch_plane`], issues #265, #673), here and
+//!    when a sketch is opened for editing, as `N` does; Preferences › Navigation › *View
+//!    normal to the sketch plane* off leaves it where it is, as Onshape does.
 //! 3. ✓ or Enter accepts: everything done in the dialog becomes one undo step ("Insert Sketch
 //!    1" or "Edit Sketch 1"). Only ✕ cancels (Esc never leaves the sketch: one press too many
 //!    would throw it away): a new sketch is removed and an edit is reverted, as an undoable step;
@@ -646,9 +646,9 @@ fn start_session(
     }
 }
 
-/// With *View normal to the sketch plane* on (`Preferences::sketch_view_normal`, issue #265):
-/// the view turns normal to the sketch plane, as `N` does. Called once a sketch has its plane:
-/// a new sketch started on one or given one, and a sketch opened for editing.
+/// Unless *View normal to the sketch plane* is off (`Preferences::sketch_view_normal`, issues
+/// #265, #673): the view turns normal to the sketch plane, as `N` does. Called once a sketch has
+/// its plane: a new sketch started on one or given one, and a sketch opened for editing.
 fn turn_to_sketch_plane(world: &mut World) {
     let on = world
         .get_resource::<crate::preferences_ui::LocalPreferences>()
@@ -3456,6 +3456,47 @@ mod tests {
             assert_eq!(square_to(w, Vec3::Z), on);
             assert_eq!(square_to(w, -Vec3::Y), !on);
         }
+    }
+
+    /// #673, #646: by default a sketch started on a plane turned in itself (a rotated mate
+    /// connector's) is looked at with its own axes along the screen's, new or opened again.
+    #[test]
+    fn the_view_turns_square_to_a_turned_sketch_plane() {
+        use crate::preferences_ui::LocalPreferences;
+        let mut app = app();
+        let w = app.world_mut();
+        w.init_resource::<LocalPreferences>();
+        let (s, c) = 30f64.to_radians().sin_cos();
+        let frame = cadrs_sketch::PlaneFrame {
+            origin: [5.0, 0.0, 10.0],
+            u: [c, s, 0.0],
+            v: [-s, c, 0.0],
+        };
+        let plane = PlaneRef::Feature(cadrs_sketch::FeaturePlane::new(uuid::Uuid::new_v4(), frame));
+        let (u, v) = (to_vec3(frame.u), to_vec3(frame.v));
+        let square = |w: &World| {
+            let view = w.resource::<ViewportView>().target();
+            view.back().distance(Vec3::Z) < 1e-4
+                && view.right().distance(u) < 1e-4
+                && view.up().distance(v) < 1e-4
+        };
+        assert!(!square(w));
+        begin_sketch_on(w, Some(plane));
+        assert!(square(w), "a new sketch on a plane");
+        accept_sketch(w);
+
+        let feature = w.resource::<ActiveDocument>().doc.elements[0].features()[0].id;
+        let mut view = w.resource_mut::<ViewportView>();
+        view.view = crate::camera::ViewState::standard(crate::camera::StandardView::Isometric);
+        view.animation = None;
+        edit_sketch(w, feature);
+        assert!(square(w), "a sketch opened for editing");
+        // N from a view turned a little: back to the same.
+        let mut view = w.resource_mut::<ViewportView>();
+        view.view.rotate_screen(20.0, -15.0);
+        view.animation = None;
+        crate::viewport::normal_to_sketch(w);
+        assert!(square(w), "N");
     }
 
     /// The Construction button and Q (issue #45, like Onshape): with a curve selected they make
