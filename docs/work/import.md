@@ -91,3 +91,8 @@ at `5df93db8` (2026-12-09), in the formats with no reader of their own.
 - **Known:** the pick is the sketch and the region's `outer` and `holes` loops as sketch
   entities, with a `fragment` (`index` of `count`) where an entity is cut by others. Fusion
   files do not need it: `cadrs_fusion` builds a typed feature from its Fusion record.
+
+### ☐ The launcher entry has no file type for `.3mf`
+`cargo test -r -p cadrs -F app-tests --test startup the_launcher` fails on main (53928d6) with
+`no type for .3mf`: the app imports 3MF, and `tools/linux/cadrs-mime.xml` and `cadrs.desktop`
+don't name it, so a file manager doesn't offer cadrs for such a file.
