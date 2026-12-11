@@ -743,6 +743,15 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        than a step, 0.0007 mm by a corner, joins the nearest end within one). These counts move with changes of a feet's place under a millionth of
        a millimetre (a projection's last Newton step taken rather than halved:
        the wheelhouse 438 to 464, the wall's glyph 82 to 76).
+       The bow support's: the body's faces are cut at their curvature breaks into
+       24 strips (faces 16 to 39), and cell 40's crossing with their contacts runs
+       through cells 0.001 mm wide whose edges it meets out of order (713, 711 and
+       709 at x 130.1409, 130.1421 and 130.1404): the strips' cells overlap there.
+       A trace that enters such a cell from just outside it finds the edge it came
+       in by as near as the far one and leaves by it, one point, which then counts
+       as traced; leaving by the other edge (and back by the one it came in by)
+       traces each cell through, but the cuts then close loops of 0.002 mm in cell
+       40 and the count stays 14.
        The wall's glyph's open edges: 30 cuts end loose (pruned), every one of them
        on another cell's edge, most of those edges with one cell only: the crossing
        goes on into a sheet left out as within the sweep, and the cut has no end.
