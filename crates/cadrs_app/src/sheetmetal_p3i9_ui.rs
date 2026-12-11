@@ -460,7 +460,7 @@ pub fn pick(world: &mut World, kind: &mut FeatureKind, field: Sm9Field, pick: Pi
                             },
                         )))
                     }
-                    Pick::Feature(f) if crate::pattern::is_connector(&features, f) => {
+                    Pick::Feature(f) if crate::pattern::has_connector(&features, cache, f) => {
                         FormLocation::Connector(ConnectorRef::Feature(f))
                     }
                     Pick::Feature(f) if is_sketch(&features, f) => FormLocation::SketchPoints(f),

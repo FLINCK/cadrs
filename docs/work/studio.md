@@ -23,6 +23,19 @@ Intersect still cut one they overlap, and a sweep, loft, rib or pattern Add stil
 - **Open:** whether a Remove through a hidden part should cut it (Onshape's does). Default: it
   does.
 
+### ☐ A derived mate connector is taken by fewer fields than the Part Studio's own (#647)
+A mate connector a Derived feature brought in is not taken as a sketch's plane
+(`sketch::plane_of_pick`) or a Tag form's origin, and the fields that take one (Transform,
+pattern, mirror, hole, revolve axis, form locations) show it as "Mate connector", not by its name.
+
+- **Wanted:** every field that takes a Mate connector feature takes a derived one, named as its
+  row under the Derived feature is.
+- **Known:** a derived connector's id is `derived::derived_entity(..)`, no feature of the element:
+  `pattern::has_connector` finds it in `PartCache::derived`, `ConnectorRef::label` reads the
+  features only. A Derived feature's Locations take one from a Derived feature above it, by name
+  (`derived_ui::is_location`, scenario `derived_on_derived_connector`). The rebuild reads every
+  connector from `state.connectors`, except a Tag form's origin (`sheetmetal_form.rs`).
+
 ### ☐ Sketch and construction planes as mate references (#434)
 A mate dialog takes the three default planes only (`mate_dialog.rs`: `Pick::Plane(PlaneKind)` →
 `connector_tool::plane_connector`, a connector on the Origin).

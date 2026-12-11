@@ -1988,6 +1988,13 @@ fn scenario_derived_import_file() {
     run_scenario("derived_import_file");
 }
 
+// Issue #647: a location picked from another Derived feature's mate connectors.
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_derived_on_derived_connector() {
+    run_scenario("derived_on_derived_connector");
+}
+
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_drawing_import_file() {

@@ -71,6 +71,16 @@ pub fn is_connector(features: &[Feature], f: FeatureId) -> bool {
         .any(|x| x.id == f && matches!(x.kind, FeatureKind::MateConnector(_)))
 }
 
+/// True if `f` is a mate connector of the Part Studio: a Mate connector feature, or one a
+/// Derived feature brought in (#647).
+pub fn has_connector(features: &[Feature], cache: &PartCache, f: FeatureId) -> bool {
+    is_connector(features, f)
+        || cache
+            .derived
+            .values()
+            .any(|o| o.connectors.iter().any(|(c, _)| *c == f))
+}
+
 fn is_sketch(features: &[Feature], f: FeatureId) -> bool {
     features.iter().any(|x| x.id == f && x.sketch().is_some())
 }
@@ -131,7 +141,7 @@ pub fn implicit_origin(cache: &PartCache, pick: Pick) -> Option<ConnectorOrigin>
 /// A connector reference for a pick: an explicit connector clicked, else an implicit one.
 pub fn connector_of(features: &[Feature], cache: &PartCache, pick: Pick) -> Option<ConnectorRef> {
     match pick {
-        Pick::Feature(f) if is_connector(features, f) => Some(ConnectorRef::Feature(f)),
+        Pick::Feature(f) if has_connector(features, cache, f) => Some(ConnectorRef::Feature(f)),
         p => implicit_origin(cache, p).map(ConnectorRef::Implicit),
     }
 }
@@ -208,7 +218,7 @@ pub(crate) fn direction_of(
 ) -> Option<DirectionRef> {
     match pick {
         Pick::Plane(_) => plane_of(features, pick).map(DirectionRef::PlaneNormal),
-        Pick::Feature(f) if is_connector(features, f) => {
+        Pick::Feature(f) if has_connector(features, cache, f) => {
             Some(DirectionRef::Connector(ConnectorRef::Feature(f)))
         }
         Pick::Feature(_) => plane_of(features, pick).map(DirectionRef::PlaneNormal),
@@ -225,7 +235,7 @@ pub(crate) fn direction_of(
 /// An axis for a pick (PS24.1).
 pub(crate) fn axis_of(features: &[Feature], cache: &PartCache, pick: Pick) -> Option<AxisRef> {
     match pick {
-        Pick::Feature(f) if is_connector(features, f) => {
+        Pick::Feature(f) if has_connector(features, cache, f) => {
             Some(AxisRef::Connector(ConnectorRef::Feature(f)))
         }
         Pick::Origin => Some(AxisRef::Connector(ConnectorRef::Implicit(
@@ -246,7 +256,7 @@ pub(crate) fn axis_of(features: &[Feature], cache: &PartCache, pick: Pick) -> Op
 pub fn mirror_plane_of(features: &[Feature], cache: &PartCache, pick: Pick) -> Option<MirrorPlane> {
     match pick {
         Pick::Plane(_) => plane_of(features, pick).map(MirrorPlane::Plane),
-        Pick::Feature(f) if is_connector(features, f) => {
+        Pick::Feature(f) if has_connector(features, cache, f) => {
             Some(MirrorPlane::Connector(ConnectorRef::Feature(f)))
         }
         Pick::Feature(_) => plane_of(features, pick).map(MirrorPlane::Plane),
