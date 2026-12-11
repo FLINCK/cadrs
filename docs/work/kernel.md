@@ -747,6 +747,19 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        than a step, 0.0007 mm by a corner, joins the nearest end within one). These counts move with changes of a feet's place under a millionth of
        a millimetre (a projection's last Newton step taken rather than halved:
        the wheelhouse 438 to 464, the wall's glyph 82 to 76).
+       The wall's glyph's open edges: 30 cuts end loose (pruned), every one of them
+       on another cell's edge, most of those edges with one cell only: the crossing
+       goes on into a sheet left out as within the sweep, and the cut has no end.
+       With those sheets traced as cuts of the others (their own pieces dropped)
+       the wall's glyph has 65 open edges and the bore 61, but the bow support 46
+       and the stern's glyph 128: a cell crossing such a sheet has its pieces
+       either side covered at 11 of 11 and at 0 of 11, so the left-out sheet bounds
+       the cover there as a face of the sweep would. Of the boat's 2994 open edges
+       (302 s): 397 beside a refused sheet, 596 beside a cell left untrimmed, 997
+       a cell's edge and 954 a crossing with the piece across dropped. Seeding a
+       second trim where the cover changes between a kept piece's edge and the
+       dropped piece across it finds crossings already traced (40 asks in the
+       wall's glyph, 17 covered at the edge itself).
        A crossing stepped out of a cell it was never in, with no way out found, is
        dropped (from a start 0.4 mm outside a cell one was stepped on 3 mm beside it
        as if it had come to a fold; dropping every crossing that steps out with no
@@ -799,7 +812,16 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        by a pole lying on another branch of the contact at its instant than the
        chart's row (the row's ends 0.03 mm from it on a row 0.03 to 0.1 long; a
        wider reach for the place, -1 to 2 rather than -0.25 to 1.25, refuses the
-       same 13 in twice the time). What the bow support and the wheelhouse gained: a crossing's leaving
+       same 13 in twice the time). The hull's 10 are the same: sides turning back
+       by 5e-6 to 1.6e-3 in time, more as more is allowed. A side that leaves
+       out its points turned back, with rows run on past the face round the
+       notch, passes every side but then places no boundary point in the notch's
+       instants (the side's point there is taken across the notch, inside the
+       face). What would chart them: the cell cut along its contact at each
+       instant its boundary turns back (the notch's tip, where that contact
+       touches the edge), so each piece has two sides rising in time; the cut
+       meets the boundary inside an edge's curve, so the edges' curves are split
+       there for every cell that uses them, before the cells are made. What the bow support and the wheelhouse gained: a crossing's leaving
        point is taken within four steps of where it stepped out (an edge 0.9 mm off
        met the other sheet again 27 mm along, and the crossing was run there
        through neither cell), and a step counts as entering by the edge it came in
