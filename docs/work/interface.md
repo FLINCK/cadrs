@@ -26,7 +26,7 @@ keeps the tab only while the document is open).
 - **Open:** whether it is saved in the document (it then syncs to collaborators) or beside the
   preferences, as the tabs' arrangement is (default: beside the preferences).
 
-### ◐ The graphics-trouble messages are untried on a real software renderer
+### ◐ The graphics-trouble messages are untried on Windows' software renderer
 A start on a software renderer opens *No graphics card driver*, and a renderer out of memory
 ends in a message box, not a panic (issue #687, `cadrs_app::gpu_trouble`); neither has run on
 Windows' "Microsoft Basic Render Driver", where the issue's crash was.
@@ -40,9 +40,10 @@ Windows' "Microsoft Basic Render Driver", where the issue's crash was.
   error is a use of those invalid textures and buffers. Bevy's `DeviceErrorHandler` only
   records the error for the next frame's extract, so `create_buffer_init` panics on the
   invalid buffer in the same frame (wgpu 30.0.1 `util/device.rs:72`); `gpu_trouble::guard`
-  holds that panic until the extract. Tested here: the guard's holding and letting go
-  (`gpu_trouble::guard::tests`) and the dialog (scenario `software_gpu_dialog`), not a real
-  out-of-memory.
+  holds that panic until the extract. Seen working on Linux with llvmpipe under Xvfb
+  (2026-12-11): the dialog at start, `CADRS_CRASH=gpu-memory` (a 137 GB texture, then a
+  panic) closing with the message box, exit code 1 and no crash report, and
+  `CADRS_CRASH=render-panic` still crashing with one.
 - **Open:** which texture WARP on Windows 10 19041 cannot allocate, and its size; whether the
   person's start was moved to DirectX 12 by `crash.rs` after a Vulkan start that ended early
   (asked on the issue); whether the dialog should offer "don't show again" (it shows at every

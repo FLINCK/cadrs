@@ -150,7 +150,46 @@ mod guard {
         render.insert_resource(Inner(inner));
         render.add_systems(GuardedRender, run_guarded);
         render.update_schedule = Some(GuardedRender.intern());
+        if let Ok(how) = std::env::var("CADRS_CRASH")
+            && matches!(how.as_str(), "gpu-memory" | "render-panic")
+        {
+            render.add_systems(bevy::render::Render, provoke(how == "gpu-memory"));
+        }
         app.insert_resource(RenderErrorHandler(on_render_error));
+    }
+
+    /// `CADRS_CRASH=gpu-memory|render-panic` (`crate::debug_tools`): 120 frames in, a panic in
+    /// the render schedule, for `gpu-memory` after a texture no machine has the memory for.
+    fn provoke(
+        out_of_memory: bool,
+    ) -> impl FnMut(Local<u32>, Res<bevy::render::renderer::RenderDevice>) {
+        use bevy::render::render_resource::{
+            Extent3d, TextureDescriptor, TextureDimension, TextureFormat, TextureUsages,
+        };
+        move |mut frames, device| {
+            *frames += 1;
+            if *frames != 120 {
+                return;
+            }
+            if out_of_memory {
+                // 2048³ texels of 16 bytes: 137 GB.
+                let _ = device.create_texture(&TextureDescriptor {
+                    label: Some("CADRS_CRASH"),
+                    size: Extent3d {
+                        width: 2048,
+                        height: 2048,
+                        depth_or_array_layers: 2048,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: TextureDimension::D3,
+                    format: TextureFormat::Rgba32Float,
+                    usage: TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                });
+            }
+            panic!("CADRS_CRASH: a panic in the render schedule");
+        }
     }
 
     fn run_guarded(world: &mut World) {
