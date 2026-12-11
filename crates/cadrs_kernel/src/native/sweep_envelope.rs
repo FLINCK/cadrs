@@ -1185,8 +1185,8 @@ impl<'a> Env<'a> {
         v
     }
 
-    /// [`Env::buried`] for a point the body touches at `own`: the instants about that one are
-    /// passed over but for one each side, where the body has moved off the point or over it.
+    /// [`Env::buried`] for a point the body touches at `own`: about that instant it is
+    /// within the body only deeper than its sheet's fit.
     fn buried_apart(&self, w: &P3, own: f64) -> bool {
         self.buried_under_(w, None, Some(own))
     }
@@ -1195,17 +1195,16 @@ impl<'a> Env<'a> {
         let deep = -self.slack;
         let dt = 1.0 / SAMPLES as f64;
         let reach = 4.0 * self.defl;
-        let mut dips = self.dips_in(w, reach, &self.scan(w, reach, under));
-        if let Some(own) = own {
-            let apart = 4.0 * dt;
-            dips.retain(|d| (d.1 - own).abs() > apart);
-            if [own - apart, own + apart]
-                .into_iter()
-                .any(|t| (0.0..=1.0).contains(&t) && self.outside(t, w) < deep)
-            {
-                return true;
-            }
-        }
+        let dips = self.dips_in(w, reach, &self.scan(w, reach, under));
+        // About the point's own instant the body is the sheet's fit off it at most: only
+        // deeper than that and the slack is it within the body there. (Do not pass over
+        // the instants about it instead: a body smaller than their movement is past the
+        // point by then, and what covers it there is never seen.)
+        let own_deep = -(self.slack + 2.0 * tol::REL_CONFUSION * self.size);
+        let deep_at = |t: f64| match own {
+            Some(own) if (t - own).abs() <= 4.0 * dt => own_deep,
+            _ => deep,
+        };
         if dips.iter().any(|d| d.0 < -4.0 * self.defl) {
             return true;
         }
@@ -1215,7 +1214,7 @@ impl<'a> Env<'a> {
             .filter(|d| d.0 <= 2.0 * self.defl)
             .map(|(_, t)| (t, self.outside(t, w)))
             .collect();
-        if near.iter().any(|n| n.1 < deep) {
+        if near.iter().any(|n| n.1 < deep_at(n.0)) {
             return true;
         }
         near.sort_by(|p, q| p.0.total_cmp(&q.0));
@@ -1234,6 +1233,7 @@ impl<'a> Env<'a> {
             let mut h = 0.5 * dt;
             let mut at = t;
             let mut f0 = first;
+            let deep = deep_at(t);
             for _ in 0..4 {
                 if f0 < deep {
                     return true;

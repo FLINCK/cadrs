@@ -150,7 +150,7 @@ pub(super) fn curve_on(
 
 impl Env<'_> {
     /// The lead of the edge's k-th face at the edge's point of parameter s, at t.
-    fn edge_lead(&self, edge: usize, k: usize, s: f64, t: f64) -> f64 {
+    pub(super) fn edge_lead(&self, edge: usize, k: usize, s: f64, t: f64) -> f64 {
         let (p, n) = self.edge_foot(edge, k, s);
         n.dot(&self.speed(t, &p))
     }
@@ -1435,10 +1435,46 @@ enum Shared {
 /// for a curve on an edge that edge with the points' (s, t)).
 enum Plan {
     Edge(usize, Vec<Use>),
-    Face(usize, Vec<FaceRun>),
+    /// A face's contact: its boundary, and those of the holes in it.
+    Face(usize, Vec<FaceRun>, Vec<Vec<FaceRun>>),
 }
 
 type FaceRun = (usize, bool, Vec<(P2, f64)>, Option<(usize, Vec<P2>)>);
+
+/// A boundary's points in its sheet's parameters, in the order it is run.
+fn ring_of(uses: &[Use]) -> Vec<P2> {
+    uses.iter()
+        .flat_map(|u| {
+            let mut q = u.uv.clone();
+            if !u.fwd {
+                q.reverse();
+            }
+            q
+        })
+        .collect()
+}
+
+/// Twice the area a ring runs anticlockwise about.
+fn area_of(ring: &[P2]) -> f64 {
+    (0..ring.len())
+        .map(|k| {
+            let (p, q) = (ring[k], ring[(k + 1) % ring.len()]);
+            p.x * q.y - q.x * p.y
+        })
+        .sum()
+}
+
+/// Whether a ring goes about a point an odd number of times.
+fn inside(ring: &[P2], q: P2) -> bool {
+    let mut odd = false;
+    for k in 0..ring.len() {
+        let (a, z) = (ring[k], ring[(k + 1) % ring.len()]);
+        if (a.y > q.y) != (z.y > q.y) && q.x < a.x + (q.y - a.y) / (z.y - a.y) * (z.x - a.x) {
+            odd = !odd;
+        }
+    }
+    odd
+}
 
 /// What a face's contact is fitted over: the face's u (true) or v with t, the face's own
 /// (u, v), or the place along the chord between the contact's ends with t.
@@ -1532,6 +1568,15 @@ impl Outline {
         Some(Self { lo, span, cells })
     }
 
+    /// Without a hole's inside: the sheet may be there, and is not asked for.
+    fn less(&mut self, hole: &Outline) {
+        for (c, h) in self.cells.iter_mut().zip(&hole.cells) {
+            if !matches!(h, Ask::No) && !matches!(c, Ask::No) {
+                *c = Ask::May;
+            }
+        }
+    }
+
     fn ask(&self, u: f64, v: f64) -> Ask {
         let n = Self::SIDE;
         let cell = |x: f64| ((x * n as f64).floor().max(0.0) as usize).min(n - 1);
@@ -1581,6 +1626,103 @@ impl Env<'_> {
             .min_by(|a, z| near(&a.0).total_cmp(&near(&z.0)))
             .map_or(0.5, |s| s.1);
         self.instant_from(face, uv, t)
+    }
+
+    /// Which of a face's boundaries each one is a hole in: one that lies within another in
+    /// the face's parameters, at the instants that one's contact reaches there, with an odd
+    /// number of such about it.
+    fn holes_among(&self, face: usize, runs: &[Vec<FaceRun>]) -> Vec<Option<usize>> {
+        let rings: Vec<Vec<(P2, f64)>> = runs
+            .iter()
+            .map(|run| {
+                run.iter()
+                    .flat_map(|r| {
+                        let mut q = r.2.clone();
+                        if !r.1 {
+                            q.reverse();
+                        }
+                        q
+                    })
+                    .collect()
+            })
+            .collect();
+        let flat: Vec<Vec<P2>> = rings
+            .iter()
+            .map(|r| r.iter().map(|q| q.0).collect())
+            .collect();
+        let within = |h: usize, o: usize| {
+            let (mut lo, mut hi) = (flat[o][0], flat[o][0]);
+            for p in &flat[o] {
+                (lo, hi) = (lo.inf(p), hi.sup(p));
+            }
+            let every = (rings[h].len() / 8).max(1);
+            h != o
+                && rings[h].iter().step_by(every).all(|&(q, t)| {
+                    inside(&flat[o], q)
+                        && self
+                            .instant_over(face, &rings[o], hi - lo, q)
+                            .is_some_and(|at| (at - t).abs() <= tol::DIFF_STEP)
+                })
+        };
+        let about: Vec<Vec<usize>> = (0..runs.len())
+            .map(|h| (0..runs.len()).filter(|&o| within(h, o)).collect())
+            .collect();
+        about
+            .iter()
+            .map(|os| {
+                let nearest = os
+                    .iter()
+                    .copied()
+                    .min_by(|&a, &z| area_of(&flat[a]).abs().total_cmp(&area_of(&flat[z]).abs()));
+                nearest.filter(|_| os.len() % 2 == 1)
+            })
+            .collect()
+    }
+
+    /// Whether a hole in a face's contact is shut within the trim's vertex tolerance: at
+    /// the points of a grid within it, the contact carried on across the hole has the sweep
+    /// that near under it and none of it that far over it (a hole narrower than the body
+    /// moves while the face turns back: the edges about it sweep its floor that near).
+    fn hole_shut(&self, face: usize, hole: &[FaceRun]) -> bool {
+        const GRID: usize = 6;
+        let ring: Vec<(P2, f64)> = hole.iter().flat_map(|r| r.2.iter().copied()).collect();
+        let flat: Vec<P2> = hole
+            .iter()
+            .flat_map(|r| {
+                let mut q: Vec<P2> = r.2.iter().map(|q| q.0).collect();
+                if !r.1 {
+                    q.reverse();
+                }
+                q
+            })
+            .collect();
+        let (mut lo, mut hi) = (flat[0], flat[0]);
+        for p in &flat {
+            (lo, hi) = (lo.inf(p), hi.sup(p));
+        }
+        // (No nearer than twice the slack: the cover is not told of a point nearer.)
+        let hair = (16.0 * tol::REL_CONFUSION * self.size).max(2.0 * self.slack);
+        let surf = &self.b.faces[face].surf;
+        let mut asked = 0;
+        let shut = (0..GRID * GRID)
+            .map(|g| {
+                let part = |i: usize| (i as f64 + 0.5) / GRID as f64;
+                P2::new(
+                    lo.x + (hi.x - lo.x) * part(g % GRID),
+                    lo.y + (hi.y - lo.y) * part(g / GRID),
+                )
+            })
+            .filter(|q| inside(&flat, *q))
+            .all(|q| {
+                asked += 1;
+                let Some(t) = self.instant_over(face, &ring, hi - lo, q) else {
+                    return false;
+                };
+                let p = self.world(&surf.eval(q.x, q.y), t);
+                let out = self.motion.place(t).0 * self.out(face, q);
+                self.buried(&(p - out * hair)) && !self.buried(&(p + out * hair))
+            });
+        shut && asked > 0
     }
 
     /// The instant a face's point is in contact, sought from `t`.
@@ -2213,6 +2355,7 @@ impl Env<'_> {
         }
         stage("the edges' cells");
         // The faces' cells: over (u or v, t).
+        let mut holed = (0, 0);
         for face in 0..self.b.faces.len() {
             let (cycles, loose) = self.face_cycles(face, &arcs, &links);
             if loose > 0 {
@@ -2221,6 +2364,7 @@ impl Env<'_> {
                     self.face_over(face)
                 ));
             }
+            let mut runs: Vec<Vec<FaceRun>> = Vec::new();
             for cycle in cycles {
                 // Its curves with their points in the face's (u, v) and t.
                 let mut run: Vec<FaceRun> = Vec::new();
@@ -2261,10 +2405,30 @@ impl Env<'_> {
                         ));
                     }
                 }
-                plans.push(Plan::Face(face, run));
+                runs.push(run);
+            }
+            let within = self.holes_among(face, &runs);
+            // (A hole the contact closes over within the tolerance is no boundary of it.)
+            let shut: Vec<bool> = (0..runs.len())
+                .map(|h| within[h].is_some() && self.hole_shut(face, &runs[h]))
+                .collect();
+            holed.0 += within.iter().flatten().count();
+            holed.1 += shut.iter().filter(|s| **s).count();
+            for (k, run) in runs.iter().enumerate().filter(|r| within[r.0].is_none()) {
+                let holes = (0..runs.len())
+                    .filter(|&h| within[h] == Some(k) && !shut[h])
+                    .map(|h| runs[h].clone())
+                    .collect();
+                plans.push(Plan::Face(face, run.clone(), holes));
             }
         }
         stage("the faces' cycles");
+        if told && holed.0 > 0 {
+            eprintln!(
+                "  contact set: {} boundaries are holes in a face's contact, {} of them shut within the tolerance",
+                holed.0, holed.1
+            );
+        }
         // (`CADRS_SWEEP_BODY_FACE=<n>`: that face's lead over its (u, v) at nine instants
         // from `CADRS_SWEEP_FROM` to `CADRS_SWEEP_TO`: + and - by its sign, p and m where a
         // contact there would lie under the instants beside it.)
@@ -2341,7 +2505,7 @@ impl Env<'_> {
             plans
                 .into_par_iter()
                 .filter(|plan| {
-                    lone.is_none_or(|n| matches!(plan, Plan::Face(face, _) if *face == n))
+                    lone.is_none_or(|n| matches!(plan, Plan::Face(face, ..) if *face == n))
                 })
                 .map(|plan| match plan {
                     Plan::Edge(li, uses) => {
@@ -2423,9 +2587,10 @@ impl Env<'_> {
                             format!("edge {} over {lo:?}..{hi:?}", l.edge),
                         )))
                     }
-                    Plan::Face(face, run) => {
+                    Plan::Face(face, run, holes) => {
                         let makers: Vec<Maker> = run
                             .iter()
+                            .chain(holes.iter().flatten())
                             .flat_map(|r| &r.2)
                             .map(|&(uv, t)| Maker::Face { face, uv, t })
                             .collect();
@@ -2451,7 +2616,11 @@ impl Env<'_> {
                         }
                         // (Over the face's u or v and t, or over the face: whichever the sheet fits.)
                         let first = self.by_u(&makers);
-                        let chord = self.chord_of(face, &run);
+                        // (A contact with a hole is not fitted along a chord.)
+                        let chord = match holes.is_empty() {
+                            true => self.chord_of(face, &run),
+                            false => None,
+                        };
                         if std::env::var_os("CADRS_SWEEP_CHORD").is_some() {
                             eprintln!(
                                 "    face {face}: {} runs ({:?}), a chord {}",
@@ -2503,23 +2672,8 @@ impl Env<'_> {
                                     .collect(),
                             };
                             // (Anticlockwise in the sheet's parameters: the cycle was followed either way.)
-                            let ring: Vec<P2> = uses
-                                .iter()
-                                .flat_map(|u| {
-                                    let mut q = u.uv.clone();
-                                    if !u.fwd {
-                                        q.reverse();
-                                    }
-                                    q
-                                })
-                                .collect();
-                            let area: f64 = (0..ring.len())
-                                .map(|k| {
-                                    let (p, q) = (ring[k], ring[(k + 1) % ring.len()]);
-                                    p.x * q.y - q.x * p.y
-                                })
-                                .sum();
-                            if area < 0.0 {
+                            let ring = ring_of(&uses);
+                            if area_of(&ring) < 0.0 {
                                 uses.reverse();
                                 for u in &mut uses {
                                     u.fwd = !u.fwd;
@@ -2530,19 +2684,56 @@ impl Env<'_> {
                                 (lo, hi) = (lo.inf(p), hi.sup(p));
                             }
                             let pad = (hi - lo) * 0.01;
+                            // The holes' boundaries: clockwise.
+                            let mut hole_rings: Vec<(Vec<Use>, Vec<P2>)> = Vec::new();
+                            for hole in &holes {
+                                let mut uses: Vec<Use> = hole
+                                    .iter()
+                                    .map(|r| Use {
+                                        curve: r.0,
+                                        fwd: r.1,
+                                        uv: r.2.iter().map(on).collect(),
+                                    })
+                                    .collect();
+                                let mut ring = ring_of(&uses);
+                                if area_of(&ring) > 0.0 {
+                                    uses.reverse();
+                                    for u in &mut uses {
+                                        u.fwd = !u.fwd;
+                                    }
+                                    ring.reverse();
+                                }
+                                hole_rings.push((uses, ring));
+                            }
                             let began = web_time::Instant::now();
                             let cell = match alone {
-                                true => match Outline::of(&ring, lo - pad, hi + pad) {
-                                    Some(cell) => Some(cell),
-                                    None => continue,
-                                },
+                                true => {
+                                    let Some(mut cell) = Outline::of(&ring, lo - pad, hi + pad)
+                                    else {
+                                        continue;
+                                    };
+                                    let holes: Option<Vec<Outline>> = hole_rings
+                                        .iter()
+                                        .map(|h| Outline::of(&h.1, lo - pad, hi + pad))
+                                        .collect();
+                                    let Some(holes) = holes else {
+                                        continue;
+                                    };
+                                    for hole in &holes {
+                                        cell.less(hole);
+                                    }
+                                    Some(cell)
+                                }
                                 false => None,
                             };
                             let ask = |u: f64, v: f64| cell.as_ref().map_or(Ask::Must, |c| c.ask(u, v));
                             let ask: Option<&(dyn Fn(f64, f64) -> Ask + Sync)> =
                                 alone.then_some(&ask);
-                            let mut seeds: Vec<(P2, f64)> =
-                                run.iter().flat_map(|r| r.2.iter().copied()).collect();
+                            let mut seeds: Vec<(P2, f64)> = run
+                                .iter()
+                                .chain(holes.iter().flatten())
+                                .flat_map(|r| r.2.iter().copied())
+                                .collect();
                             let mut instants = Vec::new();
                             if let (Over::Face, Some(ask)) = (over, ask) {
                                 let within;
@@ -2587,16 +2778,7 @@ impl Env<'_> {
                                     .is_some_and(|x| x < -tol::REL_POINT * rate)
                             };
                             let within = |q: P2| {
-                                let mut odd = false;
-                                for k in 0..ring.len() {
-                                    let (a, z) = (ring[k], ring[(k + 1) % ring.len()]);
-                                    if (a.y > q.y) != (z.y > q.y)
-                                        && q.x < a.x + (q.y - a.y) / (z.y - a.y) * (z.x - a.x)
-                                    {
-                                        odd = !odd;
-                                    }
-                                }
-                                odd
+                                inside(&ring, q) && !hole_rings.iter().any(|h| inside(&h.1, q))
                             };
                             const GRID: usize = 12;
                             let inner: Option<Vec<bool>> = match over {
@@ -2638,7 +2820,9 @@ impl Env<'_> {
                             return Ok(Some((
                                 surf,
                                 su.cross(&sv).dot(&self.normal(&m)) > 0.0,
-                                vec![uses],
+                                std::iter::once(uses)
+                                    .chain(hole_rings.into_iter().map(|h| h.0))
+                                    .collect(),
                                 match over {
                                     Over::U(_) | Over::Chord => Own::Face(face),
                                     Over::Face => Own::Solved {
@@ -2688,6 +2872,16 @@ impl Env<'_> {
         stage("the sheets fitted");
         if told {
             let sharp: Vec<usize> = (0..self.b.edges.len()).filter(|&e| self.sharp(e)).collect();
+            if std::env::var_os("CADRS_SWEEP_NAMES").is_some() {
+                eprintln!(
+                    "  contact set: the hollow edges (with their faces) {:?}",
+                    sharp
+                        .iter()
+                        .filter(|&&e| self.hollow(e))
+                        .map(|&e| (e, &self.edge_faces[e]))
+                        .collect::<Vec<_>>()
+                );
+            }
             eprintln!(
                 "  contact set: {left_out} sheets left out, within the sweep (hollow edges' sweeps and covered contacts; {} of the body's {} sharp edges are hollow)",
                 sharp.iter().filter(|&&e| self.hollow(e)).count(),
