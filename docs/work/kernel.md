@@ -542,9 +542,24 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        them was 2.4e-3 off the sheet); and a curve's own in a sheet is refined past a
        foot the sheet is a hair off (a lead curve 6.2e-7 off its sheet for a fit of
        6.16e-7 left the span beside it 1.4e-3 out). The stern limit (8 faces) closes:
-       81 faces, 1167392.978896 mm³, 0.7 s. The others don't:
-       the bridges' bore 73 of 413, 33 of them at refused sheets; a
-       wall's glyph 91 of 519, 2.7 s (30 s
+       81 faces, 1167392.978896 mm³, 0.7 s. The band (the hull's upper strake) closes:
+       408 faces on 1018 edges, 182835.479099 mm³, 7.7 s. What it needed: where no
+       edge near a crossing's way out meets the other sheet by the solve, the
+       crossing ends at a corner of both cells within a quarter step (the two sheets
+       touch at such a corner, and its crossing had stopped 1.4 mm short of it); a
+       crossing that leaves both cells at one step leaves by the one it leaves at a
+       corner of both (an edge from that corner met the other sheet 0.12 mm along);
+       a step is not taken onto a stretch the crossing's direction turns back by
+       more than 60° on (beside a pinch of an edge's sweep, where the edge slides
+       along itself, the steps went to and fro between two stretches 0.01 mm
+       apart); a point of three faces is taken within its two chords of where they
+       cross (the solve had run 4 mm out of the cell from such a pinch, and both
+       crossings were cut there); and a crossing's points are filled in between two
+       whose parameters in a sheared sheet lie twice their span aside, if the point
+       is all but on their chord (a curve through an unfilled span of 0.28 mm was
+       0.41 mm off its sheet). The others don't:
+       the bridges' bore 68 of 413, 33 of them at refused sheets; a
+       wall's glyph 82 of 513, 2.7 s (30 s
        while its crossings, a hundred times the glyph long, were stepped at one length
        and ended at their 4000th point: a step now grows by half, to 64 of the first
        or an eighth of the smaller cell, while the crossing turns under 0.02 a step and
@@ -554,9 +569,13 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        piece is counted in the debug output (`edges with one kept piece, by why`): of
        the wall's glyph's, 41 are a cell's edge whose other cell was left out as within
        the sweep (the piece beside such a cell should be dropped too: a crossing is
-       missing from it), 49 have the piece across them dropped (five of its crossings
-       run 1e-4 mm beside an edge for hundreds of points and ended where that edge
-       met the other sheet far along it; they end within their cells now). The stern limit's
+       missing from it), 40 have the piece across them dropped. A crossing is not
+       started beside an edge its two cells share and touch along, nearer it than the
+       sheets' fit can tell (the way from the edge times the sine between the sheets
+       there under half the vertex tolerance: two sheets that part as the square of
+       that way cross, by the fit's error alone, where that product is twice the
+       error; the band has such a crossing 0.024 mm beside 1.4 mm of the edge where a
+       face's contact meets the face at the motion's end). The stern limit's
        crossings that ended within a face (16) all end at a fold of a face's contact
        (the papers' theta = 0: the crossing turns a cusp in space where it runs on in
        the sheet's parameters): halved steps now bring such an end within the vertex
@@ -681,11 +700,12 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        a step (the bridge 8 open edges to 4, the wall's glyph 97 to 88, the boat 3131
        to 3117). A refused solid's problems are all listed in the debug output.
        The parts through the whole tumble, edges with one face of all (2026-12-11):
-       the keel's glyph, the stern limit and both bridges close; the bow support 14
-       of 788, the band 28 of 1017, the well's half 29 of 392, open_sharp 47 of 379,
-       hull_sharp 51 of 229, the rail 64 of 1035, the bore 73 of 413, the hull 79 of
-       276, the opened hull 87 of 392, the wall's glyph 91 of 519, the stern's glyph
-       123 of 1872, the wheelhouse 453 of 2386. Where a sheet won't fit (the well's
+       the keel's glyph, the stern limit, both bridges and the band close; the rail
+       15 of 1037 (the band with its rail's fillets: no sheet refused, 8 a cell's
+       edge and 7 a crossing with the piece across dropped), the bow support 15 of
+       783, the well's half 29 of 392, open_sharp 47 of 379, hull_sharp 48 of 233,
+       the bore 68 of 413, the hull 78 of 281, the opened hull 87 of 392, the wall's
+       glyph 82 of 513, the stern's glyph 123 of 1870, the wheelhouse 447 of 2383. Where a sheet won't fit (the well's
        half 5, hull_sharp 7, the hull 11, the opened hull 11 and 4 that don't close,
        the wheelhouse 14 and 10) its edges are most of the open ones (23 of the
        well's half's 29), and at ten times the fit's tolerance the same sheets are

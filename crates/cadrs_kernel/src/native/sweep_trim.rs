@@ -250,7 +250,9 @@ fn refine(
                 continue;
             }
             // A point between the span's ends in space and in each face: one on another
-            // fold of a face is near in space only.
+            // fold of a face is near in space only. (One all but on the span's chord
+            // within four of the span in a face's parameters: in a sheared sheet a
+            // crossing bent twice its span aside there.)
             let (mid_f, mid_g) = (
                 nalgebra::center(&run[k].0, &run[k + 1].0),
                 nalgebra::center(&run[k].1, &run[k + 1].1),
@@ -261,10 +263,12 @@ fn refine(
             );
             let between = |(qf, qg, p): &(P2, P2, P3)| {
                 let s = (p - pa).dot(&d) / d.norm_squared().max(tol::TINY);
-                (0.1..=0.9).contains(&s)
-                    && (p - pa - d * s).norm() <= d.norm()
-                    && (qf - mid_f).norm() <= span_f
-                    && (qg - mid_g).norm() <= span_g
+                (0.1..=0.9).contains(&s) && {
+                    let (aside, by) = ((p - pa - d * s).norm(), |x: f64| {
+                        (qf - mid_f).norm() <= x * span_f && (qg - mid_g).norm() <= x * span_g
+                    });
+                    aside <= d.norm() && (by(1.0) || aside <= 0.05 * d.norm() && by(4.0))
+                }
             };
             // (From the middle of the ends' parameters, or half the span's way from either
             // end, to a point within both cells: where a sheet all but folds, its
@@ -874,7 +878,7 @@ impl Env<'_> {
             let reach = near.first()?.0.max(h) * 4.0;
             // (In a narrow face the nearest edge may be one it runs beside: of the edges
             // near, the one the other surface meets nearest.)
-            let (_, c, s, q) = near
+            let met = near
                 .iter()
                 .take_while(|n| n.0 <= reach)
                 .filter_map(|&(d, c, mut s)| {
@@ -925,7 +929,26 @@ impl Env<'_> {
                         && far <= reach)
                         .then_some((far, c, s, q))
                 })
-                .min_by(|a, z| a.0.total_cmp(&z.0))?;
+                .min_by(|a, z| a.0.total_cmp(&z.0));
+            let Some((_, c, s, q)) = met else {
+                // (Where the two surfaces touch at a corner of both cells no edge meets
+                // the other surface by the solve: the crossing ends at that corner.)
+                return near
+                    .iter()
+                    .take_while(|n| n.0 <= 0.25 * h)
+                    .flat_map(|&(_, c, _)| [(c, 0), (c, 1)])
+                    .filter_map(|(c, k)| {
+                        let e = &shell.edges[c.edge];
+                        let at = shell.verts[e.v[k]].p;
+                        let far = (at - p).norm();
+                        (far <= 0.25 * h).then_some(())?;
+                        let (u, v) = corner_of(y, e.v[k])?;
+                        let on = c.pc.point(e.t[k]);
+                        Some((far, at, e.v[k], P2::new(on.x, on.y), P2::new(u, v)))
+                    })
+                    .min_by(|a, z| a.0.total_cmp(&z.0))
+                    .map(|(_, at, v, on, other)| (at, At::Vertex(v), on, other));
+            };
             let e = &shell.edges[c.edge];
             let (at, edge_dir) = e.curve.d1(s);
             // (A crossing that leaves nearly along the edge leaves it anywhere within the
@@ -1462,14 +1485,27 @@ impl Env<'_> {
                     // the corner in its parameters).
                     let mut corners: Vec<(usize, usize, P2)> = Vec::new();
                     let sf = &shell.faces[fa].surf;
-                    // (Two faces meet along an edge they share: no crossing.)
+                    // (Two faces meet along an edge they share: no crossing. Nor is one
+                    // beside an edge they touch along, nearer it than the sheets' fit can
+                    // tell: two that part as the square of the way from the edge cross,
+                    // by the fit's error, where their angle times that way is twice it.)
+                    let sine = {
+                        let n = |s: &Surface, q: &P2| {
+                            let (_, su, sv) = s.d1(q.x, q.y);
+                            su.cross(&sv).try_normalize(tol::TINY)
+                        };
+                        n(sf, &qf0)
+                            .zip(n(&shell.faces[g].surf, &qg0))
+                            .map_or(1.0, |(a, z)| a.cross(&z).norm())
+                    };
                     let beside = face_edges[fa]
                         .iter()
                         .filter(|e| face_edges[g].contains(e))
                         .any(|&e| {
                             let e = &shell.edges[e];
                             let s = e.curve.closest(&p0, e.t[0], e.t[1]);
-                            (e.curve.point(s) - p0).norm() <= 4.0 * vtol
+                            let far = (e.curve.point(s) - p0).norm();
+                            far <= 4.0 * vtol || far * sine <= 0.5 * vtol
                         });
                     if shown == Some(fa) || shown == Some(g) {
                         eprintln!(
@@ -1599,10 +1635,15 @@ impl Env<'_> {
                                 let aimed = (len > h).then(|| {
                                     nalgebra::center(&sf.eval(nf_.x, nf_.y), &sg.eval(ng.x, ng.y))
                                 });
+                                // (Nor onto the stretch a sharp bend of a sheet turns it
+                                // back by: stepping on from there it came back to this
+                                // one, and so on to and fro.)
                                 if let Some(np) = onto(sf, sg, &mut nf_, &mut ng, close)
                                     && (np - p).norm() <= 2.0 * len
                                     && (np - p).dot(&dir) > 0.0
                                     && aimed.is_none_or(|a| (np - a).norm() <= 0.25 * len)
+                                    && along(sf, sg, &nf_, &ng)
+                                        .is_none_or(|t| t.dot(&dir).abs() >= 0.5)
                                 {
                                     tried = Some((nf_, ng, np));
                                     break;
@@ -1694,13 +1735,21 @@ impl Env<'_> {
                                     );
                                 }
                                 // (Past both at one step: the face it leaves first,
-                                // the one whose boundary it meets nearer.)
+                                // the one whose boundary it meets nearer, and before
+                                // that the one it leaves at a corner of both: an edge
+                                // from that corner met the other surface 0.12 mm along.)
                                 let first = if out[0] && out[1] {
-                                    let far = |x: usize, y: usize, qy: P2| {
-                                        leave(x, y, &np, qy, &dir)
-                                            .map_or(f64::INFINITY, |e| (e.0 - p).norm())
+                                    let by = |x: usize, y: usize, qy: P2| {
+                                        leave(x, y, &np, qy, &dir).map_or(
+                                            (false, f64::INFINITY),
+                                            |e| {
+                                                let corner = matches!(e.1, At::Vertex(v) if corner_of(y, v).is_some());
+                                                (corner, (e.0 - p).norm())
+                                            },
+                                        )
                                     };
-                                    far(fa, g, ng) <= far(g, fa, nq)
+                                    let (a, z) = (by(fa, g, ng), by(g, fa, nq));
+                                    if a.0 != z.0 { a.0 } else { a.1 <= z.1 }
                                 } else {
                                     out[0]
                                 };
@@ -2286,6 +2335,13 @@ impl Env<'_> {
                         let Some(p) = at else {
                             continue;
                         };
+                        // (Beside a sheet's pinch the solve ran 4 mm out of the cell, and
+                        // both crossings were cut there.)
+                        let chord =
+                            |t: usize, k: usize| (traces[t].p[k + 1] - traces[t].p[k]).norm();
+                        if (p - about).norm() > chord(ta, i) + chord(tz, j) {
+                            continue;
+                        }
                         // A point a quarter step from one crossing's end is that end: the
                         // other crossing arrives there.
                         let ending = |t: usize| {
