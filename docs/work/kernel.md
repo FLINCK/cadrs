@@ -715,27 +715,35 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        where it lies under its own fold, cell 294 of `part-rail_raw`: its kept piece
        has 3 of 11 points covered, and the sheet's crossing with itself, which would
        cut that piece, is not looked for), the bow support 15 of
-       782, the well's half 29 of 392, open_sharp 47 of 379, hull_sharp 48 of 233,
-       the bore 68 of 413, the hull 78 of 281, the opened hull 87 of 392, the wall's
-       glyph 82 of 513, the stern's glyph 123 of 1870, the wheelhouse 445 of 2382.
+       782, the well's half 21 of 395, open_sharp 37 of 379, hull_sharp 40 of 234,
+       the bore 66 of 415, the hull 70 of 282, the opened hull 77 of 400, the wall's
+       glyph 82 of 513, the stern's glyph 123 of 1870, the wheelhouse 438 of 2384.
        A crossing stepped out of a cell it was never in, with no way out found, is
        dropped (from a start 0.4 mm outside a cell one was stepped on 3 mm beside it
        as if it had come to a fold; dropping every crossing that steps out with no
        way out found loses the ones that do come to a fold: hull_sharp 48 to 59).
-       Why a contact has no chart over (how far along it, t), of the sheets that
-       won't fit (`CADRS_SWEEP_CHORD=1`): a side of its boundary turns back in t (by
-       2e-6 to 0.01 of the motion; the well's half's face 12 has a notch in its
-       edge 41, which the contact crosses twice from t 0.0697 to 0.0794: one
-       stretch of contact there becomes two, and neither (u, t) nor (v, t) has a
-       contact at every point of the cell's box), a contact of no length at an
-       instant, or a point of the boundary the seed has no place for. A chart that
-       measures along the contact from one side alone (a side that goes on in t all
-       the way), with the other side only an outline of what is asked, would take
-       the first kind without cutting the cell. Where a sheet won't fit (the well's
-       half 5, hull_sharp 7, the hull 11, the opened hull 11 and 4 that don't close,
-       the wheelhouse 14 and 10) its edges are most of the open ones (23 of the
-       well's half's 29), and at ten times the fit's tolerance the same sheets are
-       refused. What the bow support and the wheelhouse gained: a crossing's leaving
+       A chart over (how far along the contact, t) now takes a cell whose sides
+       meet at its first or last instant (a tip: the row there is the sheet's pole,
+       and a curve of one point closes the cell's ring across it), places a side's
+       point from that side's edge of the chart in damped steps, and brings the seed
+       onto the contact past the surface's range (a side on the surface's edge was
+       reached by steps beyond it). Why a contact still has no such chart, of the
+       sheets that won't fit (`CADRS_SWEEP_CHORD=1`): a side of its boundary turns
+       back in t (the well's half's face 12 has a notch in its edge 41, which the
+       contact touches at t 0.0697 and crosses twice until 0.0794: one stretch of
+       contact there becomes two, and the cell cut along the contact at 0.0697 is
+       three cells whose sides each go on in t; letting a side turn back by up to
+       0.002 changed nothing, its points then finding no place), or a point near a
+       tip where the contact leaves the face along an edge, where the instant goes
+       as the square of the distance from the tip and the chart's rows near it are
+       shorter than the contact there (hull_sharp's face 7: a point 2.3e-6 before
+       the tip and 0.009 mm from the row's end). A chart whose second parameter is
+       the instant with zero slope at such a tip is untried: tried together with a
+       slip that left the tip curves out of the rings, it looked worse. Where a sheet
+       won't fit (the well's half 4, hull_sharp 6, the hull 10, the opened hull 7
+       and 4 that don't close, the wheelhouse 13 and 10, the bore 3, open_sharp 3)
+       its edges are most of the open ones, and at ten times the fit's tolerance the
+       same sheets are refused. What the bow support and the wheelhouse gained: a crossing's leaving
        point is taken within four steps of where it stepped out (an edge 0.9 mm off
        met the other sheet again 27 mm along, and the crossing was run there
        through neither cell), and a step counts as entering by the edge it came in

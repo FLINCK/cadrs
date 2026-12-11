@@ -1423,6 +1423,19 @@ enum Shared {
     Link(usize),
     /// A pole of a face at the motion's start or end (true), in a ring of it, after a use.
     Pole(usize, bool, usize, usize),
+    /// A contact's tip, the pole of its sheet over (how far along, t): its cell, its use.
+    Tip(usize, usize),
+}
+
+/// A use's curve until its cell is fitted: a [`Shared::Tip`].
+const TIP: usize = usize::MAX;
+
+/// A use's ends in the way it is run.
+fn ends_of(u: &Use) -> (P2, P2) {
+    match u.fwd {
+        true => (u.uv[0], u.uv[u.uv.len() - 1]),
+        false => (u.uv[u.uv.len() - 1], u.uv[0]),
+    }
 }
 
 /// A cell to fit a sheet to: an edge's loop with its boundary, or a face's contact with its
@@ -1486,6 +1499,8 @@ enum Over {
 /// curves in the sheet's (how far along, t).
 struct Chord {
     span: [f64; 2],
+    /// Whether the contact at the span's first and last instant is one point.
+    poles: [bool; 2],
     seed: super::super::nurbs::NurbsSurface,
     uvs: Vec<Vec<P2>>,
 }
@@ -1861,8 +1876,11 @@ impl Env<'_> {
         };
         // The boundary's points on edges, the way round: (run, (u, v), t).
         let mut ring: Vec<(usize, P2, f64)> = Vec::new();
+        // Where the ring skips a contact at the motion's start or end: the index after it.
+        let mut gaps: Vec<usize> = Vec::new();
         for (ri, r) in run.iter().enumerate() {
             if r.3.is_none() {
+                gaps.push(ring.len());
                 continue;
             }
             let mut pts: Vec<(usize, P2, f64)> = r.2.iter().map(|q| (ri, q.0, q.1)).collect();
@@ -1874,13 +1892,45 @@ impl Env<'_> {
         if ring.len() < 4 {
             return none("under four points on edges".into());
         }
-        let low = (0..ring.len()).min_by(|&a, &z| ring[a].2.total_cmp(&ring[z].2))?;
+        let slack = tol::DIFF_STEP;
+        let len = ring.len();
+        let gaps: Vec<usize> = gaps.into_iter().map(|g| g % len).collect();
+        let lowest = ring.iter().map(|p| p.2).fold(f64::INFINITY, f64::min);
+        let highest = ring.iter().map(|p| p.2).fold(f64::NEG_INFINITY, f64::max);
+        // (A skipped link at the lowest instant is the cell's foot: the ring starts after it.)
+        let foot = gaps.iter().copied().find(|&g| {
+            (ring[g].2 - lowest).abs() <= slack
+                && (ring[(g + len - 1) % len].2 - lowest).abs() <= slack
+        });
+        let low = match foot {
+            Some(g) => g,
+            None => (0..len).min_by(|&a, &z| ring[a].2.total_cmp(&ring[z].2))?,
+        };
         ring.rotate_left(low);
-        let high = (0..ring.len())
-            .rev()
-            .max_by(|&a, &z| ring[a].2.total_cmp(&ring[z].2))?;
+        let gaps: Vec<usize> = gaps.iter().map(|&g| (g + len - low) % len).collect();
+        let head = gaps.iter().copied().find(|&g| {
+            g > 0
+                && (ring[g].2 - highest).abs() <= slack
+                && (ring[g - 1].2 - highest).abs() <= slack
+        });
         // (The first side runs on from the lowest instant to the highest, the second back.)
-        let mut sides = [ring[..=high].to_vec(), ring[high..].to_vec()];
+        let mut sides = match (head, foot) {
+            (Some(g), _) => [ring[..g].to_vec(), ring[g..].to_vec()],
+            (None, Some(_)) => {
+                let high = (0..len)
+                    .rev()
+                    .max_by(|&a, &z| ring[a].2.total_cmp(&ring[z].2))?;
+                [ring[..=high].to_vec(), ring[high..].to_vec()]
+            }
+            (None, None) => {
+                let high = (0..len)
+                    .rev()
+                    .max_by(|&a, &z| ring[a].2.total_cmp(&ring[z].2))?;
+                let mut back = ring[high..].to_vec();
+                back.push(ring[0]);
+                [ring[..=high].to_vec(), back]
+            }
+        };
         sides[1].reverse();
         // (Each side keeps to its own runs: the joint's point is the other's.)
         for k in 0..2 {
@@ -1933,6 +1983,7 @@ impl Env<'_> {
         // The contact at instants across the span, each cut in equal lengths: a seed.
         let (n, m) = CHORD_GRID;
         let mut grid: Vec<P3> = Vec::with_capacity((n + 3) * (m + 3));
+        let mut poles = [false; 2];
         for j in 0..=m {
             let t = span[0] + (span[1] - span[0]) * j as f64 / m as f64;
             let (from, to) = (at(&sides[0], t), at(&sides[1], t));
@@ -1960,8 +2011,14 @@ impl Env<'_> {
                 len.push(len[len.len() - 1] + (w[1] - w[0]).norm());
             }
             let whole = len[len.len() - 1];
-            if whole <= tol::TINY {
-                return none(format!("a contact of no length at t {t}"));
+            // (At the span's first or last instant the sides may meet: a tip, the sheet's pole.)
+            if whole <= tol::REL_POINT * self.size {
+                if j != 0 && j != m {
+                    return none(format!("a contact of no length at t {t}"));
+                }
+                poles[(j == m) as usize] = true;
+                grid.extend(std::iter::repeat_n(line[0], n + 1));
+                continue;
             }
             for i in 0..=n {
                 let want = whole * i as f64 / n as f64;
@@ -2002,22 +2059,55 @@ impl Env<'_> {
         );
         let mut chord = Chord {
             span,
+            poles,
             seed,
             uvs: Vec::new(),
         };
         // Each of the cell's curves where the sheet has its points.
-        for r in run {
+        // (A point at a pole is placed after the rest, beside its neighbour on the run.)
+        let at_pole = |t: f64| {
+            (0..2)
+                .find(|&k| poles[k] && (t - span[k]).abs() <= slack)
+                .map(|k| span[k])
+        };
+        // (A run on one side is at that side's edge of the chart: 0 or 1 along.)
+        let key = |ri: usize, q: &P2| (ri, q.x.to_bits(), q.y.to_bits());
+        let side_of: std::collections::HashMap<(usize, u64, u64), usize> = (0..2)
+            .flat_map(|k| sides[k].iter().map(move |p| (key(p.0, &p.1), k)))
+            .collect();
+        for (ri, r) in run.iter().enumerate() {
             let mut uv = Vec::with_capacity(r.2.len());
             for &(q, t) in &r.2 {
-                let Some(at) = self.chord_place(face, &chord, &surf.eval(q.x, q.y), t) else {
+                if at_pole(t).is_some() {
+                    uv.push(P2::new(f64::NAN, t));
+                    continue;
+                }
+                let start = side_of.get(&key(ri, &q)).map(|&k| k as f64);
+                let Some(at) = self.chord_place(face, &chord, &surf.eval(q.x, q.y), t, start)
+                else {
                     return none(format!(
-                        "no place for the boundary's point ({} {}) at t {t} of edge {:?}",
+                        "no place for the boundary's point ({} {}) at t {t} of edge {:?} on side {:?}",
                         q.x,
                         q.y,
-                        r.3.as_ref().map(|e| e.0)
+                        r.3.as_ref().map(|e| e.0),
+                        side_of.get(&key(ri, &q))
                     ));
                 };
                 uv.push(at);
+            }
+            for k in 0..uv.len() {
+                if uv[k].x.is_nan() {
+                    let beside = (0..uv.len())
+                        .filter(|&i| !uv[i].x.is_nan())
+                        .min_by_key(|&i| i.abs_diff(k));
+                    let Some(i) = beside else {
+                        return none(format!(
+                            "a run of edge {:?} all at a pole",
+                            r.3.as_ref().map(|e| e.0)
+                        ));
+                    };
+                    uv[k] = P2::new(uv[i].x, at_pole(uv[k].y).unwrap_or(uv[k].y));
+                }
             }
             chord.uvs.push(uv);
         }
@@ -2036,7 +2126,8 @@ impl Env<'_> {
     fn on_chord(&self, face: usize, chord: &Chord, on: f64, t: f64) -> Option<P2> {
         let surf = &self.b.faces[face].surf;
         let onto = |p: &P3, hint: Option<(f64, f64)>| {
-            let (u, v) = surf.project(p, hint);
+            // (Past the surface's range too: a side on its edge was reached by steps beyond it.)
+            let (u, v) = surf.project_extended(p, hint);
             self.in_face(face, P2::new(u, v))
         };
         let mut q = onto(&Self::chord_seed(chord, on, t), None);
@@ -2070,27 +2161,43 @@ impl Env<'_> {
     }
 
     /// Where the sheet over the seed has the contact's point `x` (in the body's own place) at t.
-    fn chord_place(&self, face: usize, chord: &Chord, x: &P3, t: f64) -> Option<P2> {
+    fn chord_place(
+        &self,
+        face: usize,
+        chord: &Chord,
+        x: &P3,
+        t: f64,
+        start: Option<f64>,
+    ) -> Option<P2> {
         let surf = &self.b.faces[face].surf;
         let (n, _) = CHORD_GRID;
         let at = |on: f64| {
             self.on_chord(face, chord, on, t)
                 .map(|q| surf.eval(q.x, q.y))
         };
-        let mut on = (0..=n).map(|i| i as f64 / n as f64).min_by(|a, z| {
-            let off = |on: f64| (Self::chord_seed(chord, on, t) - x).norm();
-            off(*a).total_cmp(&off(*z))
-        })?;
+        let mut on = match start {
+            Some(on) => on,
+            None => (0..=n).map(|i| i as f64 / n as f64).min_by(|a, z| {
+                let off = |on: f64| (Self::chord_seed(chord, on, t) - x).norm();
+                off(*a).total_cmp(&off(*z))
+            })?,
+        };
         let h = tol::DIFF_STEP;
         for _ in 0..40 {
             let p = at(on)?;
             let along = (at(on + h)? - p) / h;
-            let step = (x - p).dot(&along) / along.norm_squared();
+            // (Steps held to a quarter of the chart: by the pole, where the contact is short,
+            // an undamped one left the chart.)
+            let step = ((x - p).dot(&along) / along.norm_squared()).clamp(-0.25, 0.25);
             if !step.is_finite() {
                 return None;
             }
-            on += step;
-            if (along * step).norm() <= tol::REL * self.size {
+            on = (on + step).clamp(-0.25, 1.25);
+            // (By a pole a row of the contact is shorter than the tolerance: any place on it.)
+            if (along * step).norm() <= tol::REL * self.size
+                || (x - p).norm() <= tol::REL_CONFUSION * self.size
+                    && along.norm() <= tol::REL_POINT * self.size
+            {
                 return Some(P2::new(on, t));
             }
         }
@@ -2648,15 +2755,35 @@ impl Env<'_> {
                             };
                             let mut uses: Vec<Use> = match (over, &chord) {
                                 (Over::Chord, None) => continue,
-                                (Over::Chord, Some(c)) => run
-                                    .iter()
-                                    .zip(&c.uvs)
-                                    .map(|(r, uv)| Use {
-                                        curve: r.0,
-                                        fwd: r.1,
-                                        uv: uv.clone(),
-                                    })
-                                    .collect(),
+                                (Over::Chord, Some(c)) => {
+                                    // (Across the sheet's pole, between two runs' tips: a
+                                    // curve of one point.)
+                                    let tip = |a: &Use, z: &Use| {
+                                        let (from, to) = (ends_of(a).1, ends_of(z).0);
+                                        let at_pole = c.poles.iter().zip(c.span).any(|(&pole, t)| {
+                                            pole && from.y == t && to.y == t
+                                        });
+                                        (at_pole && (from.x - to.x).abs() > tol::REL_POINT).then(|| Use {
+                                            curve: TIP,
+                                            fwd: true,
+                                            uv: vec![from, to],
+                                        })
+                                    };
+                                    let mut uses: Vec<Use> = Vec::new();
+                                    for (r, uv) in run.iter().zip(&c.uvs) {
+                                        let u = Use {
+                                            curve: r.0,
+                                            fwd: r.1,
+                                            uv: uv.clone(),
+                                        };
+                                        uses.extend(uses.last().and_then(|last| tip(last, &u)));
+                                        uses.push(u);
+                                    }
+                                    if let Some(last) = uses.last().and_then(|z| tip(z, &uses[0])) {
+                                        uses.push(last);
+                                    }
+                                    uses
+                                }
                                 _ => run
                                     .iter()
                                     .map(|r| Use {
@@ -2855,7 +2982,13 @@ impl Env<'_> {
         };
         for f in fitted {
             match f {
-                Ok(Some((surf, sense, rings, own, name))) => {
+                Ok(Some((surf, sense, mut rings, own, name))) => {
+                    for (k, u) in rings.iter_mut().flatten().enumerate() {
+                        if u.curve == TIP {
+                            let p = surf.eval(u.uv[0].x, u.uv[0].y);
+                            u.curve = curve(Shared::Tip(cells.len(), k), &|| vec![p, p]);
+                        }
+                    }
                     cells.push((surf, sense, rings, false));
                     owns.push(own);
                     names.push(name);
