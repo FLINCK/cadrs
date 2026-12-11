@@ -727,7 +727,9 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        the cell that faces the body's way between two bands turned over (an
        unturned layer under its own folds, 5 of the piece's 12 points covered): no
        crossing with another cell cuts it off, and the cell crosses itself nowhere
-       on its grid (no node turned over lies inside the unturned layer). The rail
+       on its grid (no node turned over lies inside the unturned layer, and no
+       grid edge passes through a triangle of the cell apart from it): its turned
+       band lies 0.5 mm over its unturned one without crossing it. The rail
        4 of 1036 (the band with its rail's fillets, no sheet refused: 15 before a
        crossing's own end points were left out of the count of its points along
        both cells' edges, which had made one of 0.004 mm from one cell's edge to
@@ -785,7 +787,17 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        hull_sharp 6, the hull 10, the opened hull 7 and 4 that don't close, the
        wheelhouse 13 and 10, the bore 3, open_sharp 3) its edges are most of the
        open ones, and at ten times the fit's tolerance the same sheets are
-       refused. What the bow support and the wheelhouse gained: a crossing's leaving
+       refused. The wheelhouse's 13 (quarter turns of rounds, cylinders, and
+       faces of 0.12 by 0.53 mm) are faces touched twice in time: along an
+       edge the contact's instant rises and comes back (face 80's edge 22 up to
+       0.4176 and back from 0.9046), so a chart over the face's parameters jumps
+       branch; and the chart along the contact (`chord_of`) is refused too, its
+       sides turning back by 2e-4 to 2e-3 in time where that fold meets them (one
+       side of 0.2 back by 1 % and more as the allowance grows), or a boundary point
+       by a pole lying on another branch of the contact at its instant than the
+       chart's row (the row's ends 0.03 mm from it on a row 0.03 to 0.1 long; a
+       wider reach for the place, -1 to 2 rather than -0.25 to 1.25, refuses the
+       same 13 in twice the time). What the bow support and the wheelhouse gained: a crossing's leaving
        point is taken within four steps of where it stepped out (an edge 0.9 mm off
        met the other sheet again 27 mm along, and the crossing was run there
        through neither cell), and a step counts as entering by the edge it came in
