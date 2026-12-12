@@ -547,8 +547,8 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        its sides, two points 0.015 mm apart are 0.15 apart in u, and the curve through
        them was 2.4e-3 off the sheet); and a curve's own in a sheet is refined past a
        foot the sheet is a hair off (a lead curve 6.2e-7 off its sheet for a fit of
-       6.16e-7 left the span beside it 1.4e-3 out). The stern limit (8 faces) closes:
-       81 faces, 1167392.978896 mm³, 0.7 s. The band (the hull's upper strake) closes:
+       6.16e-7 left the span beside it 1.4e-3 out). The stern limit (8 faces) closes,
+       81 faces in 0.7 s, but is not the sweep (below: a lens of it is outside). The band (the hull's upper strake) closes:
        408 faces on 1018 edges, 182835.479099 mm³, 7.7 s. What it needed: where no
        edge near a crossing's way out meets the other sheet by the solve, the
        crossing ends at a corner of both cells within a quarter step (the two sheets
@@ -692,8 +692,14 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        sheet refused or left out), 600 a cell's edge whose other cell that choice left
        untrimmed, 853 a cell's edge and 950 a crossing with the piece across dropped,
        18 others. 72 of them run within the vertex tolerance of another and 185
-       within ten of it (the boat after the band's fixes: 2714 faces on 8978 edges,
-       3193 with one face, 209 problems, 765, 606, 854 and 946 by why) (the debug output says so): a sew within a tolerance closes
+       within ten of it (the boat now: 2736 faces on 8753 edges, 3011 with one face,
+       513, 601, 964 and 909 by why, in 320 s: the sheets 33, the cover 75, the
+       passings 160; of the wheelhouse's passings, 96 of 108 s of cores go to its
+       nodes' feet on the faces near them, 6.8 million projections, of which 3.9
+       million are within a step of the face; a projection's last Newton step,
+       too short to come measurably closer, was halved 32 times before it was
+       given up, and is now taken: 274 million distances to 136 million for the
+       part, its passings 99 s of cores to 75) (the debug output says so): a sew within a tolerance closes
        none of the rest. Trimming the untrimmed cells that are bare at a point of an
        edge they share with a trimmed one (589 of them) leaves 30 edges of that kind
        and 3174 open, the pieces beside those edges being dropped, for 220 s more.
@@ -707,35 +713,120 @@ bench's page cannot draw. `CADRS_SWEEP_DEBUG=1` says why each exact way declined
        a step (the bridge 8 open edges to 4, the wall's glyph 97 to 88, the boat 3131
        to 3117). A refused solid's problems are all listed in the debug output.
        The parts through the whole tumble, edges with one face of all (2026-12-11):
-       the keel's glyph, the stern limit, both bridges and the band close; the rail
-       4 of 1036 (the band with its rail's fillets, no sheet refused: 15 before a
-       crossing's own end points were left out of the count of its points along
-       both cells' edges, which had made one of 0.004 mm from one cell's edge to
-       the other's no crossing; the 4 are about the contact of the rail's fillet
-       where it lies under its own fold, cell 294 of `part-rail_raw`: its kept piece
-       has 3 of 11 points covered, and the sheet's crossing with itself, which would
-       cut that piece, is not looked for), the bow support 15 of
-       782, the well's half 29 of 392, open_sharp 47 of 379, hull_sharp 48 of 233,
-       the bore 68 of 413, the hull 78 of 281, the opened hull 87 of 392, the wall's
-       glyph 82 of 513, the stern's glyph 123 of 1870, the wheelhouse 445 of 2382.
+       the keel's glyph, both bridges and the band close; the stern limit closes
+       and is refused, rightly: a face's point just out of it is held by the body
+       deeper than the mesh's error (`is_sweep` now looks at 16 points of each face
+       for one, not only for most of 5 covered: before, a lens of 46 mm³ between
+       its cells 12 and 50, which the body holds through a tenth of the motion,
+       passed, its faces covered over 3 % of their area). Cells 12 and 50 touch
+       along 12's edge 57, within 1e-6 mm, and cross inside it in a strip 1.45 mm
+       wide that the grid's 3 mm steps over; where another cell runs along a cell's
+       rim the trim now also looks on rings a quarter and a sixteenth of a step
+       inside it, which finds that crossing. What is left there: the point
+       (128.31, 35.18, 55.83) on cell 50, held through 0.578 to 0.785, in a band of
+       the cell that faces the body's way between two bands turned over (an
+       unturned layer under its own folds, 5 of the piece's 12 points covered): no
+       crossing with another cell cuts it off, and the cell crosses itself nowhere
+       on its grid (no node turned over lies inside the unturned layer, and no
+       grid edge passes through a triangle of the cell apart from it): its turned
+       band lies 0.5 mm over its unturned one without crossing it. The rail
+       closes (414 faces, 7.8 s): a seed brought onto a crossing outside its cell
+       left a trace of one point at the cell's edge, which passed for the crossing
+       traced in from the neighbour, so the neighbour's stretch was never traced;
+       open edges: the bow support 14 of
+       781, the well's half 21 of 397, open_sharp 37 of 379, hull_sharp 40 of 234,
+       the bore 66 of 415, the hull 70 of 282, the wall's glyph 76 of 516, the
+       opened hull 73 of 402, the stern's glyph 117 of 1869, the wheelhouse 422 of
+       2390 (none of their contacts left open since a vertex's end is joined to the
+       nearest at that vertex within 1e-4 in time, two edges' curves finding its
+       instant 1.3e-6 apart, and a contact at the motion's start or end shorter
+       than a step, 0.0007 mm by a corner, joins the nearest end within one). These counts move with changes of a feet's place under a millionth of
+       a millimetre (a projection's last Newton step taken rather than halved:
+       the wheelhouse 438 to 464, the wall's glyph 82 to 76).
+       The bow support's: the body's faces are cut at their curvature breaks into
+       24 strips (faces 16 to 39), and cell 40's crossing with their contacts runs
+       through cells 0.001 mm wide whose edges it meets out of order (713, 711 and
+       709 at x 130.1409, 130.1421 and 130.1404): the strips' cells overlap there.
+       A trace that enters such a cell from just outside it finds the edge it came
+       in by as near as the far one and leaves by it, one point, which then counts
+       as traced; leaving by the other edge (and back by the one it came in by)
+       traces each cell through, but the cuts then close loops of 0.002 mm in cell
+       40 and the count stays 14.
+       The wall's glyph's open edges: 30 cuts end loose (pruned), every one of them
+       on another cell's edge, most of those edges with one cell only: the crossing
+       goes on into a sheet left out as within the sweep, and the cut has no end.
+       With those sheets traced as cuts of the others (their own pieces dropped)
+       the wall's glyph has 65 open edges and the bore 61, but the bow support 46
+       and the stern's glyph 128: a cell crossing such a sheet has its pieces
+       either side covered at 11 of 11 and at 0 of 11, so the left-out sheet bounds
+       the cover there as a face of the sweep would. Of the boat's 2994 open edges
+       (302 s): 397 beside a refused sheet, 596 beside a cell left untrimmed, 997
+       a cell's edge and 954 a crossing with the piece across dropped. Seeding a
+       second trim where the cover changes between a kept piece's edge and the
+       dropped piece across it finds crossings already traced (40 asks in the
+       wall's glyph, 17 covered at the edge itself).
        A crossing stepped out of a cell it was never in, with no way out found, is
        dropped (from a start 0.4 mm outside a cell one was stepped on 3 mm beside it
        as if it had come to a fold; dropping every crossing that steps out with no
        way out found loses the ones that do come to a fold: hull_sharp 48 to 59).
-       Why a contact has no chart over (how far along it, t), of the sheets that
-       won't fit (`CADRS_SWEEP_CHORD=1`): a side of its boundary turns back in t (by
-       2e-6 to 0.01 of the motion; the well's half's face 12 has a notch in its
-       edge 41, which the contact crosses twice from t 0.0697 to 0.0794: one
-       stretch of contact there becomes two, and neither (u, t) nor (v, t) has a
-       contact at every point of the cell's box), a contact of no length at an
-       instant, or a point of the boundary the seed has no place for. A chart that
-       measures along the contact from one side alone (a side that goes on in t all
-       the way), with the other side only an outline of what is asked, would take
-       the first kind without cutting the cell. Where a sheet won't fit (the well's
-       half 5, hull_sharp 7, the hull 11, the opened hull 11 and 4 that don't close,
-       the wheelhouse 14 and 10) its edges are most of the open ones (23 of the
-       well's half's 29), and at ten times the fit's tolerance the same sheets are
-       refused. What the bow support and the wheelhouse gained: a crossing's leaving
+       A chart over (how far along the contact, t) now takes a cell whose sides
+       meet at its first or last instant (a tip: the row there is the sheet's pole,
+       and a curve of one point closes the cell's ring across it), places a side's
+       point from that side's edge of the chart in damped steps, and brings the seed
+       onto the contact past the surface's range (a side on the surface's edge was
+       reached by steps beyond it). Why a contact still has no such chart, of the
+       sheets that won't fit (`CADRS_SWEEP_CHORD=1`): a side of its boundary turns
+       back in t (the well's half's face 12 has a notch in its edge 41, which the
+       contact touches at t 0.0697 and crosses twice until 0.0794: one stretch of
+       contact there becomes two, and the cell cut along the contact at 0.0697 is
+       three cells whose sides each go on in t; letting a side turn back by up to
+       0.002 changed nothing, its points then finding no place), or a point near a
+       tip where the contact leaves the face along an edge, where the instant goes
+       as the square of the distance from the tip and the chart's rows near it are
+       shorter than the contact there (hull_sharp's face 7: a point 2.3e-6 before
+       the tip and 0.009 mm from the row's end). At a tip where the sides part as
+       the root of the time the chart's second parameter is the instant through a
+       square (`warped`, flat at the tip; the trim reads the instant through it,
+       `Own::Chord`): one more of the well's half's sheets fits. Cutting a cell in
+       three along the contact at the instant it touches an edge (a lead arc's
+       turn in t: from the touching point both ways across the face to where the
+       contact runs off, the lead arcs cut there for every cell that uses them)
+       took the well's half from 21 open edges to 11, but cutting the lead arcs
+       alone, with no cell cut, took hull_sharp from 40 to 56 (the trim does worse
+       with an edge in pieces), and cut cells can fit worse than whole ones (a side
+       with a corner). Cut only where a face won't fit whole, in a second pass over
+       the contact set, it took the well's half to 12, the opened hull and
+       open_sharp up 2 each, and the hull's time from 7 s to 29 s, refitting every
+       sheet: the patch waits on reusing the first pass's sheets for the faces it
+       doesn't cut. Fitting is most of a part's time (the hull's sheets 5.6 s of
+       6.2 s), most of it in charts that fail. A fit three rounds a hundred thousand
+       tolerances off without halving is given up after four rounds, not six (a jump
+       to another branch of the contact: misses of 1 to 10000 mm that 257 by 257
+       sites didn't shrink); what is left is fits that converge too slowly at the
+       box's margin (hull_sharp: two of 3.6 and 4 s, out at 0.2 % of the box past
+       the cell, a third of the miss each round). Where a sheet won't fit (the well's half 3,
+       hull_sharp 6, the hull 10, the opened hull 9, the wheelhouse 13, the bore 3,
+       open_sharp 3) its edges are most of the open ones, and at ten times the fit's tolerance the same sheets are
+       refused. The wheelhouse's 13 (quarter turns of rounds, cylinders, and
+       faces of 0.12 by 0.53 mm) are faces touched twice in time: along an
+       edge the contact's instant rises and comes back (face 80's edge 22 up to
+       0.4176 and back from 0.9046), so a chart over the face's parameters jumps
+       branch; and the chart along the contact (`chord_of`) is refused too, its
+       sides turning back by 2e-4 to 2e-3 in time where that fold meets them (one
+       side of 0.2 back by 1 % and more as the allowance grows), or a boundary point
+       by a pole lying on another branch of the contact at its instant than the
+       chart's row (the row's ends 0.03 mm from it on a row 0.03 to 0.1 long; a
+       wider reach for the place, -1 to 2 rather than -0.25 to 1.25, refuses the
+       same 13 in twice the time). The hull's 10 are the same: sides turning back
+       by 5e-6 to 1.6e-3 in time, more as more is allowed. A side that leaves
+       out its points turned back, with rows run on past the face round the
+       notch, passes every side but then places no boundary point in the notch's
+       instants (the side's point there is taken across the notch, inside the
+       face). What would chart them: the cell cut along its contact at each
+       instant its boundary turns back (the notch's tip, where that contact
+       touches the edge), so each piece has two sides rising in time; the cut
+       meets the boundary inside an edge's curve, so the edges' curves are split
+       there for every cell that uses them, before the cells are made. What the bow support and the wheelhouse gained: a crossing's leaving
        point is taken within four steps of where it stepped out (an edge 0.9 mm off
        met the other sheet again 27 mm along, and the crossing was run there
        through neither cell), and a step counts as entering by the edge it came in

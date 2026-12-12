@@ -492,6 +492,17 @@ pub(super) fn fit_patch_asked(
             if !(r[round - 1].2 <= 0.5 * r[round - 4].2) {
                 break;
             }
+        } else if round >= 4 && {
+            // (Three rounds a hundred thousand tolerances off, none half the one before
+            // them: the points are off the surface's own branch, a jump of millimetres the
+            // sites only multiply around.)
+            let r = rounds.borrow();
+            let last = &r[round - 3..];
+            last.iter().all(|x| x.2 > 100_000.0 * tol)
+                && last.iter().map(|x| x.2).fold(f64::INFINITY, f64::min) > 0.5 * r[round - 4].2
+        } {
+            give_up("a jump");
+            return None;
         } else if round >= 6 {
             let r = rounds.borrow();
             let least = r[round - 3..]

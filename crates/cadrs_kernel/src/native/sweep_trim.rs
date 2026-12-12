@@ -410,6 +410,9 @@ impl Env<'_> {
             let (at, face) = match &own[fi] {
                 contact::Own::Edge(_) => (Some(q.y), None),
                 contact::Own::Face(face) => (Some(q.y), Some(*face)),
+                contact::Own::Chord { face, span, warp } => {
+                    (Some(contact::warped(*span, *warp, q.y)), Some(*face))
+                }
                 contact::Own::At(t) => (Some(*t), None),
                 contact::Own::Solved { face, seeds, span } => {
                     (self.instant_over(*face, seeds, *span, *q), Some(*face))
@@ -487,6 +490,9 @@ impl Env<'_> {
                 );
                 let own_at = match &own[fi] {
                     contact::Own::Edge(_) | contact::Own::Face(_) => Some(v),
+                    contact::Own::Chord { span, warp, .. } => {
+                        Some(contact::warped(*span, *warp, v))
+                    }
                     contact::Own::At(t) => Some(*t),
                     contact::Own::Solved { face, seeds, span } => {
                         self.instant_over(*face, seeds, *span, P2::new(u, v))
@@ -527,6 +533,7 @@ impl Env<'_> {
                                 contact::Own::Face(f) => format!("face {f}"),
                                 contact::Own::At(t) => format!("at {t}"),
                                 contact::Own::Solved { face, .. } => format!("face {face}, solved"),
+                                contact::Own::Chord { face, .. } => format!("face {face}, along"),
                             },
                             within(&polys, &P2::new(a, b))
                         );
@@ -541,6 +548,9 @@ impl Env<'_> {
             let f = &shell.faces[fi];
             let (face, t) = match &own[fi] {
                 contact::Own::Face(face) => (*face, Some(q.y)),
+                contact::Own::Chord { face, span, warp } => {
+                    (*face, Some(contact::warped(*span, *warp, q.y)))
+                }
                 contact::Own::Solved { face, seeds, span } => {
                     (*face, self.instant_over(*face, seeds, *span, *q))
                 }
@@ -691,7 +701,12 @@ impl Env<'_> {
             let folds: Vec<(usize, usize, usize)> = (0..nf)
                 .into_par_iter()
                 .filter(|&fi| {
-                    matches!(own[fi], contact::Own::Face(_) | contact::Own::Solved { .. })
+                    matches!(
+                        own[fi],
+                        contact::Own::Face(_)
+                            | contact::Own::Solved { .. }
+                            | contact::Own::Chord { .. }
+                    )
                 })
                 .map(|fi| {
                     let (f, (lo, hi)) = (&shell.faces[fi], boxes[fi]);
@@ -1191,6 +1206,7 @@ impl Env<'_> {
                 let apart = cover[fi].1.diagonal() / n as f64;
                 for poly in &polys[fi] {
                     let mut round: Vec<(P2, Vec<(usize, f64, P2)>)> = Vec::new();
+                    let mut ways: Vec<V2> = Vec::new();
                     let (mut since, mut from) = (0.0, None::<P3>);
                     for k in 0..poly.len() {
                         let (a, z) = (poly[k], poly[(k + 1) % poly.len()]);
@@ -1207,6 +1223,7 @@ impl Env<'_> {
                             since = 0.0;
                             let here = offs(&p, round.last().map(|l| &l.1));
                             round.push((q, here));
+                            ways.push(z - a);
                         }
                     }
                     for k in 0..round.len() {
@@ -1224,6 +1241,62 @@ impl Env<'_> {
                                 .any(|u| within(&polys[g], u))
                             {
                                 found.push(passing(g, (*qa, da, ua), (*qz, dz, uz)));
+                            }
+                        }
+                    }
+                    // Where another cell runs along the rim, nearer than the fit tells sides
+                    // apart, a crossing that leaves the rim into the cell (between two of
+                    // their crossings a strip narrower than the grid) changes sign on a ring
+                    // just inside it.
+                    let (lo, hi) = boxes[fi];
+                    let span = hi - lo;
+                    for inset in [0.25, 0.0625] {
+                        let ring: Vec<Option<(P2, Vec<(usize, f64, P2)>)>> = round
+                            .iter()
+                            .zip(&ways)
+                            .map(|((q, here), way)| {
+                                let hugs: Vec<&(usize, f64, P2)> =
+                                    here.iter().filter(|o| o.1.abs() <= 4.0 * vtol).collect();
+                                if hugs.is_empty() {
+                                    return None;
+                                }
+                                let w = V2::new(way.x / span.x, way.y / span.y)
+                                    .try_normalize(tol::TINY)?;
+                                let d = V2::new(-w.y * span.x, w.x * span.y) * (inset / n as f64);
+                                let qi = [q + d, q - d]
+                                    .into_iter()
+                                    .find(|qi| within(&polys[fi], qi))?;
+                                let p = sf.eval(qi.x, qi.y);
+                                let at = hugs
+                                    .iter()
+                                    .map(|&&(g, _, hint)| {
+                                        let sg = &shell.faces[g].surf;
+                                        let (u, v) = sg.project(&p, Some((hint.x, hint.y)));
+                                        let foot = turned(sg, &boxes[g], P2::new(u, v));
+                                        let off = (p - sg.eval(foot.x, foot.y))
+                                            .dot(&sg.normal(foot.x, foot.y));
+                                        (g, off, foot)
+                                    })
+                                    .collect();
+                                Some((qi, at))
+                            })
+                            .collect();
+                        for k in 0..ring.len() {
+                            let (Some((qa, was)), Some((qz, here))) =
+                                (&ring[k], &ring[(k + 1) % ring.len()])
+                            else {
+                                continue;
+                            };
+                            for &(g, da, ua) in was {
+                                let Some(&(_, dz, uz)) = here.iter().find(|o| o.0 == g) else {
+                                    continue;
+                                };
+                                if da * dz >= 0.0 || da.abs() + dz.abs() <= vtol {
+                                    continue;
+                                }
+                                if [ua, uz].iter().any(|u| within(&polys[g], u)) {
+                                    found.push(passing(g, (*qa, da, ua), (*qz, dz, uz)));
+                                }
                             }
                         }
                     }
@@ -1525,6 +1598,12 @@ impl Env<'_> {
                     }
                     if beside || fa == g {
                         *jobs_why.entry("on a shared edge").or_default() += 1;
+                        continue;
+                    }
+                    // (A seed brought onto the crossing outside a cell traces nothing, and its
+                    // one point there would pass for the crossing traced in from a neighbour.)
+                    if came.is_none() && !(within(&polys[fa], &qf0) && within(&polys[g], &qg0)) {
+                        *jobs_why.entry("off a cell at the start").or_default() += 1;
                         continue;
                     }
                     // (The crossing may be traced already, from a seed off it.)
