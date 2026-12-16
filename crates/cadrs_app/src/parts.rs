@@ -5353,7 +5353,9 @@ fn draw_part_edges(
         }
         return;
     }
-    // The immediate lines are made again below, into lists drawn at the end and kept.
+    // The immediate lines are made again below, into lists drawn at the end and kept: emptied
+    // first (their room kept), or each change's lines drew on with the last ones', a dragged
+    // preview's edges at every depth it passed and another tab's outlines in this one.
     let ImmediateEdges {
         mut preview_edges,
         mut change_edges,
@@ -5364,7 +5366,7 @@ fn draw_part_edges(
         mut outline_edges,
         mut reference_edges,
         mut vertices,
-    } = std::mem::take(&mut *immediate);
+    } = std::mem::take(&mut *immediate).emptied();
     *last = LastEdges {
         immediate: false,
         dialog: dialog.is_some(),
@@ -6172,6 +6174,24 @@ struct ImmediateEdges {
 }
 
 impl ImmediateEdges {
+    /// The same lists with no lines in them.
+    fn emptied(mut self) -> Self {
+        for list in [
+            &mut self.preview_edges,
+            &mut self.change_edges,
+            &mut self.edges,
+            &mut self.free_edges,
+            &mut self.hover,
+            &mut self.highlight_edges,
+            &mut self.outline_edges,
+            &mut self.reference_edges,
+        ] {
+            list.clear();
+        }
+        self.vertices.clear();
+        self
+    }
+
     #[allow(clippy::type_complexity)]
     fn draw(
         &self,
@@ -8839,5 +8859,79 @@ mod tests {
         }
         let tallest = seen.iter().copied().fold(0.0, f64::max);
         assert!(tallest > 20.0, "the preview stood still: {seen:?}");
+    }
+
+    /// A hovered face's outline goes when another face is hovered: the kept lines of the frame
+    /// before were drawn on with the new ones (a dragged preview's edges at every depth it
+    /// passed, another tab's outlines in this one).
+    #[test]
+    fn a_hovered_faces_outline_goes_with_the_hover() {
+        use bevy::gizmos::{GizmoAsset, GizmoHandles};
+        let circle = cadrs_sketch::SketchOp::AddCircle {
+            center: cadrs_sketch::Vec2::new(0.0, 0.0),
+            radius: 10.0,
+            construction: false,
+        };
+        let part = extruded(circle, &[10.0]).remove(0);
+        let mut cache = PartCache::default();
+        cache.parts.set(vec![part.clone()]);
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
+            .init_asset::<GizmoAsset>()
+            .init_resource::<GizmoHandles>()
+            .gizmo_group::<PartEdgeGizmos>()
+            .gizmo_group::<PreviewEdgeGizmos>()
+            .gizmo_group::<ChangeEdgeGizmos>()
+            .gizmo_group::<FaceHoverGizmos>()
+            .gizmo_group::<EdgeHighlightGizmos>()
+            .gizmo_group::<PartOutlineGizmos>()
+            .gizmo_group::<ReferenceEdgeGizmos>()
+            .gizmo_group::<VertexGizmos>()
+            .gizmo_group::<FreeEdgeGizmos>()
+            .insert_resource(cache)
+            .init_resource::<PartOverride>()
+            .init_resource::<ViewportView>()
+            .init_resource::<PlaneHighlight>()
+            .init_resource::<Selection>()
+            .init_resource::<FailedReferences>()
+            .init_resource::<PartGhosts>()
+            .init_resource::<crate::analysis::ShadingAnalysis>()
+            .init_resource::<EdgesOnly>()
+            .init_resource::<HoverParts>()
+            .init_resource::<crate::viewport::ExtraHighlight>()
+            .add_message::<bevy::window::RequestRedraw>()
+            .init_resource::<crate::viewport::ViewportRect>()
+            .init_resource::<crate::section_view::SectionClip>()
+            .init_resource::<RetainedEdges>()
+            .add_systems(Update, draw_part_edges);
+        // The hover outline's points this frame, by their bits (NaN parts the strips).
+        let outline = |app: &mut App, pick: Pick| -> Vec<[u32; 3]> {
+            app.world_mut().resource_mut::<PlaneHighlight>().viewport = Some(pick);
+            app.update();
+            let w = app.world();
+            w.resource::<GizmoHandles>()
+                .handles()
+                .get(&std::any::TypeId::of::<FaceHoverGizmos>())
+                .cloned()
+                .flatten()
+                .and_then(|h| w.resource::<Assets<GizmoAsset>>().get(&h))
+                .map_or_else(Vec::new, |a| {
+                    let pts = &a.buffer().strip_positions;
+                    pts.iter().map(|p| p.to_array().map(f32::to_bits)).collect()
+                })
+        };
+        let faces: Vec<Pick> = part
+            .solid
+            .faces
+            .iter()
+            .map(|f| Pick::Face(part.id, f.name))
+            .collect();
+        assert!(faces.len() > 1);
+        let alone: Vec<Vec<[u32; 3]>> = faces.iter().map(|f| outline(&mut app, *f)).collect();
+        // Each face's outline as it was drawn first, again by itself after the others'.
+        for (f, first) in faces.iter().zip(&alone) {
+            assert!(!first.is_empty());
+            assert_eq!(&outline(&mut app, *f), first);
+        }
     }
 }
