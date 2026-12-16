@@ -762,6 +762,40 @@ fn scenario_course_ps_edge_hover() {
 
 #[test]
 #[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
+fn scenario_hover_clears_previous_pick() {
+    let Some(out) = run_scenario_images("hover_clears_previous_pick") else {
+        return;
+    };
+
+    // Count hover orange in each arm separately. A thin stale edge can fall below the
+    // full-frame golden image threshold.
+    let orange_pixels = |name: &str, columns: std::ops::Range<u32>| {
+        image::open(out.join(name))
+            .unwrap()
+            .to_rgb8()
+            .enumerate_pixels()
+            .filter(|&(x, y, pixel)| {
+                let [r, g, b] = pixel.0;
+                columns.contains(&x)
+                    && (200..750).contains(&y)
+                    && r >= 245
+                    && (140..=216).contains(&g)
+                    && r.saturating_sub(g) >= 32
+                    && g.saturating_sub(b) >= 45
+            })
+            .count()
+    };
+    assert!(orange_pixels("01-right-edge.png", 1050..1360) > 0);
+    assert!(orange_pixels("02-left-face.png", 450..850) > 0);
+    assert_eq!(
+        orange_pixels("02-left-face.png", 1050..1360),
+        0,
+        "moving to the left face should clear the previous right edge"
+    );
+}
+
+#[test]
+#[ignore = "app scenarios; run with: cargo test -r -p cadrs -F app-tests --test scenarios -- --ignored"]
 fn scenario_course_ps_face_names() {
     run_scenario("course_ps_face_names");
 }
