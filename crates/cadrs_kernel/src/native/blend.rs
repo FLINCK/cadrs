@@ -2258,8 +2258,10 @@ fn blend_once(
             }
         }
         let op = if tool.convex {
+            cut_volume += super::mass::body_volume(&tb).abs();
             BoolOp::Subtract
         } else {
+            fill_volume += super::mass::body_volume(&tb).abs();
             BoolOp::Union
         };
         cur = cur.apply(&tb, &ts, op)?;
@@ -4853,32 +4855,44 @@ pub fn chamfer(
                 .any(|x| x.0 as usize != e && b.edges[x.0 as usize].v.contains(v))
         })
     };
-    if let ChamferSpec::EqualDistance(d) = spec
-        && sharp.iter().any(|e| {
-            let e = e.0 as usize;
-            !runs_on(e) && super::fillet::chamfer_folds(&b, e, d)
-        })
+    // The distances given outright, an edge's two in [`edge_sides`] order.
+    let given: Option<Vec<(usize, [f64; 2])>> = match spec {
+        ChamferSpec::EqualDistance(d) => Some([d, d]),
+        ChamferSpec::TwoDistances(a, c) => Some([a, c]),
+        ChamferSpec::DistanceAngle { .. } => None,
+    }
+    .map(|[d1, d2]| {
+        let on = |e: &EdgeId| {
+            let flip = opts.flip != opts.flipped.contains(e);
+            (e.0 as usize, if flip { [d2, d1] } else { [d1, d2] })
+        };
+        sharp.iter().map(on).collect()
+    });
+    if given
+        .iter()
+        .flatten()
+        .any(|&(e, d)| !runs_on(e) && super::fillet::chamfer_folds(&b, e, d))
     {
         return Err(KernelError::TooLarge {
             op: "chamfer",
             why: super::fillet::CHAMFER_FOLDS.into(),
         });
     }
-    // Equal distances: by local trimming, their contacts that far along the faces
-    // ([`super::fillet::chamfer_equal_edges`]), cut straight across.
-    if let (ChamferSpec::EqualDistance(d), ChamferMeasure::Offset) = (spec, opts.measurement)
-        && d > 0.0
+    // Given distances: by local trimming, their contacts that far from the edge
+    // ([`super::fillet::chamfer_edges_given`]), cut straight across.
+    if let (Some(given), ChamferMeasure::Offset) = (&given, opts.measurement)
+        && given.iter().all(|(_, d)| d[0] > 0.0 && d[1] > 0.0)
         && std::env::var_os("CADRS_NO_LOCAL_FILLET").is_none()
     {
-        let sharp: Vec<usize> = sharp.iter().map(|e| e.0 as usize).collect();
-        // Rims (whole circles between faces turned about their axes): each contact `d` from
-        // the edge in a straight line, in closed form ([`super::rim_blend::rims_chamfer_at`]);
-        // exact on a face curving across the rim, where the local chamfer's ball isn't.
-        if !sharp.is_empty() && std::env::var_os("CADRS_NO_RIM_BLEND").is_none() {
-            match super::rim_blend::rims_chamfer_at(&b, body, &sharp, d) {
+        // Rims (whole circles between faces turned about their axes): each contact its distance
+        // from the edge in a straight line, in closed form
+        // ([`super::rim_blend::rims_chamfer_at`]); exact on a face curving across the rim, where
+        // the local chamfer's ball isn't.
+        if !given.is_empty() && std::env::var_os("CADRS_NO_RIM_BLEND").is_none() {
+            match super::rim_blend::rims_chamfer_at(&b, body, given) {
                 Ok((out, src)) => {
                     if crate::native::env_flag!("CADRS_BLEND_DEBUG") {
-                        eprintln!("chamfer: the rim's in closed form, {d} from the edge");
+                        eprintln!("chamfer: the rim's in closed form, {spec:?} from the edge");
                     }
                     return Ok(Tracked { body: out, src }.into_result(k, body));
                 }
@@ -4897,7 +4911,7 @@ pub fn chamfer(
                 Err(super::rim_blend::NotCut::NoRim) => {}
             }
         }
-        if let Some(local) = super::fillet::chamfer_equal_edges(&b, body, &sharp, d) {
+        if let Some(local) = super::fillet::chamfer_edges_given(&b, body, given) {
             let local = local.and_then(|(out, src)| {
                 // (The local result's edges are merged and its tolerances fitted already.)
                 match local_problem(&b, &out) {
@@ -4979,12 +4993,9 @@ pub fn chamfer(
     // The other specs and measures: by local trimming too, each edge with its distances along
     // its two faces (tangent ones converted once the edge's rule is chosen, as below). Two
     // distances that differ only along edges whose faces run straight across them (flat ones,
-    // or walls square to them); equal ones wherever the faces meet at one angle (as the
-    // equal-distance chamfer above).
-    if !matches!(
-        (spec, opts.measurement),
-        (ChamferSpec::EqualDistance(_), ChamferMeasure::Offset)
-    ) && std::env::var_os("CADRS_NO_LOCAL_FILLET").is_none()
+    // or walls square to them); equal ones wherever the faces meet at one angle.
+    if (given.is_none() || opts.measurement != ChamferMeasure::Offset)
+        && std::env::var_os("CADRS_NO_LOCAL_FILLET").is_none()
     {
         let dists: Option<Vec<(usize, [f64; 2])>> = sharp
             .iter()
@@ -5262,7 +5273,8 @@ fn corner_pyramid(apex: P3, pts: &[P3], c: P3, n: V3, eps: f64) -> Option<Body> 
 
 /// `opts` with the first distance's side ([`ChamferSpec::TwoDistances`]) made explicit: the
 /// face whose loop runs along the edge, for the first edge of each tangent chain (in the order
-/// given: the picks first); along the chain, each edge's sides as the edge before it has them
+/// given: the picks first), or the one named for it ([`ChamferOpts::first_on`]) at whichever
+/// edge of the chain has it; along the chain, each edge's sides as the edge before it has them
 /// where they meet (the face it shares with it, else the one facing the same way there). The
 /// edges whose sides that swaps from their faces' order go into `flipped` (an edge flipped on
 /// its own stays flipped against its chain).
@@ -5284,14 +5296,19 @@ fn chain_sides(b: &Body, edges: &[EdgeId], opts: &ChamferOpts) -> ChamferOpts {
         dir(x).dot(&dir(y)).abs() >= crate::TANGENT_ANGLE.cos()
     };
     let mut swap: std::collections::HashMap<usize, bool> = Default::default();
-    for &start in &ids {
+    // (The edges with a named face first: the others of their chains follow them.)
+    let seeds = ids
+        .iter()
+        .filter_map(|&e| Some((e, (named_side(b, e, opts)? == 1) != opts.flip)));
+    let firsts = ids
+        .iter()
+        .filter_map(|&e| Some((e, !edge_sides(b, e).ok()?[0].1)));
+    let starts: Vec<(usize, bool)> = seeds.chain(firsts).collect();
+    for (start, side) in starts {
         if swap.contains_key(&start) {
             continue;
         }
-        let Ok([(_, fwd), _]) = edge_sides(b, start) else {
-            continue;
-        };
-        swap.insert(start, !fwd);
+        swap.insert(start, side);
         let mut todo = vec![start];
         while let Some(x) = todo.pop() {
             for &y in &ids {
@@ -5570,6 +5587,15 @@ pub fn chamfer_variable(
     Ok(Tracked { body: out, src }.into_result(k, body))
 }
 
+/// The side (in [`edge_sides`] order) of edge e's face named for the first distance
+/// ([`ChamferOpts::first_on`]). `None` where neither is, or both.
+fn named_side(b: &Body, e: usize, opts: &ChamferOpts) -> Option<usize> {
+    let named = edge_sides(b, e)
+        .ok()?
+        .map(|(f, _)| opts.first_on.iter().any(|x| x.0 as usize == f));
+    (named[0] != named[1]).then(|| usize::from(named[1]))
+}
+
 /// `opts` (its sides explicit: [`chain_sides`]) with each edge that has one of its two faces
 /// among [`ChamferOpts::first_on`] flipped, or not, so that its first distance lies on that
 /// face.
@@ -5577,15 +5603,10 @@ fn first_on_named(b: &Body, edges: &[EdgeId], mut opts: ChamferOpts) -> ChamferO
     if opts.first_on.is_empty() {
         return opts;
     }
-    let named = |f: usize| opts.first_on.iter().any(|x| x.0 as usize == f);
     for &e in edges {
-        let Ok([(f0, _), (f1, _)]) = edge_sides(b, e.0 as usize) else {
+        let Some(want) = named_side(b, e.0 as usize, &opts) else {
             continue;
         };
-        if named(f0) == named(f1) {
-            continue;
-        }
-        let want = usize::from(named(f1));
         let has = usize::from(opts.flip != opts.flipped.contains(&e));
         if want != has {
             match opts.flipped.iter().position(|x| *x == e) {
@@ -6260,8 +6281,8 @@ pub fn chamfer_local(
     let b = std::sync::Arc::clone(k.get(body)?);
     let edges = &real_edges(&b, edges)?[..];
     let sharp = sharp_edges(&b, edges)?;
-    let sharp: Vec<usize> = sharp.iter().map(|e| e.0 as usize).collect();
-    let (out, src) = super::fillet::chamfer_equal_edges(&b, body, &sharp, d).ok_or(
+    let sharp: Vec<(usize, [f64; 2])> = sharp.iter().map(|e| (e.0 as usize, [d, d])).collect();
+    let (out, src) = super::fillet::chamfer_edges_given(&b, body, &sharp).ok_or(
         KernelError::Unsupported("a chamfer whose faces' angle can't be followed along its edge"),
     )??;
     if let Some(e) = local_problem(&b, &out) {
