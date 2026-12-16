@@ -5353,7 +5353,8 @@ fn draw_part_edges(
         }
         return;
     }
-    // The immediate lines are made again below, into lists drawn at the end and kept.
+    // Reuse the allocations, but build this frame's lines from the current picks.
+    immediate.clear();
     let ImmediateEdges {
         mut preview_edges,
         mut change_edges,
@@ -6172,6 +6173,18 @@ struct ImmediateEdges {
 }
 
 impl ImmediateEdges {
+    fn clear(&mut self) {
+        self.preview_edges.clear();
+        self.change_edges.clear();
+        self.edges.clear();
+        self.free_edges.clear();
+        self.hover.clear();
+        self.highlight_edges.clear();
+        self.outline_edges.clear();
+        self.reference_edges.clear();
+        self.vertices.clear();
+    }
+
     #[allow(clippy::type_complexity)]
     fn draw(
         &self,
