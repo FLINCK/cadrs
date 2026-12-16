@@ -1430,13 +1430,13 @@ pub enum ChamferMeasure {
     /// Along each face from the edge: exact between faces straight across the edge (planes, a
     /// cylinder's rim) and round a cylinder running along a straight edge. Where a face curves
     /// across the edge otherwise (a sphere's or a torus's rim, a hole's mouth in a rod, a cone
-    /// along its line), an equal-distance chamfer puts each contact that far from the edge in
-    /// a straight line, in the plane square to it, as Parasolid does. Along a tangent chain
+    /// along its line), a chamfer by one distance or two puts each contact its distance from the
+    /// edge in a straight line, in the plane square to it, as Parasolid does. Along a tangent chain
     /// that runs onto a face of another curvature (from a flat onto its round), and where a
     /// face doesn't reach that far, the local chamfer puts its contacts where the ball whose
     /// contacts on the faces' tangent planes lie that far touches the faces: off by more the
-    /// more a face curves within the distance. The tool-and-boolean fallback measures round
-    /// the faces.
+    /// more a face curves within the distance. The tool-and-boolean fallback (also where two
+    /// distances are too unequal for any ball to touch the faces there) measures round the faces.
     #[default]
     Offset,
     /// Along the faces' tangent planes at the edge, from where they meet. The same as Offset

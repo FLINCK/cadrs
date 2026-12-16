@@ -1154,7 +1154,7 @@ pub(crate) fn rim_chamfer_through(
 /// face and a distance) from the rim in a straight line: in the half-plane through the axis,
 /// where the face's meridian meets the circle of that radius about the rim's point, on the side
 /// it runs into the face. Parasolid's equal-distance chamfer puts its new edges there ("each
-/// `width` away from the original edge"); on a face straight across the rim (a plane, a cone, a
+/// `width` away from the original edge"), and one of two distances each at its own; on a face straight across the rim (a plane, a cone, a
 /// cylinder's side) it is the point that far along the face, as the ball of [`rim_chamfer`]
 /// gives, and on one curving across it (a sphere, a torus) it is where that ball's offsets,
 /// sized on the faces' tangent planes, don't land. None as [`rim_chamfer`].
@@ -1182,7 +1182,8 @@ pub(crate) fn rim_chamfer_at(
     read.cut(input, feet)
 }
 
-/// The edges `es` of `b`, one rim or several (each the arcs of one circle), chamfered `d` from
+/// The edges `es` of `b`, one rim or several (each the arcs of one circle), chamfered the
+/// distances given with each edge (its two faces' in [`super::blend::edge_sides`] order) from
 /// each rim in a straight line as [`rim_chamfer_at`], one rim after another: a cut adds its
 /// circles and cone and leaves every other edge and face where it was, so the next rim's edges
 /// and faces keep their indices, and each face's source is followed back to the input. Not
@@ -1190,11 +1191,12 @@ pub(crate) fn rim_chamfer_at(
 pub(crate) fn rims_chamfer_at(
     b: &Body,
     input: BodyId,
-    es: &[usize],
-    d: f64,
+    es: &[(usize, [f64; 2])],
 ) -> Result<(Body, Vec<Vec<FaceSrc>>), NotCut> {
-    let mut rims: Vec<(P3, V3, f64, Vec<usize>)> = Vec::new();
-    for &e in es {
+    /// An edge and its two distances.
+    type Told = (usize, [f64; 2]);
+    let mut rims: Vec<(P3, V3, f64, Vec<Told>)> = Vec::new();
+    for &(e, d) in es {
         let Some(Curve::Circle { c, x, y, r }) = b.edges.get(e).map(|e| &e.curve) else {
             return no("an edge that isn't a circle's").ok_or(NotCut::NoRim);
         };
@@ -1204,16 +1206,28 @@ pub(crate) fn rims_chamfer_at(
                 && (g.2 - r).abs() <= tol::point()
                 && g.1.cross(&z).norm() <= tol::ANGULAR
         }) {
-            Some(g) => g.3.push(e),
-            None => rims.push((*c, z, *r, vec![e])),
+            Some(g) => g.3.push((e, d)),
+            None => rims.push((*c, z, *r, vec![(e, d)])),
         }
     }
     let mut cur: Option<(Body, Vec<Vec<FaceSrc>>)> = None;
     for (_, _, _, rim) in &rims {
         let body = cur.as_ref().map_or(b, |x| &x.0);
-        let [(f0, _), (f1, _)] =
-            super::blend::edge_sides(body, rim[0]).map_err(|_| NotCut::NoRim)?;
-        let (nb, src) = rim_chamfer_at(body, input, rim, [(f0, d), (f1, d)])?;
+        let told = |&(e, d): &Told| {
+            let [(f0, _), (f1, _)] =
+                super::blend::edge_sides(body, e).map_err(|_| NotCut::NoRim)?;
+            Ok([(f0, d[0]), (f1, d[1])])
+        };
+        let on = told(&rim[0])?;
+        // (Each arc's distances on the same faces: else the rim has no one chamfer.)
+        for arc in &rim[1..] {
+            let arc = told(arc)?;
+            if !on.iter().all(|x| arc.contains(x)) {
+                return Err(NotCut::NoRim);
+            }
+        }
+        let ids: Vec<usize> = rim.iter().map(|x| x.0).collect();
+        let (nb, src) = rim_chamfer_at(body, input, &ids, on)?;
         let src = match &cur {
             None => src,
             Some((_, prev)) => src
