@@ -1381,33 +1381,82 @@ fn ray_revolved_line(f: &Frame, lo: &P3, ld: &V3, o: &P3, d: &V3) -> Option<Vec<
 pub(crate) struct RayGrid {
     u: (f64, f64),
     v: (f64, f64),
-    n: usize,
+    /// The cells along u and along v.
+    n: [usize; 2],
     pts: Vec<P3>,
 }
 
 impl RayGrid {
+    /// The fewest cells along each direction, and the most.
+    const CELLS: [usize; 2] = [32, 512];
+    /// How far a cell's side may run from the surface, as a fraction of the surface's width
+    /// across it: a ray through the surface nearer its border than that can pass the grid by.
+    const STRAY: f64 = 0.005;
+
     fn new(s: &Surface) -> Self {
-        let (u, v) = match s {
-            Surface::Revolution { m, .. } => ((0.0, TAU), m.nurbs_range().unwrap_or((-1e3, 1e3))),
-            _ => s.param_box(),
+        let (u, v, bounded) = match s {
+            Surface::Revolution { m, .. } => {
+                let range = m.nurbs_range();
+                ((0.0, TAU), range.unwrap_or((-1e3, 1e3)), range.is_some())
+            }
+            _ => {
+                let (u, v) = s.param_box();
+                (u, v, true)
+            }
         };
         let mut g = RayGrid {
             u,
             v,
-            n: 32,
+            n: [Self::CELLS[0]; 2],
             pts: Vec::new(),
         };
+        // A long narrow face with bends in it (a chamfer or a round all along a winding rim) is
+        // cut finer along them.
+        for k in 0..2 {
+            while bounded && g.n[k] < Self::CELLS[1] && g.strays(s, k) {
+                g.n[k] *= 2;
+            }
+        }
         let pts = surface_grid(s, g.n, |i, j| g.at(i, j));
         g.pts = pts;
         g
     }
 
+    /// Whether the straight sides of the cells along direction `k` (0 for u, 1 for v), at either
+    /// border and midway between, run farther than [`Self::STRAY`] from the surface `s`.
+    fn strays(&self, s: &Surface, k: usize) -> bool {
+        let n = self.n[k];
+        // The point at fraction `x` along the direction and `y` across it.
+        let at = |x: f64, y: f64| {
+            let f = if k == 0 { [x, y] } else { [y, x] };
+            s.eval(
+                self.u.0 + (self.u.1 - self.u.0) * f[0],
+                self.v.0 + (self.v.1 - self.v.0) * f[1],
+            )
+        };
+        let across = [0.0, 0.5, 1.0];
+        let (mut stray, mut width) = (0.0_f64, 0.0);
+        let mut from = across.map(|y| at(0.0, y));
+        for i in 0..n {
+            let mid = across.map(|y| at((i as f64 + 0.5) / n as f64, y));
+            let to = across.map(|y| at((i + 1) as f64 / n as f64, y));
+            for ((a, m), b) in from.iter().zip(&mid).zip(&to) {
+                let (side, w) = (b - a, m - a);
+                let along = w.dot(&side) / side.norm_squared().max(tol::TINY);
+                stray = stray.max((w - side * along).norm());
+            }
+            width += ((mid[1] - mid[0]).norm() + (mid[2] - mid[1]).norm()) / n as f64;
+            from = to;
+        }
+        stray > Self::STRAY * width
+    }
+
     /// The (u, v) of the grid's point (i, j).
     fn at(&self, i: usize, j: usize) -> (f64, f64) {
-        let ((u0, u1), (v0, v1), n) = (self.u, self.v, self.n);
+        let ((u0, u1), (v0, v1), [nu, nv]) = (self.u, self.v, self.n);
         (
-            u0 + (u1 - u0) * i as f64 / n as f64,
-            v0 + (v1 - v0) * j as f64 / n as f64,
+            u0 + (u1 - u0) * i as f64 / nu as f64,
+            v0 + (v1 - v0) * j as f64 / nv as f64,
         )
     }
 }
@@ -1415,7 +1464,7 @@ impl RayGrid {
 /// Line–surface hits on a parametric surface: the ray against a triangulated grid of the
 /// surface's parameter box (`g`, of `s`), each hit refined by Newton on S(u, v) = o + t·d.
 fn ray_parametric(s: &Surface, g: &RayGrid, o: &P3, d: &V3) -> Vec<(f64, f64, f64)> {
-    let (n, grid) = (g.n, &g.pts);
+    let ([nu, nv], grid) = (g.n, &g.pts);
     let at = |i: usize, j: usize| g.at(i, j);
     // The grid seen along the ray: each point's place in the plane square to it, about the ray.
     // A triangle the ray goes through (within the margin below) has the ray's point in its
@@ -1449,13 +1498,13 @@ fn ray_parametric(s: &Surface, g: &RayGrid, o: &P3, d: &V3) -> Vec<(f64, f64, f6
         }
         Some((f * e2.dot(&q), bu, bv))
     };
-    for i in 0..n {
-        for j in 0..n {
+    for i in 0..nu {
+        for j in 0..nv {
             let corners = [
-                i * (n + 1) + j,
-                (i + 1) * (n + 1) + j,
-                i * (n + 1) + j + 1,
-                (i + 1) * (n + 1) + j + 1,
+                i * (nv + 1) + j,
+                (i + 1) * (nv + 1) + j,
+                i * (nv + 1) + j + 1,
+                (i + 1) * (nv + 1) + j + 1,
             ];
             let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
             for &k in &corners {
@@ -1471,10 +1520,10 @@ fn ray_parametric(s: &Surface, g: &RayGrid, o: &P3, d: &V3) -> Vec<(f64, f64, f6
                 continue;
             }
             let (p00, p10, p01, p11) = (
-                grid[i * (n + 1) + j],
-                grid[(i + 1) * (n + 1) + j],
-                grid[i * (n + 1) + j + 1],
-                grid[(i + 1) * (n + 1) + j + 1],
+                grid[i * (nv + 1) + j],
+                grid[(i + 1) * (nv + 1) + j],
+                grid[i * (nv + 1) + j + 1],
+                grid[(i + 1) * (nv + 1) + j + 1],
             );
             let (ua, va) = at(i, j);
             let (ub, vb) = at(i + 1, j + 1);
@@ -1518,14 +1567,18 @@ fn ray_parametric(s: &Surface, g: &RayGrid, o: &P3, d: &V3) -> Vec<(f64, f64, f6
     out
 }
 
-/// The surface's points at `at(i, j)` for i, j in 0..=n, row by row of i. A surface of revolution
+/// The surface's points at `at(i, j)` for i in 0..=nu and j in 0..=nv, row by row of i. A surface of revolution
 /// is evaluated as [`Surface::eval`] does, to the bit, but with its meridian's points and the
 /// turns' sines found once per row and column rather than once per point.
-fn surface_grid(s: &Surface, n: usize, at: impl Fn(usize, usize) -> (f64, f64)) -> Vec<P3> {
-    let mut grid = Vec::with_capacity((n + 1) * (n + 1));
+fn surface_grid(
+    s: &Surface,
+    [nu, nv]: [usize; 2],
+    at: impl Fn(usize, usize) -> (f64, f64),
+) -> Vec<P3> {
+    let mut grid = Vec::with_capacity((nu + 1) * (nv + 1));
     if let Surface::Revolution { f, m } = s {
-        let ls: Vec<V3> = (0..=n).map(|j| f.local(&m.point(at(0, j).1))).collect();
-        for i in 0..=n {
+        let ls: Vec<V3> = (0..=nv).map(|j| f.local(&m.point(at(0, j).1))).collect();
+        for i in 0..=nu {
             let (s, c) = at(i, 0).0.sin_cos();
             grid.extend(
                 ls.iter()
@@ -1533,8 +1586,8 @@ fn surface_grid(s: &Surface, n: usize, at: impl Fn(usize, usize) -> (f64, f64)) 
             );
         }
     } else {
-        for i in 0..=n {
-            grid.extend((0..=n).map(|j| {
+        for i in 0..=nu {
+            grid.extend((0..=nv).map(|j| {
                 let (u, v) = at(i, j);
                 s.eval(u, v)
             }));

@@ -696,20 +696,20 @@ impl EdgeFillet {
         let mut cur = *start;
         let (mut at, mut step, mut left) = (t0, (t - t0) / n as f64, n);
         // A section plane can hold two balls where the centres' path is much tighter than the
-        // spine (a round just under an earlier one it runs along): a contact turning this far
-        // in one step may be the other ball's, so the step is halved.
+        // spine (a round just under an earlier one it runs along; a chamfer in the crease round
+        // a small ball): a contact turning this far in one step may be the other ball's, and a
+        // step that finds no ball may have gone past the one there, so the step is halved.
         let mut halvings = 0;
         while left > 0 {
             let ti = if left == 1 { t } else { at + step };
-            let next = self.ball(b, ti, Some([cur.q[0].uv, cur.q[1].uv]))?;
-            if halvings < 4
-                && !self.flat
-                && (0..2).any(|k| cur.q[k].n.dot(&next.q[k].n) < MARCH_TURN.cos())
-            {
+            let next = self.ball(b, ti, Some([cur.q[0].uv, cur.q[1].uv]));
+            let other = |x: &Ball| (0..2).any(|k| cur.q[k].n.dot(&x.q[k].n) < MARCH_TURN.cos());
+            if halvings < 4 && next.as_ref().is_none_or(other) {
                 halvings += 1;
                 (step, left) = (step * 0.5, left * 2);
                 continue;
             }
+            let next = next?;
             (cur, at, left) = (next, ti, left - 1);
         }
         Some(cur)
@@ -1095,9 +1095,10 @@ fn edge_fillet(
         .max(1.0);
     // A canal surface's envelope is real only where the radius changes slower than the spine
     // runs (Dahl, research/PAPER_SCAN.md item 11: |r′| < |g′|); past that the balls along the
-    // edge nest inside one another and no ball touches both faces in its section.
+    // edge nest inside one another and no ball touches both faces in its section. (A chamfer's
+    // flat section sweeps no tube, its ball only places the contacts.)
     let law_d = (varies && hermite).then_some(slopes_d);
-    if varies {
+    if varies && !flat {
         for w in pts.windows(2) {
             let dt = w[1].0 - w[0].0;
             if dt.abs() <= tol::TINY {
@@ -9195,11 +9196,24 @@ fn split(b: &Body, f: &Face, cuts: &[usize], given: &dyn Fn(usize) -> Option<Cur
     to_faces(split_face(&f.surf, !f.sense, &boundary, &cut_arcs).faces)
 }
 
+/// The (u, v) of the point of surface `s` nearest `p`, sought from `near` and, where that stops
+/// farther than `slack` from `p`, over the whole surface: a face's boundary point near `p` may
+/// have its (u, v) at the far side of a closed spline's seam (a lofted wall's rim, sampled
+/// where it starts), and the search from there stops at the seam.
+fn reaching_foot(s: &Surface, p: &P3, near: Option<P2>, slack: f64) -> (f64, f64) {
+    let miss = |(u, v): (f64, f64)| (s.eval(u, v) - p).norm();
+    let at = s.project(p, near.map(|q| (q.x, q.y)));
+    if near.is_none() || miss(at) <= slack {
+        return at;
+    }
+    let whole = s.project(p, None);
+    if miss(whole) < miss(at) { whole } else { at }
+}
+
 /// The (u, v) of point `p` (on face `f`'s surface) in the face's chart: of its turns round a
 /// periodic surface, the one inside the face; `None` where none is.
 fn chart_inside(b: &Body, f: &Face, p: &P3) -> Option<P2> {
-    let near = near_chart(b, f, p);
-    let (u, v) = f.surf.project(p, near.map(|q| (q.x, q.y)));
+    let (u, v) = reaching_foot(&f.surf, p, near_chart(b, f, p), 1e3 * tol::point());
     let polys = super::classify::face_polygons(b, f);
     super::classify::periodic_candidates(&f.surf, u, v, &polys)
         .into_iter()
@@ -11904,7 +11918,7 @@ impl FaceTest {
     fn holds(&self, b: &Body, p: &P3) -> bool {
         let f = &b.faces[self.fi];
         let near = near_in(&self.chart, p);
-        let (u, v) = f.surf.project(p, near.map(|q| (q.x, q.y)));
+        let (u, v) = reaching_foot(&f.surf, p, near, self.slack);
         if (f.surf.eval(u, v) - p).norm() > self.slack {
             return false;
         }
