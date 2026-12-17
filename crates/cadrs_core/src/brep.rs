@@ -1048,7 +1048,7 @@ pub fn solid_of_at(
             .unwrap_or_default()
     };
     // Tangent-connected groups of kernel edges (P3.7, X12 "Tangent connected"): edges meeting at
-    // a vertex with parallel tangents (within the kernel's `TANGENT_ANGLE`) are one group.
+    // a vertex where one runs on in the other's line (the kernel's `runs_on`) are one group.
     let groups = tangent_groups(&edge_info, &vertex_info);
     // A mesh's facets: flat kernel faces bounded by three straight edges, each with its normal
     // (the mesh's, which faces out). An edge between two that turn by less than
@@ -2270,8 +2270,8 @@ pub const SLIVER: f64 = 1e-4;
 pub const FACET_SEAM_ANGLE: f64 = 20.0 * std::f64::consts::PI / 180.0;
 
 /// For each kernel edge, the smallest index of the edges tangent-connected to it: edges meeting
-/// at a vertex whose tangents there are parallel (within [`kernel::TANGENT_ANGLE`], Onshape's
-/// tangent propagation) are joined, and so on along the chain (union–find). A smooth edge (its
+/// at a vertex where one runs on in the other's line ([`kernel::runs_on`], Onshape's tangent
+/// propagation) are joined, and so on along the chain (union–find). A smooth edge (its
 /// faces tangent along it: nothing to round) joins none: else a chamfer's chain ran on from a
 /// sharp rim along every smooth edge of a rounded body.
 fn tangent_groups(edges: &[kernel::EdgeInfo], vertices: &[kernel::VertexInfo]) -> Vec<u32> {
@@ -2286,7 +2286,6 @@ fn tangent_groups(edges: &[kernel::EdgeInfo], vertices: &[kernel::VertexInfo]) -
     }
     let index: HashMap<u64, usize> = edges.iter().enumerate().map(|(i, e)| (e.id.0, i)).collect();
     let tol = naming::joint_tolerance(edges);
-    let cos = kernel::TANGENT_ANGLE.cos();
     // Vertices joined by a sliver are one.
     let sliver = |i: usize| edges[i].length < SLIVER;
     let mut vparent: Vec<usize> = (0..vertices.len()).collect();
@@ -2330,15 +2329,7 @@ fn tangent_groups(edges: &[kernel::EdgeInfo], vertices: &[kernel::VertexInfo]) -
                 if sliver(i) || edges[i].smooth {
                     return None;
                 }
-                let e = &edges[i];
-                let mut t = Vec::new();
-                if near(&e.start) {
-                    t.push(e.start_tangent);
-                }
-                if near(&e.end) {
-                    t.push(e.end_tangent);
-                }
-                Some((i, t))
+                Some((i, edges[i].leaving(near)))
             })
             .collect();
         for a in 0..at.len() {
@@ -2346,7 +2337,7 @@ fn tangent_groups(edges: &[kernel::EdgeInfo], vertices: &[kernel::VertexInfo]) -
                 let tangent = at[a]
                     .1
                     .iter()
-                    .any(|x| at[b].1.iter().any(|y| x.dot(y).abs() >= cos));
+                    .any(|x| at[b].1.iter().any(|y| kernel::runs_on(x, y)));
                 if tangent {
                     let (ra, rb) = (find(&mut parent, at[a].0), find(&mut parent, at[b].0));
                     if ra != rb {

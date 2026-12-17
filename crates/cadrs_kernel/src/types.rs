@@ -1677,6 +1677,19 @@ impl EdgeInfo {
     pub fn is_closed(&self) -> bool {
         (self.end - self.start).norm() < tol::ROUNDOFF && self.length > tol::ROUNDOFF
     }
+
+    /// The unit directions in which it leaves each of its ends that `here` takes (both, for a
+    /// closed edge).
+    pub fn leaving(&self, here: impl Fn(&Point3<f64>) -> bool) -> Vec<Vector3<f64>> {
+        let mut out = Vec::new();
+        if here(&self.start) {
+            out.push(self.start_tangent);
+        }
+        if here(&self.end) {
+            out.push(-self.end_tangent);
+        }
+        out
+    }
 }
 
 /// A vertex of a body (its index among the body's vertices, like [`FaceId`] and [`EdgeId`]).

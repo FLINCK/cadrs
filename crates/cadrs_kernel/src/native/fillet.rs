@@ -277,6 +277,12 @@ pub(crate) const APART: &str = "two fillets meeting at an angle with no face in 
 /// stopped square there ends in a flat face of its own beside the wall.
 pub(crate) const TO_WALL: &str = "a fill ending on a wall that leans along its edge";
 
+/// Why the local fillet leaves an edge to the blend tool: past a smooth edge of its face its
+/// ball would have to pass over a round it can't roll on ([`pieces_of`]). The fillet keeps its
+/// radius, as if its face ran on, and the round trims it along a crease: what the tool, cut from
+/// the rounded solid or joined to it, leaves.
+pub(crate) const PAST_ROUND: &str = "a fillet trimmed by the round beside its edge's face";
+
 thread_local! {
     /// Whether such a vertex is left to the blend tool ([`leaving_apart`]); else it gets a
     /// set-back corner.
@@ -696,20 +702,20 @@ impl EdgeFillet {
         let mut cur = *start;
         let (mut at, mut step, mut left) = (t0, (t - t0) / n as f64, n);
         // A section plane can hold two balls where the centres' path is much tighter than the
-        // spine (a round just under an earlier one it runs along): a contact turning this far
-        // in one step may be the other ball's, so the step is halved.
+        // spine (a round just under an earlier one it runs along; a chamfer in the crease round
+        // a small ball): a contact turning this far in one step may be the other ball's, and a
+        // step that finds no ball may have gone past the one there, so the step is halved.
         let mut halvings = 0;
         while left > 0 {
             let ti = if left == 1 { t } else { at + step };
-            let next = self.ball(b, ti, Some([cur.q[0].uv, cur.q[1].uv]))?;
-            if halvings < 4
-                && !self.flat
-                && (0..2).any(|k| cur.q[k].n.dot(&next.q[k].n) < MARCH_TURN.cos())
-            {
+            let next = self.ball(b, ti, Some([cur.q[0].uv, cur.q[1].uv]));
+            let other = |x: &Ball| (0..2).any(|k| cur.q[k].n.dot(&x.q[k].n) < MARCH_TURN.cos());
+            if halvings < 4 && next.as_ref().is_none_or(other) {
                 halvings += 1;
                 (step, left) = (step * 0.5, left * 2);
                 continue;
             }
+            let next = next?;
             (cur, at, left) = (next, ti, left - 1);
         }
         Some(cur)
@@ -1095,9 +1101,10 @@ fn edge_fillet(
         .max(1.0);
     // A canal surface's envelope is real only where the radius changes slower than the spine
     // runs (Dahl, research/PAPER_SCAN.md item 11: |r′| < |g′|); past that the balls along the
-    // edge nest inside one another and no ball touches both faces in its section.
+    // edge nest inside one another and no ball touches both faces in its section. (A chamfer's
+    // flat section sweeps no tube, its ball only places the contacts.)
     let law_d = (varies && hermite).then_some(slopes_d);
-    if varies {
+    if varies && !flat {
         for w in pts.windows(2) {
             let dt = w[1].0 - w[0].0;
             if dt.abs() <= tol::TINY {
@@ -6839,27 +6846,40 @@ fn pieces_of(
         // corner of it): the ball on that face instead (its section is another, the surfaces
         // curving apart past the edge). The faces joined smoothly to it, a few deep, nearest
         // first, the first that holds the contact.
-        let smooth_beyond = |f: usize| -> Vec<usize> {
+        // (But a round's ball never passes over another round, which bends the way it does, to
+        // a face past it: it would take that round whole. Nor does it roll on one tighter than
+        // itself. A spline's faces may be pieces of one wall, so it passes over those.)
+        let smooth_beyond = |f: usize| -> Vec<(usize, usize)> {
             b.faces[f]
                 .loops
                 .iter()
                 .flatten()
                 .filter(|c| c.edge != e)
-                .filter_map(|c| smooth_neighbour(b, f, c.edge))
+                .filter_map(|c| Some((c.edge, smooth_neighbour(b, f, c.edge)?)))
                 .collect()
         };
+        let toward = (base.mid.c - p).normalize();
+        let mut round_beside = false;
         let mut seen = vec![fi, other];
         let mut ring = vec![fi];
         let mut past = None;
         'search: for _ in 0..SMOOTH_DEPTH {
             let mut next = Vec::new();
             for &f in &ring {
-                for g in smooth_beyond(f) {
+                for (x, g) in smooth_beyond(f) {
                     if seen.contains(&g) {
                         continue;
                     }
                     seen.push(g);
-                    next.push(g);
+                    let bend = if base.flat {
+                        0.0
+                    } else {
+                        base.r() * bend_past(b, x, g, &p, &toward)
+                    };
+                    if bend > 1.0 + tol::REL_POINT {
+                        round_beside = true;
+                        continue;
+                    }
                     let mut faces = base.faces;
                     faces[k] = g;
                     let on = EdgeFillet {
@@ -6875,11 +6895,19 @@ fn pieces_of(
                         past = Some((g, faces, ball));
                         break 'search;
                     }
+                    if bend > tol::REL_POINT && !matches!(b.faces[g].surf, Surface::Nurbs { .. }) {
+                        round_beside = true;
+                    } else {
+                        next.push(g);
+                    }
                 }
             }
             ring = next;
         }
         let Some((g, faces, ball)) = past else {
+            if round_beside {
+                return Err(unsupported(PAST_ROUND));
+            }
             continue;
         };
         debug(|| format!("edge {e}: the ball's contact on face {fi} is past it, on face {g}"));
@@ -7048,6 +7076,33 @@ fn smooth_neighbour(b: &Body, fi: usize, x: usize) -> Option<usize> {
         geom::contact(f, geom::foot(f, &p, None)).n
     };
     (n(fi).dot(&n(g)) > 1.0 - tol::ANGULAR_POINT).then_some(g)
+}
+
+/// How face `g` bends towards `toward` just past its edge x, on the way across x to `p` (the
+/// curvature there, 1/mm: negative where it bends away).
+fn bend_past(b: &Body, x: usize, g: usize, p: &P3, toward: &V3) -> f64 {
+    let xe = &b.edges[x];
+    let q = xe.point(xe.curve.closest(p, xe.t[0], xe.t[1]));
+    let f = &b.faces[g];
+    let uv = geom::foot(f, &q, None);
+    let n = f.surf.normal(uv.x, uv.y);
+    let n = n * n.dot(toward).signum();
+    Surface::normal_curvature(&f.surf.d2(uv.x, uv.y), &n, &(p - q)).unwrap_or(0.0)
+}
+
+/// Whether point `p`, past the boundary of face `fi` of edge e, lies over a smooth edge of it
+/// beyond which a round bends towards `toward`, the side the ball of a fillet along e is on:
+/// that round trims the fillet ([`PAST_ROUND`]).
+pub(crate) fn trimmed_by_round(b: &Body, e: usize, fi: usize, p: &P3, toward: &V3) -> bool {
+    b.faces[fi]
+        .loops
+        .iter()
+        .flatten()
+        .map(|c| c.edge)
+        .filter(|&x| x != e && !b.edges[x].degenerate)
+        .min_by(|&x, &y| edge_distance(b, x, p).total_cmp(&edge_distance(b, y, p)))
+        .and_then(|x| Some((x, smooth_neighbour(b, fi, x)?)))
+        .is_some_and(|(x, g)| bend_past(b, x, g, p, toward) > 0.0)
 }
 
 /// Strip `ef`'s contacts on its own faces at the points of `q` (in its order of faces): their
@@ -9195,11 +9250,24 @@ fn split(b: &Body, f: &Face, cuts: &[usize], given: &dyn Fn(usize) -> Option<Cur
     to_faces(split_face(&f.surf, !f.sense, &boundary, &cut_arcs).faces)
 }
 
+/// The (u, v) of the point of surface `s` nearest `p`, sought from `near` and, where that stops
+/// farther than `slack` from `p`, over the whole surface: a face's boundary point near `p` may
+/// have its (u, v) at the far side of a closed spline's seam (a lofted wall's rim, sampled
+/// where it starts), and the search from there stops at the seam.
+fn reaching_foot(s: &Surface, p: &P3, near: Option<P2>, slack: f64) -> (f64, f64) {
+    let miss = |(u, v): (f64, f64)| (s.eval(u, v) - p).norm();
+    let at = s.project(p, near.map(|q| (q.x, q.y)));
+    if near.is_none() || miss(at) <= slack {
+        return at;
+    }
+    let whole = s.project(p, None);
+    if miss(whole) < miss(at) { whole } else { at }
+}
+
 /// The (u, v) of point `p` (on face `f`'s surface) in the face's chart: of its turns round a
 /// periodic surface, the one inside the face; `None` where none is.
 fn chart_inside(b: &Body, f: &Face, p: &P3) -> Option<P2> {
-    let near = near_chart(b, f, p);
-    let (u, v) = f.surf.project(p, near.map(|q| (q.x, q.y)));
+    let (u, v) = reaching_foot(&f.surf, p, near_chart(b, f, p), 1e3 * tol::point());
     let polys = super::classify::face_polygons(b, f);
     super::classify::periodic_candidates(&f.surf, u, v, &polys)
         .into_iter()
@@ -11904,7 +11972,7 @@ impl FaceTest {
     fn holds(&self, b: &Body, p: &P3) -> bool {
         let f = &b.faces[self.fi];
         let near = near_in(&self.chart, p);
-        let (u, v) = f.surf.project(p, near.map(|q| (q.x, q.y)));
+        let (u, v) = reaching_foot(&f.surf, p, near, self.slack);
         if (f.surf.eval(u, v) - p).norm() > self.slack {
             return false;
         }
@@ -13636,17 +13704,19 @@ fn straight_chains(b: &Body, edges: &[(usize, [f64; 2])]) -> Vec<Option<Vec<(f64
 }
 
 /// The ends (0 or 1) of edges e and f that meet at a vertex smoothly, as tangent chains are
-/// picked (within [`crate::TANGENT_ANGLE`]).
-fn smooth_ends(b: &Body, e: usize, f: usize) -> Vec<(usize, usize)> {
+/// picked ([`crate::runs_on`]).
+pub(crate) fn smooth_ends(b: &Body, e: usize, f: usize) -> Vec<(usize, usize)> {
+    // Its vertex there, and the direction in which the edge leaves it.
     let end = |e: usize, i: usize| {
         let ed = &b.edges[e];
-        (ed.v[i], ed.curve.tangent(ed.t[i]).normalize())
+        let t = ed.curve.tangent(ed.t[i]).normalize();
+        (ed.v[i], if i == 0 { t } else { -t })
     };
     [(0, 0), (0, 1), (1, 0), (1, 1)]
         .into_iter()
         .filter(|&(i, j)| {
             let ((v, t), (w, u)) = (end(e, i), end(f, j));
-            v == w && t.angle(&u).min(PI - t.angle(&u)) < crate::TANGENT_ANGLE
+            v == w && crate::runs_on(&t, &u)
         })
         .collect()
 }
@@ -14032,7 +14102,7 @@ fn local_blend(
 ) -> Result<(Body, Vec<Vec<FaceSrc>>)> {
     local_blend_as_is(b, input, edges, slopes, ratios, flat, rounds).or_else(|e| {
         // (Left to the blend tool on purpose, or no ball fits: no seam's doing.)
-        if matches!(&e, KernelError::Unsupported(why) if *why == APART || *why == TO_WALL)
+        if matches!(&e, KernelError::Unsupported(why) if [APART, TO_WALL, PAST_ROUND].contains(why))
             || matches!(
                 &e,
                 KernelError::TooLarge { .. } | KernelError::InvalidParameter(_)

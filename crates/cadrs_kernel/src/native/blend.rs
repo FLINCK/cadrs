@@ -3343,6 +3343,7 @@ fn fits(
     // The contact lines must reach the faces somewhere along the edge (a fillet running into a
     // hole beside the edge is the boolean's business, not a misfit).
     let narrow = narrow_wedge(theta);
+    let round = matches!(kind(phi), SectionKind::Circle { .. });
     let mut fits = [false, false];
     for &frac in fracs {
         let tm = ed.t[0] + (ed.t[1] - ed.t[0]) * frac;
@@ -3384,7 +3385,18 @@ fn fits(
                     super::classify::in_face(&polys, &f.surf, uv, tol::CONFUSION)
                         != super::classify::InFace::Outside
                 });
-            if inside {
+            // (Or past a smooth edge of it, where an earlier round trims this one: cut from the
+            // rounded solid, or joined to it, the tool leaves the two meeting in a crease.)
+            let trimmed = || {
+                let n = face_dirs(b, s.0, e, s.1, tm).0;
+                let toward = if edge_convex(b, e) == Some(true) {
+                    -n
+                } else {
+                    n
+                };
+                round && super::fillet::trimmed_by_round(b, e, s.0, &f.surf.eval(u, v), &toward)
+            };
+            if inside || trimmed() {
                 fits[side] = true;
             }
         }
@@ -5287,14 +5299,6 @@ fn chain_sides(b: &Body, edges: &[EdgeId], opts: &ChamferOpts) -> ChamferOpts {
         let t = if ed.v[0] == v { ed.t[0] } else { ed.t[1] };
         Some((fi, face_dirs(b, fi, e, fwd, t).0))
     };
-    let tangent = |x: usize, y: usize, v: usize| {
-        let dir = |e: usize| {
-            let ed = &b.edges[e];
-            let t = if ed.v[0] == v { ed.t[0] } else { ed.t[1] };
-            ed.curve.tangent(t).normalize()
-        };
-        dir(x).dot(&dir(y)).abs() >= crate::TANGENT_ANGLE.cos()
-    };
     let mut swap: std::collections::HashMap<usize, bool> = Default::default();
     // (The edges with a named face first: the others of their chains follow them.)
     let seeds = ids
@@ -5315,12 +5319,10 @@ fn chain_sides(b: &Body, edges: &[EdgeId], opts: &ChamferOpts) -> ChamferOpts {
                 if swap.contains_key(&y) {
                     continue;
                 }
-                let Some(&v) = b.edges[x].v.iter().find(|v| b.edges[y].v.contains(v)) else {
+                let Some(&(end, _)) = super::fillet::smooth_ends(b, x, y).first() else {
                     continue;
                 };
-                if !tangent(x, y, v) {
-                    continue;
-                }
+                let v = b.edges[x].v[end];
                 let first = usize::from(swap[&x]);
                 let (Some((fx, nx)), Some((f0, n0)), Some((f1, n1))) =
                     (face_at(x, first, v), face_at(y, 0, v), face_at(y, 1, v))

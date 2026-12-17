@@ -1,5 +1,6 @@
 //! Chamfers by one distance or two along edges whose faces curve across them: the mouth of a
-//! hole drilled square into a rod, a ball's rim. Each contact lies the chamfer's distance from the
+//! hole drilled square into a rod, a ball's rim, the crease round a ball sunk in a cone, a lofted
+//! wall's rims. Each contact lies the chamfer's distance from the
 //! edge in a straight line, in the plane square to it, as a rim's does; it used to lie where a
 //! ball sized on the faces' tangent planes touched them (2 mm landed up to 2.45 mm away). And
 //! the side of a chain's two distances, named by any one of its faces.
@@ -10,7 +11,7 @@
 
 use cadrs_kernel::native::*;
 use cadrs_kernel::*;
-use nalgebra::{Point3, Unit, Vector3};
+use nalgebra::{Point2, Point3, Unit, Vector3};
 use std::f64::consts::{FRAC_PI_2, PI};
 
 /// A cylinder from `base` along `axis`, its seam turned a quarter about it `quarters` times.
@@ -75,7 +76,8 @@ fn chamfered_mouth(rod: f64, hole: f64, on: [f64; 2], want: f64, (seam, edges): 
     chamfered(&mut k, body, &ids, &opts, (want, 2e-4), &case);
 }
 
-/// `edges` of `body` chamfered: sound, and lighter by `want` mm³ within that fraction of it.
+/// `edges` of `body` chamfered: sound, and lighter by `want` mm³ within that fraction of it
+/// (heavier by as much where it is negative).
 fn chamfered(
     k: &mut NativeKernel,
     body: BodyId,
@@ -83,7 +85,7 @@ fn chamfered(
     opts: &ChamferOpts,
     (want, within): (f64, f64),
     case: &str,
-) {
+) -> BodyId {
     let before = k.mass_properties(body).unwrap().volume;
     let out = k
         .chamfer_with(body, edges, opts)
@@ -93,9 +95,10 @@ fn chamfered(
     assert!(problems.is_empty(), "{case}: {problems:?}");
     let off = before - k.mass_properties(out).unwrap().volume;
     assert!(
-        (off - want).abs() < within * want,
+        (off - want).abs() < within * want.abs(),
         "{case}: {off} mm³ off, want {want}"
     );
+    out
 }
 
 const CASES: [(f64, f64, f64, f64); 5] = [
@@ -231,4 +234,130 @@ fn a_chain_cut_by_one_tool_takes_what_it_holds() {
     let off = before - k.mass_properties(out).unwrap().volume;
     // (The tool measures round the faces: a little under the straight distances' 16.14.)
     assert!((off - 16.1).abs() < 0.1, "{off} mm³ off");
+}
+
+/// The crease round a ball sunk in a cone's side, filled by a straight cut at each distance:
+/// rolled along it, the ball placing the contacts jumped to a second one on the far side of
+/// the sphere at some sizes, and the tool built instead closed at some and not at others.
+#[test]
+fn the_crease_round_a_ball_in_a_cone_is_filled_at_every_size() {
+    let mut k = NativeKernel::new();
+    let (base, height, r) = (30.11021400610637, 50.0, 4.2613529165980735);
+    let cone = k
+        .primitive(&Primitive::Cone {
+            base: Point3::origin(),
+            axis: Vector3::z_axis(),
+            base_radius: base,
+            top_radius: 0.0,
+            height,
+        })
+        .unwrap()
+        .bodies[0];
+    let centre = Point3::new(16.892574653137128, 0.0, 19.071058002194587);
+    let ball = k.primitive(&Primitive::ball(centre, r)).unwrap().bodies[0];
+    let body = k.boolean(BoolOp::Union, cone, &[ball]).unwrap().bodies[0];
+    let crease: Vec<EdgeId> = k
+        .edges(body)
+        .unwrap()
+        .into_iter()
+        .filter(|e| {
+            let side = base * (1.0 - e.mid.z / height);
+            ((e.mid - centre).norm() - r).abs() < 1e-5
+                && (e.mid.x.hypot(e.mid.y) - side).abs() < 1e-5
+        })
+        .map(|e| e.id)
+        .collect();
+    assert_eq!(crease.len(), 2);
+    for (d, fill) in [
+        (0.2, 0.465704),
+        (0.6, 4.089540),
+        (0.7, 5.526278),
+        (0.81, 7.337325),
+        (1.0, 11.007235),
+        (2.0, 39.362941),
+        (3.0, 74.807978),
+    ] {
+        let opts = ChamferOpts::new(ChamferSpec::EqualDistance(d));
+        let case = format!("crease chamfered {d}");
+        chamfered(&mut k, body, &crease, &opts, (-fill, 1e-5), &case);
+    }
+}
+
+/// A loft from a bean, one closed spline, to its copy scaled by 0.6 ten up: the cone over the
+/// bean from 25 up. Each rim chamfered 0.5. Points by the wall's seam were taken for off the
+/// wall, so the chamfer was refused; and points by the chamfer, one long narrow face round the
+/// bean's bends, were told on the wrong side of it.
+#[test]
+fn a_lofted_walls_rims_are_chamfered_past_its_seam() {
+    let half = [
+        (14.0, 5.0),
+        (11.326237921249264, 6.247366990214522),
+        (4.326237921249264, 3.563367158486492),
+        (-4.326237921249264, 3.563367158486492),
+        (-11.326237921249264, 6.247366990214522),
+        (-14.0, 5.0),
+        (-11.326237921249264, -3.157197046465049),
+        (-4.326237921249264, -11.653537102235966),
+        (4.326237921249264, -11.653537102235966),
+        (11.326237921249264, -3.157197046465049),
+    ];
+    let bean = |scale: f64, z: f64| {
+        let pole = |i: usize| {
+            let (x, y) = half[i % half.len()];
+            Point2::new(scale * x, scale * y)
+        };
+        Profile::new(
+            Plane::xy(z),
+            vec![Region {
+                outer: Loop {
+                    curves: vec![Curve2::Spline {
+                        degree: 3,
+                        knots: (0..17).map(f64::from).collect(),
+                        poles: (0..13).map(pole).collect(),
+                        weights: vec![],
+                        source: None,
+                    }],
+                },
+                holes: vec![],
+                source: None,
+            }],
+        )
+    };
+    let mut k = NativeKernel::new();
+    let loft = LoftSpec {
+        body: BodyKind::Solid,
+        sections: vec![
+            LoftSection::Profile(bean(1.0, 0.0)),
+            LoftSection::Profile(bean(0.6, 10.0)),
+        ],
+        start: LoftEnd::default(),
+        end: LoftEnd::default(),
+        source: 0,
+    };
+    let body = k.loft_with(&loft).unwrap().bodies[0];
+    let opts = ChamferOpts::new(ChamferSpec::EqualDistance(0.5));
+    for (z, want) in [(0.0, 8.277251), (10.0, 5.001697)] {
+        let rim: Vec<EdgeId> = k
+            .edges(body)
+            .unwrap()
+            .into_iter()
+            .filter(|e| (e.mid.z - z).abs() < 1e-9)
+            .map(|e| e.id)
+            .collect();
+        assert_eq!(rim.len(), 1);
+        let case = format!("rim at {z}");
+        let out = chamfered(&mut k, body, &rim, &opts, (want, 1e-5), &case);
+        if z == 0.0 {
+            // Outside the cut, from a hair off it to past its width.
+            let off = [
+                [-3.085279835711497, -10.90040885326392, 0.08388375249769076],
+                [4.116807566632253, -9.95629013688104, 0.42263575249769136],
+                [-2.271314991961497, -10.887605926880747, 0.3258037524976908],
+                [-5.770155323992747, -8.875191841331976, 0.40791575249769096],
+            ]
+            .map(Point3::from);
+            let sides = k.classify_many(out, &off, 1e-7).unwrap();
+            assert!(sides.iter().all(|s| *s == PointClass::Outside), "{sides:?}");
+        }
+    }
 }
