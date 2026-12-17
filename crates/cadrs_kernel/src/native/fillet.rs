@@ -13704,17 +13704,19 @@ fn straight_chains(b: &Body, edges: &[(usize, [f64; 2])]) -> Vec<Option<Vec<(f64
 }
 
 /// The ends (0 or 1) of edges e and f that meet at a vertex smoothly, as tangent chains are
-/// picked (within [`crate::TANGENT_ANGLE`]).
-fn smooth_ends(b: &Body, e: usize, f: usize) -> Vec<(usize, usize)> {
+/// picked ([`crate::runs_on`]).
+pub(crate) fn smooth_ends(b: &Body, e: usize, f: usize) -> Vec<(usize, usize)> {
+    // Its vertex there, and the direction in which the edge leaves it.
     let end = |e: usize, i: usize| {
         let ed = &b.edges[e];
-        (ed.v[i], ed.curve.tangent(ed.t[i]).normalize())
+        let t = ed.curve.tangent(ed.t[i]).normalize();
+        (ed.v[i], if i == 0 { t } else { -t })
     };
     [(0, 0), (0, 1), (1, 0), (1, 1)]
         .into_iter()
         .filter(|&(i, j)| {
             let ((v, t), (w, u)) = (end(e, i), end(f, j));
-            v == w && t.angle(&u).min(PI - t.angle(&u)) < crate::TANGENT_ANGLE
+            v == w && crate::runs_on(&t, &u)
         })
         .collect()
 }

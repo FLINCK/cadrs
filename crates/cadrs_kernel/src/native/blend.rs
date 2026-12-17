@@ -5299,14 +5299,6 @@ fn chain_sides(b: &Body, edges: &[EdgeId], opts: &ChamferOpts) -> ChamferOpts {
         let t = if ed.v[0] == v { ed.t[0] } else { ed.t[1] };
         Some((fi, face_dirs(b, fi, e, fwd, t).0))
     };
-    let tangent = |x: usize, y: usize, v: usize| {
-        let dir = |e: usize| {
-            let ed = &b.edges[e];
-            let t = if ed.v[0] == v { ed.t[0] } else { ed.t[1] };
-            ed.curve.tangent(t).normalize()
-        };
-        dir(x).dot(&dir(y)).abs() >= crate::TANGENT_ANGLE.cos()
-    };
     let mut swap: std::collections::HashMap<usize, bool> = Default::default();
     // (The edges with a named face first: the others of their chains follow them.)
     let seeds = ids
@@ -5327,12 +5319,10 @@ fn chain_sides(b: &Body, edges: &[EdgeId], opts: &ChamferOpts) -> ChamferOpts {
                 if swap.contains_key(&y) {
                     continue;
                 }
-                let Some(&v) = b.edges[x].v.iter().find(|v| b.edges[y].v.contains(v)) else {
+                let Some(&(end, _)) = super::fillet::smooth_ends(b, x, y).first() else {
                     continue;
                 };
-                if !tangent(x, y, v) {
-                    continue;
-                }
+                let v = b.edges[x].v[end];
                 let first = usize::from(swap[&x]);
                 let (Some((fx, nx)), Some((f0, n0)), Some((f1, n1))) =
                     (face_at(x, first, v), face_at(y, 0, v), face_at(y, 1, v))
