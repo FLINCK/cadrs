@@ -277,6 +277,12 @@ pub(crate) const APART: &str = "two fillets meeting at an angle with no face in 
 /// stopped square there ends in a flat face of its own beside the wall.
 pub(crate) const TO_WALL: &str = "a fill ending on a wall that leans along its edge";
 
+/// Why the local fillet leaves an edge to the blend tool: past a smooth edge of its face its
+/// ball would have to pass over a round it can't roll on ([`pieces_of`]). The fillet keeps its
+/// radius, as if its face ran on, and the round trims it along a crease: what the tool, cut from
+/// the rounded solid or joined to it, leaves.
+pub(crate) const PAST_ROUND: &str = "a fillet trimmed by the round beside its edge's face";
+
 thread_local! {
     /// Whether such a vertex is left to the blend tool ([`leaving_apart`]); else it gets a
     /// set-back corner.
@@ -6840,27 +6846,40 @@ fn pieces_of(
         // corner of it): the ball on that face instead (its section is another, the surfaces
         // curving apart past the edge). The faces joined smoothly to it, a few deep, nearest
         // first, the first that holds the contact.
-        let smooth_beyond = |f: usize| -> Vec<usize> {
+        // (But a round's ball never passes over another round, which bends the way it does, to
+        // a face past it: it would take that round whole. Nor does it roll on one tighter than
+        // itself. A spline's faces may be pieces of one wall, so it passes over those.)
+        let smooth_beyond = |f: usize| -> Vec<(usize, usize)> {
             b.faces[f]
                 .loops
                 .iter()
                 .flatten()
                 .filter(|c| c.edge != e)
-                .filter_map(|c| smooth_neighbour(b, f, c.edge))
+                .filter_map(|c| Some((c.edge, smooth_neighbour(b, f, c.edge)?)))
                 .collect()
         };
+        let toward = (base.mid.c - p).normalize();
+        let mut round_beside = false;
         let mut seen = vec![fi, other];
         let mut ring = vec![fi];
         let mut past = None;
         'search: for _ in 0..SMOOTH_DEPTH {
             let mut next = Vec::new();
             for &f in &ring {
-                for g in smooth_beyond(f) {
+                for (x, g) in smooth_beyond(f) {
                     if seen.contains(&g) {
                         continue;
                     }
                     seen.push(g);
-                    next.push(g);
+                    let bend = if base.flat {
+                        0.0
+                    } else {
+                        base.r() * bend_past(b, x, g, &p, &toward)
+                    };
+                    if bend > 1.0 + tol::REL_POINT {
+                        round_beside = true;
+                        continue;
+                    }
                     let mut faces = base.faces;
                     faces[k] = g;
                     let on = EdgeFillet {
@@ -6876,11 +6895,19 @@ fn pieces_of(
                         past = Some((g, faces, ball));
                         break 'search;
                     }
+                    if bend > tol::REL_POINT && !matches!(b.faces[g].surf, Surface::Nurbs { .. }) {
+                        round_beside = true;
+                    } else {
+                        next.push(g);
+                    }
                 }
             }
             ring = next;
         }
         let Some((g, faces, ball)) = past else {
+            if round_beside {
+                return Err(unsupported(PAST_ROUND));
+            }
             continue;
         };
         debug(|| format!("edge {e}: the ball's contact on face {fi} is past it, on face {g}"));
@@ -7049,6 +7076,33 @@ fn smooth_neighbour(b: &Body, fi: usize, x: usize) -> Option<usize> {
         geom::contact(f, geom::foot(f, &p, None)).n
     };
     (n(fi).dot(&n(g)) > 1.0 - tol::ANGULAR_POINT).then_some(g)
+}
+
+/// How face `g` bends towards `toward` just past its edge x, on the way across x to `p` (the
+/// curvature there, 1/mm: negative where it bends away).
+fn bend_past(b: &Body, x: usize, g: usize, p: &P3, toward: &V3) -> f64 {
+    let xe = &b.edges[x];
+    let q = xe.point(xe.curve.closest(p, xe.t[0], xe.t[1]));
+    let f = &b.faces[g];
+    let uv = geom::foot(f, &q, None);
+    let n = f.surf.normal(uv.x, uv.y);
+    let n = n * n.dot(toward).signum();
+    Surface::normal_curvature(&f.surf.d2(uv.x, uv.y), &n, &(p - q)).unwrap_or(0.0)
+}
+
+/// Whether point `p`, past the boundary of face `fi` of edge e, lies over a smooth edge of it
+/// beyond which a round bends towards `toward`, the side the ball of a fillet along e is on:
+/// that round trims the fillet ([`PAST_ROUND`]).
+pub(crate) fn trimmed_by_round(b: &Body, e: usize, fi: usize, p: &P3, toward: &V3) -> bool {
+    b.faces[fi]
+        .loops
+        .iter()
+        .flatten()
+        .map(|c| c.edge)
+        .filter(|&x| x != e && !b.edges[x].degenerate)
+        .min_by(|&x, &y| edge_distance(b, x, p).total_cmp(&edge_distance(b, y, p)))
+        .and_then(|x| Some((x, smooth_neighbour(b, fi, x)?)))
+        .is_some_and(|(x, g)| bend_past(b, x, g, p, toward) > 0.0)
 }
 
 /// Strip `ef`'s contacts on its own faces at the points of `q` (in its order of faces): their
@@ -14046,7 +14100,7 @@ fn local_blend(
 ) -> Result<(Body, Vec<Vec<FaceSrc>>)> {
     local_blend_as_is(b, input, edges, slopes, ratios, flat, rounds).or_else(|e| {
         // (Left to the blend tool on purpose, or no ball fits: no seam's doing.)
-        if matches!(&e, KernelError::Unsupported(why) if *why == APART || *why == TO_WALL)
+        if matches!(&e, KernelError::Unsupported(why) if [APART, TO_WALL, PAST_ROUND].contains(why))
             || matches!(
                 &e,
                 KernelError::TooLarge { .. } | KernelError::InvalidParameter(_)

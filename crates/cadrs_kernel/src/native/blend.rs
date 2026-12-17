@@ -3343,6 +3343,7 @@ fn fits(
     // The contact lines must reach the faces somewhere along the edge (a fillet running into a
     // hole beside the edge is the boolean's business, not a misfit).
     let narrow = narrow_wedge(theta);
+    let round = matches!(kind(phi), SectionKind::Circle { .. });
     let mut fits = [false, false];
     for &frac in fracs {
         let tm = ed.t[0] + (ed.t[1] - ed.t[0]) * frac;
@@ -3384,7 +3385,18 @@ fn fits(
                     super::classify::in_face(&polys, &f.surf, uv, tol::CONFUSION)
                         != super::classify::InFace::Outside
                 });
-            if inside {
+            // (Or past a smooth edge of it, where an earlier round trims this one: cut from the
+            // rounded solid, or joined to it, the tool leaves the two meeting in a crease.)
+            let trimmed = || {
+                let n = face_dirs(b, s.0, e, s.1, tm).0;
+                let toward = if edge_convex(b, e) == Some(true) {
+                    -n
+                } else {
+                    n
+                };
+                round && super::fillet::trimmed_by_round(b, e, s.0, &f.surf.eval(u, v), &toward)
+            };
+            if inside || trimmed() {
                 fits[side] = true;
             }
         }

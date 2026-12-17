@@ -52,6 +52,7 @@ mod profile_gaps;
 mod profile_slit;
 mod publish;
 mod rolling_rounds;
+mod rounds_on_a_short_side;
 mod scratch_dump_replay;
 mod shell_crossing_walls;
 mod small_models;
